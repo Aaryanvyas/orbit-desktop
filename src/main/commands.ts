@@ -48,11 +48,12 @@ export async function customCommands(dataFolder: string, scope?: Workspace) {
   return mergeCommands(await personalCommands(dataFolder), scope ? await workspaceCommands(scope) : []);
 }
 
-export const projectNoteFiles = ['ORBIT.md', 'AGENTS.md'] as const;
+/** Instruction files read from the project root. Each one that exists is used, so a project can keep several. */
+export const projectNoteFiles = ['ORBIT.md', 'AGENTS.md', 'CLAUDE.md', '.clinerules'] as const;
 
 /**
- * Notes the owner keeps for the agent: personal notes for every project, then the project's own file.
- * Read fresh for each reply so edits made during a task apply right away.
+ * Notes the owner keeps for the agent: personal notes for every project, then each project instruction file
+ * that exists (ORBIT.md, AGENTS.md, CLAUDE.md, .clinerules). Read fresh for each reply so edits made during a task apply right away.
  */
 export async function projectNotes(dataFolder: string, scope?: Workspace) {
   const parts: string[] = [];
@@ -64,8 +65,8 @@ export async function projectNotes(dataFolder: string, scope?: Workspace) {
     for (const name of projectNoteFiles) {
       try {
         const text = (await scope.text(name, noteLimit)).trim();
-        if (text) { parts.push('Project notes from ' + name + ':\n' + text); break; }
-      } catch { /* Try the next file name. */ }
+        if (text) parts.push('Project notes from ' + name + ':\n' + text);
+      } catch { /* This file is absent or unreadable; the others still apply. */ }
     }
   }
   return parts.join('\n\n');

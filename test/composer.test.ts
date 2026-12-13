@@ -87,7 +87,7 @@ it('loads personal and project commands from disk and skips oversized files', as
   expect(await customCommands(path.join(data, 'missing'))).toEqual([]);
 });
 
-it('reads personal notes and the first project notes file found', async () => {
+it('reads personal notes and every project instruction file', async () => {
   const data = await folder();
   const project = await folder();
   const scope = await Workspace.open(project);
@@ -97,7 +97,11 @@ it('reads personal notes and the first project notes file found', async () => {
   await writeFile(path.join(project, 'ORBIT.md'), 'Run npm test before finishing.');
   await writeFile(path.join(data, 'ORBIT.md'), 'Write short commit messages.');
   const notes = await projectNotes(data, scope);
-  expect(notes).toBe('Personal notes for every project:\nWrite short commit messages.\n\nProject notes from ORBIT.md:\nRun npm test before finishing.');
+  expect(notes).toBe('Personal notes for every project:\nWrite short commit messages.\n\nProject notes from ORBIT.md:\nRun npm test before finishing.\n\nProject notes from AGENTS.md:\nUse pnpm.');
+  await writeFile(path.join(project, 'CLAUDE.md'), 'Keep diffs small.');
+  await writeFile(path.join(project, '.clinerules'), 'Ask before deleting files.');
+  expect(await projectNotes(data, scope)).toContain('Project notes from CLAUDE.md:\nKeep diffs small.');
+  expect(await projectNotes(data, scope)).toContain('Project notes from .clinerules:\nAsk before deleting files.');
 });
 
 it('explains commands and mentions in the help text', () => {

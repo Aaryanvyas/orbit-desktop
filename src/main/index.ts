@@ -2,6 +2,8 @@ import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, n
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
 import { checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
+import { continuationFor, instructionFor, lastGoal, stallMs, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
+import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
@@ -373,6 +375,11 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
   if (streams.has(thread.id)) throw new Error('A response is already in progress.');
   const controller = new AbortController();
   streams.set(thread.id, controller);
+  // Continuity state for this one user message: the replies so far, automatic continuations and stall retries.
+  const runReplies: TurnSummary[] = [];
+  let pendingNudge: string | undefined;
+  let continuations = 0;
+  let stalls = 0;
   try {
     const key = connection.keyMask ? await storage.key(connection.id) : undefined;
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
@@ -391,23 +398,39 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         ? addComparison(thread, comparison.originalId, answer)
         : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null);
       const thinkingStart = performance.now();
+      // A stall aborts only this attempt. The user's own stop still cancels the whole reply.
+      const attempt = new AbortController();
+      const abortAttempt = () => attempt.abort();
+      signal.addEventListener('abort', abortAttempt, { once: true });
+      const watch = new StallWatch();
+      const stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
       try {
         await persist();
-        const system = await promptFor(thread);
+        const instruction = comparison ? undefined : instructionFor(thread.mode);
+        const system = [await promptFor(thread), instruction].filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
         if (branch?.hint && branch.previous !== undefined) {
           turns.push({ id: '', role: 'assistant', text: branch.previous }, { id: '', role: 'user', text: branch.hint });
         }
-        const result = await streamChat(connection, key, turns, signal, delta => {
+        if (pendingNudge) {
+          turns.push({ id: '', role: 'user', text: pendingNudge });
+          pendingNudge = undefined;
+        }
+        const result = await streamChat(connection, key, turns, attempt.signal, delta => {
+          watch.touch();
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
           emit({ threadId: thread.id, messageId: assistant.id, delta });
         }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone), thinking => {
+          watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
           emit({ threadId: thread.id, messageId: assistant.id, thinking });
-        }, uploads, { change: waiting => emit({ threadId: thread.id, messageId: assistant.id, waiting }) });
+        }, uploads, { change: waiting => {
+          watch.pause(waiting);
+          emit({ threadId: thread.id, messageId: assistant.id, waiting });
+        } });
         controller.signal.throwIfAborted();
         if (!assistant.text && !result.calls.length) throw new Error('The model returned an empty reply.');
         assistant.status = 'done';
@@ -416,8 +439,21 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           if (!comparison) thread.usedTokens = result.tokens;
         }
         if (comparison) break;
+        const latest = assistant.text;
+        assistant.text = stripStatus(latest);
+        runReplies.push({ text: assistant.text, status: 'done' });
         const call = parseTool(assistant.text, result.calls, toolNames(thread.mode, milestone));
-        if (!call) break;
+        if (!call) {
+          const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
+            allowed: turn < 7 && !signal.aborted });
+          if (decision.action === 'stop') {
+            if (turn >= 7 && parseStatus(latest) === 'continue') appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
+            break;
+          }
+          continuations += 1;
+          pendingNudge = decision.nudge;
+          continue;
+        }
         if (call.callId) assistant.toolCalls = result.calls;
         const step: ToolStep = { ...call, id: randomUUID(), status: 'pending' };
         (thread.steps ??= []).push(step);
@@ -475,10 +511,24 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         await completeTool(thread, step, true, '');
         if (turn === 7) appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
       } catch (error) {
+        const stalled = watch.stalled && !controller.signal.aborted;
+        if (stalled && stalls < stallRetries) {
+          // Keep the partial reply out of the next request and ask the model to pick up the next step.
+          stalls += 1;
+          assistant.status = 'error';
+          assistant.error = 'No response for ' + Math.round(stallMs / 1000) + ' seconds. Orbit is asking the model to continue.';
+          pendingNudge = stalledNudge;
+          continue;
+        }
         assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
-        if (!controller.signal.aborted) assistant.error = error instanceof Error ? error.message : 'Orbit could not finish the reply. Try again.';
+        if (!controller.signal.aborted) {
+          assistant.error = stalled ? 'The model stopped responding. Try again.'
+            : error instanceof Error ? error.message : 'Orbit could not finish the reply. Try again.';
+        }
         break;
       } finally {
+        clearInterval(stallTimer);
+        signal.removeEventListener('abort', abortAttempt);
         emit({ threadId: thread.id, messageId: assistant.id, done: true });
         await persist();
       }
