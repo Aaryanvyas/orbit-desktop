@@ -126,7 +126,7 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
     <section className="setting-card">
-      <div className="section-label"><span className="section-icon"><Icon name="check"/></span><div><h2>Pair a phone</h2><p>Open Orbit Desktop from your profile on Android. Scan the code or paste it, then check the fingerprint. The code works once for five minutes.</p></div></div>
+      <div className="section-label"><span className="section-icon"><Icon name="phone"/></span><div><h2>Pair a phone</h2><p>Open Orbit Desktop from your profile on Android. Scan the code or paste it, then check the fingerprint. The code works once for five minutes.</p></div></div>
       {offer && status?.qr ? <div className="phone-pairing">
         <svg className="phone-qr" role="img" aria-label="Pairing code" viewBox={'-4 -4 ' + (status.qr.size + 8) + ' ' + (status.qr.size + 8)} shapeRendering="crispEdges">
           <rect x="-4" y="-4" width={status.qr.size + 8} height={status.qr.size + 8} fill="#ffffff"/><path d={status.qr.path} fill="#000000"/></svg>

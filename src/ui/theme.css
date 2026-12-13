@@ -969,6 +969,7 @@ button.context-ring { padding:0; width:24px; height:24px; }
 /* Fleet folders, autonomy and approvals */
 .fleet-folder { display: grid; gap: 6px; }
 .fleet-folder-label { font-size: 0.9rem; }
+.fleet-folder-path { font-size: 0.95rem; color: var(--muted); overflow-wrap: anywhere; }
 .fleet-folder-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .fleet-folder-row code, .fleet-folder-note code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .fleet-folder-note { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem; margin: 4px 0; }

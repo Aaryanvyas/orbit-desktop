@@ -2,22 +2,12 @@ import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
-import { fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTaskStatus } from '../fleet-types';
+import { fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
 import { Icon } from './visuals';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
-
-const statusLabels: Record<FleetTaskStatus, string> = {
-  queued: 'Queued',
-  'waiting-key': 'Waiting for a key',
-  running: 'Running',
-  paused: 'Paused',
-  'needs-attention': 'Needs your attention',
-  done: 'Done',
-  stopped: 'Stopped',
-};
 
 const healthLabels: Partial<Record<FleetHealth, string>> = {
   stalled: 'Stalled',
@@ -175,7 +165,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     </section>}
 
     {section === 'create' && <section className="setting-card">
-      <div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>New task</h2>
+      <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>New task</h2>
         <p>Choose a model and describe the result you want. Add a folder to work with files.</p></div></div>
       <div className="fleet-form">
         <label>Title (optional)
@@ -196,7 +186,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <div className="fleet-wide fleet-folder">
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
           <span className="fleet-folder-row">
-            <code title={folder}>{folder || 'No folder chosen'}</code>
+            <span className="fleet-folder-path" title={folder}>{folder || 'No folder chosen'}</span>
             <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetPickWorkspace(), value => { if (value) { setFolder(value); setAutoAccepted(false); } })}>Choose folder</button>
             {folder && <button className="secondary" disabled={busy} onClick={() => { setFolder(''); setAutoAccepted(false); }}>Clear</button>}
           </span>
@@ -266,7 +256,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
             <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
-            <small>{statusLabels[task.status]}{task.health !== 'finished' && healthLabels[task.health] ? ` · ${healthLabels[task.health]}` : ''} · {task.turns.length} of {task.maxTurns} turns · {task.model}</small>
+            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} turns · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
