@@ -1,75 +1,79 @@
-# Astra task: polish and QA for the unified desktop app
+# Astra task: finish the unified desktop app
 
-One large task for a GPT 6.3 Astra Codex run. Everything below is open. Work on `orbit/unified-desktop`, keep commits small, and do not merge or publish a release.
+One large task for a GPT 6.3 Astra Codex run. Work on `orbit/unified-desktop`, keep commits small, and do not merge or publish a release. This file lists only what is still open. Done items are in `HANDOFF.md` and `docs/FEATURE-PARITY.md`.
 
 ## Ground rules
 
 - Commit as `orcaonmars` with the GitHub noreply address. No co-author trailers. No AI or assistant mentions in commits, PR text or docs.
-- Never put a real name, a local user path or an API key in the repo, tests or screenshots. Use `key-N` placeholders.
-- Run `npx tsc --noEmit`, `npm run lint`, `npx vitest run` and `npm run build` before each commit. All must stay green.
+- No real names, local user paths or API keys in the repo, tests or screenshots. Use `key-N` placeholders.
+- Before each commit, `npx tsc --noEmit`, `npm run lint`, `npx vitest run` and `npm run build` must pass.
+- Edit files as UTF-8 with LF or CRLF as they already are. The working copy uses CRLF.
 
-## 1. Live verification
+## 1. Live verification (needs real keys, so do it on the owner's machine)
 
-1. Run a real chat against each provider (OpenAI, Anthropic, OpenRouter, Gemini, one OpenAI-compatible local endpoint). Check streaming, the thinking stream, tool calls in Plan and Act, and the stall watchdog on a slow endpoint.
-2. Run a Fleet task with a real key from the pool. Watch the stall, rate-limit (Retry-After) and key-rotation paths. Record what happened in `HANDOFF.md`.
-3. Start the app with `npm start` on a normal profile and with `--user-data-dir=<absolute folder>`. Confirm a second launch prints the "already open" message and exits with code 1.
+1. Chat against each provider (OpenAI, Anthropic, OpenRouter, Gemini, one local OpenAI-compatible endpoint). Check streaming, thinking, Plan and Act tool calls, and the stall watchdog on a slow endpoint.
+2. Fleet task with a real key from the pool. Watch the stall, Retry-After and key-rotation paths.
+3. `npm start` on a normal profile and with `--user-data-dir=<absolute folder>`. A second launch must print the "already open" message and exit with code 1.
 
-## 2. Continuity, finish the chat side
+## 2. Continuity: end-to-end test
 
-The chat path is in `src/main/index.ts` (`respond`). Stall retry, auto-continue and loop or drift nudges exist there but have no end-to-end test.
+- `respond()` in `src/main/index.ts` has no test for the stall retry or for the "stop after two retries" path. Add a test that fakes `streamChat` (move the call behind an injectable function) and checks: a silent attempt is retried with the stall nudge, the third silent attempt ends in an error message, and cancel still reports cancelled.
+- Show a short note on the message when an automatic continuation runs ("Continuing, step 2 of 6").
 
-- Write a test with a fake `streamChat` that stalls, and check the retry, the stop after two retries, and the cancel path.
-- Add a Settings toggle for auto-continue (default on) and for the stall limit (default 90 seconds). Store it in `AppData` and show it under Settings.
-- Show a small note on the message when an automatic continuation happens ("Continuing, step 2 of 6"). Today the step is silent.
+## 3. Chat tools
 
-## 3. MCP tools inside chat
+- MCP servers are started for each call and stopped again. Stateful servers lose state between calls. Decide whether to keep one process per server for a chat, with a clear stop.
+- Per-tool auto-approve for MCP tools, off by default, in the MCP settings.
+- Hooks (see section 6).
 
-`src/main/mcp/client.ts` and `src/main/mcp/registry.ts` can list and call tools. Chat cannot call them yet.
+## 4. Rules and instructions
 
-- Expose each enabled server's tools to Act mode as `mcp:<server>/<tool>`, with the server's input schema.
-- Route every call through the same approval gate as `run_command`: show the server, tool and arguments on the card; Review mode asks, Automatic mode needs the confirmed setting.
-- Respect `autoApprove` per tool only if the user set it in the MCP settings. Default off.
-- Test with `test/fixtures/mcp-echo-server.mjs`.
+- Per-rule on/off toggles, and conditional rules with `paths:` frontmatter, as Cline offers.
+- Walk up from the workspace folder to find instruction files, as Codex and Claude Code do.
+- Composer: `!` runs a local shell command through the approval gate. `@` opens a file search.
+- Composer slash commands: check `src/composer.ts` and add `/clear`, `/model`, `/plan`, `/act`, `/compact` and `/status` where missing.
 
-## 4. Rules, commands and instructions
+## 5. Models, reasoning and planning
 
-- Rules files: `CLAUDE.md`, `.clinerules` and `AGENTS.md` are now read. Add per-rule toggles and a conditional rule form (`paths:` frontmatter) to match Cline.
-- Walk up from the workspace folder to find instruction files, like Codex and Claude Code do.
-- Slash commands: add `/clear`, `/model`, `/plan`, `/act`, `/compact` and `/status` (context and usage) to the composer menu, if they are not already there. Check `src/composer.ts`.
-- `!` to run a local shell command from the composer, going through the approval gate.
+- Reasoning effort (low, medium, high) per chat and model, sent where the provider supports it. Start in `src/main/provider.ts` and `src/main/thinking.ts`.
+- A separate model for Plan mode.
+- Fallback model when the main provider is rate limited.
 
-## 5. Models and reasoning
+## 6. Hooks
 
-- A reasoning effort control (low, medium, high) per chat and per model, sent where the provider supports it (`src/main/provider.ts`, `src/main/thinking.ts`).
-- A separate planning model for Plan mode, as Cline and Codex offer.
+- Command hooks in `.orbit/hooks.json`: `PreToolUse` (can block a tool call) and `Stop` (can continue a run). Each command has a timeout and gets JSON on stdin.
+- A project's hooks run only after the owner trusts that project. Show the hook command before trusting.
 
-## 6. Checkpoints and undo
+## 7. Chat features from the comparison table
 
-- A rewind menu in chat: restore files and chat, restore chat only, restore files only, and summarize from here. Build it on `src/main/journal.ts`.
-- Show the checkpoint list on the message that made the change.
+- Fork a whole chat, export a chat as Markdown (with a save dialog), recap, and a side question that does not add to the context.
+- Queue a follow-up while the model is working, as Codex does with Tab.
+- Desktop notification when a long reply or a fleet task finishes and the window is not focused.
+- Allow, ask and deny rules per tool (Claude Code's `permissions.allow/ask/deny`).
 
-## 7. Sub-agents and hooks (later release if time is short)
+## 8. Fleet and phone
 
-- Sub-agent definitions as Markdown files with frontmatter (`name`, `description`, `tools`, `model`), read from `.orbit/agents/`.
-- Lifecycle hooks: `PreToolUse` and `Stop` first, as command hooks with a timeout. Hooks must never run without the user having trusted the project.
+- Android app: a fleet screen with the `fleet.list`, `fleet.start` and `fleet.control` requests from `docs/PROTOCOL.md`. Show task health (healthy, stalled, looping, drifting, finished) and the status. Do not show key material. The Android repo is `orbit-android`, on `release/v0.3.4-alpha`. Make a feature branch from there, not a release branch.
+- Fleet: general shell commands for folder tasks (only the confined set in `command.ts` runs now) and native tool-calling providers (text protocol only).
+- Fleet: answer `ask_user` questions in the UI, not only by resuming.
 
-## 8. Fleet to the Android app
+## 9. Design pass (premium, Codex and Claude Code level)
 
-- Expose fleet tasks through the phone bridge (`src/main/bridge/`) with the same `task.*` request shape. Add `fleet.list`, `fleet.start`, `fleet.pause`, `fleet.resume` and `fleet.stop`. Document them in `docs/PROTOCOL.md`.
-- Android app: a fleet screen that shows task health (healthy, stalled, looping, drifting, finished) and the key pool summary, with no key material. The Android repo is `orbit-android` on the Desktop.
+The screens look calm and consistent in the dark theme, and the fleet cards read well. The remaining pass:
 
-## 9. Design
-
-- Compare each screen with Codex and Claude Code for spacing, type scale, motion and empty states. Take screenshots with `npm run screenshots` at device scale 2 and fix what looks off.
-- Check the light and dark themes, the 800×600 window and the 200% zoom.
-- Keep the wording calm and plain. Run `npm run lint`, which checks text style.
+1. Screenshots of the new approval card for external tools (`mcp__...`), the sub-agent step and the Continuity settings card. None of these is in the QA fixtures yet, so add fixtures for them in `src/main/polish-fixture.ts` and `src/main/fixtures.ts`.
+2. Check the Continuity card and the select control in both themes and at 800×600 and 200% zoom.
+3. Tighten spacing on the fleet cards: the Pause, Stop and Remove buttons need one clear primary action per card.
+4. Motion: one short transition for the approval card and the activity list. Respect `prefers-reduced-motion`.
+5. Light theme (paper) pass on every screen.
+6. Empty states for the fleet, MCP and sub-agent lists, with one sentence on what to do next.
 
 ## 10. Accessibility and keyboard
 
-- Confirm every new control has a name and focus ring: `node scripts/run-electron.mjs --orbit-polish-access` must pass. It takes about 20 seconds.
-- Add shortcuts for the new actions to the shortcuts sheet, and check that they do not clash with the quick-ask hotkey.
+- `node scripts/run-electron.mjs --orbit-polish-access` must still pass (about 20 seconds). It names every button, so give each new control an accessible name.
+- Add shortcuts for the new actions (send after a continuation, export, fork) to the shortcuts sheet, and check that none clashes with the quick-ask hotkey.
 
 ## Done when
 
-- Every row marked `planned` in `docs/FEATURE-PARITY.md` is either `done` with a test, or moved to `skipped` with a reason.
-- `HANDOFF.md` is current and PR #1's summary matches the branch.
+- Every row in `docs/FEATURE-PARITY.md` marked `planned` is `done` with a test, or `skipped` with a reason.
+- `HANDOFF.md` is current, and PR #1's summary matches the branch.

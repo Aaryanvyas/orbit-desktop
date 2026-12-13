@@ -16,7 +16,7 @@ This table lists the features and customization options in three tools, and wher
 | Approval for file writes | yes | yes | yes | done | Diff preview on the chat card before anything is written. |
 | Approval for shell commands | yes | yes | yes | done | Commands run in the workspace, with risk notes. |
 | Read-only tools without asking | yes | yes | yes | partial | A setting lets reads skip approval (`approveReads`). |
-| Auto-approve categories (per action type) | approval policy | permission rules | per-category toggles | partial | Reads only. Edits and commands are always gated in chat. Planned: per-category toggles. |
+| Auto-approve categories (per action type) | approval policy | permission rules | per-category toggles | partial | Reads only. Edits, commands and external tools are always gated in chat. Planned: per-category toggles. |
 | Full-auto / YOLO mode | `never` approval | `bypassPermissions` | YOLO | partial | Fleet has Automatic mode with a confirmation. Chat has none, on purpose. |
 | Ask the user a question mid-task | yes | yes | yes | done | `ask_user` tool. |
 | Checklist / task progress | plan updates | task list | focus chain | done | `update_todos` tool and the checklist card. |
@@ -43,7 +43,7 @@ This table lists the features and customization options in three tools, and wher
 
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
-| Project instruction file | `AGENTS.md` | `CLAUDE.md` | `.clinerules`, `AGENTS.md` | partial | Reads `ORBIT.md` and `AGENTS.md`. `CLAUDE.md` and `.clinerules` are added in this branch. |
+| Project instruction file | `AGENTS.md` | `CLAUDE.md` | `.clinerules`, `AGENTS.md` | done | Reads `ORBIT.md`, `AGENTS.md`, `CLAUDE.md` and `.clinerules`. Every file that exists is used. |
 | Personal instructions for all projects | `AGENTS.md` in home | `~/.claude/CLAUDE.md` | global rules | done | `ORBIT.md` in the Orbit data folder. |
 | Instruction file discovery by walking up folders | yes | yes | yes | planned | Only the workspace root is read today. |
 | Rules that apply only to some paths | no | path-scoped rules | `paths:` frontmatter | planned | |
@@ -95,11 +95,11 @@ This table lists the features and customization options in three tools, and wher
 | --- | --- | --- | --- | --- | --- |
 | Lifecycle hooks | `hooks` (inline) | 34 events | `.cline/hooks` | planned | Next after continuity: PreToolUse and Stop first. |
 | Skills (folders with SKILL.md) | yes | yes | yes | planned | |
-| Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | planned | Fleet tasks are a form of background agent. |
+| Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | planned | |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |
 | MCP servers over HTTP | yes | yes | yes | planned | |
-| MCP tools inside chat | yes | yes | yes | planned | Status card exists. Tool calls will go through the approval gate. |
+| MCP tools inside chat | yes | yes | yes | done | Act mode offers each server's tools as `mcp__server__tool`. Every call shows its arguments and waits for approval. Tested with the echo fixture. |
 | Plugins / marketplace | yes | yes | yes | skipped | Not planned for this release. |
 | Scheduled tasks (automations) | yes | `/schedule` | cron | planned | |
 
@@ -109,8 +109,8 @@ This table lists the features and customization options in three tools, and wher
 | --- | --- | --- | --- | --- | --- |
 | Diff review of changes | `/diff` | `/diff` | yes | done | Diff view on each proposed change. |
 | Review a change set | `/review` | `/code-review` | no | planned | |
-| Checkpoints of files and chat | no | yes | yes | partial | Journal and undo exist. Rewind to a checkpoint from the chat is planned. |
-| Restore files only, or chat only | no | yes | yes | planned | |
+| Checkpoints of files and chat | no | yes | yes | done | Each change is checkpointed. Restore a checkpoint's files from the activity list. |
+| Restore files only, or chat only | no | yes | yes | partial | Files: per-checkpoint restore. Chat: retry, edit and version branches keep the earlier reply. A separate rewind command is not built. |
 | Git worktrees for parallel tasks | yes | `/batch` | `--worktree` | planned | |
 | Commit and PR helpers | yes | `/ship` | no | skipped | Orbit does not push or open PRs for the user. |
 
@@ -118,10 +118,10 @@ This table lists the features and customization options in three tools, and wher
 
 | Feature | Source | Orbit | Notes |
 | --- | --- | --- | --- |
-| Stall detection (no reply for a time limit) | Task Continuity | done for fleet, planned for chat | `monitor.ts`, `assess()`. |
+| Stall detection (no reply for a time limit) | Task Continuity | done for fleet and chat | Chat waits 30 seconds to 5 minutes, set in Settings. Fleet waits two minutes. |
 | Loop detection (same reply three times) | Task Continuity | done for fleet | |
 | Drift detection (replies ignore the goal) | Task Continuity | done for fleet, partial for chat | |
-| Auto-continue on `STATUS: CONTINUE` | Task Continuity | done for fleet, planned for chat | |
+| Auto-continue on `STATUS: CONTINUE` | Task Continuity | done for fleet and chat | Chat has a Settings switch. Fleet always continues. |
 | Escalation after repeated corrections | Task Continuity | done for fleet | |
 
 ## Phone and fleet
@@ -130,5 +130,6 @@ This table lists the features and customization options in three tools, and wher
 | --- | --- | --- |
 | Android pairing (Noise, QR) | done | `src/main/bridge/`, `docs/PROTOCOL.md`. |
 | Approve and drive chat tasks from the phone | done | Shares the desktop approval gate. |
-| Fleet visible from the phone | planned | See `docs/ASTRA-TASK.md`. |
-| Start fleet tasks from the phone | planned | |
+| Fleet visible from the phone | done (desktop side) | `fleet.list` in `docs/PROTOCOL.md`. The Android screen is open in `docs/ASTRA-TASK.md`. |
+| Start fleet tasks from the phone | done (desktop side) | `fleet.start`, text only, shares the coding-task rate limit. |
+| Pause, resume and stop fleet tasks from the phone | done (desktop side) | `fleet.control`. |
