@@ -117,6 +117,8 @@ export interface Message {
   continuation?: number;
   /** Silent replies Orbit restarted for this reply. */
   restarts?: number;
+  /** Seconds until Orbit retries the reply it restarted. */
+  retryInSeconds?: number;
   /** The step limit paused this reply, so the owner must send a message to continue. */
   pausedAtLimit?: boolean;
   usedTokens?: number;

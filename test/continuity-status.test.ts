@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fleetWatch, replyWatch } from '../src/continuity-status';
+import { fleetWatch, replyWatch, retryCapMs, retryDelayMs } from '../src/continuity-status';
 
 const base = { enabled: true, stallSeconds: 90 };
 
@@ -43,6 +43,21 @@ describe('chat reply status', () => {
       label: 'Done', detail: 'Finished after 2 automatic steps and 1 restart.', tone: 'quiet',
     });
     expect(replyWatch({ ...base, status: 'done', continuation: 1 })?.detail).toBe('Finished after 1 automatic step.');
+  });
+});
+
+describe('retry timing', () => {
+  it('waits 30 seconds, then doubles, and never more than 5 minutes', () => {
+    expect([1, 2, 3, 4].map(retryDelayMs)).toEqual([30_000, 60_000, 120_000, 240_000]);
+    expect(retryDelayMs(5)).toBe(retryCapMs);
+    expect(retryDelayMs(40)).toBe(retryCapMs);
+    expect(retryDelayMs(0)).toBe(30_000);
+  });
+
+  it('tells the owner when a restarted reply will be retried', () => {
+    const view = replyWatch({ ...base, status: 'error', error: 'No response for 90 seconds. Orbit is asking the model to continue.', restarts: 1, retryInSeconds: 30 });
+    expect(view?.label).toBe('Restarted');
+    expect(view?.detail).toContain('Retrying in 30 s.');
   });
 });
 

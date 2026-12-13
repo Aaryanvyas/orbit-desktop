@@ -4,8 +4,8 @@ import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ip
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
-import { restartNote } from '../continuity-status';
-import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
+import { restartNote, retryDelayMs } from '../continuity-status';
+import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
 import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
@@ -667,9 +667,13 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           // Keep the partial reply out of the next request and ask the model to pick up the next step.
           stalls += 1;
           assistant.restarts = stalls;
+          const delay = retryDelayMs(stalls);
+          assistant.retryInSeconds = Math.round(delay / 1000);
           assistant.status = 'error';
           assistant.error = restartNote(continuity.stallSeconds);
           pendingNudge = stalledNudge;
+          await pauseFor(delay, signal);
+          if (signal.aborted) break;
           continue;
         }
         assistant.status = controller.signal.aborted ? 'cancelled' : 'error';

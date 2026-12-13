@@ -81,6 +81,8 @@ export interface FleetTask {
   createdAt: number;
   updatedAt: number;
   lastActivity: number;
+  /** When a stalled or failed task may be tried again. Kept in memory only. */
+  retryAt?: number;
 }
 
 export interface FleetTotals {

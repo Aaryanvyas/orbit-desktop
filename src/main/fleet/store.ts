@@ -145,9 +145,12 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
   if (typeof task.id !== 'string' || !idPattern.test(task.id)) return undefined;
   if (!providerValues.includes(task.provider as ProviderKind | 'any')) return undefined;
   const status = taskStatuses.includes(task.status as FleetTaskStatus) ? task.status as FleetTaskStatus : 'paused';
-  const interrupted = status === 'running' || status === 'queued' || status === 'waiting-key';
-  const note = status === 'running'
-    ? 'Orbit closed while this task was running. Resume to continue.'
+  // A task that was running when Orbit closed continues on the next launch from its checkpoint.
+  // Tasks that were only queued or waiting for a key stay paused, so the owner decides when they start.
+  const resumes = status === 'running';
+  const interrupted = status === 'queued' || status === 'waiting-key';
+  const note = resumes
+    ? 'Orbit closed while this task was running. Continuing from its checkpoint.'
     : interrupted ? 'Paused when Orbit closed. Resume to continue.' : undefined;
   return {
     id: task.id,
@@ -160,7 +163,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     autonomy: task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
     ...(sanitizeApproval(task.approval) ? { approval: sanitizeApproval(task.approval) } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
-    status: interrupted ? 'paused' : status,
+    status: resumes ? 'queued' : interrupted ? 'paused' : status,
     health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',
     healthNote: note ?? text(task.healthNote, 300),
     checkpoint: text(task.checkpoint, 4000),

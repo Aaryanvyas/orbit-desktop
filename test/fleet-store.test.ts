@@ -51,12 +51,15 @@ describe('fleet store', () => {
     expect(raw).not.toContain('sk-secret-value');
   });
 
-  it('marks tasks that were running when Orbit closed as paused', async () => {
+  it('resumes tasks that were running when Orbit closed, but keeps queued ones paused', async () => {
     const store = new FleetStore(dir);
     await store.saveTask(task({ status: 'running', health: 'stalled' }));
     const [loaded] = await new FleetStore(dir).loadTasks();
-    expect(loaded.status).toBe('paused');
-    expect(loaded.healthNote).toMatch(/closed/);
+    expect(loaded.status).toBe('queued');
+    expect(loaded.healthNote).toMatch(/continuing/i);
+    await new FleetStore(dir).saveTask(task({ status: 'queued' }));
+    const [kept] = await new FleetStore(dir).loadTasks();
+    expect(kept.status).toBe('paused');
   });
 
   it('skips damaged files and keeps the rest of the fleet', async () => {

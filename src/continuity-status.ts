@@ -8,6 +8,17 @@ export function restartNote(stallSeconds: number): string {
   return `No response for ${stallSeconds} seconds. Orbit is asking the model to continue.`;
 }
 
+/** The first wait before a retry; each later retry waits twice as long. */
+export const retryBaseMs = 30_000;
+/** No retry waits longer than this. */
+export const retryCapMs = 5 * 60_000;
+
+/** Wait before retry number `attempt` (1 for the first retry): 30 s, 60 s, 2 min, 4 min, then 5 min. */
+export function retryDelayMs(attempt: number): number {
+  const n = Math.max(1, Math.floor(attempt));
+  return Math.min(retryCapMs, retryBaseMs * 2 ** (n - 1));
+}
+
 export type WatchLabel = 'Watching' | 'Restarted' | 'Needs you' | 'Paused' | 'Done' | 'Off';
 export type WatchTone = 'quiet' | 'active' | 'attention';
 
@@ -29,6 +40,8 @@ export interface ReplyFacts {
   pausedAtLimit?: boolean;
   /** The stored error text, shown as the detail when the reply failed. */
   error?: string;
+  /** Seconds until Orbit retries a reply it restarted. */
+  retryInSeconds?: number;
   /** The silence limit in seconds, so the detail can say it plainly. */
   stallSeconds: number;
 }
@@ -46,7 +59,8 @@ export function replyWatch(facts: ReplyFacts): WatchView | undefined {
     return { label: 'Watching', detail: `Orbit restarts this reply if it goes silent for ${facts.stallSeconds} seconds.`, tone: 'active' };
   }
   if (facts.status === 'error' && facts.error === restartNote(facts.stallSeconds)) {
-    return { label: 'Restarted', detail: `Silent for ${facts.stallSeconds} seconds, so Orbit restarted it.`, tone: 'active' };
+    const wait = facts.retryInSeconds ? ` Retrying in ${facts.retryInSeconds} s.` : '';
+    return { label: 'Restarted', detail: `Silent for ${facts.stallSeconds} seconds, so Orbit restarted it.${wait}`, tone: 'active' };
   }
   if (facts.status === 'error') return { label: 'Needs you', detail: facts.error ?? 'The reply stopped with an error. Send a message to try again.', tone: 'attention' };
   if (facts.status === 'cancelled') return { label: 'Paused', detail: 'You stopped this reply. Send a message to continue.', tone: 'quiet' };

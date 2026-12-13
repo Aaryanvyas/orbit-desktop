@@ -31,7 +31,8 @@ it('retries twice with a nudge, even while the wait indicator is active', async 
   vi.useFakeTimers();
   const mock = vi.fn(silent);
   const { result } = begin(mock);
-  await vi.advanceTimersByTimeAsync(96000);
+  // Two silent stalls of 30 s, each followed by a wait of 30 s and then 60 s before the retry.
+  await vi.advanceTimersByTimeAsync(200000);
   const thread = await result;
   expect(mock).toHaveBeenCalledTimes(3);
   expect(mock.mock.calls[1][2].at(-1)?.text).toBe(stalledNudge);
@@ -42,7 +43,8 @@ it('still allows two retries at the five-minute stall setting', async () => {
   vi.useFakeTimers();
   const mock = vi.fn(silent);
   const { result } = begin(mock, undefined, 300);
-  await vi.advanceTimersByTimeAsync(910000);
+  // Silent stalls of 5 minutes, with waits of 30 s and 60 s between attempts.
+  await vi.advanceTimersByTimeAsync(1100000);
   expect((await result).messages.at(-1)?.status).toBe('error');
   expect(mock).toHaveBeenCalledTimes(3);
 });

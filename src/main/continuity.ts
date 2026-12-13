@@ -71,6 +71,15 @@ export function continuationFor(input: ContinuationInput): ContinuationDecision 
   return { action: 'continue', nudge: nudgeFor(health, true), health };
 }
 
+/** Resolves after `ms`, or as soon as the signal aborts. Never rejects, so a stop during the wait is handled by the caller. */
+export function pauseFor(ms: number, signal: AbortSignal): Promise<void> {
+  if (signal.aborted) return Promise.resolve();
+  return new Promise(resolve => {
+    const timer = setTimeout(resolve, ms);
+    signal.addEventListener('abort', () => { clearTimeout(timer); resolve(); }, { once: true });
+  });
+}
+
 /** The instruction used after a stalled attempt. */
 export const stalledNudge = nudges.stalled;
 

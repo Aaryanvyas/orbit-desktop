@@ -104,9 +104,11 @@ describe('fleet scheduler', () => {
     env.fleet.tick();
     await env.fleet.drain();
     const after = env.fleet.task(task.id)!;
+    expect(after.retryAt).toBe(env.clock.now + 30_000);
     expect(after.turns[0].status).toBe('stalled');
     expect(after.stalls).toBe(1);
     expect(after.health).toBe('stalled');
+    env.clock.now += 300_000;
     await settle(env.fleet);
     expect(env.requests[1].history.at(-1)?.text).toMatch(/stopped responding/);
     expect(env.fleet.task(task.id)?.status).toBe('done');
@@ -124,6 +126,8 @@ describe('fleet scheduler', () => {
       env.clock.now += 2_000;
       env.fleet.tick();
       await env.fleet.drain();
+      // Each retry waits 30 s, 60 s, ... so move past the wait before the next round.
+      env.clock.now += 300_000;
     }
     const after = env.fleet.task(task.id)!;
     expect(after.status).toBe('needs-attention');
@@ -251,14 +255,14 @@ describe('fleet scheduler', () => {
 });
 
 describe('task persistence', () => {
-  it('reloads an interrupted task as paused, and drops damaged fields', () => {
+  it('reloads a task that was running as queued, so it continues from its checkpoint', () => {
     const task = sanitizeTask({
       id: 'abc-123', title: 'Audit', goal: goal, provider: 'openai', model: 'm', maxTurns: 9999,
       status: 'running', health: 'stalled', checkpoint: 'x', turns: [{ index: 1, at: 5, keyLabel: 'K', nudge: 'n', status: 'done', text: 't', tokens: 1 }, 'junk'],
       interventions: -3, stalls: 0, consecutiveErrors: 0, pendingNudge: 'p', createdAt: 1, updatedAt: 2, lastActivity: 3,
     });
-    expect(task?.status).toBe('paused');
-    expect(task?.healthNote).toMatch(/closed/);
+    expect(task?.status).toBe('queued');
+    expect(task?.healthNote).toMatch(/continuing/i);
     expect(task?.maxTurns).toBe(200);
     expect(task?.turns).toHaveLength(1);
     expect(task?.interventions).toBe(0);

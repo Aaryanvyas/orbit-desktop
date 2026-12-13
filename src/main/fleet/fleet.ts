@@ -3,6 +3,7 @@ import type { ProviderKind } from '../../shared';
 import { fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
+import { retryDelayMs } from '../../continuity-status';
 
 export interface TurnRequest {
   task: FleetTask;
@@ -247,7 +248,7 @@ export class Fleet {
     let running = this.#controllers.size;
     // Tasks with fewer turns go first, then the least recently active, so no task monopolises a key.
     const pending = [...this.#tasks.values()]
-      .filter(task => task.status === 'queued' || task.status === 'waiting-key')
+      .filter(task => (task.status === 'queued' || task.status === 'waiting-key') && (task.retryAt === undefined || task.retryAt <= now))
       .sort((a, b) => a.turns.length - b.turns.length || a.lastActivity - b.lastActivity || a.createdAt - b.createdAt);
     for (const task of pending) {
       if (!this.#pool.hasUsableKey(task.provider)) {
@@ -316,6 +317,7 @@ export class Fleet {
 
   #start(task: FleetTask, lease: Lease, now: number) {
     task.status = 'running';
+    task.retryAt = undefined;
     task.lastActivity = now;
     task.healthNote = '';
     const controller = new AbortController();
@@ -531,9 +533,11 @@ export class Fleet {
         task.error = `The model stopped responding ${task.stalls} times in a row.`;
         return;
       }
+      const delay = retryDelayMs(task.stalls);
+      task.retryAt = at + delay;
       task.status = 'queued';
       task.health = 'stalled';
-      task.healthNote = `No response for ${Math.round(this.#stallMs / 1000)} seconds. Retrying with the checkpoint.`;
+      task.healthNote = `No response for ${Math.round(this.#stallMs / 1000)} seconds. Retrying in ${Math.round(delay / 1000)} s with the checkpoint.`;
       task.pendingNudge = nudges.stalled;
       return;
     }
@@ -558,13 +562,17 @@ export class Fleet {
     }
     task.consecutiveErrors += 1;
     task.error = message.slice(0, 300);
-    task.turns.push({ index: task.turns.length + 1, at: this.#clock(), keyLabel, nudge, status: 'failed', text: '', tokens: 0 });
+    const failedAt = this.#clock();
+    task.turns.push({ index: task.turns.length + 1, at: failedAt, keyLabel, nudge, status: 'failed', text: '', tokens: 0 });
     if (task.consecutiveErrors >= this.#maxErrors) {
       task.status = 'needs-attention';
       return;
     }
+    // Wait longer after each failed request, so a provider that is down is not hammered.
+    const delay = retryDelayMs(task.consecutiveErrors);
+    task.retryAt = failedAt + delay;
     task.status = 'queued';
-    task.healthNote = '';
+    task.healthNote = `The request failed. Retrying in ${Math.round(delay / 1000)} s.`;
   }
 
   #save(task: FleetTask) {

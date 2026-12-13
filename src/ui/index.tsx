@@ -24,7 +24,7 @@ import type { ChatMatch } from './chat-search';
 /** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
 function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
   const watch = replyWatch({ enabled: settings.autoContinue, status: message.status, restarts: message.restarts,
-    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit, error: message.error, stallSeconds: settings.stallSeconds });
+    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit, error: message.error, retryInSeconds: message.retryInSeconds, stallSeconds: settings.stallSeconds });
   if (!watch) return null;
   return <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={watch.detail}><b>{watch.label}</b><span>{watch.detail}</span></small>;
 }
