@@ -53,6 +53,22 @@ The Orbit Android app can start tasks on this PC, show the plan, diffs and comma
 
 The phone and the PC talk directly over your home or office network, encrypted end to end. To use it away from home, install Tailscale on both and tick **Also accept phones on my Tailscale network**; never forward the port on a router. **Revoke** cuts a phone off at once. [docs/PROTOCOL.md](docs/PROTOCOL.md) describes the protocol and its limits.
 
+## Task fleet
+
+Open **Task fleet** in the sidebar to run several long tasks at once. Add API keys for one or more providers (up to 50). Each running task takes one key, so rate limits on one key do not stop the others. A key that is rate limited rests for the time the provider gives, and Orbit moves the task to a free key.
+
+Orbit checks each running task. If it gets no response for two minutes, Orbit cancels the request and retries from the task's checkpoint. If the last replies repeat each other or stop mentioning the goal, Orbit sends a correction. After a few corrections in a row, it stops and asks you to look. Tasks are saved after every turn; a task that was running when Orbit closed comes back paused, and you resume it when you are ready.
+
+Keys are encrypted by Windows and are never shown again after you add them. Fleet tasks currently produce text turns only. File edits and commands still go through Plan and Act in a task folder.
+
+## MCP servers
+
+Orbit can talk to Model Context Protocol servers over stdio. Describe them in `mcp.json` in Orbit's data folder, with a `servers` object that lists each server's `command`, `args` and optional `env`. Use the full path to the executable on Windows. Servers receive only a short list of system variables, never Orbit's keys.
+
+## Design references
+
+The Plan and Act split, approval before every write, and checkpoints were compared with the design of [Cline](https://github.com/cline/cline) (Apache License 2.0) while this release was prepared. No Cline source code is included. The stall, continuation and drift handling in the task fleet is adapted from the Task Continuity Agent by orcaonmars (MIT), reimplemented in TypeScript.
+
 ## License
 
 Apache License 2.0. See `LICENSE`. Third-party packages are listed in `THIRD_PARTY.md` and `THIRD_PARTY_NOTICES.md`.
