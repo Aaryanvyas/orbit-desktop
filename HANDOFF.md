@@ -40,10 +40,9 @@ node scripts/run-electron.mjs --orbit-polish-access   # renders each screen, inc
 
 1. Verify against live providers. The key pool, monitor and scheduler are covered by fake-runner tests. The OpenAI-compatible calls for Anthropic, OpenRouter and Gemini have not been run against the live services.
 2. Let fleet tasks do real work. Right now a fleet turn is text only. Route them through the workspace tool loop in `src/main/index.ts` so file edits and commands go through the existing diff and command approvals.
-3. Wire MCP into the agent. Add `mcp.json` loading at startup (`loadMcpConfig`), list the tools in the model's tool definitions with an `mcp__<server>__<tool>` naming scheme, and send every call through the same approval gate as `run_command`. Add a read-only status row to Settings showing servers, tools and problems.
+3. Wire MCP into the agent (the status and check screens exist: `McpRegistry` in `src/main/mcp/registry.ts`, channels `mcpStatus` and `mcpCheck`, but no UI card yet). Add `mcp.json` loading at startup (`loadMcpConfig`), list the tools in the model's tool definitions with an `mcp__<server>__<tool>` naming scheme, and send every call through the same approval gate as `run_command`. Add a read-only status row to Settings showing servers, tools and problems.
 4. Expose fleet tasks to the phone bridge (`src/main/bridge/`) with the same `task.*` request shape used for coding tasks.
 5. Live test of the Fleet screen with a real key, watching the stall and rate-limit paths. The unit tests cover them with fakes.
-6. Clean up the pre-existing mojibake in `docs/PROTOCOL.md` (sequences like `Ã¢â‚¬Â¦`). It came from the phone branch.
 
 ## Things not to do
 

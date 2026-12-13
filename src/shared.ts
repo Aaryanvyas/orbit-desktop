@@ -2,6 +2,7 @@ import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
 import type { FleetSnapshot, FleetTask } from './fleet-types';
+import type { McpServerStatus, McpStatus } from './main/mcp/registry';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
 export type Accent = 'sun' | 'tide' | 'nebula' | 'ember' | 'glacier';
 export type ReadingFont = 'sans' | 'serif';
@@ -291,6 +292,8 @@ export interface Orbit {
   fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number }): Promise<Reply<FleetTask>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
+  mcpStatus(): Promise<Reply<McpStatus>>;
+  mcpCheck(name: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
   phoneSettings(change: { enabled?: boolean; tailnet?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;

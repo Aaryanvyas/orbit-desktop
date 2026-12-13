@@ -37,6 +37,7 @@ import type { PhoneStatus } from '../shared';
 import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodePersona, encodePrompts, mergeChats, phoneHealth, validatePrompt } from './phone';
 import { FleetService } from './fleet/service';
 import { fleetFixture } from './fleet/fixture';
+import { McpRegistry } from './mcp/registry';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
@@ -75,6 +76,7 @@ let window: BrowserWindow | undefined;
 let diagnostics: DesktopDiagnostics | undefined;
 let storage: Storage;
 let fleet: FleetService | undefined;
+let mcp: McpRegistry | undefined;
 let uploads: AttachmentStore;
 let closingUploads = false;
 let state: AppData;
@@ -564,6 +566,11 @@ function phoneStatus(): PhoneStatus {
 function requireBridge() {
   if (!bridge) throw new Error(bridgeError ?? 'Phone access is unavailable.');
   return bridge;
+}
+
+function requireMcp(): McpRegistry {
+  if (!mcp) throw new Error('MCP servers are still loading. Try again in a moment.');
+  return mcp;
 }
 
 function requireFleet(): FleetService {
@@ -1096,6 +1103,8 @@ function handleIpc() {
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
+  channel('mcpStatus', () => requireMcp().status());
+  channel('mcpCheck', name => requireMcp().check(expectText(name, 40)));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
     if (streams.has(thread.id)) throw new Error('Wait for the current response.');
@@ -1788,6 +1797,7 @@ async function ready() {
     },
     onError: () => diagnostics?.record('fleet-failed'),
   });
+  mcp = new McpRegistry(app.getPath('userData'));
   if (fixtureMode) fleet.useFixture(fleetFixture(Date.now()));
   if (!fixtureMode) await fleet.start().catch(() => diagnostics?.record('fleet-failed'));
   if (!fixtureMode) await startBridge().catch(() => undefined);
