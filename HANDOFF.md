@@ -25,7 +25,9 @@ npm run build
 node scripts/run-electron.mjs --orbit-polish-access   # renders each screen, including fleet, and checks named buttons
 ```
 
-`npm start` against an isolated `--user-data-dir` exited immediately on this machine with no app output. `--orbit-screenshots` runs normally, so the renderer and main process boot. Check `npm start` on a normal profile before merging.
+`npm start` against an isolated `--user-data-dir` exited immediately on this machine with no app output. `--orbit-screenshots` runs normally, so the renderer and main process boot, and it writes `fleet-night.png` (and `fleet-paper.png`) to `.cache/qa-screenshots` with synthetic keys and tasks. Check `npm start` on a normal profile before merging.
+
+`--orbit-polish-access` never finishes on this machine. The same hang happens on the unmodified `origin/main`, so it predates this branch. It was not investigated further.
 
 ## Security notes
 
