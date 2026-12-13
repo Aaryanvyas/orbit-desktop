@@ -1,7 +1,11 @@
+import { createHash } from 'node:crypto';
 import { McpClient, loadMcpConfig, type McpServerConfig, type McpTool, type McpToolResult } from './client';
 import type { McpToolDescriptor } from './names';
 
+const fingerprint = (config: McpServerConfig) => createHash('sha256').update(JSON.stringify(config)).digest('hex');
+
 export interface McpServerStatus {
+  config?: string;
   name: string;
   command: string;
   /** Tool names from the last check, or undefined if the server has not been checked. */
@@ -23,7 +27,7 @@ export const callTimeoutMs = 120_000;
  */
 export class McpRegistry {
   readonly #directory: string;
-  readonly #checks = new Map<string, { tools?: string[]; error?: string }>();
+  readonly #checks = new Map<string, { config: string; tools?: string[]; error?: string }>();
   readonly #descriptors = new Map<string, McpTool[]>();
   readonly #start: (config: McpServerConfig, timeoutMs: number) => McpClient;
 
@@ -39,7 +43,7 @@ export class McpRegistry {
       problems,
       servers: servers.map(server => {
         const checked = this.#checks.get(server.name);
-        return { name: server.name, command: server.command, ...checked };
+        return { name: server.name, command: server.command, ...(checked?.config === fingerprint(server) ? checked : {}) };
       }),
     };
   }
@@ -54,10 +58,10 @@ export class McpRegistry {
       await client.start();
       const tools = await client.listTools();
       this.#descriptors.set(name, tools);
-      this.#checks.set(name, { tools: tools.map(tool => tool.name) });
+      this.#checks.set(name, { config: fingerprint(config), tools: tools.map(tool => tool.name) });
     } catch (error) {
       this.#descriptors.delete(name);
-      this.#checks.set(name, { error: error instanceof Error ? error.message.slice(0, 300) : 'The check failed.' });
+      this.#checks.set(name, { config: fingerprint(config), error: error instanceof Error ? error.message.slice(0, 300) : 'The check failed.' });
     } finally {
       client.close();
     }
@@ -68,9 +72,11 @@ export class McpRegistry {
   async discover(): Promise<McpToolDescriptor[]> {
     const { servers } = await loadMcpConfig(this.#directory);
     for (const server of servers) {
-      if (!this.#checks.has(server.name)) await this.check(server.name).catch(() => undefined);
+      if (this.#checks.get(server.name)?.config !== fingerprint(server)) await this.check(server.name).catch(() => undefined);
     }
-    return servers.flatMap(server => (this.#descriptors.get(server.name) ?? []).map(tool => ({
+    return servers.flatMap(server => (this.#checks.get(server.name)?.config === fingerprint(server)
+      ? this.#descriptors.get(server.name) ?? [] : []).map(tool => ({
+      config: fingerprint(server),
       server: server.name,
       tool: tool.name,
       description: tool.description ?? '',
@@ -79,10 +85,13 @@ export class McpRegistry {
   }
 
   /** Call one tool on one server. The server is started for this call only. */
-  async call(server: string, tool: string, args: Record<string, unknown>): Promise<McpToolResult> {
+  async call(server: string, tool: string, args: Record<string, unknown>, expectedConfig?: string): Promise<McpToolResult> {
     const { servers } = await loadMcpConfig(this.#directory);
     const config = servers.find(item => item.name === server);
     if (!config) throw new Error('That MCP server is not in the settings file.');
+    if (expectedConfig && expectedConfig !== fingerprint(config)) {
+      throw new Error('The MCP server changed. Check it again before calling this tool.');
+    }
     const client = this.#start(config, callTimeoutMs);
     try {
       await client.start();

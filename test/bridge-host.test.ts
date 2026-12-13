@@ -9,7 +9,7 @@ import { DeskClient } from '../src/main/bridge/client';
 import { PhoneHost, stepView, summary } from '../src/main/bridge/host';
 import { generateKeyPair } from '../src/main/bridge/noise';
 import { decodeQr } from '../src/main/bridge/protocol';
-import type { Thread } from '../src/shared';
+import type { Thread, ToolStep } from '../src/shared';
 
 let root: string | undefined;
 let bridge: DeskBridge | undefined;
@@ -89,6 +89,13 @@ describe('task views', () => {
     thread.finished = true;
     expect(summary(thread, false).state).toBe('finished');
     expect(summary(thread, true).state).toBe('working');
+  });
+
+  it('directs phone users to review external tool arguments on the desktop', () => {
+    const step: ToolStep = { id: 's', name: 'mcp__notes__save', status: 'pending',
+      params: { server: 'notes', tool: 'save', arguments: '{"text":"private"}' } };
+    expect(stepView(step).title).toBe('Review notes on the desktop');
+    expect(JSON.stringify(stepView(step))).not.toContain('private');
   });
 
   it('shortens very large diffs for the phone', () => {

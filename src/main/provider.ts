@@ -200,6 +200,16 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
   return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens };
 }
 
+export function reasoning(connection: Connection) {
+  const { kind, effort, model } = connection;
+  if (!effort) return {};
+  if (kind === 'openrouter') return { reasoning: { effort } };
+  if (kind === 'openai' && /^(o[134]|gpt-5)(?:[-.]|$)/i.test(model) && !/chat|pro/i.test(model)
+    || kind === 'google' && /gemini-(2\.5|3)/i.test(model)
+    || kind === 'custom' || kind === 'lmstudio' || kind === 'ollama') return { reasoning_effort: effort };
+  return {};
+}
+
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
   wait?: { change: (waiting: boolean) => void; delayMs?: number }) {
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
@@ -234,7 +244,7 @@ export async function streamChat(connection: Connection, key: string | undefined
   }
   try {
     const response = await request(connection, 'chat/completions', key, signal, {
-      model: connection.model, stream: true,
+      model: connection.model, stream: true, ...reasoning(connection),
       messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
       ...(tools?.length ? { tools } : {}),
     });

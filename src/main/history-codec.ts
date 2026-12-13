@@ -1,3 +1,4 @@
+import { optionsFor } from '../preferences';
 import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
 import { quickDefault, quickOptions } from '../quick-ask';
@@ -89,6 +90,7 @@ function recoverThread(value: unknown): Thread {
     throw new Error('Invalid saved chat.');
   }
   const thread = value as unknown as Thread;
+  if (thread.options) thread.options = optionsFor(thread.options);
   // A malformed optional artifact copy never makes the entire conversation unreadable.
   if (thread.artifactEdits !== undefined) {
     const validated = artifactEdits(thread.artifactEdits);
@@ -168,6 +170,7 @@ export function decodeHistory(raw: string): DecodedHistory {
   const continuity = continuityOptions(parsed.continuity);
   if (Object.hasOwn(parsed, 'continuity') && !continuity) problem.settingsReset = true;
   data.continuity = continuity ?? defaultContinuity;
+  if (parsed.externalPolicy) data.externalPolicy = optionsFor({ policy: parsed.externalPolicy }).policy;
   const quick = quickOptions(parsed.quickAsk);
   if (Object.hasOwn(parsed, 'quickAsk') && !quick) problem.settingsReset = true;
   data.quickAsk = quick ?? quickDefault;

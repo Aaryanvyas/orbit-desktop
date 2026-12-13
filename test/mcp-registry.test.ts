@@ -51,6 +51,18 @@ describe('MCP registry', () => {
     await expect(new McpRegistry(dir).check('nope')).rejects.toThrow(/not in the settings/);
   });
 
+  it('expires checked tools and approvals when the server settings change', async () => {
+    const echo = { command: process.execPath, args: [resolve('test/fixtures/mcp-echo-server.mjs')] };
+    await writeSettings({ echo });
+    const registry = new McpRegistry(dir);
+    const [first] = await registry.discover();
+    expect(first.config).toBe((await registry.status()).servers[0].config);
+    await writeSettings({ echo: { ...echo, args: [...echo.args, 'changed'] } });
+    expect((await registry.status()).servers[0].tools).toBeUndefined();
+    await expect(registry.call('echo', 'echo', {}, first.config)).rejects.toThrow('changed');
+    expect((await registry.discover())[0].config).not.toBe(first.config);
+  });
+
   it('reports no servers when there is no settings file', async () => {
     expect(await new McpRegistry(dir).status()).toEqual({ servers: [], problems: [] });
   });

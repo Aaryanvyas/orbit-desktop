@@ -1,4 +1,4 @@
-import { spawn } from 'node:child_process';
+import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
 
 export type ShellReview = { blocked: string; risks?: never } | { blocked?: never; risks: string[] };
@@ -83,6 +83,17 @@ function wrapper(command: string) {
   ].join('\n');
 }
 
+/** Stop descendants too, so inherited pipes cannot hold a timed-out process open. */
+export function stopCommandTree(child: ChildProcess) {
+  if (!child.pid || child.exitCode !== null || child.signalCode !== null) return;
+  if (process.platform !== 'win32') { child.kill(); return; }
+  const root = process.env.SystemRoot ?? 'C:\\Windows';
+  const killer = spawn(path.win32.resolve(root, 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'],
+    { windowsHide: true, stdio: 'ignore' });
+  killer.once('error', () => child.kill());
+  killer.once('exit', code => { if (code) child.kill(); });
+}
+
 export async function runShellCommand(
   directory: string, command: string, signal: AbortSignal, onOutput: (delta: string) => void,
   timeoutMs = 600_000, outputCap = 65_536,
@@ -98,11 +109,7 @@ export async function runShellCommand(
     let output = '';
     let truncated = false;
     let forced: 'stopped' | 'timed-out' | undefined;
-    const killTree = () => {
-      if (!child.pid) return;
-      const killer = spawn(path.win32.resolve(root, 'System32', 'taskkill.exe'), ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' });
-      killer.once('error', () => child.kill());
-    };
+    const killTree = () => stopCommandTree(child);
     const abort = () => { forced ??= 'stopped'; killTree(); };
     const timeout = setTimeout(() => { forced ??= 'timed-out'; killTree(); }, timeoutMs);
     signal.addEventListener('abort', abort, { once: true });

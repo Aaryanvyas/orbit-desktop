@@ -63,7 +63,7 @@ export function stepView(step: ToolStep): StepView {
   const truncated = diff !== undefined && diff.length > diffLimit;
   return {
     id: step.id, kind: step.name, status: step.status,
-    title: command ?? (step.name === 'ask_user' ? String(step.params.question ?? '') : step.name === 'finish' ? String(step.params.summary ?? '') : paths.join(', ')).slice(0, 500),
+    title: step.name.startsWith('mcp__') ? 'Review ' + step.params.server + ' on the desktop' : command ?? (step.name === 'ask_user' ? String(step.params.question ?? '') : step.name === 'finish' ? String(step.params.summary ?? '') : paths.join(', ')).slice(0, 500),
     ...(command !== undefined ? { command } : {}),
     ...(step.risks?.length ? { risks: step.risks } : {}),
     ...(diff !== undefined ? { diff: truncated ? diff.slice(0, diffLimit) : diff, ...(truncated ? { diffTruncated: true } : {}) } : {}),
@@ -159,6 +159,7 @@ export class PhoneHost implements DeskHost {
     const step = thread.steps?.find(item => item.id === stepId);
     if (!step || step.status !== 'pending') throw new ProtocolError('denied', 'This approval is no longer pending.');
     if (this.deps.busy(thread)) throw new ProtocolError('busy', 'Wait for the current response.');
+    if (approve && step.name.startsWith('mcp__')) throw new ProtocolError('denied', 'Review the external tool arguments on the desktop.');
     if (approve && step.risks?.length && !confirmRisk) throw new ProtocolError('denied', 'This command is marked Risky. Confirm it a second time to run it.');
     this.run(thread, () => this.deps.decide(thread, step, approve, note, confirmRisk));
   }

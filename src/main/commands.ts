@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto';
+import { matchesGlob } from 'node:path';
+import { homedir } from 'node:os';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
 import { commandLimits, mergeCommands, parseCommandFile, type SlashCommand } from '../composer';
@@ -48,26 +51,49 @@ export async function customCommands(dataFolder: string, scope?: Workspace) {
   return mergeCommands(await personalCommands(dataFolder), scope ? await workspaceCommands(scope) : []);
 }
 
-/** Instruction files read from the project root. Each one that exists is used, so a project can keep several. */
 export const projectNoteFiles = ['ORBIT.md', 'AGENTS.md', 'CLAUDE.md', '.clinerules'] as const;
 
-/**
- * Notes the owner keeps for the agent: personal notes for every project, then each project instruction file
- * that exists (ORBIT.md, AGENTS.md, CLAUDE.md, .clinerules). Read fresh for each reply so edits made during a task apply right away.
- */
-export async function projectNotes(dataFolder: string, scope?: Workspace) {
-  const parts: string[] = [];
-  try {
-    const personal = (await personalFile(path.join(dataFolder, 'ORBIT.md'), noteLimit))?.trim();
-    if (personal) parts.push('Personal notes for every project:\n' + personal);
-  } catch { /* No personal notes. */ }
-  if (scope) {
-    for (const name of projectNoteFiles) {
-      try {
-        const text = (await scope.text(name, noteLimit)).trim();
-        if (text) parts.push('Project notes from ' + name + ':\n' + text);
-      } catch { /* This file is absent or unreadable; the others still apply. */ }
-    }
+export function ruleText(text: string) {
+  const header = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(text);
+  const raw = header?.[1].match(/^paths:\s*([^\r\n]*(?:\r?\n[ \t]*-[^\r\n]*)*)/m)?.[1];
+  const paths = raw?.replace(/^\[|\]$/g, '').split(/,|\r?\n/).map(item =>
+    item.trim().replace(/^-\s*/, '').replace(/^['"]|['"]$/g, '')).filter(Boolean) ?? [];
+  return { paths, body: text.slice(header?.[0].length ?? 0).trim() };
+}
+
+export async function discoverRules(dataFolder: string, scope?: Workspace) {
+  const rules: { name: string; id: string; paths: string[]; body: string; base: string }[] = [];
+  const add = (name: string, base: string, text?: string) => {
+    if (!text?.trim()) return;
+    const id = createHash('sha256').update(JSON.stringify([base, name])).digest('hex');
+    rules.push({ name, base, id, ...ruleText(text) });
+  };
+  try { add('Personal notes', scope?.directory ?? dataFolder, await personalFile(path.join(dataFolder, 'ORBIT.md'), noteLimit)); }
+  catch { /* Optional. */ }
+  if (!scope) return rules;
+  const dirs = [scope.directory];
+  while (dirs.length < 12) {
+    const here = dirs[0];
+    if (here === homedir() || here === path.dirname(here)) break;
+    if (await lstat(path.join(here, '.git')).then(() => true, () => false)) break;
+    const parent = path.dirname(here);
+    if (parent === homedir() || parent === path.dirname(parent)) break;
+    dirs.unshift(parent);
   }
-  return parts.join('\n\n');
+  for (const dir of dirs) {
+    const entries = await Promise.all(projectNoteFiles.map(async name => {
+      try { return dir === scope.directory ? await scope.text(name, noteLimit) : await personalFile(path.join(dir, name), noteLimit); }
+      catch { return undefined; }
+    }));
+    entries.forEach((text, index) => add(path.relative(scope.directory, path.join(dir, projectNoteFiles[index])).replace(/\\/g, '/'), dir, text));
+  }
+  return rules;
+}
+
+export async function projectNotes(dataFolder: string, scope?: Workspace, disabled: string[] = [], files: string[] = []) {
+  const rules = await discoverRules(dataFolder, scope);
+  return rules.filter(rule => !disabled.includes(rule.id) && (!rule.paths.length || scope && files.some(file =>
+    rule.paths.some(pattern => matchesGlob(path.relative(rule.base, path.resolve(scope.directory, file)), pattern)))))
+    .map(rule => (rule.name === 'Personal notes' ? 'Personal notes for every project' : 'Project notes from ' + rule.name) + ':\n' + rule.body)
+    .join('\n\n').slice(0, noteLimit * 5);
 }

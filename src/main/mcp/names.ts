@@ -5,6 +5,7 @@
 
 export interface McpToolDescriptor {
   server: string;
+  config?: string;
   tool: string;
   description: string;
   inputSchema: Record<string, unknown>;
@@ -48,6 +49,7 @@ export function qualifyMcpTools(tools: readonly McpToolDescriptor[]): QualifiedM
     result.push({
       name,
       server: tool.server,
+      config: tool.config,
       tool: tool.tool,
       description: tool.description.slice(0, mcpDescriptionLimit),
       inputSchema: usableSchema(tool.inputSchema),

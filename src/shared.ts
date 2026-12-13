@@ -35,6 +35,7 @@ export interface ToolStep {
 }
 
 export interface Connection {
+  effort?: import('./preferences').Effort;
   id: string;
   kind: ProviderKind;
   name: string;
@@ -43,6 +44,10 @@ export interface Connection {
   keyMask?: string;
   toolProtocol?: 'native' | 'text';
   contextTokens?: number;
+}
+
+export function requiresProviderKey(kind: ProviderKind) {
+  return kind === 'openai' || kind === 'anthropic' || kind === 'openrouter' || kind === 'google';
 }
 
 export const presets: Record<ProviderKind, { label: string; url: string }> = {
@@ -109,6 +114,7 @@ export interface Message {
   model?: string;
   thinking?: string;
   thinkingMs?: number;
+  continuation?: number;
   usedTokens?: number;
   error?: string;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
@@ -125,6 +131,7 @@ export interface ChatTree {
   active: Record<string, string>;
 }
 export interface Thread extends Partial<ChatTree> {
+  options?: import('./preferences').Options;
   id: string;
   title: string;
   mode: Mode;
@@ -188,6 +195,7 @@ export interface AppData {
   firstRun: boolean;
   approveReads?: boolean;
   continuity?: ContinuitySettings;
+  externalPolicy?: import('./preferences').Options['policy'];
   memory?: MemoryItem[];
   useMemory?: boolean;
   personal?: PersonalSettings;
