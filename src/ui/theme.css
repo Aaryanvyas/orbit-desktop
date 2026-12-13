@@ -1003,6 +1003,11 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .task-controls input:not([type=checkbox]) { width:210px; }
 .task-controls .primary { margin-top:6px; }
 .continuation { display:block; color:var(--accent); margin-bottom:6px; }
+.watch-status { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 8px; color:var(--muted); line-height:1.5; font-size:13px; }
+.watch-status b { font-weight:600; color:var(--muted); white-space:nowrap; }
+.watch-status.active b { color:var(--accent); }
+.watch-status.attention b { color:var(--negative); }
+.watch-status:empty { display:none; }
 .queued-note { padding:5px 12px; border-radius:10px; background:var(--surface); margin-bottom:4px; font-size:13px; }
 .queued-note span { overflow:hidden; white-space:nowrap; text-overflow:ellipsis; flex:1; }
 .continuity .field-inline { margin:12px 0 0; }

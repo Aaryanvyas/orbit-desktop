@@ -117,12 +117,12 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
       </section>
       <section className="setting-card continuity">
-        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Continuity</h2><p>Orbit retries a silent reply up to twice.</p></div></div>
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keep work going</h2><p>Orbit watches each chat and task. It restarts a reply that goes silent and carries on with unfinished steps. Turn it off and Orbit only sends what you ask.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
-        }}/> Continue unfinished steps automatically</label>
-        <label className="field-inline">Retry after <select value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
+        }}/> Keep work going on its own</label>
+        <label className="field-inline">Restart a silent reply after <select disabled={!(data.continuity ?? defaultContinuity).autoContinue} value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), stallSeconds: Number(event.target.value) };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
         }}>{stallChoices.map(seconds => <option key={seconds} value={seconds}>{seconds < 120 ? seconds + ' seconds' : seconds / 60 + ' minutes'}</option>)}</select></label>

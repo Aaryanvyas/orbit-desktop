@@ -4,6 +4,7 @@ import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
 import { fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTaskStatus } from '../fleet-types';
 import { Icon } from './visuals';
+import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
@@ -264,6 +265,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
+            <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
             <small>{statusLabels[task.status]}{task.health !== 'finished' && healthLabels[task.health] ? ` · ${healthLabels[task.health]}` : ''} · {task.turns.length} of {task.maxTurns} turns · {task.model}</small>
           </div>
           <span className="fleet-row-actions">

@@ -15,9 +15,19 @@ import { BranchArrows, CopyMessage, RetryMenu } from './message-actions';
 import { ComparisonView } from './comparison-view';
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
-import type { CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
+import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
+import { defaultContinuity } from '../shared';
+import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
+
+/** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
+function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
+  const watch = replyWatch({ enabled: settings.autoContinue, status: message.status, restarts: message.restarts,
+    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit, error: message.error, stallSeconds: settings.stallSeconds });
+  if (!watch) return null;
+  return <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={watch.detail}><b>{watch.label}</b><span>{watch.detail}</span></small>;
+}
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
 import { WorkActivity } from './work-activity';
@@ -1292,7 +1302,7 @@ function App() {
                         {message.model ?? thread?.model ?? connection?.model}
                       </small>}
                     </span><div className="answer">
-                      {message.continuation && <small className="continuation">Continuing, step {message.continuation} of 6</small>}
+                      <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}/>
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}/></div>}
                       {message.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}

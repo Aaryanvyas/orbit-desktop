@@ -4,6 +4,7 @@ import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ip
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
+import { restartNote } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
 import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
@@ -554,7 +555,10 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
               const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
               if (next) { continuations++; pendingNudge = next; continue; }
             }
-            if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
+            if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') {
+              assistant.pausedAtLimit = true;
+              appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
+            }
             break;
           }
           continuations += 1;
@@ -653,14 +657,18 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         }
         if (policy !== 'allow') break;
         await completeTool(thread, step, true, '');
-        if (turn === 7) appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
+        if (turn === 7) {
+          assistant.pausedAtLimit = true;
+          appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
+        }
       } catch (error) {
         const stalled = watch.stalled && !controller.signal.aborted;
         if (stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
           // Keep the partial reply out of the next request and ask the model to pick up the next step.
           stalls += 1;
+          assistant.restarts = stalls;
           assistant.status = 'error';
-          assistant.error = 'No response for ' + continuity.stallSeconds + ' seconds. Orbit is asking the model to continue.';
+          assistant.error = restartNote(continuity.stallSeconds);
           pendingNudge = stalledNudge;
           continue;
         }

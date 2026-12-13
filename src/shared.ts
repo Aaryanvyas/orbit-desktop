@@ -115,6 +115,10 @@ export interface Message {
   thinking?: string;
   thinkingMs?: number;
   continuation?: number;
+  /** Silent replies Orbit restarted for this reply. */
+  restarts?: number;
+  /** The step limit paused this reply, so the owner must send a message to continue. */
+  pausedAtLimit?: boolean;
   usedTokens?: number;
   error?: string;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
