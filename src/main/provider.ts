@@ -15,12 +15,26 @@ export function providerUrl(kind: ProviderKind, input: string): string {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Enter an HTTP or HTTPS base URL without credentials, a query, or a fragment.');
   }
+  if (parsed.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
+    throw new Error('Use HTTPS for a remote model server.');
+  }
   return parsed.href.replace(/\/+$/, '');
+}
+
+export function providerBinding(connection: Pick<Connection, 'kind' | 'url'>) {
+  return JSON.stringify([connection.kind, providerUrl(connection.kind, connection.url)]);
 }
 
 async function request(connection: Connection, suffix: string, key: string | undefined, signal: AbortSignal, body?: object) {
   const base = providerUrl(connection.kind, connection.url);
   return requestAt(base + '/' + suffix, key, signal, body, fetch, body ? connection : undefined);
+}
+
+/** A failed provider response that keeps its HTTP status, so the key pool can schedule around it. */
+export class HttpStatusError extends Error {
+  constructor(message: string, readonly status: number, readonly retryAfter: string | null = null) {
+    super(message);
+  }
 }
 
 export function providerError(name: string, status?: number, detail = ''): string {
@@ -80,7 +94,8 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
       const detail = [401, 403, 429].includes(response.status)
         ? await response.body?.cancel().then(() => '', () => '')
         : await errorDetail(response);
-      throw new Error(providerError(connection.name, response.status, detail));
+      throw new HttpStatusError(providerError(connection.name, response.status, detail), response.status,
+        response.headers.get('retry-after'));
     }
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401) throw new Error('The server rejected the API key.');
@@ -192,6 +207,16 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
   return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens };
 }
 
+export function reasoning(connection: Connection) {
+  const { kind, effort, model } = connection;
+  if (!effort) return {};
+  if (kind === 'openrouter') return { reasoning: { effort } };
+  if (kind === 'openai' && /^(o[134]|gpt-5)(?:[-.]|$)/i.test(model) && !/chat|pro/i.test(model)
+    || kind === 'google' && /gemini-(2\.5|3)/i.test(model)
+    || kind === 'custom' || kind === 'lmstudio' || kind === 'ollama') return { reasoning_effort: effort };
+  return {};
+}
+
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
   wait?: { change: (waiting: boolean) => void; delayMs?: number }) {
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
@@ -226,7 +251,7 @@ export async function streamChat(connection: Connection, key: string | undefined
   }
   try {
     const response = await request(connection, 'chat/completions', key, signal, {
-      model: connection.model, stream: true,
+      model: connection.model, stream: true, ...reasoning(connection),
       messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
       ...(tools?.length ? { tools } : {}),
     });

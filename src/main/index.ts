@@ -1,14 +1,23 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { forkChat, externalKey, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
+import { hookFile, runHooks } from './hooks';
+import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
-import { checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
+import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
+import { restartNote, retryDelayMs } from '../continuity-status';
+import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
+import { defaultContinuity } from '../shared';
+import { parseStatus, type TurnSummary } from './fleet/monitor';
+import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
+import { delegateTool } from './tools';
+import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
 import type { StreamEvent } from '../shared';
 import { Dictation } from './dictation';
 import { randomUUID } from 'node:crypto';
-import { readFile, lstat, mkdir, rm, writeFile } from 'node:fs/promises';
+import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
 import { historyNotice } from '../history-notice';
 import { whatsNewDecision } from '../whats-new';
@@ -23,30 +32,45 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
-import { listModels, probeLocalModels, providerUrl, sendSetupTest, streamChat } from './provider';
+import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
-import { isSecret, Workspace } from './workspace';
+import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
-import { customCommands, projectNotes } from './commands';
+import { customCommands, discoverRules, projectNotes } from './commands';
 import { mentionedPaths } from '../composer';
 import { activeSummary, compactionCut, contextTurns, estimateContext, shouldCompact, summaryInstructions, summaryTurnId, transcriptForSummary } from './compaction';
 import { parseTodos, todoProgress } from '../todos';
+import type { PhoneStatus } from '../shared';
 import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodePersona, encodePrompts, mergeChats, phoneHealth, validatePrompt } from './phone';
-import { accentNames, numberedPlan, presets, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
+import { FleetService } from './fleet/service';
+import { fleetFixture } from './fleet/fixture';
+import { McpRegistry } from './mcp/registry';
+import { DeskBridge, type BridgeStatus } from './bridge/server';
+import { PhoneHost } from './bridge/host';
+import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
+import { hostname } from 'node:os';
+import { accentNames, numberedPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
 
 const milestone = 5;
 
 const origin = 'orbit://app';
-const fixtureMode = !app.isPackaged && process.argv.includes('--orbit-screenshots');
+/** Every flag that runs a fixture or QA check. Each one needs the fixture data, so it implies screenshot mode. */
+const qaFlags = new Set(['--orbit-a11y-0.2', '--orbit-damaged-upgrade', '--orbit-d2-qa', '--orbit-d2-search-qa', '--orbit-dictation-probe',
+  '--orbit-draft-qa', '--orbit-history-fixture', '--orbit-polish-access', '--orbit-polish-size', '--orbit-screenshots', '--orbit-scroll-qa',
+  '--orbit-upgrade-fixture']);
+const fixtureMode = !app.isPackaged && process.argv.some(argument => qaFlags.has(argument) || argument.startsWith('--orbit-capture='));
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-logging');
 app.commandLine.removeSwitch('remote-debugging-port');
 app.commandLine.removeSwitch('remote-debugging-pipe');
-const overrideProfile = app.commandLine.getSwitchValue('user-data-dir');
-const isolatedProfile = Boolean(overrideProfile && isAbsolute(overrideProfile));
+const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
+// A relative folder is resolved against where Orbit was started, so it is never ignored without a word.
+const overrideProfile = requestedProfile ? resolve(requestedProfile) : '';
+const isolatedProfile = Boolean(overrideProfile);
+if (requestedProfile && !isAbsolute(requestedProfile)) process.stderr.write('Using the profile folder ' + overrideProfile + '.\n');
 const captureScale = fixtureMode && process.argv.includes('--orbit-capture-hires') ? 2 : 1;
 const historyFixture = fixtureMode && process.argv.includes('--orbit-history-fixture');
 const upgradeFixture = fixtureMode && process.argv.includes('--orbit-upgrade-fixture');
@@ -67,6 +91,8 @@ app.enableSandbox();
 let window: BrowserWindow | undefined;
 let diagnostics: DesktopDiagnostics | undefined;
 let storage: Storage;
+let fleet: FleetService | undefined;
+let mcp: McpRegistry | undefined;
 let uploads: AttachmentStore;
 let closingUploads = false;
 let state: AppData;
@@ -94,6 +120,27 @@ let temporaryClosing: Promise<void> | undefined;
 const saveProposals = new Map<string, { path: string; text: string | Uint8Array }>();
 let saveWindow: NodeJS.Timeout | undefined;
 let savedBounds = { width: 1280, height: 800 };
+let bridge: DeskBridge | undefined;
+let phoneHost: PhoneHost | undefined;
+/** Tasks whose current work the phone started, so the desktop window is told when they change. */
+const phoneDriven = new Set<string>();
+
+function emitStream(event: StreamEvent) {
+  window?.webContents.send('orbit:stream', event);
+  phoneHost?.stream(event);
+}
+function emitCommand(threadId: string, delta: string) {
+  window?.webContents.send('orbit:command', { threadId, delta });
+  phoneHost?.output(threadId, delta);
+}
+function taskChanged(thread: Thread) {
+  try { phoneHost?.changed(thread); } catch { /* A phone update never stops the task. */ }
+  if (phoneDriven.has(thread.id)) window?.webContents.send('orbit:thread', thread);
+}
+function stopTask(id: string) {
+  streams.get(id)?.abort();
+  commands.get(id)?.abort();
+}
 
 function expectText(value: unknown, limit: number, blank = false): string {
   if (typeof value !== 'string' || value.length > limit || (!blank && !value.trim())) throw new Error('Invalid input.');
@@ -117,7 +164,7 @@ function validateConnection(value: unknown): Connection {
   if (input.toolProtocol !== undefined && input.toolProtocol !== 'native' && input.toolProtocol !== 'text') throw new Error('Unknown tool protocol.');
   let url: string;
   try { url = providerUrl(kind, expectText(input.url, 2048, true).trim()); }
-  catch { throw new Error('Enter a valid HTTP or HTTPS provider URL.'); }
+  catch { throw new Error('Use HTTPS for remote providers or a local loopback address.'); }
   const contextTokens = input.contextTokens;
   if (contextTokens !== undefined && (!Number.isSafeInteger(contextTokens) || contextTokens < 1 || contextTokens > 1_000_000_000)) {
     throw new Error('Enter a positive context length, or leave it blank.');
@@ -176,6 +223,33 @@ function chatConnection(thread: Thread, model?: string) {
   return { ...selected, model: model ?? thread.model ?? selected.model };
 }
 
+/** Sub-agents from the owner's folder and the project's `.orbit/agents` folder. Never offered in plain chat. */
+async function chatSubAgents(thread: Thread): Promise<SubAgent[]> {
+  try {
+    const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
+    return await loadSubAgents(app.getPath('userData'), scope);
+  } catch { return []; }
+}
+
+/** One sub-agent answers one task as a plain model call. It gets no tools and nothing from the chat except the task text. */
+async function runSubAgent(connection: Connection, key: string | undefined, agent: SubAgent, task: string, signal: AbortSignal) {
+  let answer = '';
+  await streamChat(connection, key, [{ id: '', role: 'user', text: task.slice(0, subAgentTaskLimit) }], signal, delta => { answer += delta; },
+    agent.body + '\n\nYou are a sub-agent. Answer the task directly and completely. You cannot change files or run commands.');
+  return answer.trim().slice(0, subAgentAnswerLimit);
+}
+
+/** Only servers checked by the owner in this session can offer tools. */
+async function chatMcpTools(): Promise<QualifiedMcpTool[]> {
+  if (!mcp) return [];
+  try { return qualifyMcpTools(await mcp.discover()); } catch { return []; }
+}
+
+function externalToolNote(tools: readonly QualifiedMcpTool[]) {
+  const list = tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema }));
+  return `External tools from MCP servers the owner set up. Each call follows the owner's tool permissions, so use one only when it helps, and never say it ran before its result arrives. Tools: ${JSON.stringify(list)}`;
+}
+
 function appendToolResult(thread: Thread, step: ToolStep, result: string) {
   step.output = result.slice(0, 60_000);
   appendTurn(thread, { id: randomUUID(), role: 'tool', status: 'done',
@@ -183,6 +257,24 @@ function appendToolResult(thread: Thread, step: ToolStep, result: string) {
 }
 
 async function performTool(thread: Thread, step: ToolStep) {
+  if (step.name === 'delegate') {
+    const { agent, connection, task } = consumeDelegation(step);
+    const signal = commands.get(thread.id)?.signal;
+    if (!signal || thread.mode === 'chat') throw new Error('Ask a sub-agent from a task.');
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    signal.throwIfAborted();
+    return await runSubAgent(connection, key, agent, task, signal) || '(No answer)';
+  }
+  if (step.name.startsWith('mcp__')) {
+    const registry = mcp;
+    if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
+    const server = String(step.params.server), tool = String(step.params.tool), config = String(step.params.config ?? '');
+    const key = externalKey(server, tool, config);
+    if (permissionFor({ policy: state.externalPolicy }, key) === 'deny') throw new Error('This tool is now blocked.');
+    const result = await registry.call(server, tool, parseMcpArguments(step.params.arguments), config, commands.get(thread.id)?.signal);
+    step.commandState = result.isError ? 'failed' : 'completed';
+    return result.text || '(No output)';
+  }
   const scope = await taskWorkspace(thread);
   if (step.name === 'run_command' && step.shell) {
     const source = String(step.params.command);
@@ -191,9 +283,7 @@ async function performTool(thread: Thread, step: ToolStep) {
     if ((review.risks ?? []).some(risk => !step.risks?.includes(risk))) throw new Error('This command changed after review.');
     const controller = commands.get(thread.id);
     if (!controller) throw new Error('A command approval is required.');
-    const result = await runShellCommand(scope.directory, source, controller.signal, delta => {
-      window?.webContents.send('orbit:command', { threadId: thread.id, delta });
-    });
+    const result = await runShellCommand(scope.directory, source, controller.signal, delta => emitCommand(thread.id, delta));
     step.commandState = result.state;
     if (result.exitCode !== undefined) step.exitCode = result.exitCode;
     const exit = result.exitCode === undefined ? '' : ' Exit code ' + result.exitCode + '.';
@@ -205,9 +295,7 @@ async function performTool(thread: Thread, step: ToolStep) {
     if (thread.mode !== 'act' || !review.command) throw new Error('This command is blocked.');
     const controller = commands.get(thread.id);
     if (!controller) throw new Error('A command approval is required.');
-    const result = await runApprovedCommand(scope, review.command, controller.signal, delta => {
-        window?.webContents.send('orbit:command', { threadId: thread.id, delta });
-    });
+    const result = await runApprovedCommand(scope, review.command, controller.signal, delta => emitCommand(thread.id, delta));
     step.commandState = result.state;
     return 'Command ' + result.state + '.\n' + (result.output || '(No output)') + (result.truncated ? '\n[Output capped at 32 KiB]' : '');
   }
@@ -235,20 +323,34 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     await persist();
     return;
   }
-  if (step.name === 'run_command') commands.set(thread.id, new AbortController());
+  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name.startsWith('mcp__');
+  if (cancellable) commands.set(thread.id, new AbortController());
   try {
     await persist();
+    taskChanged(thread);
+    if (permissionFor(thread.options, step.name) === 'deny') throw new Error('This tool is now blocked.');
+    if (thread.options?.trusted && (await hookFile(await taskWorkspace(thread))).digest !== thread.options.trusted) {
+      throw new Error('Project hooks changed. Review the hooks and request the step again.');
+    }
+    commands.get(thread.id)?.signal.throwIfAborted();
     const output = await performTool(thread, step);
     step.status = step.commandState === 'stopped' ? 'interrupted' :
       step.commandState === 'failed' || step.commandState === 'timed-out' ? 'failed' : 'approved';
     appendToolResult(thread, step, output);
   } catch (error) {
-    step.status = 'failed';
-    appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The workspace item could not be accessed.');
+    if (commands.get(thread.id)?.signal.aborted) {
+      step.status = 'interrupted';
+      step.commandState = 'stopped';
+      appendToolResult(thread, step, 'The owner stopped this step.');
+    } else {
+      step.status = 'failed';
+      appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The workspace item could not be accessed.');
+    }
   } finally {
-    if (step.name === 'run_command') commands.delete(thread.id);
+    if (cancellable) commands.delete(thread.id);
   }
   await persist();
+  taskChanged(thread);
 }
 
 function trimmedTurns(messages: Message[]) {
@@ -311,7 +413,9 @@ async function taskNotes(thread: Thread) {
   if (thread.mode === 'chat') return '';
   let scope: Workspace | undefined;
   try { scope = await taskWorkspace(thread); } catch { return thread.instructions ?? ''; }
-  const notes = await projectNotes(app.getPath('userData'), scope);
+  const files = [...mentionedPaths(lastGoal(thread.messages)),
+    ...(thread.steps ?? []).slice(-6).map(step => String(step.params.path ?? '')).filter(Boolean)];
+  const notes = await projectNotes(app.getPath('userData'), scope, thread.options?.disabled, files);
   thread.instructions = notes || undefined;
   return notes;
 }
@@ -332,47 +436,106 @@ async function promptFor(thread: Thread) {
 type ReplyBranch = { parentId: string | null; previous?: string; hint?: string;
   comparison?: { originalId: string; candidateId: string } };
 
-async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
-  emit: (event: StreamEvent) => void = event => window?.webContents.send('orbit:stream', event)) {
-  if (streams.has(thread.id)) throw new Error('A response is already in progress.');
-  const controller = new AbortController();
-  streams.set(thread.id, controller);
+function notify(body: string) {
+  if (!window || fixtureMode || window.isDestroyed() || window.isFocused() || !Notification.isSupported()) return;
   try {
-    const key = connection.keyMask ? await storage.key(connection.id) : undefined;
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
+    const toast = new Notification({ title: 'Orbit', body, silent: true });
+    toast.on('click', () => { window?.show(); window?.focus(); });
+    toast.show();
+  } catch { /* A notification failure must never change a completed reply. */ }
+}
+
+export async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
+  emit: (event: StreamEvent) => void = emitStream,
+  runtime = { stream: streamChat, save: persist, prompt: promptFor, data: state, controller: new AbortController() }) {
+  const started = Date.now();
+  connection = selectedModel(thread, connection);
+  let fallbackUsed = false;
+  if (streams.has(thread.id)) throw new Error('A response is already in progress.');
+  const controller = runtime.controller;
+  streams.set(thread.id, controller);
+  // Continuity state for this one user message: the replies so far, automatic continuations and stall retries.
+  const continuity = runtime.data.continuity ?? defaultContinuity;
+  const runReplies: TurnSummary[] = [];
+  let pendingNudge: string | undefined;
+  let continuations = 0;
+  let stalls = 0;
+  let externalTools: QualifiedMcpTool[] = [];
+  let subAgents: SubAgent[] = [];
+  try {
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    // Only Act can request MCP tools. Each call uses the policy for this server configuration.
+    externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
+    const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
+    subAgents = thread.mode === 'chat' ? [] : await chatSubAgents(thread);
+    const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
+      ...(subAgents.length ? [delegateTool(subAgents)] : [])];
+    const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
+    // Leave enough time for two retries at the longest silence threshold.
+    const budget = Math.max(300_000, (stallRetries + 1) * (continuity.stallSeconds + 2) * 1000);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(budget)]);
     for (let turn = 0; turn < 8 && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
       if (!branch && thread.mode !== 'chat' && connection.contextTokens) {
-        const estimate = estimateContext(await promptFor(thread), contextTurns(thread.messages, activeSummary(thread.messages, thread.summary)));
+        const estimate = estimateContext(await runtime.prompt(thread), contextTurns(thread.messages, activeSummary(thread.messages, thread.summary)));
         if (shouldCompact(Math.max(estimate, thread.usedTokens ?? 0), connection.contextTokens)) {
           // A failed summary never stops the task; older tool output is still shortened as before.
           try { await compactThread(thread, connection, key, signal); } catch { signal.throwIfAborted(); }
         }
       }
       const answer: Message = { id: comparison?.candidateId ?? randomUUID(), role: 'assistant',
-        text: '', status: 'streaming', model: connection.model };
+        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined };
       const assistant = comparison
         ? addComparison(thread, comparison.originalId, answer)
         : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null);
       const thinkingStart = performance.now();
+      // A stall aborts only this attempt. The user's own stop still cancels the whole reply.
+      const attempt = new AbortController();
+      const abortAttempt = () => attempt.abort(signal.reason);
+      signal.addEventListener('abort', abortAttempt, { once: true });
+      const watch = new StallWatch(undefined, continuity.stallSeconds * 1000);
+      const stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
       try {
-        await persist();
-        const system = await promptFor(thread);
+        await runtime.save();
+        signal.throwIfAborted();
+        const instruction = comparison ? undefined : instructionFor(thread.mode);
+        const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
+        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
+          .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
         if (branch?.hint && branch.previous !== undefined) {
           turns.push({ id: '', role: 'assistant', text: branch.previous }, { id: '', role: 'user', text: branch.hint });
         }
-        const result = await streamChat(connection, key, turns, signal, delta => {
+        if (pendingNudge) {
+          turns.push({ id: '', role: 'user', text: pendingNudge });
+          pendingNudge = undefined;
+        }
+        const request = () => runtime.stream(connection, key, turns, attempt.signal, delta => {
+          watch.touch();
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
           emit({ threadId: thread.id, messageId: assistant.id, delta });
-        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone), thinking => {
+        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thinking => {
+          watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
           emit({ threadId: thread.id, messageId: assistant.id, thinking });
-        }, uploads, { change: waiting => emit({ threadId: thread.id, messageId: assistant.id, waiting }) });
-        controller.signal.throwIfAborted();
+        }, uploads, { change: waiting => {
+          emit({ threadId: thread.id, messageId: assistant.id, waiting });
+        } });
+        const result = await request().catch(error => {
+          const fallback = thread.options?.fallback;
+          if (!(error instanceof HttpStatusError) || error.status !== 429 || fallbackUsed || !fallback ||
+            fallback === connection.model || assistant.text || assistant.thinking) throw error;
+          fallbackUsed = true;
+          connection = selectedModel({ ...thread, mode: 'act' }, { ...connection, model: fallback });
+          assistant.model = fallback;
+          watch.touch();
+          return request();
+        });
+        clearInterval(stallTimer);
+        signal.throwIfAborted();
         if (!assistant.text && !result.calls.length) throw new Error('The model returned an empty reply.');
         assistant.status = 'done';
         if (result.tokens != null && result.tokens >= 0) {
@@ -380,10 +543,65 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           if (!comparison) thread.usedTokens = result.tokens;
         }
         if (comparison) break;
-        const call = parseTool(assistant.text, result.calls, toolNames(thread.mode, milestone));
-        if (!call) break;
+        const latest = assistant.text;
+        assistant.text = stripStatus(latest);
+        runReplies.push({ text: assistant.text, status: 'done' });
+        const call = parseTool(assistant.text, result.calls, allowed);
+        if (!call) {
+          const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
+            allowed: turn < 7 && !signal.aborted && continuity.autoContinue });
+          if (decision.action === 'stop') {
+            if (thread.options?.trusted && thread.mode !== 'chat' && turn < 7 && continuity.autoContinue && continuations < continuationLimit) {
+              const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
+              if (next) { continuations++; pendingNudge = next; continue; }
+            }
+            if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') {
+              assistant.pausedAtLimit = true;
+              appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
+            }
+            break;
+          }
+          continuations += 1;
+          pendingNudge = decision.nudge;
+          continue;
+        }
         if (call.callId) assistant.toolCalls = result.calls;
-        const step: ToolStep = { ...call, id: randomUUID(), status: 'pending' };
+        const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending' };
+        const mcpTool = externalByName.get(step.name);
+        if (mcpTool) step.params = { server: mcpTool.server, config: mcpTool.config ?? '', tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
+        const policy = mcpTool
+          ? permissionFor({ policy: runtime.data.externalPolicy }, externalKey(mcpTool.server, mcpTool.tool, mcpTool.config))
+          : permissionFor(thread.options, step.name, runtime.data.approveReads);
+        try {
+          if (policy === 'deny') throw new Error('Blocked by your tool settings.');
+          if (thread.options?.trusted) await runHooks(await taskWorkspace(thread), thread.options.trusted, 'PreToolUse',
+            { tool: step.name, input: step.params }, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          (thread.steps ??= []).push(step);
+          step.status = 'blocked';
+          appendToolResult(thread, step, error instanceof Error ? error.message : 'Tool blocked.');
+          break;
+        }
+        if (step.name === 'delegate') {
+          // A read-only answer can still use provider credits. Respect Ask just as for other tools.
+          (thread.steps ??= []).push(step);
+          const agent = subAgents.find(item => item.name === String(step.params.agent));
+          try {
+            if (!agent) throw new Error('That sub-agent is not set up.');
+            if (policy !== 'allow') {
+              stageDelegation(step, agent, connection);
+              break;
+            }
+            const answer = await runSubAgent(connection, key, agent, String(step.params.task), signal);
+            step.status = 'approved';
+            appendToolResult(thread, step, answer || '(No answer)');
+          } catch (error) {
+            step.status = 'failed';
+            appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The sub-agent could not finish.');
+          }
+          continue;
+        }
         (thread.steps ??= []).push(step);
         if (step.name === 'ask_user' || step.name === 'finish') {
           const detail = String(step.params.question ?? step.params.summary);
@@ -416,7 +634,9 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
             step.status = 'failed';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'Orbit could not preview the requested file.');
           }
-          break;
+          if (step.status !== 'pending' || policy !== 'allow' || requiresReview(step.changes![0].path)) break;
+          await completeTool(thread, step, true, '');
+          continue;
         }
         if (step.name === 'run_command') {
           const review = reviewCommand(String(step.params.command));
@@ -433,22 +653,151 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
             step.status = 'blocked';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'This command’s path is unavailable.');
           }
-          break;
+          if (step.status !== 'pending') break;
         }
-        if (!(state.approveReads && ['list_files', 'read_file', 'search_files'].includes(step.name))) break;
+        if (policy !== 'allow') break;
         await completeTool(thread, step, true, '');
-        if (turn === 7) appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
+        if (turn === 7) {
+          assistant.pausedAtLimit = true;
+          appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
+        }
       } catch (error) {
+        const stalled = watch.stalled && !controller.signal.aborted;
+        if (stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
+          // Keep the partial reply out of the next request and ask the model to pick up the next step.
+          stalls += 1;
+          assistant.restarts = stalls;
+          const delay = retryDelayMs(stalls);
+          assistant.retryInSeconds = Math.round(delay / 1000);
+          assistant.status = 'error';
+          assistant.error = restartNote(continuity.stallSeconds);
+          pendingNudge = stalledNudge;
+          await pauseFor(delay, signal);
+          if (signal.aborted) break;
+          continue;
+        }
         assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
-        if (!controller.signal.aborted) assistant.error = error instanceof Error ? error.message : 'Orbit could not finish the reply. Try again.';
+        if (!controller.signal.aborted) {
+          assistant.error = stalled ? 'The model stopped responding. Try again.'
+            : error instanceof Error ? error.message : 'Orbit could not finish the reply. Try again.';
+        }
         break;
       } finally {
+        clearInterval(stallTimer);
+        signal.removeEventListener('abort', abortAttempt);
         emit({ threadId: thread.id, messageId: assistant.id, done: true });
-        await persist();
+        await runtime.save();
       }
     }
+    if (thread.id !== quickActive && Date.now() - started >= 15000 && thread.messages.at(-1)?.status === 'done'
+      && thread.messages.at(-1)?.role === 'assistant' && !thread.steps?.some(step => step.status === 'pending')) notify('Your reply is ready.');
   } finally { streams.delete(thread.id); }
   return thread;
+}
+
+/** The one approval gate. The desktop window and a paired phone both answer through it; the first answer wins. */
+async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean) {
+  if (streams.has(thread.id)) throw new Error('Wait for the current response.');
+  if (approved && step.risks?.length && !confirmRisk) throw new Error('Confirm the risky command before it runs.');
+  await completeTool(thread, step, approved, feedback);
+  const connection = state.connections.find(item => item.id === thread.connectionId);
+  if (connection && step.name !== 'restore' && step.commandState !== 'stopped' && !thread.finished) return respond(thread, connection);
+  return thread;
+}
+
+async function startAct(thread: Thread) {
+  if (thread.mode !== 'plan' || streams.has(thread.id) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Finish the pending Plan review first.');
+  const plan = thread.messages.slice().reverse().find(turn => turn.role === 'assistant' && turn.status === 'done' && numberedPlan(turn.text));
+  const connection = state.connections.find(item => item.id === (thread.connectionId ?? state.activeConnection));
+  if (!plan || !connection) throw new Error('A numbered plan and model connection are required.');
+  await taskWorkspace(thread);
+  if (thread.mode !== 'plan') throw new Error('Act has already started.');
+  thread.mode = 'act';
+  thread.plan = plan.text;
+  appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan.text });
+  return respond(thread, connection);
+}
+
+/** Runs work the phone asked for, keeping the desktop window in step with it. */
+async function fromPhone<T>(thread: Thread, work: () => Promise<T>) {
+  phoneDriven.add(thread.id);
+  window?.webContents.send('orbit:thread', thread);
+  try { return await work(); }
+  finally {
+    phoneDriven.delete(thread.id);
+    window?.webContents.send('orbit:thread', thread);
+  }
+}
+
+const phoneLogEvents: Record<string, DiagnosticEvent> = {
+  listening: 'phone-listening', paired: 'phone-paired', connected: 'phone-connected', refused: 'phone-refused',
+  revoked: 'phone-revoked', approved: 'phone-approved', rejected: 'phone-rejected',
+};
+
+let bridgeError: string | undefined;
+async function startBridge() {
+  const directory = app.getPath('userData');
+  const config = await loadBridgeConfig(directory);
+  let identity;
+  try { identity = await loadIdentity(() => storage.key('phone-identity'), value => storage.storeKey('phone-identity', value)); }
+  catch { bridgeError = 'Windows could not protect the phone key, so phone access is unavailable.'; return; }
+  phoneHost = new PhoneHost({
+    name: () => hostname().slice(0, 60) || 'Orbit PC',
+    version: () => app.getVersion(),
+    threads: () => state.threads,
+    busy: thread => streams.has(thread.id) || sending.has(thread.id) || commands.has(thread.id),
+    allows: path => bridge?.allows(path) ?? false,
+    async create(folder) {
+      const scope = await Workspace.open(folder.path);
+      if (!bridge?.allows(scope.directory)) throw new Error('This folder is not shared with your phone.');
+      const thread: Thread = { id: randomUUID(), title: 'New task', mode: 'plan', updated: Date.now(), messages: [],
+        workspace: scope.directory, workspaceId: scope.id };
+      try { thread.instructions = await projectNotes(app.getPath('userData'), scope) || undefined; } catch { /* Optional notes are absent. */ }
+      applyTree(thread, fromLinear([]));
+      state.threads.unshift(thread);
+      await persist();
+      return thread;
+    },
+    send: (thread, text) => fromPhone(thread, () => sendMessage(thread, text)),
+    act: thread => fromPhone(thread, () => startAct(thread)),
+    decide: (thread, step, approved, note, confirmRisk) => fromPhone(thread, () => decideTool(thread, step, approved, note, confirmRisk)),
+    stop: thread => stopTask(thread.id),
+    publish: (task, event) => bridge?.publish(task, event),
+    fleet: {
+      tasks: () => requireFleet().snapshot().tasks,
+      start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
+      control: (id, action) => requireFleet().control(id, action),
+    },
+  });
+  bridge = new DeskBridge({
+    identity, config, host: phoneHost, save: value => saveBridgeConfig(directory, value),
+    log: entry => { const name = phoneLogEvents[entry.event]; if (name) diagnostics?.record(name); },
+    onChange: () => window?.webContents.send('orbit:phone'),
+  });
+  if (config.enabled) await bridge.start().catch(() => undefined);
+}
+
+function phoneStatus(): PhoneStatus {
+  if (fixtureMode) return { available: true, enabled: true, listening: true, hosts: ['localhost'], port: 18813,
+    offer: { qr: 'demo', fingerprint: '42F0 78C5 A123 91DF', expires: Date.now() + 300000 }, qr: qrPath('Demo only') };
+  if (!bridge) return { available: false, error: fixtureMode ? undefined : bridgeError ?? 'Phone access is starting.' };
+  const status: BridgeStatus = bridge.status();
+  return { available: true, ...status, ...(status.offer ? { qr: qrPath(status.offer.qr) } : {}) };
+}
+
+function requireBridge() {
+  if (!bridge) throw new Error(bridgeError ?? 'Phone access is unavailable.');
+  return bridge;
+}
+
+function requireMcp(): McpRegistry {
+  if (!mcp) throw new Error('MCP servers are still loading. Try again in a moment.');
+  return mcp;
+}
+
+function requireFleet(): FleetService {
+  if (!fleet) throw new Error('Task fleet is still starting. Try again in a moment.');
+  return fleet;
 }
 
 function channel(channelName: string, handle: (...args: unknown[]) => unknown, use: 'main' | 'quick' | 'either' = 'main') {
@@ -720,10 +1069,10 @@ function handleIpc() {
     const key = expectText(secret, 4096, true).trim();
     if (!connection.model) throw new Error('Select or enter a model to save.');
     const previous = matchingConnection(connection);
-    if (connection.kind === 'google' && !key && !previous?.keyMask) throw new Error('Enter your AI Studio API key.');
+    if (requiresProviderKey(connection.kind) && !key && !previous?.keyMask) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     connection.id = previous?.id ?? randomUUID();
     if (key && !fixtureMode) {
-      await storage.storeKey(connection.id, key);
+      await storage.storeKey(connection.id, key, providerBinding(connection));
       connection.keyMask = maskKey(key);
     } else if (!key) {
       connection.keyMask = previous?.keyMask;
@@ -739,7 +1088,7 @@ function handleIpc() {
     const connection = validateConnection(value);
     const entered = secret === undefined ? '' : expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
-    return listModels(connection, entered || (saved?.keyMask ? await storage.key(saved.id) : undefined));
+    return listModels(connection, entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined));
   });
   channel('probeLocal', kind => {
     if (kind !== 'lmstudio' && kind !== 'ollama') throw new Error('Choose LM Studio or Ollama.');
@@ -751,19 +1100,15 @@ function handleIpc() {
     if (fixtureMode) return 'Hello from your local model.';
     const entered = expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
-    const key = entered || (saved?.keyMask ? await storage.key(saved.id) : undefined);
-    if (connection.kind === 'google' && !key) throw new Error('Enter your Google AI Studio API key.');
+    const key = entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined);
+    if (requiresProviderKey(connection.kind) && !key) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     return sendSetupTest(connection, key);
   });
   channel('dismissSetup', async () => {
     state.firstRun = false;
     await persist();
   });
-  channel('stop', id => {
-    const task = expectText(id, 128);
-    streams.get(task)?.abort();
-    commands.get(task)?.abort();
-  });
+  channel('stop', id => stopTask(expectText(id, 128)));
   channel('editMessage', async (id, messageId, value) => {
     const thread = findThread(id);
     canChangeChat(thread);
@@ -857,24 +1202,95 @@ function handleIpc() {
   channel('preview', async (id, file) => {
     return (await taskWorkspace(findThread(id))).lines(expectText(file, 4096));
   });
+  channel('controls', async id => {
+    const thread = findThread(id);
+    if (fixtureMode && thread.workspaceId === 'fixture') return { rules: [{ id: 'guide', name: 'ORBIT.md', paths: [] }],
+      hooks: [], digest: '', agents: ['Reviewer'] };
+    const scope = thread.mode === 'chat' || !thread.workspace ? undefined : await taskWorkspace(thread);
+    const rules = scope ? await discoverRules(app.getPath('userData'), scope) : [];
+    const { hooks, digest } = scope ? await hookFile(scope) : { hooks: [], digest: '' };
+    return { rules: rules.map(({ id, name, paths }) => ({ id, name, paths })), digest,
+      hooks: hooks.map(({ event, command, args, timeout }) => ({ event, command: JSON.stringify([command, ...args]), timeout })),
+      agents: (await chatSubAgents(thread)).map(agent => agent.name) };
+  });
+  channel('preferences', async (id, value) => {
+    const thread = findThread(id);
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish this step before changing task controls.');
+    const options = optionsFor(value);
+    if (options.trusted && options.trusted !== (await hookFile(await taskWorkspace(thread))).digest)
+      throw new Error('The hooks changed. Review them again.');
+    thread.options = options;
+    await persist();
+    return thread;
+  });
+  channel('externalPolicy', async (key, permission) => {
+    const name = expectText(key, 512);
+    if (!permissions.some(item => item === permission)) throw new Error('Choose a tool permission.');
+    const policy = { ...state.externalPolicy };
+    if (permission === 'ask') delete policy[name];
+    else {
+      if (!Object.hasOwn(policy, name) && Object.keys(policy).length >= 256) throw new Error('Reset another tool to Ask first before adding a rule.');
+      policy[name] = permission as typeof permissions[number];
+    }
+    state.externalPolicy = policy;
+    await persist();
+  });
+  channel('fork', async id => {
+    const source = findThread(id);
+    canChangeChat(source);
+    const copy = forkChat(source, randomUUID(), Date.now());
+    state.threads.unshift(copy);
+    await persist();
+    return copy;
+  });
+  channel('aside', async (id, input) => {
+    const thread = findThread(id);
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending')) throw new Error('Finish the current step first.');
+    const question = expectText(input, 8000);
+    const connection = selectedModel(thread, chatConnection(thread));
+    const controller = new AbortController();
+    streams.set(thread.id, controller);
+    try {
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+      const messages: Message[] = [...trimmedTurns(contextTurns(thread.messages, activeSummary(thread.messages, thread.summary))),
+        { id: '', role: 'user', text: question }];
+      const reply = await streamChat(connection, key, messages, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
+        () => {}, 'Answer this question about the conversation. Use plain text. Do not use tools.', undefined, undefined, uploads);
+      return reply.content;
+    } finally { streams.delete(thread.id); }
+  });
+  channel('commandRequest', async (id, input) => {
+    const thread = findThread(id);
+    const command = expectText(input, 800).trim();
+    if (thread.mode !== 'act') throw new Error('Start Act before requesting a command.');
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish the current step first.');
+    const scope = await taskWorkspace(thread);
+    const review = reviewShellCommand(command, scope.directory);
+    if (review.blocked) throw new Error(review.blocked);
+    if (permissionFor(thread.options, 'run_command') === 'deny') throw new Error('Commands are disabled for this task.');
+    await runHooks(scope, thread.options?.trusted, 'PreToolUse', { tool: 'run_command', input: { command } });
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish the current step first.');
+    (thread.steps ??= []).push({ id: randomUUID(), name: 'run_command', status: 'pending',
+      params: { command }, shell: true, risks: review.risks });
+    await persist();
+    return thread;
+  });
+  channel('fleetAnswer', (id, text) => requireFleet().answer(expectText(id, 128), expectText(text, 4000)));
+  channel('continuity', async value => {
+    const next = continuityOptions(value);
+    if (!next) throw new Error('Choose on or off, and a stall limit from the list.');
+    state.continuity = next;
+    await persist();
+  });
   channel('approveReads', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.approveReads = value;
     await persist();
   });
-  channel('startAct', async id => {
-    const thread = findThread(id);
-    if (thread.mode !== 'plan' || streams.has(thread.id) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Finish the pending Plan review first.');
-    const plan = thread.messages.slice().reverse().find(turn => turn.role === 'assistant' && turn.status === 'done' && numberedPlan(turn.text));
-    const connection = state.connections.find(item => item.id === (thread.connectionId ?? state.activeConnection));
-    if (!plan || !connection) throw new Error('A numbered plan and model connection are required.');
-    await taskWorkspace(thread);
-    if (thread.mode !== 'plan') throw new Error('Act has already started.');
-    thread.mode = 'act';
-    thread.plan = plan.text;
-    appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan.text });
-    return respond(thread, connection);
-  });
+  channel('startAct', id => startAct(findThread(id)));
   channel('restore', async (id, stepId) => {
     const thread = findThread(id);
     const steps = thread.steps ?? [];
@@ -959,7 +1375,49 @@ function handleIpc() {
     await persist();
     return { added: merged.added, skipped: merged.skipped, data: state };
   });
+  channel('phoneStatus', () => phoneStatus());
+  channel('phoneSettings', async value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phone settings.');
+    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; port?: unknown };
+    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number } = {};
+    if (input.enabled !== undefined) { if (typeof input.enabled !== 'boolean') throw new Error('Choose on or off.'); change.enabled = input.enabled; }
+    if (input.fleetAccess !== undefined) { if (typeof input.fleetAccess !== 'boolean') throw new Error('Choose on or off.'); change.fleetAccess = input.fleetAccess; }
+    if (input.tailnet !== undefined) { if (typeof input.tailnet !== 'boolean') throw new Error('Choose on or off.'); change.tailnet = input.tailnet; }
+    if (input.port !== undefined) { if (!Number.isInteger(input.port)) throw new Error('Choose a port from 1024 to 65535.'); change.port = input.port as number; }
+    try { await requireBridge().update(change); }
+    catch (error) { if (!requireBridge().status().error) throw error; }
+    return phoneStatus();
+  });
+  channel('phonePair', () => { requireBridge().createOffer(); return phoneStatus(); });
+  channel('phoneCancelPair', () => { requireBridge().cancelOffer(); return phoneStatus(); });
+  channel('phoneRevoke', async id => { await requireBridge().revoke(expectText(id, 64)); return phoneStatus(); });
+  channel('phoneAddFolder', async () => {
+    const shared = requireBridge();
+    if (!window) throw new Error('Open Orbit first.');
+    const selection = await dialog.showOpenDialog(window, { title: 'Choose a folder your phone can work in', properties: ['openDirectory'] });
+    if (selection.canceled || !selection.filePaths[0]) return phoneStatus();
+    const scope = await Workspace.open(selection.filePaths[0]);
+    await shared.addFolder(scope.directory, basename(scope.directory));
+    return phoneStatus();
+  });
+  channel('phoneRemoveFolder', async id => { await requireBridge().removeFolder(expectText(id, 64)); return phoneStatus(); });
   channel('phoneHealth', () => fixtureMode ? { status: 'running', version: '0.4.0' } : phoneHealth());
+  channel('fleetSnapshot', () => requireFleet().snapshot());
+  channel('fleetAddKeys', input => requireFleet().addKeys(input as Parameters<FleetService['addKeys']>[0]));
+  channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
+  channel('fleetRemoveKey', id => requireFleet().removeKey(id));
+  channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
+  channel('fleetDecide', (id, approvalId, approved) => requireFleet().approve(id, approvalId, approved));
+  channel('fleetPickWorkspace', async () => {
+    const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };
+    const selection = owner ? await dialog.showOpenDialog(owner, picked) : await dialog.showOpenDialog(picked);
+    return selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
+  });
+  channel('fleetControl', (id, action) => requireFleet().control(id, action));
+  channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
+  channel('mcpStatus', () => fixtureMode ? { servers: [{ name: 'Field guide', command: 'guide', tools: ['lookup', 'tides'] }], problems: [] } : requireMcp().status());
+  channel('mcpCheck', (name, revision) => requireMcp().check(expectText(name, 40), expectText(revision, 64)));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
     if (streams.has(thread.id)) throw new Error('Wait for the current response.');
@@ -968,7 +1426,7 @@ function handleIpc() {
     const controller = new AbortController();
     streams.set(thread.id, controller);
     try {
-      const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
       const done = await compactThread(thread, connection, key, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]));
       if (!done) throw new Error('This chat is still short, so there is nothing to summarize yet.');
       await persist();
@@ -979,13 +1437,7 @@ function handleIpc() {
     const thread = findThread(threadId);
     const step = thread.steps?.find(item => item.id === expectText(id, 128));
     if (!step || typeof approved !== 'boolean') throw new Error('Choose a pending operation.');
-    if (streams.has(thread.id)) throw new Error('Wait for the current response.');
-    if (approved && step.risks?.length && confirmRisk !== true) throw new Error('Confirm the risky command before it runs.');
-    const detail = feedback === undefined ? '' : expectText(feedback, 2000, true);
-    await completeTool(thread, step, approved, detail);
-    const connection = state.connections.find(item => item.id === thread.connectionId);
-    if (connection && step.name !== 'restore' && step.commandState !== 'stopped' && !thread.finished) return respond(thread, connection);
-    return thread;
+    return decideTool(thread, step, approved, feedback === undefined ? '' : expectText(feedback, 2000, true), confirmRisk === true);
   });
   channel('copy', text => clipboard.writeText(expectText(text, 1_000_000, true)), 'either');
   channel('proposeSave', async (value, format) => {
@@ -1063,58 +1515,59 @@ function handleIpc() {
     saveProposals.set(proposal, { path: result.filePath, text: data });
     return { id: proposal, path: result.filePath };
   });
-  channel('send', async (id, input, value) => {
-    const thread = findThread(id);
-    const text = expectText(input, 64_000, true).trim();
-    if (sending.has(thread.id) || streams.has(thread.id)
-        || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
-      throw new Error('Resolve the pending step first.');
+  channel('send', (id, input, value) => sendMessage(findThread(id), input, value));
+}
+
+async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
+  const text = expectText(input, 64_000, true).trim();
+  if (sending.has(thread.id) || streams.has(thread.id)
+      || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
+    throw new Error('Resolve the pending step first.');
+  }
+  if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Invalid message options.');
+  const options = value as { workspaceFiles?: unknown; uploads?: unknown } | undefined;
+  const connection = chatConnection(thread);
+  sending.add(thread.id);
+  try {
+    const scope = thread.mode === 'chat' ? undefined : await taskWorkspace(thread);
+    const files = options?.workspaceFiles ?? [];
+    if (!Array.isArray(files) || files.length > 4 || (files.length && !scope)) throw new Error('Attach up to four workspace files.');
+    const additions: string[] = [];
+    for (const entry of files) {
+      const name = expectText(entry, 4096);
+      additions.push('Attachment ' + JSON.stringify(name) + ':\n' + await scope!.text(name, 24_000));
     }
-    if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Invalid message options.');
-    const options = value as { workspaceFiles?: unknown; uploads?: unknown } | undefined;
-    const connection = chatConnection(thread);
-    sending.add(thread.id);
-    try {
-      const scope = thread.mode === 'chat' ? undefined : await taskWorkspace(thread);
-      const files = options?.workspaceFiles ?? [];
-      if (!Array.isArray(files) || files.length > 4 || (files.length && !scope)) throw new Error('Attach up to four workspace files.');
-      const additions: string[] = [];
-      for (const entry of files) {
-        const name = expectText(entry, 4096);
-        additions.push('Attachment ' + JSON.stringify(name) + ':\n' + await scope!.text(name, 24_000));
+    // Files and folders written as @path are attached for the model, within a shared size budget.
+    let budget = 96_000;
+    for (const name of scope ? mentionedPaths(text).filter(item => !files.includes(item)) : []) {
+      try {
+        const target = await scope!.resolve(name);
+        const folder = Boolean(target.stat?.isDirectory());
+        const body = folder
+          ? (await scope!.list(name, 200)).map(entry => entry.path + (entry.kind === 'folder' ? '/' : '')).join('\n') || '(Empty folder)'
+          : await scope!.text(name, Math.min(24_000, budget));
+        if (body.length > budget) break;
+        budget -= body.length;
+        additions.push((folder ? 'Mentioned folder ' : 'Mentioned file ') + JSON.stringify(target.local || '.') + ':\n' + body);
+      } catch (error) {
+        if (/[./\\]/.test(name)) additions.push('Mentioned path ' + JSON.stringify(name) + ' could not be read: '
+          + (error instanceof Error && !('code' in error) ? error.message : 'it does not exist in this folder.'));
       }
-      // Files and folders written as @path are attached for the model, within a shared size budget.
-      let budget = 96_000;
-      for (const name of scope ? mentionedPaths(text).filter(item => !files.includes(item)) : []) {
-        try {
-          const target = await scope!.resolve(name);
-          const folder = Boolean(target.stat?.isDirectory());
-          const body = folder
-            ? (await scope!.list(name, 200)).map(entry => entry.path + (entry.kind === 'folder' ? '/' : '')).join('\n') || '(Empty folder)'
-            : await scope!.text(name, Math.min(24_000, budget));
-          if (body.length > budget) break;
-          budget -= body.length;
-          additions.push((folder ? 'Mentioned folder ' : 'Mentioned file ') + JSON.stringify(target.local || '.') + ':\n' + body);
-        } catch (error) {
-          if (/[./\\]/.test(name)) additions.push('Mentioned path ' + JSON.stringify(name) + ' could not be read: '
-            + (error instanceof Error && !('code' in error) ? error.message : 'it does not exist in this folder.'));
-        }
-        if (budget < 500) break;
-      }
-      const attachments = uploads.drafts(options?.uploads, Boolean(thread.temporary));
-      if (!text && !attachments.length) throw new Error('Write a message or add a file.');
-      const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
-        status: 'done', ...(attachments.length ? { attachments } : {}) };
-      checkUploadBudget([...thread.messages, message]);
-      if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
-      uploads.commit(attachments);
-      appendTurn(thread, message);
-      thread.updated = Date.now();
-      thread.finished = false;
-      thread.connectionId = connection.id;
-      return await respond(thread, connection);
-    } finally { sending.delete(thread.id); }
-  });
+      if (budget < 500) break;
+    }
+    const attachments = uploads.drafts(options?.uploads, Boolean(thread.temporary));
+    if (!text && !attachments.length) throw new Error('Write a message or add a file.');
+    const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
+      status: 'done', ...(attachments.length ? { attachments } : {}) };
+    checkUploadBudget([...thread.messages, message]);
+    if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
+    uploads.commit(attachments);
+    appendTurn(thread, message);
+    thread.updated = Date.now();
+    thread.finished = false;
+    thread.connectionId = connection.id;
+    return await respond(thread, connection);
+  } finally { sending.delete(thread.id); }
 }
 
 const contentTypes: Record<string, string> = {
@@ -1474,7 +1927,7 @@ async function screenshots() {
     const files = await attachmentFixtures(uploads);
     let buttonCount = 0;
     try {
-      const audited = [...captureScreens, 'library', 'backups', 'personas', 'phone', 'setup-lm'] as const;
+      const audited = captureScreens;
       for (const screen of audited) {
         const isCapture = (captureScreens as readonly string[]).includes(screen);
         state = fixtureData('dark', isCapture ? screen as FixtureScreen : 'empty', files);
@@ -1486,6 +1939,7 @@ async function screenshots() {
           else await window.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 250))');
           buttonCount += await namedButtons(window.webContents, screen);
           if (screen === 'empty') await checkKeyboard(window.webContents);
+          if (screen === 'chat') await checkConversation(window.webContents);
         } finally { window.destroy(); window = undefined; await uploads.close(); }
       }
       state = fixtureData('dark', 'plan-act');
@@ -1536,9 +1990,16 @@ async function screenshots() {
         window = makeWindow();
         try {
           await window.loadURL(origin + '/?fixture=' + screen);
-          window.webContents.setZoomFactor(screen === 'chat-zoom150' ? 1.5 : 1);
+          const small = screen === 'continuity-small' || screen === 'continuity-zoom';
+          if (small) window.setContentSize(800, 600);
+          window.webContents.setZoomFactor(screen === 'continuity-zoom' ? 2 : screen === 'chat-zoom150' ? 1.5 : 1);
           await prepareCapture(window.webContents, screen, files);
-          const image = await captureFixture(window);
+          if (small) {
+            await settleFixture(window.webContents);
+            await window.webContents.executeJavaScript("document.querySelector('.continuity').scrollIntoView({block:'center',behavior:'instant'})");
+            await settleFixture(window.webContents);
+          }
+          const image = small ? await captureFixture(window, 800, 600) : await captureFixture(window);
           if (screen === 'compare') await verifyComparison(window.webContents, files);
           const name = screen + '-' + (theme === 'dark' ? 'night' : 'paper') + '.png';
           await writeFile(join(destination, name), image);
@@ -1648,6 +2109,21 @@ async function ready() {
   }
   nativeTheme.themeSource = state.theme === 'midnight' ? 'dark' : state.theme;
   handleIpc();
+  fleet = new FleetService({
+    onFinished: () => notify('A fleet task finished.'),
+    directory: app.getPath('userData'),
+    userData: app.getPath('userData'),
+    secrets: {
+      store: (id, secret, binding) => storage.storeKey(id, secret, binding),
+      read: (id, binding) => storage.key(id, binding),
+      forget: id => storage.forgetKey(id),
+    },
+    onError: () => diagnostics?.record('fleet-failed'),
+  });
+  mcp = new McpRegistry(app.getPath('userData'));
+  if (fixtureMode) fleet.useFixture(fleetFixture(Date.now()));
+  if (!fixtureMode) await fleet.start().catch(() => diagnostics?.record('fleet-failed'));
+  if (!fixtureMode) await startBridge().catch(() => undefined);
   if (fixtureMode) await screenshots();
   else {
     window = makeWindow();
@@ -1669,11 +2145,14 @@ async function ready() {
 function mainFailure(event: DiagnosticEvent) {
   diagnostics?.record(event);
   if (fixtureMode) process.stderr.write('Orbit could not complete the screenshot fixture.\n');
+  else process.stderr.write('Orbit could not start. Details are in ' + join(app.getPath('userData'), 'orbit.log') + '.\n');
   app.exit(1);
 }
 
-if (!fixtureMode && !app.requestSingleInstanceLock()) app.quit();
-else {
+if (!fixtureMode && !app.requestSingleInstanceLock()) {
+  process.stderr.write('Orbit is already open for this profile. Close that window, or start again with --user-data-dir=<an absolute folder> for a separate profile.\n');
+  app.exit(1);
+} else {
   process.on('uncaughtException', () => mainFailure('main-uncaught'));
   process.on('unhandledRejection', () => mainFailure('main-rejected'));
   app.on('child-process-gone', () => diagnostics?.record('child-process-exited'));
@@ -1681,6 +2160,9 @@ else {
   app.on('window-all-closed', () => { if (!fixtureMode) app.quit(); });
   app.on('before-quit', event => {
     dictation.close();
+    mcp?.dispose();
+    for (const command of commands.values()) command.abort();
+    void bridge?.close().catch(() => undefined);
     quickHotkey.close();
     quickWindow.close();
     if (!uploads || closingUploads) return;
@@ -1688,7 +2170,7 @@ else {
     closingUploads = true;
     canvasPreviews.clear();
     for (const stream of streams.values()) stream.abort();
-    void Promise.allSettled([...uploadJobs, temporaryClosing]).then(() => uploads.close())
+    void Promise.allSettled([...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
       .catch(() => undefined).finally(() => app.quit());
   });
   void app.whenReady().then(ready).catch(error => {

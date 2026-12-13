@@ -89,6 +89,14 @@ const orbit: Orbit = {
   preview: (id, path) => ipcRenderer.invoke('orbit:preview', id, path),
   decideTool: (thread, id, approved, feedback, confirmRisk) => ipcRenderer.invoke('orbit:decideTool', thread, id, approved, feedback, confirmRisk),
   approveReads: value => ipcRenderer.invoke('orbit:approveReads', value),
+  controls: id => ipcRenderer.invoke('orbit:controls', id),
+  preferences: (id, value) => ipcRenderer.invoke('orbit:preferences', id, value),
+  externalPolicy: (key, permission) => ipcRenderer.invoke('orbit:externalPolicy', key, permission),
+  fork: id => ipcRenderer.invoke('orbit:fork', id),
+  aside: (id, question) => ipcRenderer.invoke('orbit:aside', id, question),
+  command: (id, source) => ipcRenderer.invoke('orbit:commandRequest', id, source),
+  fleetAnswer: (id, answer) => ipcRenderer.invoke('orbit:fleetAnswer', id, answer),
+  continuity: value => ipcRenderer.invoke('orbit:continuity', value),
   startAct: id => ipcRenderer.invoke('orbit:startAct', id),
   restore: (id, step) => ipcRenderer.invoke('orbit:restore', id, step),
   rename: (id, title) => ipcRenderer.invoke('orbit:rename', id, title),
@@ -99,6 +107,34 @@ const orbit: Orbit = {
   persona: name => ipcRenderer.invoke('orbit:persona', name),
   importBackup: () => ipcRenderer.invoke('orbit:importBackup'),
   phoneHealth: () => ipcRenderer.invoke('orbit:phoneHealth'),
+  fleetSnapshot: () => ipcRenderer.invoke('orbit:fleetSnapshot'),
+  fleetAddKeys: input => ipcRenderer.invoke('orbit:fleetAddKeys', input),
+  fleetUpdateKey: (id, patch) => ipcRenderer.invoke('orbit:fleetUpdateKey', id, patch),
+  fleetRemoveKey: id => ipcRenderer.invoke('orbit:fleetRemoveKey', id),
+  fleetCreateTask: input => ipcRenderer.invoke('orbit:fleetCreateTask', input),
+  fleetControl: (id, action) => ipcRenderer.invoke('orbit:fleetControl', id, action),
+  fleetDecide: (id, approvalId, approved) => ipcRenderer.invoke('orbit:fleetDecide', id, approvalId, approved),
+  fleetPickWorkspace: () => ipcRenderer.invoke('orbit:fleetPickWorkspace'),
+  fleetConcurrency: value => ipcRenderer.invoke('orbit:fleetConcurrency', value),
+  mcpStatus: () => ipcRenderer.invoke('orbit:mcpStatus'),
+  mcpCheck: (name, revision) => ipcRenderer.invoke('orbit:mcpCheck', name, revision),
+  phoneStatus: () => ipcRenderer.invoke('orbit:phoneStatus'),
+  phoneSettings: change => ipcRenderer.invoke('orbit:phoneSettings', change),
+  phonePair: () => ipcRenderer.invoke('orbit:phonePair'),
+  phoneCancelPair: () => ipcRenderer.invoke('orbit:phoneCancelPair'),
+  phoneRevoke: id => ipcRenderer.invoke('orbit:phoneRevoke', id),
+  phoneAddFolder: () => ipcRenderer.invoke('orbit:phoneAddFolder'),
+  phoneRemoveFolder: id => ipcRenderer.invoke('orbit:phoneRemoveFolder', id),
+  onPhone(listener) {
+    const handler = () => listener();
+    ipcRenderer.on('orbit:phone', handler);
+    return () => ipcRenderer.removeListener('orbit:phone', handler);
+  },
+  onThread(listener) {
+    const handler = (_event: unknown, thread: Thread) => listener(thread);
+    ipcRenderer.on('orbit:thread', handler);
+    return () => ipcRenderer.removeListener('orbit:thread', handler);
+  },
   onStream(listener) {
     const handler = (_event: unknown, payload: StreamEvent) => listener(payload);
     ipcRenderer.on('orbit:stream', handler);

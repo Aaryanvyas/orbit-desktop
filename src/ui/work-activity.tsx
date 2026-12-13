@@ -32,10 +32,11 @@ export function WorkActivity({ steps }: { steps: readonly ToolStep[] }) {
             <summary>
               <span className="work-step-number">{index + 1}</span>
               <StepStatus state={step.status}/>
-              <span className="work-step-title">{step.name.replaceAll('_', ' ')}</span>
+              <span className="work-step-title">{step.name === 'delegate' ? 'Ask ' + step.params.agent : step.name.startsWith('mcp__') ? String(step.params.server) + ' · ' + String(step.params.tool) : step.name.replaceAll('_', ' ')}</span>
               <span className="work-step-state">{stepLabels[step.status]}</span>
             </summary>
             <div className="work-step-detail">
+              {step.name === 'delegate' && <p>{step.params.task}</p>}
               {step.params.path && <p>File: <code>{String(step.params.path)}</code></p>}
               {step.params.command && <p>Command: <code>{String(step.params.command)}</code></p>}
               {step.changes?.length ? <ChangePreview changes={step.changes}/> : null}

@@ -1,3 +1,4 @@
+import { reviewSteps } from './polish-fixture';
 import { nativeImage, type WebContents } from 'electron';
 import type { AppData, Attachment, Message, Theme, Thread } from '../shared';
 import { activePath, addChild, fromLinear } from '../tree';
@@ -6,7 +7,9 @@ import { fixtureDocx } from './docx-fixture';
 import type { AttachmentStore } from './attachments';
 
 export const captureScreens = ['empty', 'chat', 'attachments', 'drop-overlay', 'canvas-code', 'canvas-preview',
-  'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu'] as const;
+  'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu', 'fleet',
+  'external', 'delegate', 'checkpoint', 'plan', 'controls', 'keys', 'mcp', 'new-task', 'phone', 'settings', 'continuity', 'continuity-small',
+  'continuity-zoom', 'library', 'personas', 'backups', 'setup-lm'] as const;
 export type FixtureScreen = (typeof captureScreens)[number] | 'chat-zoom150';
 export interface FixtureFiles { image: Attachment; pdf: Attachment; pngBytes: string; pdfBytes: string; docxBytes: string; scanBytes: string }
 
@@ -22,7 +25,12 @@ export const fixtureFetch: typeof fetch = async (input, init) => {
     && String(payload.messages.at(-2)?.content).startsWith('Visit around low tide');
   const quick = payload.messages.at(-1)?.content === 'What should I bring to a tide pool visit?';
   if (quick && payload.tools !== undefined) throw new Error('Quick ask sent tools.');
-  const parts = quick ? ['Bring shoes with good grip, a small notebook, and a tide table.',
+  const last = payload.messages.at(-1)?.content;
+  const parts = last === 'Review the outline.' ? ['Checking the outline.', ' Ready to continue.']
+    : last === 'Check the references.' ? ['References checked.']
+    : last === 'Summarize the main decisions, open questions and next steps.' ? ['Outline reviewed.']
+    : last === 'Which chapter?' ? ['The first chapter.']
+    : quick ? ['Bring shoes with good grip, a small notebook, and a tide table.',
     '\n\nCheck the tide before you leave and give yourself time to walk back.'] : compared ? [
     'Check the tide table and plan to arrive about an hour before low tide. Choose two or three sampling spots before you leave.',
     '\n\nAt each spot, write the time and a short location note before collecting anything. Take a photo so you can match the sample to its surroundings later.',
@@ -32,7 +40,7 @@ export const fixtureFetch: typeof fetch = async (input, init) => {
   const stream = new ReadableStream({
     async start(controller) {
       for (const content of parts) {
-        await new Promise(resolve => setTimeout(resolve, 125));
+        await new Promise(resolve => setTimeout(resolve, last === 'Review the outline.' ? 420 : 125));
         if (init.signal?.aborted) { controller.close(); return; }
         const delta = JSON.stringify({ choices: [{ delta: { content } }] });
         controller.enqueue(encoder.encode('data: ' + delta + '\n\n'));
@@ -163,6 +171,15 @@ export function fixtureData(theme: Theme, screen: FixtureScreen | 'a11y-review',
     question('compare-question', 'How should I plan a short visit to sample a rocky shoreline?'),
     reply('compare-original', 'Visit around low tide, when more of the shore is exposed. Start by photographing each location, then collect a labelled sample.\n\nBring jars, gloves and a field notebook. Record the time and tide height for each sample.'),
   ]));
+  if (['external', 'delegate', 'checkpoint', 'plan', 'controls'].includes(screen)) {
+    const text = screen === 'plan' ? '1. Read the field guide.\n2. Check the tide windows.\n3. Update the packing list.'
+      : screen === 'external' ? 'I can check the tide windows for North Cove before we set a time.'
+      : screen === 'checkpoint' ? 'I added waterproof labels and a spare pencil to the packing list.'
+      : 'The reviewer found two missing items in the packing list.';
+    chats.unshift(thread('fixture-review', 'Prepare a field visit', now, [
+      question('prepare', 'Check the tide and packing list for our next field visit.'), reply('answer', text, screen === 'delegate' ? { continuation: 2 } : {}),
+    ], { mode: screen === 'plan' ? 'plan' : 'act', workspace: 'Field study', workspaceId: 'fixture', steps: reviewSteps(screen) }));
+  }
   const summaryText = ['## Goal', 'Add a tide check section to field-guide.md.', '## Files changed', 'field-guide.md',
     '## Next step', 'Run the guide tests.'].join('\n\n');
   if (screen === 'agent-task') chats.unshift(thread('fixture-agent', 'Add tide checks to the guide', now, [
@@ -178,7 +195,7 @@ export function fixtureData(theme: Theme, screen: FixtureScreen | 'a11y-review',
       risks: ['Deletes files or folders'] }] }));
   if (screen === 'temporary') chats.unshift(thread('fixture-temp', 'New chat', now, [], { temporary: true }));
   if (screen === 'project') chats.unshift(thread('fixture-project-chat', 'Plan the first visit', now, [], { projectId: 'field-study' }));
-  return { ...defaultData(), theme, firstRun: false, activeConnection: 'fixture-lm', personal: { name: 'Sam', about: '', reply: '' },
+  return { ...defaultData(), theme, firstRun: false, activeConnection: 'fixture-lm', personal: { name: '', about: '', reply: '' },
     connections: [
       { id: 'fixture-lm', kind: 'lmstudio', name: 'LM Studio', url: 'http://127.0.0.1:1234/v1', model: 'Gemma 4', contextTokens: 10_000 },
       { id: 'fixture-ollama', kind: 'ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', model: 'Local Coder' },
@@ -213,9 +230,25 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
     }
     return data;
   }
-  if (screen === 'settings-appearance') {
+  if (screen.startsWith('continuity')) {
+    const card = await find('.continuity');
+    card.scrollIntoView({ block: 'center' });
+    const select = await find<HTMLSelectElement>('.continuity select');
+    select.value = '60';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    if (card.scrollWidth > card.clientWidth + 2) throw new Error('Continuity controls overflow.');
+  } else if (screen === 'phone') {
+    (await find('.phone-pairing')).scrollIntoView({ block: 'center' });
+  } else if (screen === 'keys' || screen === 'mcp' || screen === 'new-task') {
+    (await find('[data-fleet="' + (screen === 'new-task' ? 'create' : screen) + '"]')).click();
+    await find(screen === 'keys' ? '.fleet-keys' : screen === 'mcp' ? '.fleet-mcp .tool-rule' : '.fleet-form textarea');
+  } else if (['settings','library','backups','personas','setup-lm'].includes(screen)) {
+    await find('button');
+  } else if (screen === 'settings-appearance') {
     const appearance = await find('.setting-card.appearance');
     appearance.scrollIntoView({ block: 'start' });
+  } else if (screen === 'fleet') {
+    await find('.fleet-task');
   } else {
     await find('.composer');
   }
@@ -279,7 +312,17 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
     (await find('.model-chip')).click();
     await find('.model-results section button');
   }
-  if (screen === 'plan-act') {
+  if (screen === 'delegate') {
+    (await find('.work-activity summary')).click();
+    (await find('.work-step summary')).click();
+  }
+  if (screen === 'checkpoint') (await find('.tool-output summary')).click();
+  if (screen === 'controls') {
+    (await find('[aria-label="Task controls"]')).click();
+    await find('.task-controls select');
+  }
+  if (screen === 'plan') await find('.plan-start');
+  if (screen === 'plan-act' || screen === 'external') {
     const review = await find('[aria-label="Review decision"]');
     if (review.closest('form') || Array.from(review.querySelectorAll('button')).some(button => button.type !== 'button')) {
       throw new Error('Approval must be an explicit button action.');
@@ -305,6 +348,12 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
   }
   await document.fonts.ready;
   await new Promise<void>(done => setTimeout(done, 720));
+  if (screen.startsWith('continuity')) {
+    const card = await find('.continuity');
+    card.scrollIntoView({ block: 'center', behavior: 'instant' });
+    const bounds = (await find('.continuity select')).getBoundingClientRect();
+    if (bounds.bottom > innerHeight || bounds.top < 0 || bounds.right > innerWidth) throw new Error('Retry control is off screen.');
+  }
   if (screen === 'chat' || screen === 'chat-zoom150') {
     const log = await find('.thread.scroll');
     log.style.overflowAnchor = 'none';

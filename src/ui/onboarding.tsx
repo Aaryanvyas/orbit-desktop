@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { presets, type Connection, type LocalProviderKind, type ProviderKind } from '../shared';
+import { presets, requiresProviderKey, type Connection, type LocalProviderKind, type ProviderKind } from '../shared';
 import { Icon, Mark, type IconName } from './visuals';
 
 const choices: { kind: ProviderKind; hint: string; icon: IconName }[] = [
   { kind: 'lmstudio', hint: 'Use models loaded in LM Studio on this PC.', icon: 'bolt' },
   { kind: 'ollama', hint: 'Use models you’ve pulled into Ollama.', icon: 'code' },
-  { kind: 'google', hint: 'Connect with your own Google AI Studio key.', icon: 'bulb' },
+  { kind: 'openai', hint: 'Connect to GPT models with an API key.', icon: 'chat' },
+  { kind: 'anthropic', hint: 'Use Claude models with an API key.', icon: 'task' },
+  { kind: 'google', hint: 'Connect to Gemini with an API key.', icon: 'bulb' },
+  { kind: 'openrouter', hint: 'Access multiple providers with one key.', icon: 'folder' },
   { kind: 'custom', hint: 'Use an OpenAI-compatible server by URL.', icon: 'gear' },
 ];
 
@@ -139,7 +142,7 @@ export function Onboarding({ connections, onFinish, onSkip }: {
             <datalist id="onboard-models">{models.map(model => <option key={model} value={model}/>)}</datalist>
           </label>}
           {!local && <label>API key {kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
-            required={kind === 'google' && !connection.keyMask} maxLength={4096} value={key}
+            required={requiresProviderKey(connection.kind) && !connection.keyMask} maxLength={4096} value={key}
             placeholder={connection.keyMask ? 'Saved key' : 'Enter your API key'} disabled={Boolean(busy)}
             onChange={event => { setKey(event.target.value); setModels([]); setError(''); }}/></label>}
         </div>

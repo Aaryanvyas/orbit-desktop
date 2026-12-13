@@ -1,47 +1,46 @@
 # Orbit Desktop
 
-A local-first Windows app for model chat and owner-reviewed project work. Use your own model connection. History, checkpoints, and protected credentials stay in the Windows Orbit profile.
+A local-first Windows app for model chat and owner-reviewed project work. Use your own model connection. Chats, checkpoints and keys stay on this PC.
 
-## Run or build
+![Chat in the dark theme](docs/screenshots/dark/chat.png)
 
-Windows x64, Node 24, and npm 11 are required for development.
+## What it does
+
+- **Chat with your own model.** Connect LM Studio, Ollama, OpenAI, Anthropic, Google Gemini, OpenRouter or any OpenAI-compatible server.
+- **Plan, then Act.** Orbit inspects files in Plan. In Act, every file change shows a diff and every command shows a preview before it runs.
+- **Keep work going.** One switch in Settings. Orbit restarts a reply that goes silent, carries on with unfinished steps, and shows a plain status for each chat and task: Watching, Restarted, Needs you, Paused or Done.
+- **Task fleet.** Run several long tasks at once with up to 50 keys. Tasks retry with a growing wait, and a task that was running when Orbit closed continues from its checkpoint on the next launch.
+- **Phone.** Paired phones can follow tasks and control fleet work. Coding tasks stay in folders you share.
+- **MCP tools.** Connect Model Context Protocol servers and choose which tools may run.
+
+![Task fleet in the dark theme](docs/screenshots/dark/task-fleet.png)
+
+![Task controls in the dark theme](docs/screenshots/dark/task-controls.png)
+
+## Install
+
+Download `Orbit-Setup-0.3.0-x64.exe` for a per-user install, or `Orbit-Portable-0.3.0-x64.exe` to run without installing. The installers are unsigned. See [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md).
+
+## Build from source
+
+Windows x64, Node 24 and npm 11 are required.
 
 ```powershell
 npm ci --ignore-scripts
-node scripts/licenses.mjs
 npm test
-npx tsc --noEmit
+npm run lint
 npm run build
 npm start
 ```
 
-The first launch fetches the pinned Electron runtime. Run `npm run screenshots` to capture screens with synthetic data. Run `npm run dist` to build an unsigned per-user installer and portable EXE into `release/`. Packaging uses Windows .NET Framework tools. The EXEs include the Electron runtime.
+Run `npm run screenshots` to capture the screens with synthetic data, and `npm run dist` to build the installers into `release-0.3.0/`.
 
-Run `pwsh -NoProfile -File scripts/verify-dist.ps1` to verify signatures and hashes, then exercise install, launch, uninstall, and portable-cache reuse in a disposable fixture under `.cache`. The installed edition exposes **Uninstall Orbit** in the Start menu and **Orbit Desktop** in Windows Installed apps. Uninstall keeps chats and settings by default. The portable edition caches its app bundle by version and package hash under `%LOCALAPPDATA%\Orbit\portable`.
+## Documentation
 
-## Work in a project
-
-Choose **New task**, open a folder, and ask for a plan. Plan only gets read tools. **Start** switches to Act. Orbit shows every file write as a diff and every command before it runs, and nothing happens until you select **Approve**. There is no auto-approve mode. Checkpoints show a file-only restore for review.
-
-In Act, the agent can propose any PowerShell command. It runs in the task folder with secret environment variables removed, and you can stop it at any time; it stops on its own after 10 minutes. Orbit labels risky commands, such as deleting folders or using paths outside the task folder, with **Risky** and the reason, and asks a second time before running them. Commands that ask for administrator rights are blocked. If your model does not support native tool calls, choose **Text block fallback** in the connection settings.
-
-The agent keeps a checklist above the task as it works. The ring next to the send button shows how much of the model's context the task uses. Near 80 percent, Orbit summarizes older work so the task can continue; select the ring or type `/compact` to do it sooner. The full history stays in the chat.
-
-### Commands and mentions
-
-Type `/` at the start of the message box for commands: `/compact`, `/init`, `/new`, `/plan`, `/model`, `/files`, `/prompts` and `/help`. To add your own, save a Markdown file in `.orbit/commands` in a project or in the `commands` folder in Orbit's data folder. The file name becomes the command. An optional first line `description: ...` sets the menu text, and `$ARGUMENTS` marks where the words after the command go.
-
-Type `@` and a file or folder name in a task to attach it from the task folder. Files are sent as text and folders as a list of their contents, up to 8 per message.
-
-### Notes for Orbit
-
-Before each reply, Orbit reads `ORBIT.md` at the top of the task folder (or `AGENTS.md` if there is no `ORBIT.md`), plus a personal `ORBIT.md` in Orbit's data folder for every project. Type `/init` in a task to have the agent draft one; you approve the file like any other write.
-
-### Keys
-
-Use Ctrl+K for the palette, Ctrl+N for chat, Ctrl+Shift+N for a task, and Ctrl+L for the message box. Esc stops an active response.
-
-The Library accepts Orbit Android prompts, personas, and chat backups. The Phone screen reads local Companion health. Pairing and approval belong to the separate PC Companion.
+- [User guide](docs/USER-GUIDE.md): tasks, commands, hooks, keys, phone pairing and MCP servers.
+- [Release notes](RELEASE-NOTES.md)
+- [Continuity](docs/CONTINUITY.md), [security review](docs/SECURITY-REVIEW.md) and [feature comparison](docs/FEATURE-PARITY.md)
+- [Phone protocol](docs/PROTOCOL.md)
 
 ## License
 

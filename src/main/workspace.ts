@@ -4,8 +4,13 @@ import { Worker } from 'node:worker_threads';
 import ignore, { type Ignore } from 'ignore';
 
 const skipped = new Set(['node_modules', '.git', 'build', 'dist', 'release', '.next', 'target']);
-const secret = /^(?:\.env.*|id_rsa.*|credentials.*|signing.*\.properties)$|\.(?:pem|key|jks|keystore|p12|pfx)$/i;
+const secret = /^(?:\.env.*|\.npmrc|\.netrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(?:rsa|ecdsa|ed25519|dsa).*|credentials.*|signing.*\.properties|local\.properties|\.git)$|\.(?:pem|key|jks|keystore|p12|pfx)$/i;
 const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i;
+
+/** Tool and repository configuration must stay under explicit owner review. */
+export function requiresReview(file: string) {
+  return /(?:^|[\\/])(?:\.orbit|\.git(?:hub)?|\.vscode|\.idea|\.husky|\.claude|\.codex|\.clinerules|\.gitattributes|\.gitmodules|AGENTS\.md|ORBIT\.md|CLAUDE\.md)(?:[\\/]|$)/i.test(file);
+}
 
 export function isSecret(name: string) { return secret.test(name); }
 

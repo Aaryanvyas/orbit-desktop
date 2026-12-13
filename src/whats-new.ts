@@ -26,16 +26,11 @@ export function whatsNewDecision(lastSeen: string | undefined, current: string, 
   return !previous || compareVersions(previous, next, true) < 0 ? { show, record: current } : { show };
 }
 
-export const whatsNewTitle = "What's new in Orbit 0.2";
+export const whatsNewTitle = "What's new in Orbit 0.3";
 export const whatsNewItems = [
-  ['A new look', 'Night, Paper and Midnight themes, five accents and a reading font you can pick.'],
-  ['Voice typing', 'Press Ctrl+Shift+Space and talk. Windows turns your words into text on this PC.'],
-  ['Quick ask', 'Ask from any app with a shortcut. Turn it on in Settings, General.'],
-  ['Projects', 'Keep chats, instructions and files together for one piece of work.'],
-  ['Archive and pin', 'Put chats away without deleting them, or pin the ones you use most.'],
-  ['Edit and try again', 'Change a message or ask again, then use the arrows to compare versions.'],
-  ['Compare models', 'Ask another model the same thing and read both replies side by side.'],
-  ['Canvas', 'Open code or a long reply next to the chat to preview, copy or save it.'],
-  ['Temporary chat', 'A chat that is never saved and skips memory.'],
-  ['Personal', 'Tell Orbit your name and how you like replies.'],
+  ['Plan and review', 'Choose a planning model, review proposed edits and restore a checkpoint when you need to.'],
+  ['Task fleet', 'Run several tasks with separate turn limits. Pause one without interrupting the rest.'],
+  ['Phone access', 'Pair Android to follow a plan and review changes away from your desk.'],
+  ['More ways to chat', 'Press Tab to queue a follow-up, fork a conversation or export it as Markdown.'],
+  ['Tool permissions', 'Decide what can run, what needs review and what stays blocked.'],
 ] as const;

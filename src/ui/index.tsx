@@ -1,3 +1,4 @@
+import { TaskControls } from './task-controls';
 import { WhatsNew } from './whats-new';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -14,9 +15,19 @@ import { BranchArrows, CopyMessage, RetryMenu } from './message-actions';
 import { ComparisonView } from './comparison-view';
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
-import type { CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
+import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
+import { defaultContinuity } from '../shared';
+import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
+
+/** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
+function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
+  const watch = replyWatch({ enabled: settings.autoContinue, status: message.status, restarts: message.restarts,
+    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit, error: message.error, retryInSeconds: message.retryInSeconds, stallSeconds: settings.stallSeconds });
+  if (!watch) return null;
+  return <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={watch.detail}><b>{watch.label}</b><span>{watch.detail}</span></small>;
+}
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
 import { WorkActivity } from './work-activity';
@@ -25,7 +36,8 @@ import { ChangePreview } from './diff';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
-import { Library, Phone } from './library';
+import { Library, Phone, phoneDot } from './library';
+import { Fleet } from './fleet';
 import { Palette, type PaletteAction } from './palette';
 import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
@@ -37,7 +49,7 @@ const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 
-const blankData: AppData = { theme: 'system', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
+const blankData: AppData = { theme: 'dark', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
 const fixture = new URLSearchParams(location.search).get('fixture');
 type Comparison = { threadId: string; originalId: string; model: string; candidateId?: string; error?: string };
 
@@ -62,7 +74,7 @@ function App() {
   const liveSidebarWidth = useRef<number>();
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 520px)').matches);
   const [active, setActive] = useState<string>();
-  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone'>(fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
+  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'keys' || fixture === 'new-task' || fixture === 'mcp' ? 'fleet' : fixture?.startsWith('continuity') || fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
   const [draft, setDraft] = useState('');
   const drafts = useRef(new DraftCache());
   const activeThreadRef = useRef<string>();
@@ -117,6 +129,8 @@ function App() {
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
   const [mentionFiles, setMentionFiles] = useState<{ threadId: string; items: { path: string; kind: string }[] }>();
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
+  const [queue, setQueue] = useState<{ id: string; value: string }[]>([]);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const compose = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -192,6 +206,7 @@ function App() {
     const width = matchMedia('(max-width: 520px)');
     const changed = () => { setNarrow(width.matches); setNarrowSidebar(false); };
     width.addEventListener('change', changed);
+    changed();
     return () => width.removeEventListener('change', changed);
   }, []);
   const currentCanvas = useMemo(() => latestCanvas(thread?.messages ?? []), [thread?.messages]);
@@ -201,6 +216,7 @@ function App() {
     const width = matchMedia('(max-width: 1099px)');
     const changed = () => setCompact(width.matches);
     width.addEventListener('change', changed);
+    changed();
     return () => width.removeEventListener('change', changed);
   }, []);
   useEffect(() => { if (view !== 'thread') setCanvas(undefined); }, [view]);
@@ -263,11 +279,12 @@ function App() {
       if (fixture === 'canvas-code' || fixture === 'canvas-preview') setActive('fixture-canvas');
       if (fixture === 'temporary') setActive('fixture-temp');
       if (fixture === 'project') setOpenProjectId('field-study');
+      if (['external', 'delegate', 'checkpoint', 'plan', 'controls'].includes(fixture ?? '')) setActive('fixture-review');
       if (fixture === 'plan-act') setActive('fixture-act');
       if (fixture === 'agent-task') setActive('fixture-agent');
       if (fixture === 'composer-menu') setActive('fixture-act');
       if (fixture === 'task-empty') setActive('fixture-empty');
-      if (fixture === 'plan' || fixture === 'file-preview') setActive('fixture-plan');
+      if (fixture === 'file-preview') setActive('fixture-plan');
       if (fixture === 'act' || fixture === 'diff' || fixture === 'a11y-review') setActive('fixture-act');
       if (fixture === 'diff') setDiffOpen(true);
       if (fixture === 'command' || fixture === 'blocked-command') setActive('fixture-' + fixture);
@@ -296,7 +313,12 @@ function App() {
     const unsubscribeCommand = window.orbit.onCommand(event => {
       if (stream.current.threadId === event.threadId) setCommandOutput(output => output + event.delta);
     });
-    return () => { quickChat(); unsubscribe(); unsubscribeCommand(); if (stream.current.frame) cancelAnimationFrame(stream.current.frame); };
+    // Work a paired phone starts or approves shows up here as well.
+    const phoneThread = window.orbit.onThread(chat => record(chat));
+    const phoneState = () => void window.orbit.phoneStatus().then(result => { if (result.ok) setPhoneHealth(phoneDot(result.value)); });
+    phoneState();
+    const phoneChange = window.orbit.onPhone(phoneState);
+    return () => { quickChat(); unsubscribe(); unsubscribeCommand(); phoneThread(); phoneChange(); if (stream.current.frame) cancelAnimationFrame(stream.current.frame); };
   }, []);
   useEffect(() => {
     const root = document.documentElement;
@@ -319,6 +341,7 @@ function App() {
   useEffect(() => {
     if (!activeTemporary || (view === 'thread' && activeTemporary.id === active)) return;
     const id = activeTemporary.id;
+    setQueue(items => items.filter(item => item.id !== id));
     void window.orbit.closeTemporary(id);
     uploadDraft.clear(true);
     setData(previous => ({ ...previous, threads: previous.threads.filter(item => item.id !== id) }));
@@ -371,11 +394,26 @@ function App() {
     if (result.ok) { record(result.value); setStatus('Older messages summarized'); }
     else setStatus(result.error);
   }
-  async function submit(text = draft) {
+  useEffect(() => {
+    if (pending || !thread || approval || view !== 'thread' || keeping || voice.recording || uploadDraft.reading) return;
+    const next = queue.find(item => item.id === thread.id);
+    const last = thread.messages.at(-1);
+    if (!next || !connection || last?.status !== 'done' || last.role !== 'assistant') return;
+    setQueue(items => items.filter(item => item !== next));
+    void submit(next.value, true);
+  }, [pending, thread, connection, approval, queue, view, keeping, voice.recording, uploadDraft.reading]);
+
+  async function submit(text = draft, queued = false) {
     let value = text.trim();
-    const uploads = uploadDraft.files;
+    const uploads = queued ? [] : uploadDraft.files;
     if ((!value && !uploads.length) || pending || approval || uploadDraft.reading || keeping || voice.recording) return;
-    const slash = parseSlash(value);
+    if (!queued && value.startsWith('!')) {
+      if (!thread || thread.mode !== 'act') { setStatus('Open an Act task to request a command.'); return; }
+      const result = await window.orbit.command(thread.id, value.slice(1));
+      if (result.ok) { record(result.value); setDraft(''); } else setStatus(result.error);
+      return;
+    }
+    const slash = !queued && parseSlash(value);
     if (slash) {
       if (builtInCommands.some(command => command.name === slash.name)) {
         if (text === draft) setDraft('');
@@ -398,13 +436,18 @@ function App() {
     stream.current.text = '';
     stream.current.thinking = '';
     setStreamThinking('');
-    drafts.current.discard(draftSlot(target.id, target.projectId));
-    setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setDraft(''); setStatus(''); setPending(target.id);
-    const result = await window.orbit.send(target.id, value, { workspaceFiles: attachments, uploads: uploads.map(file => file.id) });
-    if (result.ok) { record(result.value); setAttachments([]); uploadDraft.clear(false); }
+    if (!queued) { drafts.current.discard(draftSlot(target.id, target.projectId)); setDraft(''); }
+    setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
+    const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id) });
+    if (result.ok) { record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
     else {
-      drafts.current.save(draftSlot(target.id, target.projectId), value);
-      if (activeThreadRef.current === target.id) { setStatus(result.error); setDraft(value); }
+      if (activeThreadRef.current === target.id) {
+        setStatus(result.error);
+        setDraft(current => [value, current].filter(Boolean).join('\n'));
+      } else if (!target.temporary) {
+        const slot = draftSlot(target.id, target.projectId);
+        drafts.current.save(slot, [value, drafts.current.read(slot)].filter(Boolean).join('\n'));
+      }
     }
     if (stream.current.frame) cancelAnimationFrame(stream.current.frame);
     stream.current = { frame: 0, text: '', thinking: '', threadId: '' };
@@ -438,6 +481,15 @@ function App() {
     setView('thread');
   }
   function composerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
+    if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && visiblePending && thread && draft.trim() && !token && !event.nativeEvent.isComposing) {
+      event.preventDefault();
+      if (draft.trim().startsWith('/') || draft.trim().startsWith('!')) { setStatus('Queue a message without a command.'); return; }
+      if (attachments.length || uploadDraft.files.length) { setStatus('Remove attachments before queuing a text follow-up.'); return; }
+      setStatus('');
+      setQueue(items => [...items, { id: thread.id, value: draft.trim() }]);
+      setDraft('');
+      return;
+    }
     if (shortcut(event.nativeEvent) === 'edit-last' && !draft && !pending && mode === 'chat') {
       const last = [...visibleMessages].reverse().find(message => message.role === 'user');
       if (last) { event.preventDefault(); setEditingMessage({ id: last.id, text: last.text }); }
@@ -473,6 +525,7 @@ function App() {
     }
     const command = menuCommands[index];
     if (!command) return;
+    if (command.name === 'side') { setDraft('/side '); placeCursor(6); return; }
     if (command.source === 'built-in' && command.name !== 'init') { setDraft(draft.slice(token.end).trimStart()); void runCommand(command.name, ''); return; }
     if (command.name === 'init') { setDraft(''); void runCommand('init', ''); return; }
     const next = '/' + command.name + ' ' + draft.slice(token.end).trimStart();
@@ -482,6 +535,36 @@ function App() {
   /** Runs a built-in command. Returns false when the name is not a built-in. */
   async function runCommand(name: string, args: string) {
     setPromptMenu(false);
+    if (name === 'clear') { await newThread('chat'); return true; }
+    if (name === 'act') { if (planReady) await startAct(); else setStatus('Request a numbered plan before starting Act.'); return true; }
+    if (name === 'controls') { if (thread || await newThread('chat')) setControlsOpen(true); return true; }
+    if (name === 'status') {
+      setStatus([mode === 'plan' && thread?.options?.plan || thread?.model || connection?.model || 'No model',
+        thread?.usedTokens ? thread.usedTokens.toLocaleString() + ' tokens used' : 'No usage reported',
+        connection?.contextTokens ? connection.contextTokens.toLocaleString() + ' context limit' : ''].filter(Boolean).join(' · '));
+      return true;
+    }
+    if (['fork', 'export', 'recap', 'side'].includes(name)) {
+      if (!thread || pending) { setStatus('Open an idle conversation first.'); return true; }
+      if (name === 'fork') {
+        const result = await window.orbit.fork(thread.id);
+        if (result.ok) { record(result.value, true); changeThread(result.value.id); } else setStatus(result.error);
+      } else if (name === 'export') await shareThread(thread, 'file');
+      else {
+        const question = name === 'recap' ? 'Summarize the main decisions, open questions and next steps.' : args.trim();
+        if (!question) { setDraft('/side '); return true; }
+        setPending(thread.id); setStatus('Reading this conversation…');
+        const answer = await window.orbit.aside(thread.id, question);
+        setPending(undefined);
+        if (activeThreadRef.current === thread.id) {
+          if (answer.ok) {
+            setFiles(undefined); setCanvas(undefined); setDiffOpen(false); setStatus('');
+            setPreview({ title: name === 'recap' ? 'Conversation recap' : 'Side question', text: answer.value });
+          } else setStatus(answer.error);
+        }
+      }
+      return true;
+    }
     if (name === 'compact') { await summarizeOlder(); return true; }
     if (name === 'init') {
       if (!inTask) { setStatus('Open a folder in a Plan or Act task first, then use /init.'); return true; }
@@ -909,7 +992,8 @@ function App() {
       const action = shortcut(event);
       if (action === 'escape' && event.defaultPrevented) return;
       if (action === 'escape') {
-        if (whatsNew) closeWhatsNew();
+        if (controlsOpen) { setControlsOpen(false); focusComposer(); }
+        else if (whatsNew) closeWhatsNew();
         else if (shortcutsOpen) setShortcutsOpen(false);
         else if (paletteOpen) setPaletteOpen(false);
         else if (saveProposal) void decideSave(false);
@@ -935,6 +1019,7 @@ function App() {
       } else if (!modal && action === 'voice' && view === 'thread' && (voice.recording || (!pending && !approval && voiceEnabled(voice.count)))) {
         if (!event.repeat) { setAddOpen(false); setPromptMenu(false); void voice.toggle(); }
       } else if (!modal && action === 'palette') setPaletteOpen(true);
+      else if (!modal && view === 'thread' && (action === 'fork' || action === 'export')) void runCommand(action, '');
       else if (!modal && action === 'new-chat') void newThread('chat');
       else if (!modal && action === 'new-task') void newThread('plan');
       else if (!modal && action === 'focus') focusComposer();
@@ -955,7 +1040,7 @@ function App() {
     window.addEventListener('keydown', handle);
     return () => window.removeEventListener('keydown', handle);
   });
-  const layered = Boolean(view !== 'thread' || whatsNew || shortcutsOpen || paletteOpen || saveProposal || taskDialog || projectDialog
+  const layered = Boolean(view !== 'thread' || controlsOpen || whatsNew || shortcutsOpen || paletteOpen || saveProposal || taskDialog || projectDialog
     || memoryDraft !== undefined || viewImage || canvas || panelOpen || modelOpen || promptMenu || addOpen);
   const wasLayered = useRef(false);
   useEffect(() => {
@@ -1070,6 +1155,7 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
           <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
@@ -1110,11 +1196,13 @@ function App() {
               <button className="icon-plain" aria-label="Show sidebar" title="Show sidebar (Ctrl+B)" onClick={() => void toggleSidebar()}><Icon name="sidebar" size={18}/></button>
               <button className="icon-plain" aria-label="New chat" title="New chat (Ctrl+N)" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/></button>
             </>}
-            {view === 'thread' && <ModelMenu connections={data.connections} selected={connection} model={thread?.model}
+            {view === 'thread' && <ModelMenu connections={data.connections} selected={connection} model={mode === 'plan' && thread?.options?.plan || thread?.model}
               open={modelOpen} toggle={() => setModelOpen(value => !value)} choose={(id, name) => void choose(id, name)}
               settings={() => { setView('settings'); setModelOpen(false); }}/>}
           </div>
           {view === 'thread' && <div className="header-actions">
+            <button type="button" className="icon-plain" disabled={Boolean(pending || approval)}
+              aria-label="Task controls" title="Models and permissions" onClick={() => void runCommand('controls', '')}><Icon name="gear" size={18}/></button>
             <button type="button" className={'icon-plain' + (thread?.temporary ? ' active' : '')}
               aria-label="Temporary chat" title="Temporary chat (Ctrl+Shift+T)"
               aria-pressed={Boolean(thread?.temporary)} onClick={toggleTemporary}><Icon name="temporary" size={18}/></button>
@@ -1123,7 +1211,11 @@ function App() {
               disabled={!canvas && !currentCanvas} onClick={toggleCanvas}><Icon name="canvas" size={18}/></button>
             {thread && !thread.temporary && <details className="share-menu">
               <summary className="icon-plain" aria-label="Share" title="Share"><Icon name="share" size={18}/></summary>
-              <div className="flyout">{(['markdown', 'file', 'json', 'code'] as const).map(kind => <button type="button" key={kind} onClick={event => {
+              <div className="flyout">
+                {mode === 'chat' && <button type="button" disabled={Boolean(pending)} onClick={event => {
+                  event.currentTarget.closest('details')!.open = false; void runCommand('fork', '');
+                }}>Fork chat</button>}
+                {(['markdown', 'file', 'json', 'code'] as const).map(kind => <button type="button" key={kind} onClick={event => {
                 event.currentTarget.closest('details')!.open = false; void shareThread(thread, kind);
               }}>{kind === 'markdown' ? 'Copy as Markdown' : kind === 'file' ? 'Export as Markdown file' : kind === 'json' ? 'Export as JSON' : 'Copy share code'}</button>)}</div>
             </details>}
@@ -1134,7 +1226,9 @@ function App() {
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
           view === 'library' ? <Library data={data} update={setData} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
-          view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> : <>
+          view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
+          view === 'fleet' ? <Fleet policy={data.externalPolicy} change={(key, permission) => setData(old => ({ ...old,
+            externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/> : <>
           {thread?.temporary && <div className="temporary-banner"><span><Icon name="temporary" size={16}/>Temporary chat. It won't be saved.</span></div>}
           {thread?.workspace && <div className="scope-bar"><Icon name="folder" size={16}/><span title={thread.workspace}>{thread.workspace}</span><button className="secondary" onClick={() => void showFiles()}>Browse files</button>{thread.instructions && <button className="secondary" onClick={() => { setFiles(undefined); setPreview({ title: 'Notes for Orbit', text: thread.instructions! }); }}>Notes</button>}</div>}
           {!historyDismissed && data.historyNotice && <div className="history-notice voice-notice" role="status">
@@ -1208,6 +1302,7 @@ function App() {
                         {message.model ?? thread?.model ?? connection?.model}
                       </small>}
                     </span><div className="answer">
+                      <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}/>
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}/></div>}
                       {message.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
@@ -1263,11 +1358,11 @@ function App() {
                   {streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText}/></div></>}
                 </div>
               </div> : null}</>}
-              {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>Command blocked <span className="risk-label">Risky</span></h2><p>{step.output}</p></div></div><pre className="command-console">{step.params.command}</pre></section>)}
+              {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>{step.name === 'run_command' ? 'Command blocked' : 'Tool blocked'}</h2><p>{step.output}</p></div></div>{step.params.command && <pre className="command-console">{step.params.command}</pre>}</section>)}
               {thread?.steps?.filter(step => step.checkpoint).map(step => <details key={step.id} className="tool-output"><summary>{step.output}</summary><button className="secondary" disabled={Boolean(approval) || visiblePending} onClick={() => void restore(step.id)}>Restore to before this step</button></details>)}
-              {planReady && <section className="approval plan-start"><div><h2>Ready to start?</h2><p className="muted">You’ll review each change before it runs.</p></div><button className="primary" onClick={() => void startAct()}>Start</button></section>}
-              {approval && !visiblePending && <section className="approval"><div className="section-label"><StepStatus state={approval.status}/><div><h2>{approval.changes ? (approval.name === 'restore' ? 'Restore workspace files' : approval.name === 'edit_file' ? 'Edit a workspace file' : 'Write a workspace file') : approval.name === 'run_command' ? (approval.shell ? 'Run a PowerShell command' : 'Run a PowerShell inspection') : approval.name === 'read_file' ? 'Read a workspace file' : approval.name === 'search_files' ? 'Search the workspace' : 'List workspace files'}</h2><p>{approval.changes ? 'Review the proposed changes before approving' : approval.name === 'run_command' ? thread?.workspace : 'Read only'}</p></div></div>
-                {approval.changes ? <><ChangePreview changes={approval.changes}/><button className="secondary diff-button" onClick={() => { setFiles(undefined); setPreview(undefined); setCanvas(undefined); setDiffOpen(!diffOpen); }}>{diffOpen ? 'Close review panel' : 'Open review panel'}</button></> : approval.name === 'run_command' ? <><pre className="command-console">{approval.params.command}</pre><RiskList risks={approval.risks}/></> : <p className="path-text">{approval.params.path ?? '.'}</p>}{approval.params.pattern && <p className="muted">{approval.params.pattern}</p>}
+              {planReady && <section className="approval plan-start"><div><h2>Ready to start?</h2><p className="muted">Act follows the permissions in Task controls.</p></div><button className="primary" onClick={() => void startAct()}>Start</button></section>}
+              {approval && !visiblePending && <section className="approval"><div className="section-label"><StepStatus state={approval.status}/><div><h2>{approval.changes ? (approval.name === 'restore' ? 'Restore workspace files' : approval.name === 'edit_file' ? 'Edit a workspace file' : 'Write a workspace file') : approval.name === 'delegate' ? 'Ask ' + approval.params.agent : approval.name.startsWith('mcp__') ? 'Call an external tool' : approval.name === 'run_command' ? (approval.shell ? 'Run a PowerShell command' : 'Run a PowerShell inspection') : approval.name === 'read_file' ? 'Read a workspace file' : approval.name === 'search_files' ? 'Search the workspace' : 'List workspace files'}</h2><p>{approval.changes ? 'Review the proposed changes before approving' : approval.name === 'delegate' ? approval.params.provider + ' · ' + approval.params.model : approval.name.startsWith('mcp__') ? approval.params.server + ' · ' + approval.params.tool : approval.name === 'run_command' ? thread?.workspace : 'Read only'}</p></div></div>
+                {approval.changes ? <><ChangePreview changes={approval.changes}/><button className="secondary diff-button" onClick={() => { setFiles(undefined); setPreview(undefined); setCanvas(undefined); setDiffOpen(!diffOpen); }}>{diffOpen ? 'Close review panel' : 'Open review panel'}</button></> : approval.name === 'delegate' ? <pre className="command-console">{approval.params.task}</pre> : approval.name.startsWith('mcp__') ? <pre className="command-console">{approval.params.arguments}</pre> : approval.name === 'run_command' ? <><pre className="command-console">{approval.params.command}</pre><RiskList risks={approval.risks}/></> : <p className="path-text">{approval.params.path ?? '.'}</p>}{approval.params.pattern && <p className="muted">{approval.params.pattern}</p>}
                 {feedback !== undefined && <label className="feedback">Feedback<input value={feedback} maxLength={2000} onChange={event => setFeedback(event.target.value)}/></label>}
                 <div className="approval-actions" role="group" aria-label="Review decision"><button type="button" className="secondary" onClick={() => void decideTool(approval, false)}>Reject</button><button type="button" className="secondary" onClick={() => feedback === undefined ? setFeedback('') : void decideTool(approval, false)}>Reject with feedback</button><button type="button" className="primary" onClick={() => approval.risks?.length ? setRiskConfirm(true) : void decideTool(approval, true)}>Approve</button></div>
                 {riskConfirm && approval.risks?.length ? <div className="risk-confirm" role="alertdialog" aria-label="Confirm risky command"><p>This command is risky. Run it anyway?</p><div className="approval-actions"><button type="button" className="secondary" autoFocus onClick={() => setRiskConfirm(false)}>Cancel</button><button type="button" className="danger" onClick={() => void decideTool(approval, true, true)}>Run risky command</button></div></div> : null}</section>}
@@ -1278,6 +1373,10 @@ function App() {
               title="Jump to latest message" onClick={jumpToLatest}><Icon name="down" size={16}/>Latest</button>}
             {status && <p className="error" role="status">{status}</p>}
             {voice.error && <VoiceNotice error={voice.error}/>}
+            <div className="queued-list scroll" aria-live="polite">{queue.filter(item => item.id === active).map((item, index) => <div className="queued-note" key={index}>
+              <span>Queued · {item.value}</span><button className="secondary" onClick={() => {
+                setQueue(items => items.filter(entry => entry !== item)); focusComposer(); setDraft(old => [old, item.value].filter(Boolean).join('\n'));
+              }}>Edit</button></div>)}</div>
             <form className="composer" onSubmit={event => { event.preventDefault(); void submit(); }}>
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}
                 empty={token.kind === 'command' ? 'No command starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
@@ -1325,7 +1424,7 @@ function App() {
                   {visiblePending ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
                 </div>
               </div>}
-            </form><div className="composer-caption">{hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
+            </form><div className="composer-caption">{visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
           </div></div>
           {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <><pre className="scroll">{preview.text}</pre>{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
           {canvas && versions.length > 0 && <Suspense fallback={null}><Canvas key={canvas.key} versions={versions} selected={canvasIndex}
@@ -1367,6 +1466,8 @@ function App() {
       </div>
     </form></div>}
     {paletteOpen && <Palette actions={actions} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>}
+    {controlsOpen && thread && <TaskControls key={thread.id} thread={thread} reads={!!data.approveReads} connection={connection}
+      save={record} close={() => { setControlsOpen(false); focusComposer(); }}/>}
     {shortcutsOpen && <Suspense fallback={null}><ShortcutsSheet close={() => setShortcutsOpen(false)}/></Suspense>}
     {toast && <div className="toast" role="status">{toast.text}
       {toast.action && <button type="button" onClick={() => { toast.action?.(); setToast(undefined); }}>Undo</button>}</div>}

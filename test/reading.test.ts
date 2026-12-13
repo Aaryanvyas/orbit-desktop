@@ -18,10 +18,10 @@ it.each([
 });
 
 it('uses the first name in the day but keeps the late greeting short', () => {
-  expect(greeting(time(5, 0), 'Sam Kim')).toBe('Good morning, Sam');
-  expect(greeting(time(12, 0), ' Sam ')).toBe('Good afternoon, Sam');
+  expect(greeting(time(5, 0), 'Orbit Demo')).toBe('Good morning, Orbit');
+  expect(greeting(time(12, 0), ' Orbit ')).toBe('Good afternoon, Orbit');
   expect(greeting(time(18, 0))).toBe('Good evening');
-  expect(greeting(time(23, 0), 'Sam')).toBe('Still up?');
+  expect(greeting(time(23, 0), 'Orbit')).toBe('Welcome to Orbit');
 });
 
 it('quotes commas, quotes and line breaks, and uses flattened cell text', () => {

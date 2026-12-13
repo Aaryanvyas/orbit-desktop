@@ -1,5 +1,13 @@
 import type { Mode, ToolCall, ToolStep, ToolName } from '../shared';
 import { todoReminder, type Todo } from '../todos';
+import { isMcpToolName } from './mcp/names';
+
+/** A tool served by an MCP server. Its name starts with mcp__ and its schema comes from the server. */
+export interface ExtraTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
 
 type Field = { type: 'string' | 'number'; maximum?: number; maxLength?: number; optional?: true };
 type Definition = { description: string; fields: Record<string, Field> };
@@ -24,8 +32,20 @@ export function toolNames(mode: Mode, level: number): ToolName[] {
   if (mode === 'plan' || level < 3) return [...reads, 'update_todos'];
   return [...reads, 'update_todos', 'write_file', 'edit_file', ...(level >= 4 ? ['run_command' as const] : []), 'ask_user', 'finish'];
 }
-export function toolDefinitions(mode: Mode, level: number) {
-  return toolNames(mode, level).map(name => {
+/** The tool that hands one task to a named sub-agent. Only offered when sub-agents exist. */
+export function delegateTool(agents: readonly { name: string; description: string }[]): ExtraTool {
+  return {
+    name: 'delegate',
+    description: 'Hand one self-contained task to a sub-agent and get its answer. Sub-agents have no tools. Available agents: ' + agents.map(agent => agent.name + ' (' + agent.description + ')').join('; '),
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['agent', 'task'],
+      properties: { agent: { type: 'string', enum: agents.map(agent => agent.name) }, task: { type: 'string', maxLength: 20_000 } },
+    },
+  };
+}
+
+export function toolDefinitions(mode: Mode, level: number, extra: readonly ExtraTool[] = []) {
+  const builtIn = toolNames(mode, level).map(name => {
     const spec = definitions[name];
     return {
       type: 'function' as const,
@@ -36,10 +56,30 @@ export function toolDefinitions(mode: Mode, level: number) {
       } },
     };
   });
+  return [...builtIn, ...extra.map(tool => ({
+    type: 'function' as const,
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }))];
 }
 
-export function validateTool(name: unknown, argumentsValue: unknown, allowed: ToolName[]): { name: ToolName; params: ToolStep['params'] } {
-  if (typeof name !== 'string' || !allowed.includes(name as ToolName)) {
+export function validateTool(name: unknown, argumentsValue: unknown, allowed: readonly string[]): { name: string; params: ToolStep['params'] } {
+  if (name === 'delegate' && allowed.includes('delegate')) {
+    // A sub-agent call needs only a short agent name and the task text. The sub-agent itself has no tools.
+    const args = argumentsValue as Record<string, unknown> | null;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
+    if (typeof args.agent !== 'string' || args.agent.length > 40 || typeof args.task !== 'string' || !args.task.trim() || args.task.length > 20_000) {
+      throw new Error('The delegate tool needs an agent name and a task.');
+    }
+    return { name, params: { agent: args.agent, task: args.task } };
+  }
+  if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
+    // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.
+    if (!argumentsValue || typeof argumentsValue !== 'object' || Array.isArray(argumentsValue)) throw new Error('Tool arguments must be a JSON object.');
+    const serialized = JSON.stringify(argumentsValue);
+    if (serialized.length > 100_000) throw new Error('The tool arguments are too large.');
+    return { name, params: { arguments: serialized } };
+  }
+  if (typeof name !== 'string' || !allowed.includes(name)) {
     throw new Error('Unknown or unavailable tool' + (typeof name === 'string' ? ' ' + name.slice(0, 80) : '') + '.');
   }
   if (!argumentsValue || typeof argumentsValue !== 'object' || Array.isArray(argumentsValue)) throw new Error('Tool arguments must be a JSON object.');
@@ -57,7 +97,7 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: To
   return { name: name as ToolName, params };
 }
 
-export function parseTool(text: string, native: ToolCall[], allowed: ToolName[]) {
+export function parseTool(text: string, native: ToolCall[], allowed: readonly string[]) {
   if (!allowed.length) return undefined;
   if (native.length) {
     if (native.length !== 1 || !native[0].id || native[0].id.length > 128) throw new Error('The provider must return one identified tool call at a time.');

@@ -1,6 +1,8 @@
 import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
+import type { FleetSnapshot, FleetTask } from './fleet-types';
+import type { McpServerStatus, McpStatus } from './main/mcp/registry';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
 export type Accent = 'sun' | 'tide' | 'nebula' | 'ember' | 'glacier';
 export type ReadingFont = 'sans' | 'serif';
@@ -10,13 +12,14 @@ export const readingFontNames: Record<ReadingFont, string> = { sans: 'Sans', ser
 export const zoomLevels = [1, 1.25, 1.5, 2] as const;
 export type Zoom = (typeof zoomLevels)[number];
 export type Mode = 'chat' | 'plan' | 'act';
-export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google';
+export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
 export interface ToolStep {
   id: string;
-  name: ToolName | 'restore';
+  /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
+  name: ToolName | 'restore' | 'delegate' | `mcp__${string}`;
   params: Record<string, string | number>;
   callId?: string;
   status: 'pending' | 'running' | 'approved' | 'rejected' | 'failed' | 'interrupted' | 'blocked';
@@ -32,6 +35,7 @@ export interface ToolStep {
 }
 
 export interface Connection {
+  effort?: import('./preferences').Effort;
   id: string;
   kind: ProviderKind;
   name: string;
@@ -42,11 +46,18 @@ export interface Connection {
   contextTokens?: number;
 }
 
+export function requiresProviderKey(kind: ProviderKind) {
+  return kind === 'openai' || kind === 'anthropic' || kind === 'openrouter' || kind === 'google';
+}
+
 export const presets: Record<ProviderKind, { label: string; url: string }> = {
   lmstudio: { label: 'LM Studio', url: 'http://127.0.0.1:1234/v1' },
   ollama: { label: 'Ollama', url: 'http://127.0.0.1:11434/v1' },
   custom: { label: 'OpenAI compatible', url: '' },
   google: { label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  openai: { label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  anthropic: { label: 'Anthropic', url: 'https://api.anthropic.com/v1' },
+  openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
 };
 
 export interface ToolCall { id: string; name: string; arguments: string }
@@ -87,6 +98,14 @@ export function uploadTooLarge(name: string, kind: Attachment['kind']) {
 export interface SendOptions { workspaceFiles?: string[]; uploads?: string[] }
 
 export interface TaskSummary { text: string; upTo: string; created: number; replaced: number }
+/** Chat continuity settings: automatic continuation and how long a silent reply is waited for. */
+export interface ContinuitySettings {
+  autoContinue: boolean;
+  stallSeconds: number;
+}
+export const stallChoices = [30, 60, 90, 180, 300] as const;
+export const defaultContinuity: ContinuitySettings = { autoContinue: true, stallSeconds: 90 };
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -95,6 +114,13 @@ export interface Message {
   model?: string;
   thinking?: string;
   thinkingMs?: number;
+  continuation?: number;
+  /** Silent replies Orbit restarted for this reply. */
+  restarts?: number;
+  /** Seconds until Orbit retries the reply it restarted. */
+  retryInSeconds?: number;
+  /** The step limit paused this reply, so the owner must send a message to continue. */
+  pausedAtLimit?: boolean;
   usedTokens?: number;
   error?: string;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
@@ -111,6 +137,7 @@ export interface ChatTree {
   active: Record<string, string>;
 }
 export interface Thread extends Partial<ChatTree> {
+  options?: import('./preferences').Options;
   id: string;
   title: string;
   mode: Mode;
@@ -173,6 +200,8 @@ export interface AppData {
   activePersona?: string;
   firstRun: boolean;
   approveReads?: boolean;
+  continuity?: ContinuitySettings;
+  externalPolicy?: import('./preferences').Options['policy'];
   memory?: MemoryItem[];
   useMemory?: boolean;
   personal?: PersonalSettings;
@@ -183,6 +212,13 @@ export interface InitialData extends AppData {
   whatsNew: { show: boolean; available: boolean };
 }
 export type PhoneHealth = { status: 'unreachable' | 'running' | 'paired'; version?: string };
+export interface PhoneDevice { id: string; name: string; added: number; lastSeen?: number; connected: boolean; fingerprint: string }
+export interface PhoneStatus {
+  available: boolean; error?: string;
+  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; hosts?: string[];
+  folders?: { id: string; name: string; path: string }[]; devices?: PhoneDevice[];
+  offer?: { qr: string; expires: number; fingerprint?: string }; qr?: { size: number; path: string };
+}
 export interface StreamEvent {
   threadId: string;
   messageId: string;
@@ -263,6 +299,14 @@ export interface Orbit {
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
+  controls(id: string): Promise<Reply<import('./preferences').ProjectControls>>;
+  preferences(id: string, value: import('./preferences').Options): Promise<Reply<Thread>>;
+  externalPolicy(key: string, permission: import('./preferences').Permission): Promise<Reply<void>>;
+  fork(id: string): Promise<Reply<Thread>>;
+  aside(id: string, question: string): Promise<Reply<string>>;
+  command(id: string, source: string): Promise<Reply<Thread>>;
+  fleetAnswer(id: string, answer: string): Promise<Reply<void>>;
+  continuity(value: ContinuitySettings): Promise<Reply<void>>;
   startAct(id: string): Promise<Reply<Thread>>;
   restore(id: string, step: string): Promise<Reply<Thread>>;
   rename(id: string, title: string): Promise<Reply<Thread>>;
@@ -273,6 +317,27 @@ export interface Orbit {
   persona(name: string | undefined): Promise<Reply<AppData>>;
   importBackup(): Promise<Reply<{ added: number; skipped: number; data: AppData } | undefined>>;
   phoneHealth(): Promise<Reply<PhoneHealth>>;
+  fleetSnapshot(): Promise<Reply<FleetSnapshot>>;
+  fleetAddKeys(input: { provider: ProviderKind; text: string; baseUrl?: string; label?: string }): Promise<Reply<{ added: number; duplicates: number; rejected: number }>>;
+  fleetUpdateKey(id: string, patch: { enabled?: boolean; label?: string }): Promise<Reply<void>>;
+  fleetRemoveKey(id: string): Promise<Reply<void>>;
+  fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number;
+    workspace?: string; confirmedWorkspace?: string; autonomy?: 'review' | 'auto' }): Promise<Reply<FleetTask>>;
+  fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
+  fleetPickWorkspace(): Promise<Reply<string | undefined>>;
+  fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
+  fleetConcurrency(value: number): Promise<Reply<void>>;
+  mcpStatus(): Promise<Reply<McpStatus>>;
+  mcpCheck(name: string, revision: string): Promise<Reply<McpServerStatus>>;
+  phoneStatus(): Promise<Reply<PhoneStatus>>;
+  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
+  phonePair(): Promise<Reply<PhoneStatus>>;
+  phoneCancelPair(): Promise<Reply<PhoneStatus>>;
+  phoneRevoke(id: string): Promise<Reply<PhoneStatus>>;
+  phoneAddFolder(): Promise<Reply<PhoneStatus>>;
+  phoneRemoveFolder(id: string): Promise<Reply<PhoneStatus>>;
+  onPhone(listener: () => void): () => void;
+  onThread(listener: (thread: Thread) => void): () => void;
   onStream(listener: (event: StreamEvent) => void): () => void;
   onCommand(listener: (event: { threadId: string; delta: string }) => void): () => void;
 }

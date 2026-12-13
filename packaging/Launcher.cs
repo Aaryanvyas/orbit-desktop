@@ -11,6 +11,11 @@ using System.Threading;
 using System.Windows.Forms;
 using Microsoft.Win32;
 
+[assembly: AssemblyCompany("Orcaonmars")]
+[assembly: AssemblyProduct("Orbit Desktop")]
+[assembly: AssemblyTitle("Orbit Desktop")]
+[assembly: AssemblyDescription("Orbit Desktop for Windows")]
+
 internal static class OrbitLauncher
 {
     private const string Marker = ".orbit-install";
@@ -348,7 +353,7 @@ internal static class OrbitLauncher
             entry.SetValue("InstallLocation", locations.InstallDirectory);
             entry.SetValue("UninstallString", command);
             entry.SetValue("DisplayIcon", AppIconPath(locations));
-            entry.SetValue("Publisher", "Orbit contributors");
+            entry.SetValue("Publisher", "Orcaonmars");
             entry.SetValue("DisplayVersion", Version());
             entry.SetValue("NoModify", 1, RegistryValueKind.DWord);
             entry.SetValue("NoRepair", 1, RegistryValueKind.DWord);

@@ -1,0 +1,70 @@
+/**
+ * Names and limits for MCP tools offered to the chat agent. Each tool gets a provider-safe name
+ * (letters, digits, underscores and dashes, 64 characters at most) that maps back to its server and tool.
+ */
+
+export interface McpToolDescriptor {
+  server: string;
+  config?: string;
+  tool: string;
+  description: string;
+  inputSchema: Record<string, unknown>;
+}
+
+export interface QualifiedMcpTool extends McpToolDescriptor {
+  /** The name the model sees, for example `mcp__notes__search`. */
+  name: string;
+}
+
+export const mcpToolLimit = 60;
+export const mcpDescriptionLimit = 300;
+const nameLimit = 64;
+
+export function isMcpToolName(name: string): boolean {
+  return name.startsWith('mcp__');
+}
+
+function clean(value: string) {
+  return value.replace(/[^a-zA-Z0-9_-]/g, '_');
+}
+
+/** A schema the model can use. Anything other than an object schema becomes an empty object. */
+export function usableSchema(schema: unknown): Record<string, unknown> {
+  if (schema && typeof schema === 'object' && !Array.isArray(schema) && (schema as { type?: unknown }).type === 'object') {
+    return schema as Record<string, unknown>;
+  }
+  return { type: 'object', properties: {} };
+}
+
+/** Give every tool a unique, provider-safe name, and keep only the first `mcpToolLimit` tools. */
+export function qualifyMcpTools(tools: readonly McpToolDescriptor[]): QualifiedMcpTool[] {
+  const taken = new Set<string>();
+  const result: QualifiedMcpTool[] = [];
+  for (const tool of tools) {
+    if (result.length >= mcpToolLimit) break;
+    const base = ('mcp__' + clean(tool.server) + '__' + clean(tool.tool)).slice(0, nameLimit);
+    let name = base;
+    for (let suffix = 2; taken.has(name); suffix++) name = base.slice(0, nameLimit - String(suffix).length - 1) + '_' + suffix;
+    taken.add(name);
+    result.push({
+      name,
+      server: tool.server,
+      config: tool.config,
+      tool: tool.tool,
+      description: tool.description.slice(0, mcpDescriptionLimit),
+      inputSchema: usableSchema(tool.inputSchema),
+    });
+  }
+  return result;
+}
+
+/** Parse the arguments the model sent. Anything that is not a JSON object becomes an empty object. */
+export function parseMcpArguments(text: unknown): Record<string, unknown> {
+  if (typeof text !== 'string') return {};
+  try {
+    const value = JSON.parse(text) as unknown;
+    return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {};
+  } catch {
+    return {};
+  }
+}
