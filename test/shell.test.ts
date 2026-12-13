@@ -67,6 +67,9 @@ it('removes secret-looking variables from the command environment', () => {
   expect(commandEnvironment({ DATABASE_URL: 'demo', NODE_OPTIONS: 'ignored' })).toEqual({});
   const env = commandEnvironment({ PATH: 'C:\\bin', OPENAI_API_KEY: 'x', GITHUB_TOKEN: 'y', DB_PASSWORD: 'z', ELECTRON_RUN_AS_NODE: '1', TEMP: 'C:\\t' });
   expect(env).toEqual({ PATH: 'C:\\bin', TEMP: 'C:\\t' });
+  // PowerShell needs these to start promptly.
+  expect(commandEnvironment({ SystemDrive: 'C:', PSModulePath: 'C:\\m', NUMBER_OF_PROCESSORS: '8' }))
+    .toEqual({ SystemDrive: 'C:', PSModulePath: 'C:\\m', NUMBER_OF_PROCESSORS: '8' });
 });
 
 it('keeps the start and end of long output for the model', () => {

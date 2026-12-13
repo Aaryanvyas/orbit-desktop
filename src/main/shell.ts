@@ -52,14 +52,22 @@ export function reviewShellCommand(source: string, workspace: string): ShellRevi
   return { risks };
 }
 
-const safeVariables = new Set(['path', 'pathext', 'systemroot', 'windir', 'temp', 'tmp', 'userprofile',
-  'appdata', 'localappdata', 'comspec', 'homedrive', 'homepath', 'programfiles', 'programfiles(x86)',
-  'programdata', 'java_home', 'android_home', 'android_sdk_root', 'lang', 'home', 'term']);
+/**
+ * Commands get an allowlisted environment: what Windows, PowerShell and common build tools need to start,
+ * and nothing that could carry a credential. PowerShell can hang at startup without SystemDrive,
+ * PSModulePath and the processor variables, so those are kept.
+ */
+const safeVariables = new Set(['path', 'pathext', 'systemroot', 'systemdrive', 'windir', 'temp', 'tmp', 'userprofile',
+  'appdata', 'localappdata', 'comspec', 'homedrive', 'homepath', 'programfiles', 'programfiles(x86)', 'programw6432',
+  'commonprogramfiles', 'commonprogramfiles(x86)', 'commonprogramw6432', 'programdata', 'allusersprofile', 'public',
+  'psmodulepath', 'number_of_processors', 'processor_architecture', 'processor_identifier', 'processor_level',
+  'processor_revision', 'os', 'driverdata', 'java_home', 'android_home', 'android_sdk_root', 'lang', 'home', 'term']);
+const secretVariable = /key|token|secret|password|passwd|credential|auth|session|cookie|private/i;
 
 export function commandEnvironment(source: NodeJS.ProcessEnv = process.env) {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined || !safeVariables.has(name.toLowerCase())) continue;
+    if (value === undefined || !safeVariables.has(name.toLowerCase()) || secretVariable.test(name)) continue;
     env[name] = value;
   }
   return env;
