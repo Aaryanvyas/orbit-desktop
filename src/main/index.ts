@@ -47,14 +47,21 @@ import { accentNames, numberedPlan, presets, readingFontNames, projectColors, th
 const milestone = 5;
 
 const origin = 'orbit://app';
-const fixtureMode = !app.isPackaged && process.argv.includes('--orbit-screenshots');
+/** Every flag that runs a fixture or QA check. Each one needs the fixture data, so it implies screenshot mode. */
+const qaFlags = new Set(['--orbit-a11y-0.2', '--orbit-damaged-upgrade', '--orbit-d2-qa', '--orbit-d2-search-qa', '--orbit-dictation-probe',
+  '--orbit-draft-qa', '--orbit-history-fixture', '--orbit-polish-access', '--orbit-polish-size', '--orbit-screenshots', '--orbit-scroll-qa',
+  '--orbit-upgrade-fixture']);
+const fixtureMode = !app.isPackaged && process.argv.some(argument => qaFlags.has(argument) || argument.startsWith('--orbit-capture='));
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-logging');
 app.commandLine.removeSwitch('remote-debugging-port');
 app.commandLine.removeSwitch('remote-debugging-pipe');
-const overrideProfile = app.commandLine.getSwitchValue('user-data-dir');
-const isolatedProfile = Boolean(overrideProfile && isAbsolute(overrideProfile));
+const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
+// A relative folder is resolved against where Orbit was started, so it is never ignored without a word.
+const overrideProfile = requestedProfile ? resolve(requestedProfile) : '';
+const isolatedProfile = Boolean(overrideProfile);
+if (requestedProfile && !isAbsolute(requestedProfile)) process.stderr.write('Using the profile folder ' + overrideProfile + '.\n');
 const captureScale = fixtureMode && process.argv.includes('--orbit-capture-hires') ? 2 : 1;
 const historyFixture = fixtureMode && process.argv.includes('--orbit-history-fixture');
 const upgradeFixture = fixtureMode && process.argv.includes('--orbit-upgrade-fixture');
@@ -1830,11 +1837,14 @@ async function ready() {
 function mainFailure(event: DiagnosticEvent) {
   diagnostics?.record(event);
   if (fixtureMode) process.stderr.write('Orbit could not complete the screenshot fixture.\n');
+  else process.stderr.write('Orbit could not start. Details are in ' + join(app.getPath('userData'), 'orbit.log') + '.\n');
   app.exit(1);
 }
 
-if (!fixtureMode && !app.requestSingleInstanceLock()) app.quit();
-else {
+if (!fixtureMode && !app.requestSingleInstanceLock()) {
+  process.stderr.write('Orbit is already open for this profile. Close that window, or start again with --user-data-dir=<an absolute folder> for a separate profile.\n');
+  app.exit(1);
+} else {
   process.on('uncaughtException', () => mainFailure('main-uncaught'));
   process.on('unhandledRejection', () => mainFailure('main-rejected'));
   app.on('child-process-gone', () => diagnostics?.record('child-process-exited'));
