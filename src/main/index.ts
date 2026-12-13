@@ -1,8 +1,10 @@
-import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { forkChat, externalKey, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
+import { hookFile, runHooks } from './hooks';
+import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
-import { checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
-import { continuationFor, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
+import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
+import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
 import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
@@ -29,13 +31,13 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
-import { listModels, probeLocalModels, providerUrl, sendSetupTest, streamChat } from './provider';
+import { HttpStatusError, listModels, probeLocalModels, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
 import { isSecret, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
-import { customCommands, projectNotes } from './commands';
+import { customCommands, discoverRules, projectNotes } from './commands';
 import { mentionedPaths } from '../composer';
 import { activeSummary, compactionCut, contextTurns, estimateContext, shouldCompact, summaryInstructions, summaryTurnId, transcriptForSummary } from './compaction';
 import { parseTodos, todoProgress } from '../todos';
@@ -48,7 +50,7 @@ import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { hostname } from 'node:os';
-import { accentNames, numberedPlan, presets, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
+import { accentNames, numberedPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
 
 const milestone = 5;
 
@@ -244,7 +246,7 @@ async function chatMcpTools(): Promise<QualifiedMcpTool[]> {
 
 function externalToolNote(tools: readonly QualifiedMcpTool[]) {
   const list = tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema }));
-  return `External tools from MCP servers the owner set up. Each call needs the owner's approval first, so use one only when it helps, and never say it ran before its result arrives. Tools: ${JSON.stringify(list)}`;
+  return `External tools from MCP servers the owner set up. Each call follows the owner's tool permissions, so use one only when it helps, and never say it ran before its result arrives. Tools: ${JSON.stringify(list)}`;
 }
 
 function appendToolResult(thread: Thread, step: ToolStep, result: string) {
@@ -257,7 +259,7 @@ async function performTool(thread: Thread, step: ToolStep) {
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
     if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
-    const result = await registry.call(String(step.params.server), String(step.params.tool), parseMcpArguments(step.params.arguments));
+    const result = await registry.call(String(step.params.server), String(step.params.tool), parseMcpArguments(step.params.arguments), String(step.params.config ?? ''));
     step.commandState = result.isError ? 'failed' : 'completed';
     return result.text || '(No output)';
   }
@@ -387,7 +389,9 @@ async function taskNotes(thread: Thread) {
   if (thread.mode === 'chat') return '';
   let scope: Workspace | undefined;
   try { scope = await taskWorkspace(thread); } catch { return thread.instructions ?? ''; }
-  const notes = await projectNotes(app.getPath('userData'), scope);
+  const files = [...mentionedPaths(lastGoal(thread.messages)),
+    ...(thread.steps ?? []).slice(-6).map(step => String(step.params.path ?? '')).filter(Boolean)];
+  const notes = await projectNotes(app.getPath('userData'), scope, thread.options?.disabled, files);
   thread.instructions = notes || undefined;
   return notes;
 }
@@ -408,13 +412,26 @@ async function promptFor(thread: Thread) {
 type ReplyBranch = { parentId: string | null; previous?: string; hint?: string;
   comparison?: { originalId: string; candidateId: string } };
 
-async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
-  emit: (event: StreamEvent) => void = emitStream) {
+function notify(body: string) {
+  if (!window || fixtureMode || window.isDestroyed() || window.isFocused() || !Notification.isSupported()) return;
+  try {
+    const toast = new Notification({ title: 'Orbit', body, silent: true });
+    toast.on('click', () => { window?.show(); window?.focus(); });
+    toast.show();
+  } catch { /* A notification failure must never change a completed reply. */ }
+}
+
+export async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
+  emit: (event: StreamEvent) => void = emitStream,
+  runtime = { stream: streamChat, save: persist, prompt: promptFor, data: state, controller: new AbortController() }) {
+  const started = Date.now();
+  connection = selectedModel(thread, connection);
+  let fallbackUsed = false;
   if (streams.has(thread.id)) throw new Error('A response is already in progress.');
-  const controller = new AbortController();
+  const controller = runtime.controller;
   streams.set(thread.id, controller);
   // Continuity state for this one user message: the replies so far, automatic continuations and stall retries.
-  const continuity = state.continuity ?? defaultContinuity;
+  const continuity = runtime.data.continuity ?? defaultContinuity;
   const runReplies: TurnSummary[] = [];
   let pendingNudge: string | undefined;
   let continuations = 0;
@@ -423,40 +440,43 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
   let subAgents: SubAgent[] = [];
   try {
     const key = connection.keyMask ? await storage.key(connection.id) : undefined;
-    // External tools from MCP servers are offered only in Act, and every call still waits for approval.
+    // Only Act can request MCP tools. Each call uses the policy for this server configuration.
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
     const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
     subAgents = thread.mode === 'chat' ? [] : await chatSubAgents(thread);
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
       ...(subAgents.length ? [delegateTool(subAgents)] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
+    // Leave enough time for two retries at the longest silence threshold.
+    const budget = Math.max(300_000, (stallRetries + 1) * (continuity.stallSeconds + 2) * 1000);
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(budget)]);
     for (let turn = 0; turn < 8 && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
       if (!branch && thread.mode !== 'chat' && connection.contextTokens) {
-        const estimate = estimateContext(await promptFor(thread), contextTurns(thread.messages, activeSummary(thread.messages, thread.summary)));
+        const estimate = estimateContext(await runtime.prompt(thread), contextTurns(thread.messages, activeSummary(thread.messages, thread.summary)));
         if (shouldCompact(Math.max(estimate, thread.usedTokens ?? 0), connection.contextTokens)) {
           // A failed summary never stops the task; older tool output is still shortened as before.
           try { await compactThread(thread, connection, key, signal); } catch { signal.throwIfAborted(); }
         }
       }
       const answer: Message = { id: comparison?.candidateId ?? randomUUID(), role: 'assistant',
-        text: '', status: 'streaming', model: connection.model };
+        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined };
       const assistant = comparison
         ? addComparison(thread, comparison.originalId, answer)
         : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null);
       const thinkingStart = performance.now();
       // A stall aborts only this attempt. The user's own stop still cancels the whole reply.
       const attempt = new AbortController();
-      const abortAttempt = () => attempt.abort();
+      const abortAttempt = () => attempt.abort(signal.reason);
       signal.addEventListener('abort', abortAttempt, { once: true });
       const watch = new StallWatch(undefined, continuity.stallSeconds * 1000);
       const stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
       try {
-        await persist();
+        await runtime.save();
+        signal.throwIfAborted();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
-        const system = [await promptFor(thread), instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
+        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
           .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
@@ -467,7 +487,7 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           turns.push({ id: '', role: 'user', text: pendingNudge });
           pendingNudge = undefined;
         }
-        const result = await streamChat(connection, key, turns, attempt.signal, delta => {
+        const request = () => runtime.stream(connection, key, turns, attempt.signal, delta => {
           watch.touch();
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
@@ -478,10 +498,20 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           assistant.thinkingMs = performance.now() - thinkingStart;
           emit({ threadId: thread.id, messageId: assistant.id, thinking });
         }, uploads, { change: waiting => {
-          watch.pause(waiting);
           emit({ threadId: thread.id, messageId: assistant.id, waiting });
         } });
-        controller.signal.throwIfAborted();
+        const result = await request().catch(error => {
+          const fallback = thread.options?.fallback;
+          if (!(error instanceof HttpStatusError) || error.status !== 429 || fallbackUsed || !fallback ||
+            fallback === connection.model || assistant.text || assistant.thinking) throw error;
+          fallbackUsed = true;
+          connection = selectedModel({ ...thread, mode: 'act' }, { ...connection, model: fallback });
+          assistant.model = fallback;
+          watch.touch();
+          return request();
+        });
+        clearInterval(stallTimer);
+        signal.throwIfAborted();
         if (!assistant.text && !result.calls.length) throw new Error('The model returned an empty reply.');
         assistant.status = 'done';
         if (result.tokens != null && result.tokens >= 0) {
@@ -497,6 +527,10 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
             allowed: turn < 7 && !signal.aborted && continuity.autoContinue });
           if (decision.action === 'stop') {
+            if (thread.options?.trusted && thread.mode !== 'chat' && turn < 7 && continuity.autoContinue && continuations < continuationLimit) {
+              const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
+              if (next) { continuations++; pendingNudge = next; continue; }
+            }
             if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
             break;
           }
@@ -507,7 +541,21 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         if (call.callId) assistant.toolCalls = result.calls;
         const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending' };
         const mcpTool = externalByName.get(step.name);
-        if (mcpTool) step.params = { server: mcpTool.server, tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
+        if (mcpTool) step.params = { server: mcpTool.server, config: mcpTool.config ?? '', tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
+        const policy = mcpTool
+          ? permissionFor({ policy: runtime.data.externalPolicy }, externalKey(mcpTool.server, mcpTool.tool, mcpTool.config))
+          : permissionFor(thread.options, step.name, runtime.data.approveReads);
+        try {
+          if (policy === 'deny') throw new Error('Blocked by your tool settings.');
+          if (thread.options?.trusted) await runHooks(await taskWorkspace(thread), thread.options.trusted, 'PreToolUse',
+            { tool: step.name, input: step.params }, signal);
+        } catch (error) {
+          signal.throwIfAborted();
+          (thread.steps ??= []).push(step);
+          step.status = 'blocked';
+          appendToolResult(thread, step, error instanceof Error ? error.message : 'Tool blocked.');
+          break;
+        }
         if (step.name === 'delegate') {
           // A sub-agent has no tools and changes nothing, so its answer comes back without an approval.
           (thread.steps ??= []).push(step);
@@ -555,7 +603,9 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
             step.status = 'failed';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'Orbit could not preview the requested file.');
           }
-          break;
+          if (step.status !== 'pending' || policy !== 'allow') break;
+          await completeTool(thread, step, true, '');
+          continue;
         }
         if (step.name === 'run_command') {
           const review = reviewCommand(String(step.params.command));
@@ -572,14 +622,14 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
             step.status = 'blocked';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'This command’s path is unavailable.');
           }
-          break;
+          if (step.status !== 'pending') break;
         }
-        if (!(state.approveReads && ['list_files', 'read_file', 'search_files'].includes(step.name))) break;
+        if (policy !== 'allow') break;
         await completeTool(thread, step, true, '');
         if (turn === 7) appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
       } catch (error) {
         const stalled = watch.stalled && !controller.signal.aborted;
-        if (stalled && stalls < stallRetries) {
+        if (stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
           // Keep the partial reply out of the next request and ask the model to pick up the next step.
           stalls += 1;
           assistant.status = 'error';
@@ -597,9 +647,11 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         clearInterval(stallTimer);
         signal.removeEventListener('abort', abortAttempt);
         emit({ threadId: thread.id, messageId: assistant.id, done: true });
-        await persist();
+        await runtime.save();
       }
     }
+    if (thread.id !== quickActive && Date.now() - started >= 15000 && thread.messages.at(-1)?.status === 'done'
+      && thread.messages.at(-1)?.role === 'assistant' && !thread.steps?.some(step => step.status === 'pending')) notify('Your reply is ready.');
   } finally { streams.delete(thread.id); }
   return thread;
 }
@@ -687,6 +739,8 @@ async function startBridge() {
 }
 
 function phoneStatus(): PhoneStatus {
+  if (fixtureMode) return { available: true, enabled: true, listening: true, hosts: ['localhost'], port: 18813,
+    offer: { qr: 'demo', expires: Date.now() + 300000 }, qr: qrPath('Demo only') };
   if (!bridge) return { available: false, error: fixtureMode ? undefined : bridgeError ?? 'Phone access is starting.' };
   const status: BridgeStatus = bridge.status();
   return { available: true, ...status, ...(status.offer ? { qr: qrPath(status.offer.qr) } : {}) };
@@ -976,7 +1030,7 @@ function handleIpc() {
     const key = expectText(secret, 4096, true).trim();
     if (!connection.model) throw new Error('Select or enter a model to save.');
     const previous = matchingConnection(connection);
-    if (connection.kind === 'google' && !key && !previous?.keyMask) throw new Error('Enter your AI Studio API key.');
+    if (requiresProviderKey(connection.kind) && !key && !previous?.keyMask) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     connection.id = previous?.id ?? randomUUID();
     if (key && !fixtureMode) {
       await storage.storeKey(connection.id, key);
@@ -1008,7 +1062,7 @@ function handleIpc() {
     const entered = expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
     const key = entered || (saved?.keyMask ? await storage.key(saved.id) : undefined);
-    if (connection.kind === 'google' && !key) throw new Error('Enter your Google AI Studio API key.');
+    if (requiresProviderKey(connection.kind) && !key) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     return sendSetupTest(connection, key);
   });
   channel('dismissSetup', async () => {
@@ -1109,6 +1163,83 @@ function handleIpc() {
   channel('preview', async (id, file) => {
     return (await taskWorkspace(findThread(id))).lines(expectText(file, 4096));
   });
+  channel('controls', async id => {
+    const thread = findThread(id);
+    if (fixtureMode && thread.workspaceId === 'fixture') return { rules: [{ id: 'guide', name: 'ORBIT.md', paths: [] }],
+      hooks: [], digest: '', agents: ['Reviewer'] };
+    const scope = thread.mode === 'chat' || !thread.workspace ? undefined : await taskWorkspace(thread);
+    const rules = scope ? await discoverRules(app.getPath('userData'), scope) : [];
+    const { hooks, digest } = scope ? await hookFile(scope) : { hooks: [], digest: '' };
+    return { rules: rules.map(({ id, name, paths }) => ({ id, name, paths })), digest,
+      hooks: hooks.map(({ event, command, args, timeout }) => ({ event, command: JSON.stringify([command, ...args]), timeout })),
+      agents: (await chatSubAgents(thread)).map(agent => agent.name) };
+  });
+  channel('preferences', async (id, value) => {
+    const thread = findThread(id);
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish this step before changing task controls.');
+    const options = optionsFor(value);
+    if (options.trusted && options.trusted !== (await hookFile(await taskWorkspace(thread))).digest)
+      throw new Error('The hooks changed. Review them again.');
+    thread.options = options;
+    await persist();
+    return thread;
+  });
+  channel('externalPolicy', async (key, permission) => {
+    const name = expectText(key, 512);
+    if (!permissions.some(item => item === permission)) throw new Error('Choose a tool permission.');
+    const policy = { ...state.externalPolicy };
+    if (permission === 'ask') delete policy[name];
+    else {
+      if (!Object.hasOwn(policy, name) && Object.keys(policy).length >= 256) throw new Error('Reset another tool to Ask first before adding a rule.');
+      policy[name] = permission as typeof permissions[number];
+    }
+    state.externalPolicy = policy;
+    await persist();
+  });
+  channel('fork', async id => {
+    const source = findThread(id);
+    canChangeChat(source);
+    const copy = forkChat(source, randomUUID(), Date.now());
+    state.threads.unshift(copy);
+    await persist();
+    return copy;
+  });
+  channel('aside', async (id, input) => {
+    const thread = findThread(id);
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending')) throw new Error('Finish the current step first.');
+    const question = expectText(input, 8000);
+    const connection = selectedModel(thread, chatConnection(thread));
+    const controller = new AbortController();
+    streams.set(thread.id, controller);
+    try {
+      const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+      const messages: Message[] = [...trimmedTurns(contextTurns(thread.messages, activeSummary(thread.messages, thread.summary))),
+        { id: '', role: 'user', text: question }];
+      const reply = await streamChat(connection, key, messages, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
+        () => {}, 'Answer this question about the conversation. Use plain text. Do not use tools.', undefined, undefined, uploads);
+      return reply.content;
+    } finally { streams.delete(thread.id); }
+  });
+  channel('commandRequest', async (id, input) => {
+    const thread = findThread(id);
+    const command = expectText(input, 800).trim();
+    if (thread.mode !== 'act') throw new Error('Start Act before requesting a command.');
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish the current step first.');
+    const scope = await taskWorkspace(thread);
+    const review = reviewShellCommand(command, scope.directory);
+    if (review.blocked) throw new Error(review.blocked);
+    if (permissionFor(thread.options, 'run_command') === 'deny') throw new Error('Commands are disabled for this task.');
+    await runHooks(scope, thread.options?.trusted, 'PreToolUse', { tool: 'run_command', input: { command } });
+    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+      throw new Error('Finish the current step first.');
+    (thread.steps ??= []).push({ id: randomUUID(), name: 'run_command', status: 'pending',
+      params: { command }, shell: true, risks: review.risks });
+    await persist();
+    return thread;
+  });
+  channel('fleetAnswer', (id, text) => requireFleet().answer(expectText(id, 128), expectText(text, 4000)));
   channel('continuity', async value => {
     const next = continuityOptions(value);
     if (!next) throw new Error('Choose on or off, and a stall limit from the list.');
@@ -1245,7 +1376,7 @@ function handleIpc() {
   });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
-  channel('mcpStatus', () => requireMcp().status());
+  channel('mcpStatus', () => fixtureMode ? { servers: [{ name: 'Field guide', command: 'guide', tools: ['lookup', 'tides'] }], problems: [] } : requireMcp().status());
   channel('mcpCheck', name => requireMcp().check(expectText(name, 40)));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
@@ -1756,7 +1887,7 @@ async function screenshots() {
     const files = await attachmentFixtures(uploads);
     let buttonCount = 0;
     try {
-      const audited = [...captureScreens, 'library', 'backups', 'personas', 'phone', 'setup-lm'] as const;
+      const audited = captureScreens;
       for (const screen of audited) {
         const isCapture = (captureScreens as readonly string[]).includes(screen);
         state = fixtureData('dark', isCapture ? screen as FixtureScreen : 'empty', files);
@@ -1768,6 +1899,7 @@ async function screenshots() {
           else await window.webContents.executeJavaScript('new Promise(resolve => setTimeout(resolve, 250))');
           buttonCount += await namedButtons(window.webContents, screen);
           if (screen === 'empty') await checkKeyboard(window.webContents);
+          if (screen === 'chat') await checkConversation(window.webContents);
         } finally { window.destroy(); window = undefined; await uploads.close(); }
       }
       state = fixtureData('dark', 'plan-act');
@@ -1818,9 +1950,16 @@ async function screenshots() {
         window = makeWindow();
         try {
           await window.loadURL(origin + '/?fixture=' + screen);
-          window.webContents.setZoomFactor(screen === 'chat-zoom150' ? 1.5 : 1);
+          const small = screen === 'continuity-small' || screen === 'continuity-zoom';
+          if (small) window.setContentSize(800, 600);
+          window.webContents.setZoomFactor(screen === 'continuity-zoom' ? 2 : screen === 'chat-zoom150' ? 1.5 : 1);
           await prepareCapture(window.webContents, screen, files);
-          const image = await captureFixture(window);
+          if (small) {
+            await settleFixture(window.webContents);
+            await window.webContents.executeJavaScript("document.querySelector('.continuity').scrollIntoView({block:'center',behavior:'instant'})");
+            await settleFixture(window.webContents);
+          }
+          const image = small ? await captureFixture(window, 800, 600) : await captureFixture(window);
           if (screen === 'compare') await verifyComparison(window.webContents, files);
           const name = screen + '-' + (theme === 'dark' ? 'night' : 'paper') + '.png';
           await writeFile(join(destination, name), image);
@@ -1931,6 +2070,7 @@ async function ready() {
   nativeTheme.themeSource = state.theme === 'midnight' ? 'dark' : state.theme;
   handleIpc();
   fleet = new FleetService({
+    onFinished: () => notify('A fleet task finished.'),
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
     secrets: {

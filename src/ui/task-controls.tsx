@@ -1,0 +1,75 @@
+import { useEffect, useState } from 'react';
+import type { Connection, Thread } from '../shared';
+import { efforts, modelKey, permissions, permissionFor, type Options, type ProjectControls, type Effort } from '../preferences';
+
+const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
+  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections' };
+
+export function TaskControls({ thread, connection, close, save, reads }: {
+  thread: Thread; connection?: Connection; close: () => void; save: (thread: Thread) => void; reads: boolean;
+}) {
+  const [value, set] = useState<Options>(thread.options ?? {});
+  const [info, setInfo] = useState<ProjectControls>();
+  const [error, setError] = useState('');
+  const task = thread.mode !== 'chat';
+  const model = thread.mode === 'plan' && value.plan?.trim() || thread.model || connection?.model || '';
+  const key = modelKey(connection?.id ?? '', model);
+  useEffect(() => {
+    void window.orbit.controls(thread.id).then(result => {
+      if (!result.ok) { setError(result.error); return; }
+      setInfo(result.value);
+      set(current => current.trusted && current.trusted !== result.value.digest ? { ...current, trusted: undefined } : current);
+    });
+  }, [thread.id]);
+  const disabled = value.disabled ?? [];
+  return <div className="overlay"><form className="modal task-controls scroll" aria-modal="true" role="dialog"
+    aria-label={task ? "Task controls" : "Chat controls"} onSubmit={event => {
+      event.preventDefault();
+      void window.orbit.preferences(thread.id, value).then(result => {
+        if (result.ok) { save(result.value); close(); } else setError(result.error);
+      });
+    }}>
+    <header><h2>{task ? 'Task controls' : 'Chat controls'}</h2><button type="button" autoFocus className="secondary" onClick={close}>Cancel</button></header>
+    {task && <label>Planning model<input value={value.plan ?? ''} maxLength={200} placeholder="Use the current model"
+      onChange={event => set({ ...value, plan: event.target.value })}/></label>}
+    <label>Rate limit fallback<input value={value.fallback ?? ''} maxLength={200} placeholder="Optional model ID"
+      onChange={event => set({ ...value, fallback: event.target.value })}/></label>
+    <small>Models use the current provider. Orbit tries the fallback once if the provider is busy.</small>
+    {model && connection && connection.kind !== 'anthropic' && <label>Reasoning effort<select value={value.effort?.[key] ?? ''}
+      onChange={event => {
+        const effort = { ...value.effort };
+        if (!event.target.value) delete effort[key]; else effort[key] = event.target.value as Effort;
+        set({ ...value, effort });
+      }}><option value="">Model default</option>{efforts.map(level => <option value={level} key={level}>{level[0].toUpperCase() + level.slice(1)}</option>)}</select></label>}
+    {model && <small>Current model · {model}</small>}
+    <label>Reply style<select value={value.output ?? ''} onChange={event => set({ ...value, output: event.target.value as Options['output'] })}>
+      <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
+    {task && <>
+      <h3>Tool permissions</h3>
+      <small>Allow skips review for this task. General PowerShell commands always need your approval.</small>
+      {Object.entries(tools).map(([name, label]) => <label key={name}>{label}
+        <select value={permissionFor(value, name, reads)} onChange={event => set({ ...value,
+          policy: { ...value.policy, [name]: event.target.value as typeof permissions[number] } })}>
+          {permissions.map(mode => <option value={mode} key={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
+        </select></label>)}
+      <h3>Instructions</h3>
+      {info && !info.rules.length && <small>Add ORBIT.md to the project to share instructions.</small>}
+      {info?.rules.map(rule => <label key={rule.id}>{rule.name} {rule.paths.join(', ')}
+        <input type="checkbox" checked={!disabled.includes(rule.id)} onChange={event => set({ ...value,
+          disabled: event.target.checked ? disabled.filter(id => id !== rule.id) : [...disabled, rule.id] })}/></label>)}
+      <h3>Sub-agents</h3>
+      <small>{info?.agents.join(' · ') || 'Add a Markdown file to .orbit/agents to delegate a read-only question.'}</small>
+      <h3>Project hooks</h3>
+      {info && !info.hooks.length && <small>Add commands to .orbit/hooks.json to check tools or continue a task.</small>}
+      {info?.hooks.map((hook, index) => <div key={index}>{hook.event} · {hook.timeout / 1000} s<pre>{hook.command}</pre></div>)}
+      {!!info?.hooks.length && <small>Trusted commands run locally with your account and can change files. Review the scripts they call.</small>}
+      {info && (!!info.hooks.length || value.trusted) && <label>Trust these hooks for this task
+        <input type="checkbox" checked={!!value.trusted && value.trusted === info.digest}
+          onChange={event => set({ ...value, trusted: event.target.checked ? info.digest : undefined })}/></label>}
+    </>}
+    <footer>
+      {error && <p role="alert" className="error">{error}</p>}
+      <button type="submit" className="primary">Save changes</button>
+    </footer>
+  </form></div>;
+}

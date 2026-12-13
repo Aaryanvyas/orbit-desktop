@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { accentNames, defaultContinuity, presets, readingFontNames, stallChoices, themeNames, zoomLevels, type Accent, type AppData,
+import { accentNames, defaultContinuity, presets, requiresProviderKey, readingFontNames, stallChoices, themeNames, zoomLevels, type Accent, type AppData,
   type Connection, type ReadingFont, type Theme, type Thread, type Zoom } from '../shared';
 import { ArchivedChats, Memory, Personal } from './personal';
 import { Icon } from './visuals';
@@ -99,7 +99,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
             <label>Connection name<input value={edit.name} maxLength={80} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
             <label className="wide">Base URL<input value={edit.url} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>
             <label>Model<input value={edit.model} list="available-models" placeholder="Enter a model ID" maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
-            <label>API key <span className="muted">{edit.kind === 'google' ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off" maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>
+            <label>API key <span className="muted">{requiresProviderKey(edit.kind) ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off" maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>
             <label>Context length (tokens)<input type="number" min={1} max={1000000000} step={1} value={edit.contextTokens ?? ''}
               onChange={event => setEdit({ ...edit, contextTokens: event.target.value ? Number(event.target.value) : undefined })}/></label>
             <label>Agent tool protocol<select value={edit.toolProtocol ?? 'native'} onChange={event => setEdit({ ...edit, toolProtocol: event.target.value as Connection['toolProtocol'] })}><option value="native">Native tool calling</option><option value="text">Text block fallback</option></select></label>
@@ -110,19 +110,19 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
       <section className="setting-card">
-        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Workspace approvals</h2><p>Every edit and command requires your approval.</p></div></div>
+        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {
           const value = event.target.checked;
           void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
       </section>
-      <section className="setting-card">
-        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Continuity</h2><p>Keep a plan going when a step is not finished, and retry a reply that stops responding.</p></div></div>
+      <section className="setting-card continuity">
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Continuity</h2><p>Orbit retries a silent reply up to twice.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
-        }}/> Continue automatically when a plan is not finished</label>
-        <label className="field-inline">Wait for a silent reply for <select value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
+        }}/> Continue unfinished steps automatically</label>
+        <label className="field-inline">Retry after <select value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), stallSeconds: Number(event.target.value) };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
         }}>{stallChoices.map(seconds => <option key={seconds} value={seconds}>{seconds < 120 ? seconds + ' seconds' : seconds / 60 + ' minutes'}</option>)}</select></label>

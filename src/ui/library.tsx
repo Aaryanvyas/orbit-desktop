@@ -116,14 +116,14 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <p className="muted">Off by default. With it on, phones signed in to your own Tailscale account can reach this PC away from home. Orbit never accepts connections from the open internet.</p>
     </section>
     <section className="setting-card">
-      <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Folders your phone can use</h2><p>Your phone can start tasks only in these folders and their subfolders. Every edit and command still waits for an approval.</p></div></div>
+      <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Folders your phone can use</h2><p>Phone coding tasks stay in shared folders. Task controls determine which tools require approval.</p></div></div>
       {status?.folders?.length ? <ul className="phone-list">{status.folders.map(folder => <li key={folder.id}><span><strong>{folder.name}</strong><span className="muted">{folder.path}</span></span>
         <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneRemoveFolder(folder.id))}>Remove</button></li>)}</ul>
         : <p className="muted">No folders yet.</p>}
       <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
     <section className="setting-card">
-      <div className="section-label"><span className="section-icon"><Icon name="check"/></span><div><h2>Pair a phone</h2><p>In Orbit on your phone, open PC and scan this code. It works once and for five minutes.</p></div></div>
+      <div className="section-label"><span className="section-icon"><Icon name="check"/></span><div><h2>Pair a phone</h2><p>Open Desktop task fleet in PC Companion on your phone. Paste this code or choose its QR image. It works once and expires in five minutes.</p></div></div>
       {offer && status?.qr ? <div className="phone-pairing">
         <svg className="phone-qr" role="img" aria-label="Pairing code" viewBox={'-4 -4 ' + (status.qr.size + 8) + ' ' + (status.qr.size + 8)} shapeRendering="crispEdges">
           <rect x="-4" y="-4" width={status.qr.size + 8} height={status.qr.size + 8} fill="#ffffff"/><path d={status.qr.path} fill="#000000"/></svg>

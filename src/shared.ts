@@ -293,6 +293,13 @@ export interface Orbit {
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
+  controls(id: string): Promise<Reply<import('./preferences').ProjectControls>>;
+  preferences(id: string, value: import('./preferences').Options): Promise<Reply<Thread>>;
+  externalPolicy(key: string, permission: import('./preferences').Permission): Promise<Reply<void>>;
+  fork(id: string): Promise<Reply<Thread>>;
+  aside(id: string, question: string): Promise<Reply<string>>;
+  command(id: string, source: string): Promise<Reply<Thread>>;
+  fleetAnswer(id: string, answer: string): Promise<Reply<void>>;
   continuity(value: ContinuitySettings): Promise<Reply<void>>;
   startAct(id: string): Promise<Reply<Thread>>;
   restore(id: string, step: string): Promise<Reply<Thread>>;

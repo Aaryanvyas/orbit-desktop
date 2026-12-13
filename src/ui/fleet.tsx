@@ -1,3 +1,4 @@
+import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
@@ -54,7 +55,9 @@ function taskTone(task: FleetTask) {
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Keys, concurrency and tasks for the fleet. Each running task holds one key. */
-export function Fleet({ close }: { close: () => void }) {
+export function Fleet({ close, policy, change }: { close: () => void; policy?: Record<string, Permission>; change: (key: string, mode: Permission) => void }) {
+  const [section, setSection] = useState('tasks');
+  const [answers, setAnswers] = useState<Record<string, string>>({});
   const [snapshot, setSnapshot] = useState<FleetSnapshot>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
@@ -108,7 +111,7 @@ export function Fleet({ close }: { close: () => void }) {
 
   return <section className="settings scroll fleet"><div className="page-inner">
     <div className="page-heading">
-      <div><h1>Task fleet</h1><p>Run several long tasks at once. Each task takes one API key at a time, and Orbit keeps an eye on each one so it doesn't stall or drift.</p></div>
+      <div><h1>Task fleet</h1><p>Track progress, review requests and manage connections.</p></div>
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
     {notice && <p className="error" role="status">{notice}</p>}
@@ -119,12 +122,16 @@ export function Fleet({ close }: { close: () => void }) {
       <Stat label="Keys ready" value={totals ? `${totals.ready} of ${totals.keys}` : '…'}/>
       <Stat label="Requests" value={compact.format(totals?.requests ?? 0)}/>
       <Stat label="Tokens" value={compact.format(totals?.tokens ?? 0)}/>
-      <Stat label="Rate limits hit" value={compact.format(totals?.rateLimits ?? 0)}/>
+      <Stat label="Rate limits" value={compact.format(totals?.rateLimits ?? 0)}/>
     </div>
 
-    <section className="setting-card">
+    <nav className="fleet-nav" aria-label="Fleet sections">
+      {Object.entries({ tasks: 'Tasks', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
+        <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
+    </nav>
+    {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keys</h2>
-        <p>Keep up to {fleetLimits.maxKeys} keys from one or more providers. Keys are encrypted by Windows and never shown again. A key that hits a rate limit rests for a while, and the other keys keep working.</p></div></div>
+        <p>Windows encrypts up to {fleetLimits.maxKeys} keys. Orbit switches keys when a provider asks it to wait.</p></div></div>
       <div className="fleet-form">
         <label>Provider
           <select value={provider} onChange={event => setProvider(event.target.value as typeof provider)}>
@@ -164,13 +171,13 @@ export function Fleet({ close }: { close: () => void }) {
           onChange={event => void run(() => window.orbit.fleetConcurrency(Number(event.target.value)))}/>
         <strong>{snapshot?.concurrency ?? fleetLimits.defaultConcurrency}</strong>
       </label>
-    </section>
+    </section>}
 
-    <section className="setting-card">
+    {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>New task</h2>
-        <p>Describe the result you want. Orbit works toward it one turn at a time, saves a checkpoint after each step, and keeps going until the model reports it done or you stop it.</p></div></div>
+        <p>Choose a model and describe the result you want. Add a folder to work with files.</p></div></div>
       <div className="fleet-form">
-        <label>Title <span className="hint">optional</span>
+        <label>Title (optional)
           <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
         </label>
         <label>Model
@@ -206,24 +213,24 @@ export function Fleet({ close }: { close: () => void }) {
           </div>}
         </fieldset>}
         <label className="fleet-wide">Goal
-          <textarea rows={5} value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="For example: review the billing service for retry bugs and save the findings to a markdown report in C:\Projects\billing." onChange={event => setGoal(event.target.value)}/>
+          <textarea rows={5} value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
           <button disabled={busy || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
             title, goal, model, provider: taskProvider, maxTurns,
             ...(folder ? { workspace: folder, autonomy } : {}),
           }), () => {
-            setGoal(''); setTitle(''); setAutoAccepted(false);
+            setGoal(''); setTitle(''); setAutoAccepted(false); setSection('tasks');
           })}>Start task</button>
         </div>
       </div>
-    </section>
+    </section>}
 
-    <section className="setting-card fleet-mcp">
+    {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
-        <p>Servers listed in mcp.json in the Orbit data folder. Checking one starts it, lists its tools, and stops it. Orbit does not call their tools yet.</p></div></div>
+        <p>Check a server to choose which tools can run in Act. Each call starts a fresh process.</p></div></div>
       {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
-      {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">No MCP servers are set up.</p>}
+      {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
         {mcp.servers.map(server => <li key={server.name}>
           <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.command}</small></span>
@@ -236,27 +243,45 @@ export function Fleet({ close }: { close: () => void }) {
                 .finally(() => { setChecking(undefined); void refreshMcp(); });
             }}>{checking === server.name ? 'Checking' : 'Check'}</button>
           </span>
-          {server.tools && <span className="fleet-key-usage">{server.tools.join(', ')}</span>}
+          {server.tools?.map(tool => {
+            const key = externalKey(server.name, tool, server.config);
+            return <label className="fleet-key-usage tool-rule" key={key}>{tool}
+              <select aria-label={server.name + ' · ' + tool} value={policy?.[key] ?? 'ask'} disabled={busy}
+                onChange={event => {
+                  const mode = event.target.value as Permission;
+                  void run(() => window.orbit.externalPolicy(key, mode), () => change(key, mode));
+                }}>
+                {permissions.map(p => <option value={p} key={p}>{p === 'ask' ? 'Ask first' : p === 'allow' ? 'Always allow' : 'Deny'}</option>)}
+              </select></label>;
+          })}
           {server.error && <span className="fleet-key-note">{server.error}</span>}
         </li>)}
       </ul>}
-    </section>
+    </section>}
 
-    <section className="fleet-tasks" aria-label="Tasks">
-      <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Nothing running yet. Start a task above.'}</p></div></div>
+    {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
+      <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Add a key, then choose New task to start working.'}</p></div></div>
       {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
             <small>{statusLabels[task.status]}{task.health !== 'finished' && healthLabels[task.health] ? ` · ${healthLabels[task.health]}` : ''} · {task.turns.length} of {task.maxTurns} turns · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
-            {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running') && <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
-            {(task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
+            {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
+            {!task.question && !task.approval && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
             {task.status !== 'done' && task.status !== 'stopped' && <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'stop'))}>Stop</button>}
             <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
         {task.workspace && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
+        {task.question && <form className="fleet-approval" onSubmit={event => {
+          event.preventDefault();
+          void run(() => window.orbit.fleetAnswer(task.id, answers[task.id]), () => setAnswers(old => ({ ...old, [task.id]: '' })));
+        }}>
+          <label>{task.question}<textarea maxLength={4000} value={answers[task.id] ?? ''}
+            onChange={event => setAnswers({ ...answers, [task.id]: event.target.value })}/></label>
+          <button className="primary" disabled={busy || !answers[task.id]?.trim()}>Send answer</button>
+        </form>}
         {task.approval && <div className="fleet-approval">
           <strong>{task.approval.summary}</strong>
           <pre>{task.approval.detail}</pre>
@@ -279,7 +304,7 @@ export function Fleet({ close }: { close: () => void }) {
           </li>)}
         </ol>}
       </article>)}
-    </section>
+    </section>}
   </div></section>;
 }
 

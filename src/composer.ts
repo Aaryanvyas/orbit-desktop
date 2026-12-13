@@ -16,6 +16,14 @@ export const commandLimits = { files: 60, bytes: 16_000, description: 120 } as c
 export const commandNamePattern = /^[a-z0-9][a-z0-9-]{0,39}$/;
 
 export const builtInCommands: readonly SlashCommand[] = [
+  { name: 'act', description: 'Accept a numbered plan and start working', source: 'built-in', task: true },
+  { name: 'clear', description: 'Open a fresh conversation and keep this one', source: 'built-in' },
+  { name: 'status', description: 'Show model and context usage', source: 'built-in' },
+  { name: 'recap', description: 'Summarize this conversation in a side panel', source: 'built-in' },
+  { name: 'side', description: 'Ask a question without adding it to this chat', source: 'built-in' },
+  { name: 'fork', description: 'Make an independent copy of this chat', source: 'built-in' },
+  { name: 'export', description: 'Save this conversation as Markdown', source: 'built-in' },
+  { name: 'controls', description: 'Change reasoning, models and permissions', source: 'built-in' },
   { name: 'compact', description: 'Summarize older messages to free up context', source: 'built-in' },
   { name: 'init', description: 'Draft an ORBIT.md with notes about this project', source: 'built-in', task: true },
   { name: 'new', description: 'Start a new chat or task of the same kind', source: 'built-in' },

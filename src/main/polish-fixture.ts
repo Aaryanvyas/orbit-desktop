@@ -2,6 +2,16 @@ import type { WebContents } from 'electron';
 import type { Message, Thread } from '../shared';
 import { fromLinear } from '../tree';
 
+export function reviewSteps(screen: string): NonNullable<Thread['steps']> {
+  if (screen === 'external') return [{ id: 'external', name: 'mcp__guide__lookup', status: 'pending',
+    params: { server: 'Field guide', tool: 'lookup', arguments: JSON.stringify({ location: 'North cove', topic: 'Tide windows' }, null, 2) } }];
+  if (screen === 'checkpoint') return [{ id: 'saved', name: 'edit_file', status: 'approved', checkpoint: true,
+    output: 'Updated field-guide.md', params: { path: 'field-guide.md' } }];
+  if (screen === 'delegate') return [{ id: 'review', name: 'delegate', status: 'approved',
+    params: { agent: 'Reviewer', task: 'Check the equipment list for omissions.' }, output: 'Add waterproof labels and a spare pencil.' }];
+  return [];
+}
+
 const fence = String.fromCharCode(96).repeat(3);
 
 export function largeChat(): Thread {
@@ -85,6 +95,34 @@ export async function namedButtons(contents: WebContents, screen: string) {
     if (!buttons.length) throw new Error('No accessible buttons were found in ' + screen);
     return buttons.length;
   } finally { if (!attached) contents.debugger.detach(); }
+}
+
+export async function checkConversation(contents: WebContents) {
+  const run = (script: string) => contents.executeJavaScript(script);
+  async function enter(text: string, key = 'Enter') {
+    await run("document.querySelector('.composer textarea').focus()");
+    await contents.insertText(text);
+    await waitFor(contents, "document.querySelector('.composer textarea').value === " + JSON.stringify(text));
+    await run("document.querySelector('.composer textarea').dispatchEvent(new KeyboardEvent('keydown', { key: " +
+      JSON.stringify(key) + ", bubbles:true, cancelable:true }))");
+  }
+  await enter('Review the outline.');
+  await waitFor(contents, "!!document.querySelector('.composer [aria-label=Stop]')");
+  await enter('Check the references.', 'Tab');
+  await waitFor(contents, "!!document.querySelector('.queued-note')");
+  await waitFor(contents, "document.querySelector('.last-reply .markdown')?.textContent.includes('References checked.')");
+  await enter('/side Which chapter?');
+  await waitFor(contents, "document.querySelector('.side-panel')?.textContent.includes('The first chapter.')");
+  const transcript = "document.querySelector('.thread.scroll').textContent";
+  if (await run(transcript + ".includes('Which chapter?')")) throw new Error('A side question entered the transcript.');
+  await run("document.querySelector('.side-panel button').click()");
+  await enter('/recap');
+  await waitFor(contents, "document.querySelector('.side-panel')?.textContent.includes('Outline reviewed.')");
+  if (await run(transcript + ".includes('Outline reviewed.')")) throw new Error('A recap entered the transcript.');
+  await run("document.querySelector('.side-panel button').click()");
+  await run("window.dispatchEvent(new KeyboardEvent('keydown', { key:'F', ctrlKey:true, shiftKey:true, cancelable:true }))");
+  await waitFor(contents, "document.querySelector('.sidebar')?.textContent.includes('Fork of')");
+  await waitFor(contents, transcript + ".includes('References checked.')");
 }
 
 export async function checkKeyboard(contents: WebContents) {

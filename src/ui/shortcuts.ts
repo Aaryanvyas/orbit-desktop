@@ -1,11 +1,12 @@
 export type Shortcut = 'palette' | 'new-chat' | 'new-task' | 'focus' | 'escape' | 'sidebar' | 'attach' | 'temporary' | 'canvas'
-  | 'voice' | 'settings' | 'shortcuts' | 'copy-reply' | 'copy-code' | 'edit-last';
+  | 'voice' | 'settings' | 'shortcuts' | 'copy-reply' | 'copy-code' | 'edit-last' | 'export' | 'fork';
 
 export const shortcutRows: [string, string][] = [
   ['Ctrl+N', 'New chat'], ['Ctrl+Shift+N', 'New Plan/Act task'], ['Ctrl+Shift+T', 'Temporary chat'],
   ['Ctrl+K', 'Search'], ['Ctrl+L', 'Focus composer'], ['Ctrl+B', 'Toggle sidebar'], ['Ctrl+.', 'Canvas'],
   ['Ctrl+U', 'Add photos and files'], ['Ctrl+Shift+C', 'Copy last reply'], ['Ctrl+Shift+;', 'Copy last code block'],
   ['Ctrl+,', 'Settings'], ['Ctrl+/', 'Keyboard shortcuts'], ['Esc', 'Stop the reply or close the dialog'],
+  ['Ctrl+Shift+E', 'Export Markdown'], ['Ctrl+Shift+F', 'Fork chat'], ['Tab', 'Queue a follow-up during a reply'],
   ['Up arrow', 'Edit last message'], ['Ctrl+Shift+Space', 'Voice typing'],
 ];
 
@@ -16,6 +17,8 @@ export function shortcut(event: Key): Shortcut | undefined {
   if (key === 'escape' && !event.ctrlKey) return 'escape';
   if (!event.ctrlKey) return key === 'arrowup' && !event.shiftKey ? 'edit-last' : undefined;
   if (event.shiftKey && key === ' ') return 'voice';
+  if (event.shiftKey && key === 'e') return 'export';
+  if (event.shiftKey && key === 'f') return 'fork';
   if (event.shiftKey && key === 'c') return 'copy-reply';
   if (event.shiftKey && (key === ';' || key === ':')) return 'copy-code';
   if (key === 'n') return event.shiftKey ? 'new-task' : 'new-chat';
