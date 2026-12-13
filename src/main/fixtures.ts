@@ -6,7 +6,7 @@ import { fixtureDocx } from './docx-fixture';
 import type { AttachmentStore } from './attachments';
 
 export const captureScreens = ['empty', 'chat', 'attachments', 'drop-overlay', 'canvas-code', 'canvas-preview',
-  'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu'] as const;
+  'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu', 'fleet'] as const;
 export type FixtureScreen = (typeof captureScreens)[number] | 'chat-zoom150';
 export interface FixtureFiles { image: Attachment; pdf: Attachment; pngBytes: string; pdfBytes: string; docxBytes: string; scanBytes: string }
 
@@ -216,6 +216,9 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
   if (screen === 'settings-appearance') {
     const appearance = await find('.setting-card.appearance');
     appearance.scrollIntoView({ block: 'start' });
+  } else if (screen === 'fleet') {
+    const tasks = await find('.fleet-tasks');
+    tasks.scrollIntoView({ block: 'start' });
   } else {
     await find('.composer');
   }

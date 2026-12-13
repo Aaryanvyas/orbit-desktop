@@ -35,6 +35,8 @@ import { activeSummary, compactionCut, contextTurns, estimateContext, shouldComp
 import { parseTodos, todoProgress } from '../todos';
 import type { PhoneStatus } from '../shared';
 import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodePersona, encodePrompts, mergeChats, phoneHealth, validatePrompt } from './phone';
+import { FleetService } from './fleet/service';
+import { fleetFixture } from './fleet/fixture';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
@@ -72,6 +74,7 @@ app.enableSandbox();
 let window: BrowserWindow | undefined;
 let diagnostics: DesktopDiagnostics | undefined;
 let storage: Storage;
+let fleet: FleetService | undefined;
 let uploads: AttachmentStore;
 let closingUploads = false;
 let state: AppData;
@@ -561,6 +564,11 @@ function phoneStatus(): PhoneStatus {
 function requireBridge() {
   if (!bridge) throw new Error(bridgeError ?? 'Phone access is unavailable.');
   return bridge;
+}
+
+function requireFleet(): FleetService {
+  if (!fleet) throw new Error('Task fleet is still starting. Try again in a moment.');
+  return fleet;
 }
 
 function channel(channelName: string, handle: (...args: unknown[]) => unknown, use: 'main' | 'quick' | 'either' = 'main') {
@@ -1081,6 +1089,13 @@ function handleIpc() {
   });
   channel('phoneRemoveFolder', async id => { await requireBridge().removeFolder(expectText(id, 64)); return phoneStatus(); });
   channel('phoneHealth', () => fixtureMode ? { status: 'running', version: '0.4.0' } : phoneHealth());
+  channel('fleetSnapshot', () => requireFleet().snapshot());
+  channel('fleetAddKeys', input => requireFleet().addKeys(input as Parameters<FleetService['addKeys']>[0]));
+  channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
+  channel('fleetRemoveKey', id => requireFleet().removeKey(id));
+  channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
+  channel('fleetControl', (id, action) => requireFleet().control(id, action));
+  channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
     if (streams.has(thread.id)) throw new Error('Wait for the current response.');
@@ -1764,6 +1779,17 @@ async function ready() {
   }
   nativeTheme.themeSource = state.theme === 'midnight' ? 'dark' : state.theme;
   handleIpc();
+  fleet = new FleetService({
+    directory: app.getPath('userData'),
+    secrets: {
+      store: (id, secret) => storage.storeKey(id, secret),
+      read: id => storage.key(id),
+      forget: id => storage.forgetKey(id),
+    },
+    onError: () => diagnostics?.record('fleet-failed'),
+  });
+  if (fixtureMode) fleet.useFixture(fleetFixture(Date.now()));
+  if (!fixtureMode) await fleet.start().catch(() => diagnostics?.record('fleet-failed'));
   if (!fixtureMode) await startBridge().catch(() => undefined);
   if (fixtureMode) await screenshots();
   else {
@@ -1806,7 +1832,7 @@ else {
     closingUploads = true;
     canvasPreviews.clear();
     for (const stream of streams.values()) stream.abort();
-    void Promise.allSettled([...uploadJobs, temporaryClosing]).then(() => uploads.close())
+    void Promise.allSettled([...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
       .catch(() => undefined).finally(() => app.quit());
   });
   void app.whenReady().then(ready).catch(error => {

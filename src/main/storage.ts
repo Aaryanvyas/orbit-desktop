@@ -118,6 +118,10 @@ export class Storage {
     await this.#atomic(credentialName(id), encrypted);
   }
 
+  async forgetKey(id: string) {
+    await rm(join(this.#dir, credentialName(id)), { force: true });
+  }
+
   async key(id: string): Promise<string> {
     let encrypted: Buffer;
     try { encrypted = await readFile(join(this.#dir, credentialName(id))); }

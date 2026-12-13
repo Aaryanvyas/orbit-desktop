@@ -1,6 +1,7 @@
 import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
+import type { FleetSnapshot, FleetTask } from './fleet-types';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
 export type Accent = 'sun' | 'tide' | 'nebula' | 'ember' | 'glacier';
 export type ReadingFont = 'sans' | 'serif';
@@ -10,7 +11,7 @@ export const readingFontNames: Record<ReadingFont, string> = { sans: 'Sans', ser
 export const zoomLevels = [1, 1.25, 1.5, 2] as const;
 export type Zoom = (typeof zoomLevels)[number];
 export type Mode = 'chat' | 'plan' | 'act';
-export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google';
+export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
@@ -47,6 +48,9 @@ export const presets: Record<ProviderKind, { label: string; url: string }> = {
   ollama: { label: 'Ollama', url: 'http://127.0.0.1:11434/v1' },
   custom: { label: 'OpenAI compatible', url: '' },
   google: { label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
+  openai: { label: 'OpenAI', url: 'https://api.openai.com/v1' },
+  anthropic: { label: 'Anthropic', url: 'https://api.anthropic.com/v1' },
+  openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
 };
 
 export interface ToolCall { id: string; name: string; arguments: string }
@@ -280,6 +284,13 @@ export interface Orbit {
   persona(name: string | undefined): Promise<Reply<AppData>>;
   importBackup(): Promise<Reply<{ added: number; skipped: number; data: AppData } | undefined>>;
   phoneHealth(): Promise<Reply<PhoneHealth>>;
+  fleetSnapshot(): Promise<Reply<FleetSnapshot>>;
+  fleetAddKeys(input: { provider: ProviderKind; text: string; baseUrl?: string; label?: string }): Promise<Reply<{ added: number; duplicates: number; rejected: number }>>;
+  fleetUpdateKey(id: string, patch: { enabled?: boolean; label?: string }): Promise<Reply<void>>;
+  fleetRemoveKey(id: string): Promise<Reply<void>>;
+  fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number }): Promise<Reply<FleetTask>>;
+  fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
+  fleetConcurrency(value: number): Promise<Reply<void>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
   phoneSettings(change: { enabled?: boolean; tailnet?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;

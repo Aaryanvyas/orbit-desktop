@@ -1,0 +1,150 @@
+import { randomUUID } from 'node:crypto';
+import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import type { ProviderKind } from '../../shared';
+import type { FleetHealth, FleetTask, FleetTaskStatus, FleetTurn } from '../../fleet-types';
+import type { PoolRecord } from './keys';
+
+const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
+const healthValues: FleetHealth[] = ['healthy', 'stalled', 'drifting', 'looping', 'finished'];
+const providerValues: (ProviderKind | 'any')[] = ['any', 'lmstudio', 'ollama', 'custom', 'google', 'openai', 'anthropic', 'openrouter'];
+const idPattern = /^[a-zA-Z0-9_-]{1,64}$/;
+
+export interface PoolFile {
+  concurrency: number;
+  keys: PoolRecord[];
+}
+
+/** Saves fleet tasks and key metadata in the Orbit profile. Secrets are never written here. */
+export class FleetStore {
+  readonly #dir: string;
+
+  constructor(directory: string) {
+    this.#dir = join(directory, 'fleet');
+  }
+
+  async loadTasks(): Promise<FleetTask[]> {
+    let names: string[];
+    try {
+      names = await readdir(join(this.#dir, 'tasks'));
+    } catch {
+      return [];
+    }
+    const tasks: FleetTask[] = [];
+    for (const name of names) {
+      if (!name.endsWith('.json')) continue;
+      try {
+        const task = sanitizeTask(JSON.parse(await readFile(join(this.#dir, 'tasks', name), 'utf8')));
+        if (task) tasks.push(task);
+      } catch {
+        // A damaged task file is skipped rather than blocking the rest of the fleet.
+      }
+    }
+    return tasks.sort((a, b) => a.createdAt - b.createdAt);
+  }
+
+  async saveTask(task: FleetTask): Promise<void> {
+    await this.#atomic(join(this.#dir, 'tasks'), `${task.id}.json`, JSON.stringify(task, null, 2));
+  }
+
+  async deleteTask(id: string): Promise<void> {
+    if (!idPattern.test(id)) return;
+    await rm(join(this.#dir, 'tasks', `${id}.json`), { force: true });
+  }
+
+  async loadPool(): Promise<PoolFile | undefined> {
+    try {
+      const value = JSON.parse(await readFile(join(this.#dir, 'pool.json'), 'utf8')) as Partial<PoolFile>;
+      if (!value || typeof value !== 'object' || !Array.isArray(value.keys)) return undefined;
+      return {
+        concurrency: Number.isSafeInteger(value.concurrency) ? value.concurrency as number : 8,
+        keys: value.keys.filter(isPoolRecord),
+      };
+    } catch {
+      return undefined;
+    }
+  }
+
+  async savePool(pool: PoolFile): Promise<void> {
+    await this.#atomic(this.#dir, 'pool.json', JSON.stringify(pool, null, 2));
+  }
+
+  async #atomic(directory: string, name: string, contents: string) {
+    await mkdir(directory, { recursive: true });
+    const destination = join(directory, name);
+    const temp = `${destination}.${randomUUID()}.tmp`;
+    try {
+      await writeFile(temp, contents, { encoding: 'utf8', flag: 'wx' });
+      await rename(temp, destination);
+    } finally {
+      await rm(temp, { force: true });
+    }
+  }
+}
+
+function isPoolRecord(value: unknown): value is PoolRecord {
+  if (!value || typeof value !== 'object') return false;
+  const record = value as Partial<PoolRecord>;
+  return typeof record.id === 'string' && idPattern.test(record.id)
+    && providerValues.includes(record.provider as ProviderKind)
+    && typeof record.label === 'string' && typeof record.mask === 'string'
+    && typeof record.fingerprint === 'string' && typeof record.enabled === 'boolean';
+}
+
+function text(value: unknown, max: number, fallback = ''): string {
+  return typeof value === 'string' ? value.slice(0, max) : fallback;
+}
+
+function count(value: unknown): number {
+  return Number.isSafeInteger(value) && (value as number) >= 0 ? value as number : 0;
+}
+
+function sanitizeTurn(value: unknown): FleetTurn | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const turn = value as Partial<FleetTurn>;
+  if (!Number.isSafeInteger(turn.index) || typeof turn.at !== 'number') return undefined;
+  const status = turn.status === 'stalled' || turn.status === 'failed' ? turn.status : 'done';
+  return {
+    index: turn.index as number,
+    at: turn.at,
+    keyLabel: text(turn.keyLabel, 80),
+    nudge: text(turn.nudge, 2000),
+    status,
+    text: text(turn.text, 20_000),
+    tokens: count(turn.tokens),
+  };
+}
+
+/** Rebuild a task from disk. Anything that was running is marked paused so the owner decides when to resume. */
+export function sanitizeTask(value: unknown): FleetTask | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const task = value as Partial<FleetTask>;
+  if (typeof task.id !== 'string' || !idPattern.test(task.id)) return undefined;
+  if (!providerValues.includes(task.provider as ProviderKind | 'any')) return undefined;
+  const status = taskStatuses.includes(task.status as FleetTaskStatus) ? task.status as FleetTaskStatus : 'paused';
+  const interrupted = status === 'running' || status === 'queued' || status === 'waiting-key';
+  const note = status === 'running'
+    ? 'Orbit closed while this task was running. Resume to continue.'
+    : interrupted ? 'Paused when Orbit closed. Resume to continue.' : undefined;
+  return {
+    id: task.id,
+    title: text(task.title, 120, 'Untitled task'),
+    goal: text(task.goal, 8000),
+    provider: task.provider as ProviderKind | 'any',
+    model: text(task.model, 256),
+    maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
+    status: interrupted ? 'paused' : status,
+    health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',
+    healthNote: note ?? text(task.healthNote, 300),
+    checkpoint: text(task.checkpoint, 4000),
+    turns: Array.isArray(task.turns) ? task.turns.map(sanitizeTurn).filter((turn): turn is FleetTurn => Boolean(turn)).slice(-200) : [],
+    interventions: count(task.interventions),
+    stalls: count(task.stalls),
+    consecutiveErrors: count(task.consecutiveErrors),
+    pendingNudge: text(task.pendingNudge, 2000),
+    ...(task.error ? { error: text(task.error, 500) } : {}),
+    createdAt: count(task.createdAt),
+    updatedAt: count(task.updatedAt),
+    lastActivity: count(task.lastActivity),
+  };
+}

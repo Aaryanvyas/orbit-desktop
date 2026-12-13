@@ -1,0 +1,271 @@
+import { describe, expect, it } from 'vitest';
+import { Fleet, type TurnRequest } from '../src/main/fleet/fleet';
+import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
+import { sanitizeTask } from '../src/main/fleet/store';
+import type { FleetTask } from '../src/fleet-types';
+
+const longReply = (step: number) => `Step ${step}: audited the billing ingestion path, traced the retry policy in the billing service, and recorded the retry bugs found for the findings report. Next, the refund retry path needs review.`;
+
+function setup(options: { keys?: number; provider?: 'openai' | 'google'; concurrency?: number; stallMs?: number; maxTurns?: number } = {}) {
+  const clock = { now: 1_000_000 };
+  const pool = new KeyPool(() => clock.now);
+  const provider = options.provider ?? 'openai';
+  for (let index = 0; index < (options.keys ?? 2); index++) {
+    pool.add({ provider, secretFingerprint: fingerprintOf(`key-${index}`), mask: `••••${index}`, label: `K${index}` });
+  }
+  const saved: FleetTask[] = [];
+  const requests: TurnRequest[] = [];
+  let respond: (request: TurnRequest) => Promise<{ text: string; tokens: number }> = async () => ({ text: longReply(1) + '\nSTATUS: CONTINUE', tokens: 50 });
+  const fleet = new Fleet({
+    pool,
+    concurrency: options.concurrency ?? 4,
+    stallMs: options.stallMs ?? 60_000,
+    clock: () => clock.now,
+    persist: async task => { saved.push(task); },
+    runTurn: request => { requests.push(request); return respond(request); },
+  });
+  return {
+    clock, pool, fleet, saved, requests,
+    respondWith(fn: typeof respond) { respond = fn; },
+  };
+}
+
+const goal = 'Audit the billing service for retry bugs and write the findings to a markdown report';
+
+async function settle(fleet: Fleet) {
+  fleet.tick();
+  await fleet.drain();
+}
+
+describe('fleet scheduler', () => {
+  it('runs several tasks at once, never more than the concurrency limit', async () => {
+    const env = setup({ keys: 5, concurrency: 2 });
+    env.respondWith(() => new Promise(resolve => setTimeout(() => resolve({ text: longReply(1) + '\nSTATUS: CONTINUE', tokens: 10 }), 5)));
+    for (let index = 0; index < 4; index++) env.fleet.create({ goal: `${goal} ${index}`, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    expect(env.fleet.snapshot().totals.running).toBe(2);
+    expect(env.requests).toHaveLength(2);
+    await env.fleet.drain();
+    for (let round = 0; round < 3 && env.requests.length < 4; round++) {
+      env.fleet.tick();
+      await env.fleet.drain();
+    }
+    expect(env.requests.length).toBeGreaterThanOrEqual(4);
+    expect(new Set(env.requests.map(request => request.task.id)).size).toBe(4);
+  });
+
+  it('gives every running task its own key', async () => {
+    const env = setup({ keys: 3, concurrency: 8 });
+    env.respondWith(request => new Promise((_resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('Stopped.')));
+    }));
+    for (let index = 0; index < 5; index++) env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    const keys = env.requests.map(request => request.key.id);
+    expect(new Set(keys).size).toBe(3);
+    const snapshot = env.fleet.snapshot();
+    expect(snapshot.tasks.filter(task => task.status === 'waiting-key')).toHaveLength(2);
+    expect(snapshot.tasks.filter(task => task.status === 'waiting-key')[0].healthNote).toMatch(/Waiting|resting/);
+    for (const request of env.requests) env.fleet.stop(request.task.id);
+    await env.fleet.drain();
+  });
+
+  it('records a turn, keeps the checkpoint, and finishes when the model says DONE', async () => {
+    const env = setup();
+    env.respondWith(async request => request.task.turns.length === 0
+      ? { text: `${longReply(1)}\nCHECKPOINT:\nDone: billing audit.\nSTATUS: CONTINUE`, tokens: 120 }
+      : { text: `${longReply(2)}\nSTATUS: DONE`, tokens: 80 });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    await settle(env.fleet);
+    expect(env.fleet.task(task.id)?.status).toBe('queued');
+    expect(env.fleet.task(task.id)?.checkpoint).toBe('Done: billing audit.');
+    await settle(env.fleet);
+    const finished = env.fleet.task(task.id)!;
+    expect(finished.status).toBe('done');
+    expect(finished.health).toBe('finished');
+    expect(finished.turns.map(turn => turn.tokens)).toEqual([120, 80]);
+    expect(env.requests[1].history.at(-1)?.text).toMatch(/Begin|next|Continue/);
+    expect(env.requests[1].system).toContain('Done: billing audit.');
+  });
+
+  it('sends a stalled request a continuation nudge, then succeeds', async () => {
+    const env = setup({ stallMs: 60_000 });
+    let call = 0;
+    env.respondWith(request => {
+      call += 1;
+      if (call === 1) return new Promise((_resolve, reject) => {
+        request.signal.addEventListener('abort', () => reject(new Error('Stopped.')));
+      });
+      return Promise.resolve({ text: `${longReply(2)}\nSTATUS: DONE`, tokens: 30 });
+    });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    env.clock.now += 61_000;
+    env.fleet.tick();
+    await env.fleet.drain();
+    const after = env.fleet.task(task.id)!;
+    expect(after.turns[0].status).toBe('stalled');
+    expect(after.stalls).toBe(1);
+    expect(after.health).toBe('stalled');
+    await settle(env.fleet);
+    expect(env.requests[1].history.at(-1)?.text).toMatch(/stopped responding/);
+    expect(env.fleet.task(task.id)?.status).toBe('done');
+    expect(env.pool.list()[0].failures).toBe(0);
+  });
+
+  it('gives up on a task that keeps stalling and asks the owner', async () => {
+    const env = setup({ stallMs: 1_000 });
+    env.respondWith(request => new Promise((_resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('Stopped.')));
+    }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    for (let round = 0; round < 5; round++) {
+      env.fleet.tick();
+      env.clock.now += 2_000;
+      env.fleet.tick();
+      await env.fleet.drain();
+    }
+    const after = env.fleet.task(task.id)!;
+    expect(after.status).toBe('needs-attention');
+    expect(after.error).toMatch(/stopped responding/);
+  });
+
+  it('switches to another key after a rate limit without using up a turn', async () => {
+    const env = setup({ keys: 2 });
+    let first = true;
+    env.respondWith(() => {
+      if (first) {
+        first = false;
+        return Promise.reject(Object.assign(new Error('rate limited'), { status: 429, retryAfter: '30' }));
+      }
+      return Promise.resolve({ text: `${longReply(1)}\nSTATUS: DONE`, tokens: 40 });
+    });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    await env.fleet.drain();
+    const limited = env.fleet.snapshot().keys.find(key => key.rateLimits === 1)!;
+    expect(limited.state).toBe('cooling');
+    expect(env.fleet.task(task.id)?.turns).toHaveLength(0);
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(env.fleet.task(task.id)?.status).toBe('done');
+    expect(env.requests[1].key.id).not.toBe(limited.id);
+  });
+
+  it('turns off a key the provider rejects and carries on with another', async () => {
+    const env = setup({ keys: 2 });
+    let first = true;
+    env.respondWith(() => {
+      if (first) { first = false; return Promise.reject(Object.assign(new Error('nope'), { status: 401 })); }
+      return Promise.resolve({ text: `${longReply(1)}\nSTATUS: DONE`, tokens: 5 });
+    });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(env.fleet.snapshot().keys.filter(key => !key.enabled)).toHaveLength(1);
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(env.fleet.task(task.id)?.status).toBe('done');
+  });
+
+  it('marks a task as needing attention when no key exists for its provider', () => {
+    const env = setup({ keys: 1, provider: 'openai' });
+    const task = env.fleet.create({ goal, provider: 'google', model: 'gemini' });
+    env.fleet.tick();
+    expect(env.fleet.task(task.id)?.status).toBe('needs-attention');
+    expect(env.fleet.task(task.id)?.error).toMatch(/No enabled key for google/);
+  });
+
+  it('pauses a running task, keeps its progress, and resumes it later', async () => {
+    const env = setup();
+    env.respondWith(request => new Promise((_resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('Stopped.')));
+    }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    env.fleet.pause(task.id);
+    await env.fleet.drain();
+    expect(env.fleet.task(task.id)?.status).toBe('paused');
+    expect(env.pool.list()[0].state).toBe('ready');
+    env.respondWith(() => Promise.resolve({ text: `${longReply(1)}\nSTATUS: DONE`, tokens: 5 }));
+    env.fleet.resume(task.id);
+    await settle(env.fleet);
+    expect(env.fleet.task(task.id)?.status).toBe('done');
+  });
+
+  it('stops a task for good', async () => {
+    const env = setup();
+    env.respondWith(request => new Promise((_resolve, reject) => {
+      request.signal.addEventListener('abort', () => reject(new Error('Stopped.')));
+    }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    env.fleet.stop(task.id);
+    await env.fleet.drain();
+    expect(env.fleet.task(task.id)?.status).toBe('stopped');
+    expect(() => env.fleet.resume(task.id)).not.toThrow();
+  });
+
+  it('nudges a task back when two replies in a row drift away from the goal', async () => {
+    const env = setup({ keys: 1 });
+    const drift = 'Recipe notes about lemon cake, glaze thickness, oven timing and pans. Everything here is about baking, nothing about the audit. '.repeat(3);
+    env.respondWith(() => Promise.resolve({ text: `${drift}\nSTATUS: CONTINUE`, tokens: 5 }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm', maxTurns: 40 });
+    await settle(env.fleet);
+    await settle(env.fleet);
+    const after = env.fleet.task(task.id)!;
+    expect(after.health).toBe('drifting');
+    expect(after.interventions).toBe(1);
+    expect(after.pendingNudge).toMatch(/drifted/);
+    expect(after.status).toBe('queued');
+  });
+
+  it('stops at the turn limit and can be resumed with more turns', async () => {
+    const env = setup();
+    env.respondWith(() => Promise.resolve({ text: `${longReply(1)}\nSTATUS: CONTINUE`, tokens: 5 }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm', maxTurns: 2 });
+    await settle(env.fleet);
+    await settle(env.fleet);
+    expect(env.fleet.task(task.id)?.status).toBe('needs-attention');
+    env.fleet.resume(task.id);
+    expect(env.fleet.task(task.id)?.maxTurns).toBe(22);
+  });
+
+  it('rejects an empty goal and clamps concurrency to a safe range', () => {
+    const env = setup();
+    expect(() => env.fleet.create({ goal: '   ', provider: 'any', model: 'm' })).toThrow(/Describe the goal/);
+    env.fleet.setConcurrency(500);
+    expect(env.fleet.concurrency).toBe(50);
+    env.fleet.setConcurrency(0);
+    expect(env.fleet.concurrency).toBe(1);
+  });
+
+  it('keeps secrets out of what it saves or shows', async () => {
+    const env = setup();
+    env.respondWith(() => Promise.resolve({ text: `${longReply(1)}\nSTATUS: DONE`, tokens: 5 }));
+    env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    await settle(env.fleet);
+    expect(JSON.stringify(env.fleet.snapshot())).not.toMatch(/key-0|key-1/);
+    expect(JSON.stringify(env.saved)).not.toMatch(/key-0|key-1/);
+  });
+});
+
+describe('task persistence', () => {
+  it('reloads an interrupted task as paused, and drops damaged fields', () => {
+    const task = sanitizeTask({
+      id: 'abc-123', title: 'Audit', goal: goal, provider: 'openai', model: 'm', maxTurns: 9999,
+      status: 'running', health: 'stalled', checkpoint: 'x', turns: [{ index: 1, at: 5, keyLabel: 'K', nudge: 'n', status: 'done', text: 't', tokens: 1 }, 'junk'],
+      interventions: -3, stalls: 0, consecutiveErrors: 0, pendingNudge: 'p', createdAt: 1, updatedAt: 2, lastActivity: 3,
+    });
+    expect(task?.status).toBe('paused');
+    expect(task?.healthNote).toMatch(/closed/);
+    expect(task?.maxTurns).toBe(200);
+    expect(task?.turns).toHaveLength(1);
+    expect(task?.interventions).toBe(0);
+  });
+
+  it('rejects records with unsafe ids or unknown providers', () => {
+    expect(sanitizeTask({ id: '../escape', provider: 'openai' })).toBeUndefined();
+    expect(sanitizeTask({ id: 'ok-id', provider: 'mystery' })).toBeUndefined();
+  });
+});

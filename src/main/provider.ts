@@ -23,6 +23,13 @@ async function request(connection: Connection, suffix: string, key: string | und
   return requestAt(base + '/' + suffix, key, signal, body, fetch, body ? connection : undefined);
 }
 
+/** A failed provider response that keeps its HTTP status, so the key pool can schedule around it. */
+export class HttpStatusError extends Error {
+  constructor(message: string, readonly status: number, readonly retryAfter: string | null = null) {
+    super(message);
+  }
+}
+
 export function providerError(name: string, status?: number, detail = ''): string {
   if (status === 401 || status === 403) return `${name} didn't accept the API key. Check it in Settings.`;
   if (status === 404) return `Couldn't find the model server at that address. Check the address and model in Settings.`;
@@ -80,7 +87,8 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
       const detail = [401, 403, 429].includes(response.status)
         ? await response.body?.cancel().then(() => '', () => '')
         : await errorDetail(response);
-      throw new Error(providerError(connection.name, response.status, detail));
+      throw new HttpStatusError(providerError(connection.name, response.status, detail), response.status,
+        response.headers.get('retry-after'));
     }
     await response.body?.cancel().catch(() => undefined);
     if (response.status === 401) throw new Error('The server rejected the API key.');

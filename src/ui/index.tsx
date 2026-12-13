@@ -26,6 +26,7 @@ import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
 import { Library, Phone, phoneDot } from './library';
+import { Fleet } from './fleet';
 import { Palette, type PaletteAction } from './palette';
 import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
@@ -62,7 +63,7 @@ function App() {
   const liveSidebarWidth = useRef<number>();
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 520px)').matches);
   const [active, setActive] = useState<string>();
-  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone'>(fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
+  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
   const [draft, setDraft] = useState('');
   const drafts = useRef(new DraftCache());
   const activeThreadRef = useRef<string>();
@@ -1075,6 +1076,7 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
           <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
@@ -1139,7 +1141,8 @@ function App() {
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
           view === 'library' ? <Library data={data} update={setData} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
-          view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> : <>
+          view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
+          view === 'fleet' ? <Fleet close={() => setView('thread')}/> : <>
           {thread?.temporary && <div className="temporary-banner"><span><Icon name="temporary" size={16}/>Temporary chat. It won't be saved.</span></div>}
           {thread?.workspace && <div className="scope-bar"><Icon name="folder" size={16}/><span title={thread.workspace}>{thread.workspace}</span><button className="secondary" onClick={() => void showFiles()}>Browse files</button>{thread.instructions && <button className="secondary" onClick={() => { setFiles(undefined); setPreview({ title: 'Notes for Orbit', text: thread.instructions! }); }}>Notes</button>}</div>}
           {!historyDismissed && data.historyNotice && <div className="history-notice voice-notice" role="status">
