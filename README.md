@@ -21,7 +21,7 @@ Run `pwsh -NoProfile -File scripts/verify-dist.ps1` to verify signatures and has
 
 ## Work in a project
 
-Choose **New task**, open a folder, and ask for a plan. Plan only gets read tools. **Start** switches to Act. Orbit shows every file write as a diff and every command before it runs, and nothing happens until you select **Approve**. There is no auto-approve mode. Checkpoints show a file-only restore for review.
+Choose **New task**, open a folder and ask for a plan. Plan can inspect files. **Start** switches to Act. File writes show a diff and commands show a preview by default. Open **Task controls** to allow, ask about or deny individual tools. General PowerShell commands always need approval. File restores also require review.
 
 In Act, the agent can propose any PowerShell command. It runs in the task folder with secret environment variables removed, and you can stop it at any time; it stops on its own after 10 minutes. Orbit labels risky commands, such as deleting folders or using paths outside the task folder, with **Risky** and the reason, and asks a second time before running them. Commands that ask for administrator rights are blocked. If your model does not support native tool calls, choose **Text block fallback** in the connection settings.
 
@@ -29,13 +29,30 @@ The agent keeps a checklist above the task as it works. The ring next to the sen
 
 ### Commands and mentions
 
-Type `/` at the start of the message box for commands: `/compact`, `/init`, `/new`, `/plan`, `/model`, `/files`, `/prompts` and `/help`. To add your own, save a Markdown file in `.orbit/commands` in a project or in the `commands` folder in Orbit's data folder. The file name becomes the command. An optional first line `description: ...` sets the menu text, and `$ARGUMENTS` marks where the words after the command go.
+Type `/` to browse commands. `/clear` starts a new conversation and keeps the current one. `/model`, `/plan`, `/act`, `/status` and `/compact` control the task. Use `/controls` to choose a reply style, set reasoning effort for a supported model, or enter a planning or fallback model ID on the current provider. Orbit tries the fallback once on HTTP 429 if no output has arrived.
+
+Use `/fork` to copy a saved chat, `/export` to save Markdown, and `/recap` or `/side your question` to get an answer outside the transcript. During a reply, press Tab to queue a text follow-up. Queued messages are held in the open window. In Act, `!` followed by a command opens a review card.
+
+Save a custom command as a Markdown file in `.orbit/commands` in a project or in the `commands` folder in Orbit's data folder. The file name becomes the command. The optional first line `description: ...` sets the menu text. Use `$ARGUMENTS` where the words after the command go.
 
 Type `@` and a file or folder name in a task to attach it from the task folder. Files are sent as text and folders as a list of their contents, up to 8 per message.
 
 ### Notes for Orbit
 
-Before each reply, Orbit reads `ORBIT.md` at the top of the task folder (or `AGENTS.md` if there is no `ORBIT.md`), plus a personal `ORBIT.md` in Orbit's data folder for every project. Type `/init` in a task to have the agent draft one; you approve the file like any other write.
+Orbit reads personal `ORBIT.md` notes from its data folder, then enabled `ORBIT.md`, `AGENTS.md`, `CLAUDE.md` and `.clinerules` files from parent folders down to the workspace. Discovery stops at the repository root, before entering a parent home or filesystem root, or after 12 folders. To scope a rule, add `paths: [src/**/*.ts, test/*.ts]` between `---` lines at the top. Orbit matches these globs against mentioned paths and recent tool paths. Use `/init` to draft a project file.
+
+### Project hooks
+
+Open **Task controls** to inspect and trust the commands in `.orbit/hooks.json` for one task. Hooks run with your account in the workspace. Review referenced scripts before trusting them. Editing the command configuration invalidates trust. A change to a script's contents alone does not.
+
+```json
+{
+  "PreToolUse": [{ "command": "node", "args": [".orbit/check.mjs"], "timeout": 5000 }],
+  "Stop": [{ "command": "node", "args": [".orbit/finish.mjs"] }]
+}
+```
+
+Commands receive one JSON line on stdin. `PreToolUse` receives `event`, `tool` and `input`. Return `{"block":true}` to block the step. `Stop` receives `event` and `text` when a reply would end the run with automatic continuation enabled. Return `{"continue":true,"message":"Check the test results"}` to request another turn within the continuation limit. Otherwise write no output. A timeout is in milliseconds, from 100 to 30000, and defaults to 10000.
 
 ### Keys
 
@@ -45,11 +62,11 @@ The Library accepts Orbit Android prompts, personas, and chat backups.
 
 ## Use Orbit from your phone
 
-The Orbit Android app can start tasks on this PC, show the plan, diffs and command output as they happen, and approve or reject each step. Every step still waits for an approval, from the PC or the phone.
+The [Android fleet branch](https://github.com/orcaonmars/Orbit/tree/orbit/android-fleet) can list tasks, start text tasks and pause, resume or stop work. A paired device also has access to coding tasks in folders you share. Keep pairing codes private.
 
-1. Open **Phone** in the Library and turn on **Let paired phones connect**. Windows asks once whether Orbit may accept connections; allow **Private networks** only.
-2. Select **Add a folder** for each project the phone may work in. The phone sees nothing outside these folders.
-3. Select **Show pairing code** and scan it in the Orbit app on the phone within 5 minutes. Both screens show the same fingerprint.
+1. Open **Phone** in the sidebar and turn on **Let paired phones connect**. Allow private networks only if Windows asks.
+2. Use **Add a folder** for projects where you want phone access to coding tasks. Fleet controls work without a shared folder.
+3. Select **Show pairing code**. On Android, open **PC Companion** and **Desktop task fleet**. Paste the code or choose a QR image within five minutes. Compare the phone fingerprint on both screens.
 
 The phone and the PC talk directly over your home or office network, encrypted end to end. To use it away from home, install Tailscale on both and tick **Also accept phones on my Tailscale network**; never forward the port on a router. **Revoke** cuts a phone off at once. [docs/PROTOCOL.md](docs/PROTOCOL.md) describes the protocol and its limits.
 
@@ -59,11 +76,13 @@ Open **Task fleet** in the sidebar to run several long tasks at once. Add API ke
 
 Orbit checks each running task. If it gets no response for two minutes, Orbit cancels the request and retries from the task's checkpoint. If the last replies repeat each other or stop mentioning the goal, Orbit sends a correction. After a few corrections in a row, it stops and asks you to look. Tasks are saved after every turn; a task that was running when Orbit closed comes back paused, and you resume it when you are ready.
 
-Keys are encrypted by Windows and are never shown again after you add them. Fleet tasks currently produce text turns only. File edits and commands still go through Plan and Act in a task folder.
+Windows encrypts stored keys. Only a masked value appears in the key list. Choose a folder on the desktop for file tools, or leave it blank for a text task. Folder tasks can ask questions directly on the task card. Automatic mode can apply edits and run confined inspections. General shell commands require a desktop decision, and Fleet rejects commands flagged as risky.
 
 ## MCP servers
 
-Orbit can talk to Model Context Protocol servers over stdio. Describe them in `mcp.json` in Orbit's data folder, with a `servers` object that lists each server's `command`, `args` and optional `env`. Use the full path to the executable on Windows. Servers receive only a short list of system variables, never Orbit's keys.
+Orbit connects to Model Context Protocol servers over stdio. In `mcp.json` in Orbit's data folder, define a `servers` object with each server's `command`, `args` and optional `env`. Use full executable paths on Windows. Only configure servers you trust. Orbit may launch them to discover tools when Act starts.
+
+In **Task fleet → MCP servers**, check a server to set individual tools to Ask first, Always allow or Deny. Calls require review by default. Each check and call starts a fresh process and closes it afterward, so server memory does not carry across calls. A changed configuration requires new permission choices.
 
 ## Design references
 

@@ -20,9 +20,9 @@ One desktop app that combines:
 | Fleet scheduler: concurrency limit, one key per running task, round-robin, pause/resume/stop, durable tasks | Done, tested | `src/main/fleet/fleet.ts`, `store.ts` |
 | Fleet wired to the app: IPC, encrypted key storage, Fleet screen | Done, builds, renders in audit mode | `src/main/fleet/service.ts`, `src/ui/fleet.tsx` |
 | MCP stdio client: handshake, tools list (paged), tools call, config parsing, scrubbed environment | Done, tested against a fixture server | `src/main/mcp/client.ts` |
-| MCP tools inside the chat agent, behind the approval gate | Not started | see HANDOFF |
-| Fleet tasks that edit files and run commands through approvals | Not started (fleet turns are text only) | see HANDOFF |
-| Android app driving fleet tasks | Not started | see HANDOFF |
+| MCP tools inside the chat agent, behind the approval gate | Done | Act offers stdio tools with configurable review in Task fleet |
+| Fleet tasks that edit files and run commands through approvals | Done | Folder tasks use native or text calls and approval cards |
+| Android app driving fleet tasks | Done | Android companion branch `orbit/android-fleet` |
 
 ## Decisions
 
@@ -34,4 +34,4 @@ One desktop app that combines:
 
 ## Next
 
-See `HANDOFF.md` for the verification steps and the open items in priority order.
+See `HANDOFF.md` for remaining live verification.

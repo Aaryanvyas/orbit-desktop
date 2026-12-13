@@ -115,7 +115,7 @@ StepView     { id, kind, status, title, command?, risks?, diff?, diffTruncated?,
 
 ## Approvals
 
-The phone uses the same approval gate as the PC screen. Nothing the agent proposes, file write or command, runs until someone approves that step on the PC or a paired phone. The first answer wins; a second answer gets `failed` with "no longer pending". A step marked **Risky** needs `confirmRisk: true` in the approval, which the phone sends only after a second tap. A rejection never runs anything and can carry a note for the agent. There is no auto-approve.
+Pending reviews share a single decision on the desktop and phone. The first answer wins. Risky commands require a second confirmation with `confirmRisk: true`. A rejection can include a note. External tools require desktop review when set to Ask because the phone view omits their arguments. Explicit Allow and Deny rules run before a review is created.
 
 The phone only sees tasks whose folder is inside a folder on the allowlist, and can only start tasks there. Chats and temporary threads are never visible.
 
@@ -152,14 +152,14 @@ A new version bumps `v` in the QR code, the handshake payload and `hello`. A PC 
 
 ## Fleet requests (added with the task fleet)
 
-The phone can see and control the desktop task fleet through the same paired, encrypted session. Keys, workspace paths and provider details are never sent.
+The phone can see and control the desktop task fleet through the same paired, encrypted session. The view omits credentials, workspace fields and endpoint URLs. It includes the provider name, model ID and a goal excerpt.
 
 | Request | Fields | Result |
 | --- | --- | --- |
 | `fleet.list` | none | An array of fleet task views (up to 50) |
-| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Fleet tasks are text only and never touch a folder. |
+| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Tasks started by phone are text only and have no workspace. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 
 A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds).
 
-When the fleet is not running on the PC, these requests fail with `unsupported`.
+A pending question or approval must be resolved on the desktop before resuming. When the fleet is not running on the PC, these requests fail with `unsupported`.
