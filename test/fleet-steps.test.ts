@@ -65,13 +65,31 @@ describe('fleet steps', () => {
     expect(await readFile(join(root, 'report.md'), 'utf8')).toBe('# Findings\n');
   });
 
+  it('preserves intervening work when a reviewed file changes before approval', async () => {
+    const task = taskFor('review');
+    const { approval } = await step(task, block('write_file', { path: 'notes.md', text: 'Replacement' }));
+    await writeFile(join(root, 'notes.md'), 'New work');
+    await expect(executeApproval(task, approval!, userData, new AbortController().signal)).rejects.toThrow('changed after review');
+    expect(await readFile(join(root, 'notes.md'), 'utf8')).toBe('New work');
+  });
+
   it('reports an edit whose find text does not match exactly once', async () => {
     const outcome = await step(taskFor('auto'), block('edit_file', { path: 'a.txt', find: 'missing', replace: 'x' }));
     expect(outcome.toolResult).toMatch(/^The tool could not run:/);
     expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('alpha\nbeta\n');
   });
 
-  it('refuses general shell commands', async () => {
+  it('waits for review of a general shell command even in automatic mode', async () => {
+    const task = taskFor('auto');
+    const outcome = await runStep({ task, userData, text: '', signal: new AbortController().signal,
+      calls: [{ id: 'tool-1', name: 'run_command', arguments: JSON.stringify({ command: 'Write-Output hello' }) }] });
+    expect(outcome.approval).toMatchObject({ kind: 'run_command', detail: 'Write-Output hello' });
+    if (process.platform === 'win32') {
+      expect(await executeApproval(task, outcome.approval!, userData, new AbortController().signal)).toContain('hello');
+    }
+  });
+
+  it('refuses risky shell commands', async () => {
     const outcome = await step(taskFor('auto'), block('run_command', { command: 'Remove-Item -Recurse -Force .' }));
     expect(outcome.toolResult).toMatch(/^Fleet cannot run that command\./);
     expect(outcome.approval).toBeUndefined();

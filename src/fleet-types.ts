@@ -47,6 +47,7 @@ export interface FleetApproval {
   id: string;
   kind: 'write_file' | 'edit_file' | 'run_command';
   summary: string;
+  digest?: string;
   /** Preview text shown to the owner: the new file excerpt or the command. */
   detail: string;
   params: Record<string, string | number>;
@@ -62,6 +63,7 @@ export interface FleetTask {
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
   autonomy: FleetAutonomy;
+  question?: string;
   approval?: FleetApproval;
   maxTurns: number;
   status: FleetTaskStatus;

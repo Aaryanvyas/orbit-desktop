@@ -1,3 +1,4 @@
+import { toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { fleetLimits, type FleetSnapshot, type FleetTask } from '../../fleet-types';
@@ -6,7 +7,7 @@ import { maskKey } from '../storage';
 import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
 import { FleetStore } from './store';
-import { autonomyOf, executeApproval, fleetToolRules, runStep } from './steps';
+import { autonomyOf, executeApproval, fleetTools, fleetToolRules, runStep } from './steps';
 import { Workspace } from '../workspace';
 
 /** Providers that take a pasted API key. Local servers need no key, so they are not pooled. */
@@ -25,6 +26,7 @@ export interface FleetServiceOptions {
   userData: string;
   secrets: SecretStore;
   onChange?: () => void;
+  onFinished?: () => void;
   onError?: (error: unknown) => void;
 }
 
@@ -60,6 +62,7 @@ export class FleetService {
       persist: task => this.#enqueue(() => this.#store.saveTask(task).then(() => this.#savePool())).then(() => undefined),
       forget: id => this.#enqueue(() => this.#store.deleteTask(id)).then(() => undefined),
       onError: this.#onError,
+      onFinished: options.onFinished,
     });
     this.#fleet.subscribe(this.#onChange);
   }
@@ -167,6 +170,8 @@ export class FleetService {
     return this.#fleet.create(create);
   }
 
+  answer(id: string, value: string) { this.#fleet.answer(id, value); }
+
   control(id: unknown, action: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
     switch (action) {
@@ -208,32 +213,33 @@ export class FleetService {
       name: presets[kind].label,
       url: key.baseUrl ?? presets[kind].url,
       model: task.model,
-      toolProtocol: 'text',
+      toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
-    const system = task.workspace ? request.system + '\n\n' + fleetToolRules : request.system;
+    const native = task.workspace && connection.toolProtocol === 'native';
+    const tools = native ? toolDefinitions('act', 5).filter(tool => fleetTools.some(name => name === tool.function.name)) : undefined;
+    const system = native ? request.system + '\nCall one tool per turn. Wait for the result before continuing.' : task.workspace ? request.system + '\n\n' + fleetToolRules : request.system;
     const result = await streamChat(connection, secret, messages, request.signal,
-      () => request.onProgress(), system, undefined, () => request.onProgress());
-    const step = await runStep({ task, text: result.content, userData: this.#userData, signal: request.signal });
-    return { ...step, text: step.text ?? result.content, tokens: result.tokens ?? 0 };
+      () => request.onProgress(), system, tools, () => request.onProgress());
+    const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
+    request.signal.throwIfAborted();
+    const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal });
+    return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
   }
 
   /** Answers the change or command waiting on a task. Approved steps run in the background. */
-  approve(id: unknown, approved: unknown) {
+  approve(id: unknown, approvalId: unknown, approved: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
     const approval = this.#fleet.approvalOf(id);
-    if (!approval) throw new Error('Nothing is waiting for approval on that task.');
+    if (!approval || approval.id !== approvalId) throw new Error('Nothing is waiting for approval on that task.');
     if (approved !== true) {
       this.#fleet.continueWith(id, 'The owner declined this step. Choose another approach, or finish.');
       return;
     }
     const task = this.#fleet.task(id);
     if (!task) throw new Error('That task is no longer in the fleet.');
-    this.#fleet.beginStep(id);
     const snapshot = { ...task, approval };
-    void executeApproval(snapshot, approval, this.#userData, new AbortController().signal)
-      .then(result => this.#fleet.continueWith(id, result), error => this.#fleet.continueWith(id,
-        'That step could not be completed: ' + (error instanceof Error ? error.message.slice(0, 500) : 'unknown error.')));
+    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal));
   }
 
   #savePool() {

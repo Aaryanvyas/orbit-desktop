@@ -261,8 +261,8 @@ export function Fleet({ close }: { close: () => void }) {
           <strong>{task.approval.summary}</strong>
           <pre>{task.approval.detail}</pre>
           <span className="fleet-row-actions">
-            <button disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, true))}>Approve</button>
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, false))}>Decline</button>
+            <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, true))}>Approve</button>
+            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, false))}>Decline</button>
           </span>
         </div>}
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}

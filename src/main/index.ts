@@ -1236,7 +1236,7 @@ function handleIpc() {
   channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
   channel('fleetRemoveKey', id => requireFleet().removeKey(id));
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
-  channel('fleetDecide', (id, approved) => requireFleet().approve(id, approved));
+  channel('fleetDecide', (id, approvalId, approved) => requireFleet().approve(id, approvalId, approved));
   channel('fleetPickWorkspace', async () => {
     const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };

@@ -28,6 +28,7 @@ export interface FleetOptions {
   persist?: (task: FleetTask) => Promise<void>;
   forget?: (id: string) => Promise<void>;
   onError?: (error: unknown) => void;
+  onFinished?: () => void;
   concurrency?: number;
   /** A request with no output for this long is cancelled and retried with the checkpoint. */
   stallMs?: number;
@@ -79,6 +80,7 @@ export class Fleet {
   readonly #runTurn: TurnRunner;
   readonly #persist: (task: FleetTask) => Promise<void>;
   readonly #forget: (id: string) => Promise<void>;
+  readonly #onFinished?: () => void;
   readonly #onError: (error: unknown) => void;
   readonly #stallMs: number;
   readonly #maxInterventions: number;
@@ -97,6 +99,7 @@ export class Fleet {
     this.#runTurn = options.runTurn;
     this.#persist = options.persist ?? (async () => undefined);
     this.#forget = options.forget ?? (async () => undefined);
+    this.#onFinished = options.onFinished;
     this.#onError = options.onError ?? (() => undefined);
     this.#stallMs = options.stallMs ?? 120_000;
     this.#maxInterventions = options.maxInterventions ?? 6;
@@ -171,6 +174,8 @@ export class Fleet {
 
   resume(id: string) {
     const task = this.require(id);
+    if (this.#flights.has(id)) throw new Error('Wait for the active step to stop.');
+    if (task.approval || task.question) throw new Error('Answer the pending request on the desktop first.');
     if (task.status !== 'paused' && task.status !== 'needs-attention' && task.status !== 'stopped') {
       throw new Error('This task is already running or finished.');
     }
@@ -183,7 +188,7 @@ export class Fleet {
     task.interventions = 0;
     task.stalls = 0;
     task.consecutiveErrors = 0;
-    task.pendingNudge = task.turns.length ? nudges.next : nudges.start;
+    task.pendingNudge ||= task.turns.length ? nudges.next : nudges.start;
     this.#save(task);
     this.#notify();
   }
@@ -191,6 +196,8 @@ export class Fleet {
   stop(id: string) {
     const task = this.require(id);
     if (task.status === 'done') return;
+    task.approval = undefined;
+    task.question = undefined;
     task.status = 'stopped';
     task.healthNote = 'Stopped by the owner. Saved progress is kept.';
     this.#controllers.get(id)?.abort(new StopError('stopped'));
@@ -334,6 +341,7 @@ export class Fleet {
         signal,
         onProgress: () => { task.lastActivity = this.#clock(); },
       });
+      signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
       this.#completeTurn(task, nudge, keyLabel, result.text, result.tokens);
       this.#applyOutcome(task, result);
@@ -358,7 +366,8 @@ export class Fleet {
       task.status = 'needs-attention';
       task.health = 'healthy';
       task.healthNote = '';
-      task.error = outcome.question.slice(0, 500);
+      task.question = outcome.question.slice(0, 2000);
+      task.error = undefined;
       task.pendingNudge = nudges.next;
       return;
     }
@@ -372,23 +381,60 @@ export class Fleet {
     return this.require(id).approval;
   }
 
-  /** Marks the approved step as running. The task holds no key while the step runs. */
-  beginStep(id: string) {
+  /** An approved step has no key lease. Stop, removal and shutdown still own its lifetime. */
+  runApprovedStep(id: string, execute: (signal: AbortSignal) => Promise<string>) {
     const task = this.require(id);
     if (!task.approval) throw new Error('Nothing is waiting for approval on this task.');
+    if (this.#flights.has(id)) throw new Error('Wait for the active step to finish.');
     task.approval = undefined;
-    task.status = 'paused';
+    task.status = 'running';
+    task.lastActivity = this.#clock();
+    const controller = new AbortController();
+    this.#controllers.set(id, controller);
+    const flight = Promise.resolve().then(() => {
+      controller.signal.throwIfAborted();
+      return execute(controller.signal);
+    }).catch(error => 'That step could not be completed: ' +
+      (error instanceof Error ? error.message.slice(0, 500) : 'unknown error.')).then(result => {
+      if (controller.signal.reason instanceof StallError) {
+        task.status = 'needs-attention';
+        task.health = 'stalled';
+        task.healthNote = 'The approved step timed out. Check the workspace before resuming.';
+        this.#save(task);
+      } else if (!controller.signal.aborted) this.continueWith(id, result);
+    }).finally(() => {
+      this.#controllers.delete(id);
+      this.#flights.delete(id);
+      this.#notify();
+    });
+    this.#flights.set(id, flight);
     task.health = 'healthy';
     task.healthNote = 'Running the approved step.';
     this.#save(task);
     this.#notify();
   }
 
-  /** Gives the model the result of a step (approved or declined) and queues the next turn. */
+  /** Send the owner's answer once, then queue the next turn. */
+  answer(id: string, value: string) {
+    const task = this.require(id);
+    if (!task.question || task.status !== 'needs-attention' || !value.trim()) throw new Error('Choose a waiting question and enter your answer.');
+    const question = task.question;
+    task.question = undefined;
+    this.continueWith(id, 'Question: ' + question + '\nOwner response: ' + value.trim().slice(0, 4000));
+  }
+
   continueWith(id: string, result: string) {
     const task = this.require(id);
     if (task.status === 'done' || task.status === 'stopped') return;
     task.approval = undefined;
+    if (task.turns.length >= fleetLimits.maxTurns) {
+      task.status = 'needs-attention';
+      task.error = 'This task reached the maximum number of turns.';
+      this.#save(task);
+      this.#notify();
+      return;
+    }
+    if (task.turns.length >= task.maxTurns) task.maxTurns = Math.min(task.turns.length + 1, fleetLimits.maxTurns);
     task.status = 'queued';
     task.health = 'healthy';
     task.healthNote = '';
@@ -434,6 +480,7 @@ export class Fleet {
       task.health = 'finished';
       task.healthNote = 'The goal is complete.';
       task.pendingNudge = '';
+      try { this.#onFinished?.(); } catch (error) { this.#onError(error); }
       return;
     }
     if (task.turns.length >= task.maxTurns) {

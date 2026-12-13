@@ -5,14 +5,14 @@ import type { FleetApproval } from '../src/fleet-types';
 
 const longReply = 'Traced the retry policy through the billing service and recorded the findings. Next, review the refund path.';
 
-function setup() {
+function setup(onFinished?: () => void) {
   const clock = { now: 1_000_000 };
   const pool = new KeyPool(() => clock.now);
   pool.add({ provider: 'openai', secretFingerprint: fingerprintOf('key-0'), mask: '••••0', label: 'K0' });
   let respond: (request: TurnRequest) => Promise<{ text: string; tokens: number; toolResult?: string; approval?: FleetApproval }> =
     async () => ({ text: longReply + '\nSTATUS: CONTINUE', tokens: 10 });
   const fleet = new Fleet({
-    pool,
+    pool, onFinished,
     clock: () => clock.now,
     runTurn: request => respond(request),
   });
@@ -40,11 +40,10 @@ describe('fleet approvals and tool results', () => {
     expect(task.healthNote).toBe('Waiting for your approval.');
     expect(env.fleet.approvalOf(task.id)?.summary).toBe('Edit notes.md');
 
-    env.fleet.beginStep(task.id);
+    env.fleet.runApprovedStep(task.id, async () => 'Updated notes.md.');
     expect(task.approval).toBeUndefined();
-    expect(task.status).toBe('paused');
-
-    env.fleet.continueWith(task.id, 'Updated notes.md.');
+    expect(task.status).toBe('running');
+    await env.fleet.drain();
     expect(task.status).toBe('queued');
     expect(task.pendingNudge).toContain('Updated notes.md.');
   });
@@ -52,7 +51,50 @@ describe('fleet approvals and tool results', () => {
   it('refuses to begin a step when nothing is waiting', () => {
     const env = setup();
     const task = env.fleet.create({ goal: 'Audit the billing service for retry bugs', provider: 'openai', model: 'm' });
-    expect(() => env.fleet.beginStep(task.id)).toThrow('Nothing is waiting');
+    expect(() => env.fleet.runApprovedStep(task.id, async () => '')).toThrow('Nothing is waiting');
+  });
+
+  it.each(['stop', 'remove', 'dispose'] as const)('cancels an approved command on %s without requeueing', async action => {
+    const { fleet } = setup();
+    const task = fleet.create({ goal: 'Check notes', provider: 'openai', model: 'm' });
+    task.approval = approval;
+    let active: AbortSignal | undefined;
+    fleet.runApprovedStep(task.id, signal => new Promise(resolve => {
+      active = signal;
+      signal.addEventListener('abort', () => resolve('late result'));
+    }));
+    await Promise.resolve();
+    expect(active?.aborted).toBe(false);
+    expect(() => fleet.resume(task.id)).toThrow();
+    await fleet[action](task.id);
+    await fleet.drain();
+    expect(active?.aborted).toBe(true);
+    expect(fleet.task(task.id)?.status).toBe(action === 'remove' ? undefined : action === 'dispose' ? 'paused' : 'stopped');
+  });
+
+  it('notifies once on completion and never when checking finished tasks', async () => {
+    let notifications = 0;
+    const env = setup(() => { notifications++; });
+    env.respondWith(async () => ({ text: 'Review complete.\nSTATUS: DONE', tokens: 5 }));
+    env.fleet.create({ goal: 'Review the notes', provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    await env.fleet.drain();
+    env.fleet.tick();
+    expect(notifications).toBe(1);
+  });
+
+  it('holds questions until an answer arrives and sends it once', async () => {
+    const env = setup();
+    env.respondWith(async () => ({ text: longReply, tokens: 3, question: 'Which folder?' }));
+    const task = env.fleet.create({ goal: 'Review the source files in the workspace folder', provider: 'openai', model: 'm' });
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(task.question).toBe('Which folder?');
+    expect(() => env.fleet.resume(task.id)).toThrow('pending');
+    env.fleet.answer(task.id, 'Use the source folder');
+    expect(task.pendingNudge).toContain('Use the source folder');
+    expect(task.status).toBe('queued');
+    expect(() => env.fleet.answer(task.id, 'Again')).toThrow();
   });
 
   it('passes a tool result on to the next turn', async () => {

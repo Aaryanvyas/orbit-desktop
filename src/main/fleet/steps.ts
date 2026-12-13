@@ -1,13 +1,14 @@
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { ToolName, WorkspaceChange } from '../../shared';
 import type { FleetApproval, FleetAutonomy, FleetTask } from '../../fleet-types';
 import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
+import { reviewShellCommand, runShellCommand, outputForModel } from '../shell';
 import { parseTool } from '../tools';
 import { Workspace } from '../workspace';
 import type { TurnOutcome } from './fleet';
 
-/** Tools a fleet task may use. Shell commands are limited to the confined set in command.ts. */
+/** Tools a fleet task may use. General shell commands always require separate review. */
 export const fleetTools: ToolName[] = ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'ask_user', 'finish'];
 
 export const fleetToolRules = [
@@ -26,6 +27,7 @@ export interface StepContext {
   task: FleetTask;
   /** The model's reply for this turn. */
   text: string;
+  calls?: import('../../shared').ToolCall[];
   /** Folder where checkpoints for applied changes are kept. */
   userData: string;
   signal: AbortSignal;
@@ -45,7 +47,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
   if (!task.workspace) return {};
   let call: ReturnType<typeof parseTool>;
   try {
-    call = parseTool(context.text, [], fleetTools);
+    call = parseTool(context.text, context.calls ?? [], fleetTools);
   } catch (error) {
     return { toolResult: 'Your tool call could not be used: ' + describeError(error) };
   }
@@ -73,16 +75,20 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
         const change = await preview(workspace, call.name, params);
         const summary = (call.name === 'write_file' ? 'Write ' : 'Edit ') + String(params.path);
         if (task.autonomy === 'auto') {
+          context.signal.throwIfAborted();
           await apply(workspace, context.userData, task.id, [change]);
           return { toolResult: 'Updated ' + String(params.path) + '.' };
         }
-        return { approval: approvalFor(call.name, summary, change.after, params), toolResult: undefined };
+        return { approval: approvalFor(call.name, summary, change, params), toolResult: undefined };
       }
       case 'run_command': {
         const command = String(params.command);
         const review = reviewCommand(command);
         if (!review.command) {
-          return { toolResult: 'Fleet cannot run that command. ' + (review.risk ?? 'Use one of the confined inspection or build commands.') };
+          const shell = reviewShellCommand(command, workspace.directory);
+          if (shell.blocked || shell.risks?.length) return { toolResult: 'Fleet cannot run that command. ' + (shell.blocked || shell.risks?.join('. ')) };
+          return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Review a PowerShell command',
+            detail: command, params: { command }, requestedAt: Date.now() } };
         }
         if (task.autonomy !== 'auto') {
           return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Run a command', detail: command.slice(0, 800), params, requestedAt: Date.now() } };
@@ -102,13 +108,22 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal): Promise<string> {
   if (!task.workspace) throw new Error('This task has no workspace.');
   const workspace = await Workspace.open(task.workspace);
+  signal.throwIfAborted();
   if (approval.kind === 'run_command') {
     const review = reviewCommand(String(approval.params.command));
-    if (!review.command) throw new Error('Fleet cannot run that command.');
+    if (!review.command) {
+      const command = String(approval.params.command);
+      const shell = reviewShellCommand(command, workspace.directory);
+      if (command !== approval.detail || shell.blocked || shell.risks?.length) throw new Error('This command needs a new review.');
+      const result = await runShellCommand(workspace.directory, command, signal, () => {});
+      return 'Command ' + result.state + '.\n' + outputForModel(result.output);
+    }
     const result = await runApprovedCommand(workspace, review.command, signal, () => undefined);
     return 'Command ' + result.state + '.\n' + (result.output || '(No output)') + (result.truncated ? '\n[Output capped]' : '');
   }
   const change = await preview(workspace, approval.kind, approval.params);
+  if (approval.digest !== changeDigest(change)) throw new Error('The file changed after review. Request a new preview.');
+  signal.throwIfAborted();
   await apply(workspace, userData, task.id, [change]);
   return 'Updated ' + String(approval.params.path) + '.';
 }
@@ -122,8 +137,12 @@ async function apply(workspace: Workspace, userData: string, taskId: string, cha
   await applyChanges(workspace, userData, taskId, randomUUID(), changes);
 }
 
-function approvalFor(kind: 'write_file' | 'edit_file', summary: string, after: string | null, params: Record<string, string | number>): FleetApproval {
-  return { id: randomUUID(), kind, summary, detail: excerpt(after), params, requestedAt: Date.now() };
+function changeDigest(change: WorkspaceChange) {
+  return createHash('sha256').update(JSON.stringify([change.path, change.before, change.after])).digest('hex');
+}
+
+function approvalFor(kind: 'write_file' | 'edit_file', summary: string, change: WorkspaceChange, params: Record<string, string | number>): FleetApproval {
+  return { id: randomUUID(), kind, summary, detail: excerpt(change.after), digest: changeDigest(change), params, requestedAt: Date.now() };
 }
 
 /** Autonomy values are checked here so a malformed stored value never enables automatic changes. */

@@ -302,7 +302,7 @@ export interface Orbit {
   fleetRemoveKey(id: string): Promise<Reply<void>>;
   fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number;
     workspace?: string; autonomy?: 'review' | 'auto' }): Promise<Reply<FleetTask>>;
-  fleetDecide(id: string, approved: boolean): Promise<Reply<void>>;
+  fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
   fleetPickWorkspace(): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
