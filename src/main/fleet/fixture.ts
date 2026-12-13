@@ -11,7 +11,7 @@ export function fleetFixture(now: number): { keys: PoolRecord[]; tasks: FleetTas
   ];
   const base = {
     provider: 'openai' as const, model: 'gpt-5-mini', maxTurns: 40, healthNote: '', interventions: 0, stalls: 0, consecutiveErrors: 0,
-    createdAt: now - 3_600_000, updatedAt: now - 20_000, lastActivity: now - 20_000,
+    autonomy: 'review' as const, createdAt: now - 3_600_000, updatedAt: now - 20_000, lastActivity: now - 20_000,
   };
   const turns = [
     { index: 1, at: now - 900_000, keyLabel: 'OpenAI 1', nudge: 'Begin with the first concrete step toward the goal.', status: 'done' as const,
@@ -26,12 +26,12 @@ export function fleetFixture(now: number): { keys: PoolRecord[]; tasks: FleetTas
       turns, pendingNudge: 'Continue with the next concrete step toward the goal.', lastActivity: now - 8_000 },
     { ...base, id: 'fx-task-2', title: 'Summarize release notes', goal: 'Summarize the release notes for version 1.1 into five short bullets for the changelog.',
       status: 'needs-attention', health: 'drifting', healthNote: 'The last two replies do not mention the goal.',
-      checkpoint: '', turns: [], pendingNudge: '', error: 'The task kept drifting from the goal after 6 corrections.', createdAt: now - 7_200_000 },
+      checkpoint: '', turns: [], pendingNudge: '', error: 'The task kept drifting from the goal after 6 corrections.', autonomy: 'review' as const, createdAt: now - 7_200_000 },
     { ...base, id: 'fx-task-3', title: 'Check fixture coverage', goal: 'List the test files that cover the import path and note any gaps.',
       status: 'done', health: 'finished', healthNote: 'The goal is complete.', checkpoint: 'Done: all import tests listed.', turns: [], pendingNudge: '',
-      createdAt: now - 10_800_000 },
+      autonomy: 'review' as const, createdAt: now - 10_800_000 },
     { ...base, id: 'fx-task-4', title: 'Draft onboarding copy', goal: 'Draft three sentences of onboarding copy for the sync feature.', status: 'waiting-key',
-      health: 'healthy', healthNote: 'All keys are resting. The next one is free in 42 seconds.', checkpoint: '', turns: [], pendingNudge: '', createdAt: now - 1_200_000 },
+      health: 'healthy', healthNote: 'All keys are resting. The next one is free in 42 seconds.', checkpoint: '', turns: [], pendingNudge: '', autonomy: 'review' as const, createdAt: now - 1_200_000 },
   ];
   return { keys, tasks };
 }

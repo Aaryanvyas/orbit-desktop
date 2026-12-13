@@ -1101,6 +1101,13 @@ function handleIpc() {
   channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
   channel('fleetRemoveKey', id => requireFleet().removeKey(id));
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
+  channel('fleetDecide', (id, approved) => requireFleet().approve(id, approved));
+  channel('fleetPickWorkspace', async () => {
+    const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
+    const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };
+    const selection = owner ? await dialog.showOpenDialog(owner, picked) : await dialog.showOpenDialog(picked);
+    return selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
+  });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
   channel('mcpStatus', () => requireMcp().status());
@@ -1790,6 +1797,7 @@ async function ready() {
   handleIpc();
   fleet = new FleetService({
     directory: app.getPath('userData'),
+    userData: app.getPath('userData'),
     secrets: {
       store: (id, secret) => storage.storeKey(id, secret),
       read: id => storage.key(id),

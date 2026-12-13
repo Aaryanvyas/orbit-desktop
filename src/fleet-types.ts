@@ -35,12 +35,34 @@ export interface FleetTurn {
   tokens: number;
 }
 
+/**
+ * How a task with a workspace may change files and run commands.
+ * 'review' waits for the owner to approve each change. 'auto' applies changes without asking;
+ * the owner must confirm a warning before choosing it.
+ */
+export type FleetAutonomy = 'review' | 'auto';
+
+/** One change or command waiting for the owner. Only the request is stored, never the result. */
+export interface FleetApproval {
+  id: string;
+  kind: 'write_file' | 'edit_file' | 'run_command';
+  summary: string;
+  /** Preview text shown to the owner: the new file excerpt or the command. */
+  detail: string;
+  params: Record<string, string | number>;
+  requestedAt: number;
+}
+
 export interface FleetTask {
   id: string;
   title: string;
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  /** Folder the task may read and change. Absent for text-only tasks. */
+  workspace?: string;
+  autonomy: FleetAutonomy;
+  approval?: FleetApproval;
   maxTurns: number;
   status: FleetTaskStatus;
   health: FleetHealth;

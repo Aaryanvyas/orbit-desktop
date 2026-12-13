@@ -964,3 +964,18 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-turns p { margin:0; font-size:13px; line-height:1.5; color:var(--text); }
 .fleet-turn-empty { color:var(--faint); font-size:13px; }
 @media (max-width: 760px) { .fleet-form { grid-template-columns:1fr; } .fleet-keys li { grid-template-columns:1fr; } }
+
+/* Fleet folders, autonomy and approvals */
+.fleet-folder { display: grid; gap: 6px; }
+.fleet-folder-label { font-size: 0.9rem; }
+.fleet-folder-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.fleet-folder-row code, .fleet-folder-note code { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.fleet-folder-note { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; font-size: 0.85rem; margin: 4px 0; }
+.fleet-autonomy { display: grid; gap: 8px; border: 1px solid currentColor; border-radius: 10px; padding: 12px; opacity: 1; }
+.fleet-autonomy legend { padding: 0 6px; font-size: 0.9rem; }
+.fleet-choice { display: flex; gap: 8px; align-items: flex-start; }
+.fleet-choice small { display: block; opacity: 0.75; }
+.fleet-warning { display: grid; gap: 8px; border-left: 3px solid #d97706; padding: 8px 12px; }
+.fleet-warning p { margin: 0; }
+.fleet-approval { display: grid; gap: 8px; border: 1px solid #d97706; border-radius: 10px; padding: 12px; margin: 8px 0; }
+.fleet-approval pre { max-height: 220px; overflow: auto; white-space: pre-wrap; margin: 0; font-size: 0.85rem; }

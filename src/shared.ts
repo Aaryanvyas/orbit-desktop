@@ -289,7 +289,10 @@ export interface Orbit {
   fleetAddKeys(input: { provider: ProviderKind; text: string; baseUrl?: string; label?: string }): Promise<Reply<{ added: number; duplicates: number; rejected: number }>>;
   fleetUpdateKey(id: string, patch: { enabled?: boolean; label?: string }): Promise<Reply<void>>;
   fleetRemoveKey(id: string): Promise<Reply<void>>;
-  fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number }): Promise<Reply<FleetTask>>;
+  fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number;
+    workspace?: string; autonomy?: 'review' | 'auto' }): Promise<Reply<FleetTask>>;
+  fleetDecide(id: string, approved: boolean): Promise<Reply<void>>;
+  fleetPickWorkspace(): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;

@@ -18,7 +18,7 @@ afterEach(async () => {
 
 function task(overrides: Partial<FleetTask> = {}): FleetTask {
   return {
-    id: 'task-1', title: 'Audit', goal: 'Audit the billing service', provider: 'openai', model: 'model-a',
+    id: 'task-1', title: 'Audit', goal: 'Audit the billing service', provider: 'openai', model: 'model-a', autonomy: 'review' as const,
     maxTurns: 40, status: 'queued', health: 'healthy', healthNote: '', checkpoint: 'Done: parsed logs.',
     turns: [{ index: 1, at: 10, keyLabel: 'OpenAI 1', nudge: 'Begin', status: 'done', text: 'Reply', tokens: 12 }],
     interventions: 0, stalls: 0, consecutiveErrors: 0, pendingNudge: 'Continue', createdAt: 1, updatedAt: 2, lastActivity: 3,

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
-import type { FleetHealth, FleetTask, FleetTaskStatus, FleetTurn } from '../../fleet-types';
+import type { FleetApproval, FleetHealth, FleetTask, FleetTaskStatus, FleetTurn } from '../../fleet-types';
 import type { PoolRecord } from './keys';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
@@ -116,6 +116,28 @@ function sanitizeTurn(value: unknown): FleetTurn | undefined {
 }
 
 /** Rebuild a task from disk. Anything that was running is marked paused so the owner decides when to resume. */
+function sanitizeApproval(value: unknown): FleetApproval | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const approval = value as Partial<FleetApproval>;
+  if (typeof approval.id !== 'string' || !idPattern.test(approval.id)) return undefined;
+  if (approval.kind !== 'write_file' && approval.kind !== 'edit_file' && approval.kind !== 'run_command') return undefined;
+  const params: Record<string, string | number> = {};
+  if (approval.params && typeof approval.params === 'object') {
+    for (const [key, item] of Object.entries(approval.params).slice(0, 8)) {
+      if (typeof item === 'string') params[key] = item.slice(0, 200_000);
+      else if (typeof item === 'number' && Number.isFinite(item)) params[key] = item;
+    }
+  }
+  return {
+    id: approval.id,
+    kind: approval.kind,
+    summary: text(approval.summary, 200, 'Approval needed'),
+    detail: text(approval.detail, 2000),
+    params,
+    requestedAt: count(approval.requestedAt),
+  };
+}
+
 export function sanitizeTask(value: unknown): FleetTask | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const task = value as Partial<FleetTask>;
@@ -132,6 +154,9 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     goal: text(task.goal, 8000),
     provider: task.provider as ProviderKind | 'any',
     model: text(task.model, 256),
+    ...(typeof task.workspace === 'string' && task.workspace ? { workspace: text(task.workspace, 1024) } : {}),
+    autonomy: task.autonomy === 'auto' ? 'auto' : 'review',
+    ...(sanitizeApproval(task.approval) ? { approval: sanitizeApproval(task.approval) } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
     status: interrupted ? 'paused' : status,
     health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',
