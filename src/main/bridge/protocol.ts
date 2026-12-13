@@ -25,6 +25,23 @@ export interface StepView {
   output?: string;
   exitCode?: number;
 }
+/** A fleet task as a phone sees it. Keys, workspace paths and provider details are left out. */
+export interface FleetTaskView {
+  id: string;
+  title: string;
+  goal: string;
+  provider: string;
+  model: string;
+  status: string;
+  health: string;
+  healthNote: string;
+  turns: number;
+  maxTurns: number;
+  updated: number;
+}
+export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
+export type FleetAction = 'pause' | 'resume' | 'stop';
+
 export interface MessageView { id: string; role: 'user' | 'assistant' | 'tool'; text: string; status: string }
 export interface TaskSnapshot extends TaskSummary {
   messages: MessageView[];
@@ -54,7 +71,10 @@ export type Request =
   | { id: number; type: 'task.subscribe'; task: string; after: number }
   | { id: number; type: 'task.unsubscribe'; task: string }
   | { id: number; type: 'step.decide'; task: string; step: string; approve: boolean; note?: string; confirmRisk?: boolean }
-  | { id: number; type: 'task.stop'; task: string };
+  | { id: number; type: 'task.stop'; task: string }
+  | { id: number; type: 'fleet.list' }
+  | ({ id: number; type: 'fleet.start' } & FleetStartInput)
+  | { id: number; type: 'fleet.control'; task: string; action: FleetAction };
 
 export class ProtocolError extends Error {
   constructor(readonly code: 'bad-request' | 'not-found' | 'denied' | 'busy' | 'rate-limited' | 'unsupported' | 'failed', message: string) { super(message); }
@@ -85,6 +105,16 @@ export function parseRequest(raw: Buffer): Request {
       return { ...base, type: 'hello', protocol: input.protocol as number, ...(input.app === undefined ? {} : { app: text(input.app, 80, 'app name') }) };
     case 'ping': case 'folders.list': case 'tasks.list':
       return { ...base, type: input.type };
+    case 'fleet.list':
+      return { ...base, type: 'fleet.list' };
+    case 'fleet.start':
+      return { ...base, type: 'fleet.start', goal: text(input.goal, 8000, 'goal'), model: text(input.model, 256, 'model'),
+        provider: input.provider === undefined ? 'any' : text(input.provider, 32, 'provider'),
+        ...(input.title === undefined ? {} : { title: text(input.title, 120, 'title', true) }) };
+    case 'fleet.control': {
+      if (input.action !== 'pause' && input.action !== 'resume' && input.action !== 'stop') throw new ProtocolError('bad-request', 'Choose pause, resume or stop.');
+      return { ...base, type: 'fleet.control', task: id(input.task, 'task'), action: input.action };
+    }
     case 'task.start':
       return { ...base, type: 'task.start', folder: id(input.folder, 'folder'), prompt: text(input.prompt, 64_000, 'prompt') };
     case 'task.send':

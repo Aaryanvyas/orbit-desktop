@@ -1,11 +1,20 @@
 import { basename } from 'node:path';
+import type { FleetTask } from '../../fleet-types';
 import { createTwoFilesPatch } from 'diff';
 import { numberedPlan, type StreamEvent, type Thread, type ToolStep } from '../../shared';
-import { ProtocolError, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
+import { ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 
 /** The parts of the app the phone host needs. index.ts supplies them; tests supply fakes. */
+/** What the phone may do with the desktop fleet. Text-only tasks, no keys, no folders. */
+export interface FleetBridge {
+  tasks(): FleetTask[];
+  start(input: FleetStartInput): Promise<FleetTask>;
+  control(id: string, action: FleetAction): void;
+}
+
 export interface HostDeps {
+  fleet?: FleetBridge;
   name(): string;
   version(): string;
   threads(): Thread[];
@@ -84,6 +93,15 @@ export function snapshot(thread: Thread, busy: boolean): TaskSnapshot {
 }
 
 /** Connects the phone bridge to the desktop agent. All decisions still go through the desktop's own gate. */
+/** The part of a fleet task a phone needs. Keys and workspace paths never appear here. */
+export function fleetView(task: FleetTask): FleetTaskView {
+  return {
+    id: task.id, title: task.title.slice(0, 120), goal: task.goal.slice(0, 500), provider: task.provider, model: task.model,
+    status: task.status, health: task.health, healthNote: task.healthNote.slice(0, 200), turns: task.turns.length, maxTurns: task.maxTurns,
+    updated: task.turns.at(-1)?.at ?? task.createdAt,
+  };
+}
+
 export class PhoneHost implements DeskHost {
   readonly #sent = new Map<string, Map<string, string>>();
   constructor(private readonly deps: HostDeps) {}
@@ -146,6 +164,17 @@ export class PhoneHost implements DeskHost {
   }
 
   stop(id: string) { this.deps.stop(this.visible(id)); }
+
+  fleetTasks(): FleetTaskView[] { return this.fleet().tasks().slice(0, 50).map(fleetView); }
+
+  async startFleet(input: FleetStartInput): Promise<FleetTaskView> { return fleetView(await this.fleet().start(input)); }
+
+  controlFleet(id: string, action: FleetAction) { this.fleet().control(id, action); }
+
+  private fleet(): FleetBridge {
+    if (!this.deps.fleet) throw new ProtocolError('unsupported', 'The task fleet is not running on this PC.');
+    return this.deps.fleet;
+  }
 
   /** Streams a reply delta from the desktop's agent to phones following the task. */
   stream(event: StreamEvent) {

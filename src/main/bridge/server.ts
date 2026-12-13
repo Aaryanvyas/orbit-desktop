@@ -5,6 +5,7 @@ import { relative, resolve, isAbsolute } from 'node:path';
 import { Assembler, frame, FrameReader, pieces } from './frames';
 import { HandshakeState, hmacSha256, type KeyPair, type Transport } from './noise';
 import { AddressGuard, allowedReach, Bucket, normalizeAddress, reachOf } from './policy';
+import type { FleetAction, FleetStartInput, FleetTaskView } from './protocol';
 import { defaultPort, encodeQr, pairingProofInput, parseRequest, prologue, protocolVersion, ProtocolError,
   type FolderView, type Request, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 
@@ -25,6 +26,10 @@ export interface DeskHost {
   act(task: string): Promise<void>;
   decide(task: string, step: string, approve: boolean, note: string, confirmRisk: boolean): Promise<void>;
   stop(task: string): void;
+  /** Fleet tasks, as the phone may see them. Empty when the fleet is not running. */
+  fleetTasks(): FleetTaskView[];
+  startFleet(input: FleetStartInput): Promise<FleetTaskView>;
+  controlFleet(task: string, action: FleetAction): void;
 }
 
 export type BridgeLog = (entry: { event: string; device?: string; reach?: string; reason?: string }) => void;
@@ -381,6 +386,12 @@ export class DeskBridge {
         this.log({ event: request.approve ? 'approved' : 'rejected', device: session.device!.id });
         return {};
       case 'task.stop': host.snapshot(request.task); host.stop(request.task); return {};
+      case 'fleet.list': return host.fleetTasks();
+      case 'fleet.start': {
+        if (!session.starts.take()) throw new ProtocolError('rate-limited', 'Too many new tasks. Wait a minute.');
+        return host.startFleet({ goal: request.goal, title: request.title, model: request.model, provider: request.provider });
+      }
+      case 'fleet.control': host.controlFleet(request.task, request.action); return {};
     }
   }
 

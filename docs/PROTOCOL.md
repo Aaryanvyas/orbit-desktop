@@ -149,3 +149,17 @@ The product spec suggested WebSocket on port 18812 and a maintained Noise librar
 ## Changes
 
 A new version bumps `v` in the QR code, the handshake payload and `hello`. A PC refuses a version it does not speak with `unsupported-version`, and the phone tells the user to update.
+
+## Fleet requests (added with the task fleet)
+
+The phone can see and control the desktop task fleet through the same paired, encrypted session. Keys, workspace paths and provider details are never sent.
+
+| Request | Fields | Result |
+| --- | --- | --- |
+| `fleet.list` | none | An array of fleet task views (up to 50) |
+| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Fleet tasks are text only and never touch a folder. |
+| `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
+
+A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds).
+
+When the fleet is not running on the PC, these requests fail with `unsupported`.

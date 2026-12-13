@@ -634,6 +634,11 @@ async function startBridge() {
     decide: (thread, step, approved, note, confirmRisk) => fromPhone(thread, () => decideTool(thread, step, approved, note, confirmRisk)),
     stop: thread => stopTask(thread.id),
     publish: (task, event) => bridge?.publish(task, event),
+    fleet: {
+      tasks: () => requireFleet().snapshot().tasks,
+      start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
+      control: (id, action) => requireFleet().control(id, action),
+    },
   });
   bridge = new DeskBridge({
     identity, config, host: phoneHost, save: value => saveBridgeConfig(directory, value),
