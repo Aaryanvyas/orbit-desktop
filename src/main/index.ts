@@ -6,6 +6,8 @@ import { continuationFor, continuityOptions, instructionFor, lastGoal, stallRetr
 import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
+import { delegateTool } from './tools';
+import { loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
@@ -218,6 +220,22 @@ function chatConnection(thread: Thread, model?: string) {
   return { ...selected, model: model ?? thread.model ?? selected.model };
 }
 
+/** Sub-agents from the owner's folder and the project's `.orbit/agents` folder. Never offered in plain chat. */
+async function chatSubAgents(thread: Thread): Promise<SubAgent[]> {
+  try {
+    const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
+    return await loadSubAgents(app.getPath('userData'), scope);
+  } catch { return []; }
+}
+
+/** One sub-agent answers one task as a plain model call. It gets no tools and nothing from the chat except the task text. */
+async function runSubAgent(connection: Connection, key: string | undefined, agent: SubAgent, task: string, signal: AbortSignal) {
+  let answer = '';
+  await streamChat(connection, key, [{ id: '', role: 'user', text: task.slice(0, subAgentTaskLimit) }], signal, delta => { answer += delta; },
+    agent.body + '\n\nYou are a sub-agent. Answer the task directly and completely. You cannot change files or run commands.');
+  return answer.trim().slice(0, subAgentAnswerLimit);
+}
+
 /** MCP tools from every configured server. A server that fails to start simply offers no tools. */
 async function chatMcpTools(): Promise<QualifiedMcpTool[]> {
   if (!mcp) return [];
@@ -402,12 +420,16 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
   let continuations = 0;
   let stalls = 0;
   let externalTools: QualifiedMcpTool[] = [];
+  let subAgents: SubAgent[] = [];
   try {
     const key = connection.keyMask ? await storage.key(connection.id) : undefined;
     // External tools from MCP servers are offered only in Act, and every call still waits for approval.
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
     const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
-    const allowed = [...toolNames(thread.mode, milestone), ...externalTools.map(tool => tool.name)];
+    subAgents = thread.mode === 'chat' ? [] : await chatSubAgents(thread);
+    const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
+      ...(subAgents.length ? [delegateTool(subAgents)] : [])];
+    const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
     for (let turn = 0; turn < 8 && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -434,7 +456,8 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         await persist();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
-        const system = [await promptFor(thread), instruction, externalNote].filter(Boolean).join('\n\n');
+        const system = [await promptFor(thread), instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
+          .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
         if (branch?.hint && branch.previous !== undefined) {
@@ -449,7 +472,7 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
           emit({ threadId: thread.id, messageId: assistant.id, delta });
-        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema }))), thinking => {
+        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thinking => {
           watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
@@ -485,6 +508,21 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending' };
         const mcpTool = externalByName.get(step.name);
         if (mcpTool) step.params = { server: mcpTool.server, tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
+        if (step.name === 'delegate') {
+          // A sub-agent has no tools and changes nothing, so its answer comes back without an approval.
+          (thread.steps ??= []).push(step);
+          const agent = subAgents.find(item => item.name === String(step.params.agent));
+          try {
+            if (!agent) throw new Error('That sub-agent is not set up.');
+            const answer = await runSubAgent(connection, key, agent, String(step.params.task), signal);
+            step.status = 'approved';
+            appendToolResult(thread, step, answer || '(No answer)');
+          } catch (error) {
+            step.status = 'failed';
+            appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The sub-agent could not finish.');
+          }
+          continue;
+        }
         (thread.steps ??= []).push(step);
         if (step.name === 'ask_user' || step.name === 'finish') {
           const detail = String(step.params.question ?? step.params.summary);
