@@ -2,7 +2,7 @@ import { phoneJson } from './privacy';
 import { createServer, type Server, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { relative, resolve, isAbsolute } from 'node:path';
+import { relative, resolve, isAbsolute, sep } from 'node:path';
 import { Assembler, frame, FrameReader, pieces } from './frames';
 import { HandshakeState, hmacSha256, type KeyPair, type Transport } from './noise';
 import { AddressGuard, allowedReach, Bucket, normalizeAddress, reachOf } from './policy';
@@ -45,7 +45,9 @@ export interface BridgeStatus {
 export function insideFolder(path: string, folder: string, windows = process.platform === 'win32') {
   const a = resolve(folder), b = resolve(path);
   const difference = relative(windows ? a.toLowerCase() : a, windows ? b.toLowerCase() : b);
-  return difference === '' || (!difference.startsWith('..') && !isAbsolute(difference));
+  // Only a real ".." segment means the path leaves the folder; a name such as "..notes" is inside it.
+  const leaves = difference === '..' || difference.startsWith('..' + sep);
+  return difference === '' || (!leaves && !isAbsolute(difference));
 }
 
 export function deviceId(key: Buffer) { return createHash('sha256').update(key).digest().subarray(0, 12).toString('base64url'); }
