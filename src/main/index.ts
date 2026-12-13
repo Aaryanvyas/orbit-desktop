@@ -2,8 +2,10 @@ import { app, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, n
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
 import { checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
-import { continuationFor, instructionFor, lastGoal, stallMs, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
+import { continuationFor, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch } from './continuity';
+import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
+import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
@@ -216,6 +218,17 @@ function chatConnection(thread: Thread, model?: string) {
   return { ...selected, model: model ?? thread.model ?? selected.model };
 }
 
+/** MCP tools from every configured server. A server that fails to start simply offers no tools. */
+async function chatMcpTools(): Promise<QualifiedMcpTool[]> {
+  if (!mcp) return [];
+  try { return qualifyMcpTools(await mcp.discover()); } catch { return []; }
+}
+
+function externalToolNote(tools: readonly QualifiedMcpTool[]) {
+  const list = tools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema }));
+  return `External tools from MCP servers the owner set up. Each call needs the owner's approval first, so use one only when it helps, and never say it ran before its result arrives. Tools: ${JSON.stringify(list)}`;
+}
+
 function appendToolResult(thread: Thread, step: ToolStep, result: string) {
   step.output = result.slice(0, 60_000);
   appendTurn(thread, { id: randomUUID(), role: 'tool', status: 'done',
@@ -223,6 +236,13 @@ function appendToolResult(thread: Thread, step: ToolStep, result: string) {
 }
 
 async function performTool(thread: Thread, step: ToolStep) {
+  if (step.name.startsWith('mcp__')) {
+    const registry = mcp;
+    if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
+    const result = await registry.call(String(step.params.server), String(step.params.tool), parseMcpArguments(step.params.arguments));
+    step.commandState = result.isError ? 'failed' : 'completed';
+    return result.text || '(No output)';
+  }
   const scope = await taskWorkspace(thread);
   if (step.name === 'run_command' && step.shell) {
     const source = String(step.params.command);
@@ -376,12 +396,18 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
   const controller = new AbortController();
   streams.set(thread.id, controller);
   // Continuity state for this one user message: the replies so far, automatic continuations and stall retries.
+  const continuity = state.continuity ?? defaultContinuity;
   const runReplies: TurnSummary[] = [];
   let pendingNudge: string | undefined;
   let continuations = 0;
   let stalls = 0;
+  let externalTools: QualifiedMcpTool[] = [];
   try {
     const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+    // External tools from MCP servers are offered only in Act, and every call still waits for approval.
+    externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
+    const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
+    const allowed = [...toolNames(thread.mode, milestone), ...externalTools.map(tool => tool.name)];
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]);
     for (let turn = 0; turn < 8 && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -402,12 +428,13 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
       const attempt = new AbortController();
       const abortAttempt = () => attempt.abort();
       signal.addEventListener('abort', abortAttempt, { once: true });
-      const watch = new StallWatch();
+      const watch = new StallWatch(undefined, continuity.stallSeconds * 1000);
       const stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
       try {
         await persist();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
-        const system = [await promptFor(thread), instruction].filter(Boolean).join('\n\n');
+        const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
+        const system = [await promptFor(thread), instruction, externalNote].filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
         if (branch?.hint && branch.previous !== undefined) {
@@ -422,7 +449,7 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
           emit({ threadId: thread.id, messageId: assistant.id, delta });
-        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone), thinking => {
+        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema }))), thinking => {
           watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
@@ -442,12 +469,12 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
         const latest = assistant.text;
         assistant.text = stripStatus(latest);
         runReplies.push({ text: assistant.text, status: 'done' });
-        const call = parseTool(assistant.text, result.calls, toolNames(thread.mode, milestone));
+        const call = parseTool(assistant.text, result.calls, allowed);
         if (!call) {
           const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
-            allowed: turn < 7 && !signal.aborted });
+            allowed: turn < 7 && !signal.aborted && continuity.autoContinue });
           if (decision.action === 'stop') {
-            if (turn >= 7 && parseStatus(latest) === 'continue') appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
+            if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
             break;
           }
           continuations += 1;
@@ -455,7 +482,9 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           continue;
         }
         if (call.callId) assistant.toolCalls = result.calls;
-        const step: ToolStep = { ...call, id: randomUUID(), status: 'pending' };
+        const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending' };
+        const mcpTool = externalByName.get(step.name);
+        if (mcpTool) step.params = { server: mcpTool.server, tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
         (thread.steps ??= []).push(step);
         if (step.name === 'ask_user' || step.name === 'finish') {
           const detail = String(step.params.question ?? step.params.summary);
@@ -516,7 +545,7 @@ async function respond(thread: Thread, connection: Connection, branch?: ReplyBra
           // Keep the partial reply out of the next request and ask the model to pick up the next step.
           stalls += 1;
           assistant.status = 'error';
-          assistant.error = 'No response for ' + Math.round(stallMs / 1000) + ' seconds. Orbit is asking the model to continue.';
+          assistant.error = 'No response for ' + continuity.stallSeconds + ' seconds. Orbit is asking the model to continue.';
           pendingNudge = stalledNudge;
           continue;
         }
@@ -1036,6 +1065,12 @@ function handleIpc() {
   });
   channel('preview', async (id, file) => {
     return (await taskWorkspace(findThread(id))).lines(expectText(file, 4096));
+  });
+  channel('continuity', async value => {
+    const next = continuityOptions(value);
+    if (!next) throw new Error('Choose on or off, and a stall limit from the list.');
+    state.continuity = next;
+    await persist();
   });
   channel('approveReads', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');

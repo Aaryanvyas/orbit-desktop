@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { continuationFor, continuationLimit, instructionFor, lastGoal, stallMs, StallWatch, stripStatus } from '../src/main/continuity';
+import { continuationFor, continuityOptions, continuationLimit, instructionFor, lastGoal, stallMs, StallWatch, stripStatus } from '../src/main/continuity';
 
 const goal = 'Audit the billing service for retry bugs and write the findings to a markdown report';
 const long = (text: string) => text.repeat(Math.ceil(220 / text.length)).slice(0, 220);
@@ -44,6 +44,15 @@ describe('chat continuity', () => {
   it('finds the goal in the latest user message', () => {
     expect(lastGoal([{ role: 'user', text: 'first' }, { role: 'assistant', text: 'ok' }, { role: 'user', text: 'second' }])).toBe('second');
     expect(lastGoal([])).toBe('');
+  });
+});
+
+describe('continuity settings', () => {
+  it('accepts a switch and a stall limit from the list, and rejects anything else', () => {
+    expect(continuityOptions({ autoContinue: false, stallSeconds: 180 })).toEqual({ autoContinue: false, stallSeconds: 180 });
+    expect(continuityOptions({ autoContinue: true, stallSeconds: 45 })).toBeUndefined();
+    expect(continuityOptions({ autoContinue: 'yes', stallSeconds: 90 })).toBeUndefined();
+    expect(continuityOptions(null)).toBeUndefined();
   });
 });
 

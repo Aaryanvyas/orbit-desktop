@@ -1,5 +1,13 @@
 import type { Mode, ToolCall, ToolStep, ToolName } from '../shared';
 import { todoReminder, type Todo } from '../todos';
+import { isMcpToolName } from './mcp/names';
+
+/** A tool served by an MCP server. Its name starts with mcp__ and its schema comes from the server. */
+export interface ExtraTool {
+  name: string;
+  description: string;
+  parameters: Record<string, unknown>;
+}
 
 type Field = { type: 'string' | 'number'; maximum?: number; maxLength?: number; optional?: true };
 type Definition = { description: string; fields: Record<string, Field> };
@@ -24,8 +32,8 @@ export function toolNames(mode: Mode, level: number): ToolName[] {
   if (mode === 'plan' || level < 3) return [...reads, 'update_todos'];
   return [...reads, 'update_todos', 'write_file', 'edit_file', ...(level >= 4 ? ['run_command' as const] : []), 'ask_user', 'finish'];
 }
-export function toolDefinitions(mode: Mode, level: number) {
-  return toolNames(mode, level).map(name => {
+export function toolDefinitions(mode: Mode, level: number, extra: readonly ExtraTool[] = []) {
+  const builtIn = toolNames(mode, level).map(name => {
     const spec = definitions[name];
     return {
       type: 'function' as const,
@@ -36,10 +44,21 @@ export function toolDefinitions(mode: Mode, level: number) {
       } },
     };
   });
+  return [...builtIn, ...extra.map(tool => ({
+    type: 'function' as const,
+    function: { name: tool.name, description: tool.description, parameters: tool.parameters },
+  }))];
 }
 
-export function validateTool(name: unknown, argumentsValue: unknown, allowed: ToolName[]): { name: ToolName; params: ToolStep['params'] } {
-  if (typeof name !== 'string' || !allowed.includes(name as ToolName)) {
+export function validateTool(name: unknown, argumentsValue: unknown, allowed: readonly string[]): { name: string; params: ToolStep['params'] } {
+  if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
+    // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.
+    if (!argumentsValue || typeof argumentsValue !== 'object' || Array.isArray(argumentsValue)) throw new Error('Tool arguments must be a JSON object.');
+    const serialized = JSON.stringify(argumentsValue);
+    if (serialized.length > 100_000) throw new Error('The tool arguments are too large.');
+    return { name, params: { arguments: serialized } };
+  }
+  if (typeof name !== 'string' || !allowed.includes(name)) {
     throw new Error('Unknown or unavailable tool' + (typeof name === 'string' ? ' ' + name.slice(0, 80) : '') + '.');
   }
   if (!argumentsValue || typeof argumentsValue !== 'object' || Array.isArray(argumentsValue)) throw new Error('Tool arguments must be a JSON object.');
@@ -57,7 +76,7 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: To
   return { name: name as ToolName, params };
 }
 
-export function parseTool(text: string, native: ToolCall[], allowed: ToolName[]) {
+export function parseTool(text: string, native: ToolCall[], allowed: readonly string[]) {
   if (!allowed.length) return undefined;
   if (native.length) {
     if (native.length !== 1 || !native[0].id || native[0].id.length > 128) throw new Error('The provider must return one identified tool call at a time.');

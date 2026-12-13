@@ -1,5 +1,6 @@
 import type { Mode } from '../shared';
 import { assess, nudgeFor, nudges, parseStatus, type TurnSummary } from './fleet/monitor';
+import { defaultContinuity, stallChoices, type ContinuitySettings } from '../shared';
 
 /**
  * Continuity for chats and agent runs, built on the same rules as fleet tasks (`fleet/monitor.ts`).
@@ -7,8 +8,8 @@ import { assess, nudgeFor, nudges, parseStatus, type TurnSummary } from './fleet
  * on its own. Plain chat is not asked for a status line, so it only gets the stall watchdog.
  */
 
-/** A reply that sends no text for this long is treated as stalled. */
-export const stallMs = 90_000;
+/** A reply that sends no text for this long is treated as stalled, unless the owner chose another limit. */
+export const stallMs = defaultContinuity.stallSeconds * 1000;
 /** How many times one user message may be retried after a stall before Orbit stops. */
 export const stallRetries = 2;
 /** How many automatic continuations one user message may trigger, in addition to the normal turn limit. */
@@ -27,6 +28,15 @@ export function instructionFor(mode: Mode): string | undefined {
 /** Removes the trailing STATUS line so the person never sees the control word. */
 export function stripStatus(text: string): string {
   return text.replace(/\n?^\s*\**\s*STATUS\s*:\s*\**\s*(CONTINUE|DONE)\b.*$/gim, '').trimEnd();
+}
+
+/** Reads continuity settings from a saved file or from the settings screen. Anything else is rejected. */
+export function continuityOptions(value: unknown): ContinuitySettings | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined;
+  const { autoContinue, stallSeconds } = value as Record<string, unknown>;
+  if (typeof autoContinue !== 'boolean') return undefined;
+  if (!(stallChoices as readonly unknown[]).includes(stallSeconds)) return undefined;
+  return { autoContinue, stallSeconds: stallSeconds as number };
 }
 
 /** The text of the latest user message, which is the goal a run is judged against. */

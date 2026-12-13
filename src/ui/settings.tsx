@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { accentNames, presets, readingFontNames, themeNames, zoomLevels, type Accent, type AppData,
+import { accentNames, defaultContinuity, presets, readingFontNames, stallChoices, themeNames, zoomLevels, type Accent, type AppData,
   type Connection, type ReadingFont, type Theme, type Thread, type Zoom } from '../shared';
 import { ArchivedChats, Memory, Personal } from './personal';
 import { Icon } from './visuals';
@@ -115,6 +115,17 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           const value = event.target.checked;
           void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
+      </section>
+      <section className="setting-card">
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Continuity</h2><p>Keep a plan going when a step is not finished, and retry a reply that stops responding.</p></div></div>
+        <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
+          const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
+          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
+        }}/> Continue automatically when a plan is not finished</label>
+        <label className="field-inline">Wait for a silent reply for <select value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
+          const next = { ...(data.continuity ?? defaultContinuity), stallSeconds: Number(event.target.value) };
+          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
+        }}>{stallChoices.map(seconds => <option key={seconds} value={seconds}>{seconds < 120 ? seconds + ' seconds' : seconds / 60 + ' minutes'}</option>)}</select></label>
       </section>
       <section className="setting-card appearance">
         <div className="section-label"><span className="section-icon"><Icon name="sun"/></span><div><h2>Appearance</h2></div></div>

@@ -1,4 +1,5 @@
-import { McpClient, loadMcpConfig, type McpServerConfig } from './client';
+import { McpClient, loadMcpConfig, type McpServerConfig, type McpTool, type McpToolResult } from './client';
+import type { McpToolDescriptor } from './names';
 
 export interface McpServerStatus {
   name: string;
@@ -13,16 +14,21 @@ export interface McpStatus {
   problems: string[];
 }
 
+export const checkTimeoutMs = 15_000;
+export const callTimeoutMs = 120_000;
+
 /**
- * Reads the MCP settings and checks servers on request. A check starts the server, lists its
- * tools and stops it again. Nothing here runs a server in the background or calls a tool.
+ * Reads the MCP settings, checks servers on request and calls their tools. Each check or call
+ * starts the server, does its work and stops it again, so nothing runs in the background.
  */
 export class McpRegistry {
   readonly #directory: string;
   readonly #checks = new Map<string, { tools?: string[]; error?: string }>();
-  readonly #start: (config: McpServerConfig) => McpClient;
+  readonly #descriptors = new Map<string, McpTool[]>();
+  readonly #start: (config: McpServerConfig, timeoutMs: number) => McpClient;
 
-  constructor(directory: string, start: (config: McpServerConfig) => McpClient = config => new McpClient(config, { timeoutMs: 15_000 })) {
+  constructor(directory: string, start: (config: McpServerConfig, timeoutMs: number) => McpClient =
+    (config, timeoutMs) => new McpClient(config, { timeoutMs })) {
     this.#directory = directory;
     this.#start = start;
   }
@@ -38,21 +44,51 @@ export class McpRegistry {
     };
   }
 
-  /** Start one configured server, list its tools, and stop it. The result is kept for the status view. */
+  /** Start one configured server, list its tools, and stop it. The result is kept for the status view and for chat. */
   async check(name: string): Promise<McpServerStatus> {
     const { servers } = await loadMcpConfig(this.#directory);
     const config = servers.find(server => server.name === name);
     if (!config) throw new Error('That MCP server is not in the settings file.');
-    const client = this.#start(config);
+    const client = this.#start(config, checkTimeoutMs);
     try {
       await client.start();
-      const tools = (await client.listTools()).map(tool => tool.name);
-      this.#checks.set(name, { tools });
+      const tools = await client.listTools();
+      this.#descriptors.set(name, tools);
+      this.#checks.set(name, { tools: tools.map(tool => tool.name) });
     } catch (error) {
+      this.#descriptors.delete(name);
       this.#checks.set(name, { error: error instanceof Error ? error.message.slice(0, 300) : 'The check failed.' });
     } finally {
       client.close();
     }
     return { name, command: config.command, ...this.#checks.get(name) };
+  }
+
+  /** Tools of every configured server. A server that has not been checked yet is checked first. */
+  async discover(): Promise<McpToolDescriptor[]> {
+    const { servers } = await loadMcpConfig(this.#directory);
+    for (const server of servers) {
+      if (!this.#checks.has(server.name)) await this.check(server.name).catch(() => undefined);
+    }
+    return servers.flatMap(server => (this.#descriptors.get(server.name) ?? []).map(tool => ({
+      server: server.name,
+      tool: tool.name,
+      description: tool.description ?? '',
+      inputSchema: tool.inputSchema,
+    })));
+  }
+
+  /** Call one tool on one server. The server is started for this call only. */
+  async call(server: string, tool: string, args: Record<string, unknown>): Promise<McpToolResult> {
+    const { servers } = await loadMcpConfig(this.#directory);
+    const config = servers.find(item => item.name === server);
+    if (!config) throw new Error('That MCP server is not in the settings file.');
+    const client = this.#start(config, callTimeoutMs);
+    try {
+      await client.start();
+      return await client.callTool(tool, args);
+    } finally {
+      client.close();
+    }
   }
 }

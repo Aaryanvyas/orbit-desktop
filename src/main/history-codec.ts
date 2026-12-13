@@ -1,6 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
 import { quickDefault, quickOptions } from '../quick-ask';
+import { continuityOptions } from './continuity';
+import { defaultContinuity } from '../shared';
 import { artifactEdits } from '../artifact-edits';
 import { validTodos } from '../todos';
 import { validSummary } from './compaction';
@@ -163,6 +165,9 @@ export function decodeHistory(raw: string): DecodedHistory {
     data.personal = defaults.personal;
     problem.settingsReset = true;
   }
+  const continuity = continuityOptions(parsed.continuity);
+  if (Object.hasOwn(parsed, 'continuity') && !continuity) problem.settingsReset = true;
+  data.continuity = continuity ?? defaultContinuity;
   const quick = quickOptions(parsed.quickAsk);
   if (Object.hasOwn(parsed, 'quickAsk') && !quick) problem.settingsReset = true;
   data.quickAsk = quick ?? quickDefault;

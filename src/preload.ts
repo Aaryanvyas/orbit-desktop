@@ -89,6 +89,7 @@ const orbit: Orbit = {
   preview: (id, path) => ipcRenderer.invoke('orbit:preview', id, path),
   decideTool: (thread, id, approved, feedback, confirmRisk) => ipcRenderer.invoke('orbit:decideTool', thread, id, approved, feedback, confirmRisk),
   approveReads: value => ipcRenderer.invoke('orbit:approveReads', value),
+  continuity: value => ipcRenderer.invoke('orbit:continuity', value),
   startAct: id => ipcRenderer.invoke('orbit:startAct', id),
   restore: (id, step) => ipcRenderer.invoke('orbit:restore', id, step),
   rename: (id, title) => ipcRenderer.invoke('orbit:rename', id, title),

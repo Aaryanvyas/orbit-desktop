@@ -18,7 +18,8 @@ export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
 export interface ToolStep {
   id: string;
-  name: ToolName | 'restore';
+  /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
+  name: ToolName | 'restore' | `mcp__${string}`;
   params: Record<string, string | number>;
   callId?: string;
   status: 'pending' | 'running' | 'approved' | 'rejected' | 'failed' | 'interrupted' | 'blocked';
@@ -92,6 +93,14 @@ export function uploadTooLarge(name: string, kind: Attachment['kind']) {
 export interface SendOptions { workspaceFiles?: string[]; uploads?: string[] }
 
 export interface TaskSummary { text: string; upTo: string; created: number; replaced: number }
+/** Chat continuity settings: automatic continuation and how long a silent reply is waited for. */
+export interface ContinuitySettings {
+  autoContinue: boolean;
+  stallSeconds: number;
+}
+export const stallChoices = [30, 60, 90, 180, 300] as const;
+export const defaultContinuity: ContinuitySettings = { autoContinue: true, stallSeconds: 90 };
+
 export interface Message {
   id: string;
   role: 'user' | 'assistant' | 'tool';
@@ -178,6 +187,7 @@ export interface AppData {
   activePersona?: string;
   firstRun: boolean;
   approveReads?: boolean;
+  continuity?: ContinuitySettings;
   memory?: MemoryItem[];
   useMemory?: boolean;
   personal?: PersonalSettings;
@@ -275,6 +285,7 @@ export interface Orbit {
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
+  continuity(value: ContinuitySettings): Promise<Reply<void>>;
   startAct(id: string): Promise<Reply<Thread>>;
   restore(id: string, step: string): Promise<Reply<Thread>>;
   rename(id: string, title: string): Promise<Reply<Thread>>;
