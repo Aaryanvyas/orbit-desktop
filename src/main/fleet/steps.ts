@@ -5,7 +5,7 @@ import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
 import { reviewShellCommand, runShellCommand, outputForModel } from '../shell';
 import { parseTool } from '../tools';
-import { Workspace } from '../workspace';
+import { requiresReview, Workspace } from '../workspace';
 import type { TurnOutcome } from './fleet';
 
 /** Tools a fleet task may use. General shell commands always require separate review. */
@@ -39,7 +39,9 @@ export interface StepOutcome extends TurnOutcome {
 }
 
 const describeError = (error: unknown) => error instanceof Error ? error.message.slice(0, 500) : 'The step failed.';
-const excerpt = (text: string | null) => text === null ? '(removed)' : text.slice(0, 2000) + (text.length > 2000 ? '\n…' : '');
+function changeDetail(change: WorkspaceChange) {
+  return ['Before', change.before ?? '(new file)', '', 'After', change.after ?? '(removed)'].join('\n');
+}
 
 /** Runs the single tool call in a turn's reply. Reads run now; changes and commands wait unless the task is automatic. */
 export async function runStep(context: StepContext): Promise<StepOutcome> {
@@ -54,7 +56,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
   if (!call) return {};
   const params = call.params;
   try {
-    const workspace = await Workspace.open(task.workspace);
+    const workspace = await Workspace.open(task.workspace, task.workspaceId);
     switch (call.name) {
       case 'list_files': {
         const items = await workspace.list(String(params.path ?? '.'), 200, true);
@@ -74,7 +76,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
       case 'edit_file': {
         const change = await preview(workspace, call.name, params);
         const summary = (call.name === 'write_file' ? 'Write ' : 'Edit ') + String(params.path);
-        if (task.autonomy === 'auto') {
+        if (task.autonomy === 'auto' && !requiresReview(change.path)) {
           context.signal.throwIfAborted();
           await apply(workspace, context.userData, task.id, [change]);
           return { toolResult: 'Updated ' + String(params.path) + '.' };
@@ -107,9 +109,10 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 /** Carries out a step the owner approved. The result goes back to the model. */
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal): Promise<string> {
   if (!task.workspace) throw new Error('This task has no workspace.');
-  const workspace = await Workspace.open(task.workspace);
+  const workspace = await Workspace.open(task.workspace, task.workspaceId);
   signal.throwIfAborted();
   if (approval.kind === 'run_command') {
+    if (approval.detail !== approval.params.command) throw new Error('This command needs a new review.');
     const review = reviewCommand(String(approval.params.command));
     if (!review.command) {
       const command = String(approval.params.command);
@@ -122,7 +125,7 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
     return 'Command ' + result.state + '.\n' + (result.output || '(No output)') + (result.truncated ? '\n[Output capped]' : '');
   }
   const change = await preview(workspace, approval.kind, approval.params);
-  if (approval.digest !== changeDigest(change)) throw new Error('The file changed after review. Request a new preview.');
+  if (approval.digest !== changeDigest(change) || approval.detail !== changeDetail(change)) throw new Error('The file changed after review. Request a new preview.');
   signal.throwIfAborted();
   await apply(workspace, userData, task.id, [change]);
   return 'Updated ' + String(approval.params.path) + '.';
@@ -142,7 +145,7 @@ function changeDigest(change: WorkspaceChange) {
 }
 
 function approvalFor(kind: 'write_file' | 'edit_file', summary: string, change: WorkspaceChange, params: Record<string, string | number>): FleetApproval {
-  return { id: randomUUID(), kind, summary, detail: excerpt(change.after), digest: changeDigest(change), params, requestedAt: Date.now() };
+  return { id: randomUUID(), kind, summary, detail: changeDetail(change), digest: changeDigest(change), params, requestedAt: Date.now() };
 }
 
 /** Autonomy values are checked here so a malformed stored value never enables automatic changes. */

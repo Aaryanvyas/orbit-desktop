@@ -1,3 +1,4 @@
+import { phoneText, PhoneStream } from './privacy';
 import { basename } from 'node:path';
 import type { FleetTask } from '../../fleet-types';
 import { createTwoFilesPatch } from 'diff';
@@ -52,29 +53,43 @@ export function summary(thread: Thread, busy: boolean): TaskSummary {
 }
 
 const diffLimit = 60_000;
+function visibleReview(view: StepView) {
+  if (view.diffTruncated || !['run_command', 'write_file', 'edit_file'].includes(view.kind)) return false;
+  if (view.kind === 'run_command' ? !view.command?.trim() || view.command.length > 16000 : !view.diff?.trim()) return false;
+  return [view.title, view.command, view.diff, ...(view.risks ?? [])].every(value =>
+    !value || (!/[\p{Cf}\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]|\r(?!\n)/u.test(value) && phoneText(value) === value));
+}
+
 export function stepView(step: ToolStep): StepView {
   const command = step.name === 'run_command' ? String(step.params.command ?? '') : undefined;
   const paths = step.changes?.map(change => change.path) ?? (step.params.path !== undefined ? [String(step.params.path)] : []);
   let diff: string | undefined;
+  let truncated = false;
   if (step.changes?.length) {
-    diff = step.changes.map(change => createTwoFilesPatch(change.before === null ? '/dev/null' : 'a/' + change.path,
-      change.after === null ? '/dev/null' : 'b/' + change.path, change.before ?? '', change.after ?? '', undefined, undefined, { context: 3 })).join('\n');
+    diff = '';
+    for (const change of step.changes) {
+      const patch = createTwoFilesPatch(change.before === null ? '/dev/null' : 'a/' + change.path,
+        change.after === null ? '/dev/null' : 'b/' + change.path, change.before ?? '', change.after ?? '',
+        undefined, undefined, { context: 3, timeout: 100, maxEditLength: !change.before || !change.after ? 300_000 : 4000 });
+      if (!patch) { truncated = true; break; }
+      diff += (diff ? '\n' : '') + patch;
+      if (diff.length > diffLimit) { truncated = true; break; }
+    }
   }
-  const truncated = diff !== undefined && diff.length > diffLimit;
   return {
     id: step.id, kind: step.name, status: step.status,
     title: step.name.startsWith('mcp__') ? 'Review ' + step.params.server + ' on the desktop' : command ?? (step.name === 'ask_user' ? String(step.params.question ?? '') : step.name === 'finish' ? String(step.params.summary ?? '') : paths.join(', ')).slice(0, 500),
     ...(command !== undefined ? { command } : {}),
     ...(step.risks?.length ? { risks: step.risks } : {}),
-    ...(diff !== undefined ? { diff: truncated ? diff.slice(0, diffLimit) : diff, ...(truncated ? { diffTruncated: true } : {}) } : {}),
-    ...(step.output !== undefined ? { output: step.output.slice(-8000) } : {}),
+    ...(diff !== undefined ? { diff: truncated ? phoneText(diff).slice(0, diffLimit) : diff, ...(truncated ? { diffTruncated: true } : {}) } : {}),
+    ...(step.output !== undefined ? { output: phoneText(step.output).slice(-8000) } : {}),
     ...(step.exitCode !== undefined ? { exitCode: step.exitCode } : {}),
   };
 }
 
 function messageView(message: Thread['messages'][number]): MessageView {
   return { id: message.id, role: message.role,
-    text: message.text.length > 20_000 ? message.text.slice(0, 20_000) + '\n[Shortened for the phone]' : message.text, status: message.status ?? 'done' };
+    text: message.text.length > 20_000 ? phoneText(message.text).slice(0, 20_000) + '\n[Shortened for the phone]' : message.text, status: message.status ?? 'done' };
 }
 
 export function planReady(thread: Thread, busy: boolean) {
@@ -96,13 +111,14 @@ export function snapshot(thread: Thread, busy: boolean): TaskSnapshot {
 /** The part of a fleet task a phone needs. Keys and workspace paths never appear here. */
 export function fleetView(task: FleetTask): FleetTaskView {
   return {
-    id: task.id, title: task.title.slice(0, 120), goal: task.goal.slice(0, 500), provider: task.provider, model: task.model,
+    id: task.id, title: phoneText(task.title).slice(0, 120), goal: phoneText(task.goal).slice(0, 500), provider: task.provider, model: task.model,
     status: task.status, health: task.health, healthNote: task.healthNote.slice(0, 200), turns: task.turns.length, maxTurns: task.maxTurns,
     updated: task.turns.at(-1)?.at ?? task.createdAt,
   };
 }
 
 export class PhoneHost implements DeskHost {
+  readonly #streams = new Map<string, PhoneStream>();
   readonly #sent = new Map<string, Map<string, string>>();
   constructor(private readonly deps: HostDeps) {}
 
@@ -124,8 +140,9 @@ export class PhoneHost implements DeskHost {
   snapshot(id: string) { const thread = this.visible(id); return snapshot(thread, this.deps.busy(thread)); }
 
   private run(thread: Thread, work: () => Promise<unknown>) {
-    void work().catch(error => this.deps.publish(thread.id, { event: 'error',
-      message: error instanceof Error && !('code' in error) ? error.message : 'Orbit could not finish this step.' }))
+    void work().catch(() => {
+      if (this.isShared(thread.id)) this.deps.publish(thread.id, { event: 'error', message: 'Orbit could not finish this step. Check the desktop.' });
+    })
       .finally(() => { try { this.changed(thread); } catch { /* A phone update never stops the task. */ } });
   }
 
@@ -137,6 +154,7 @@ export class PhoneHost implements DeskHost {
   async startTask(folder: BridgeFolder, prompt: string) {
     if (!this.deps.allows(folder.path)) throw new ProtocolError('denied', 'This folder is not shared with your phone.');
     const thread = await this.deps.create(folder);
+    if (!this.deps.allows(thread.workspace)) throw new ProtocolError('denied', 'This folder is no longer shared.');
     this.run(thread, () => this.deps.send(thread, prompt));
     return summary(thread, true);
   }
@@ -160,17 +178,23 @@ export class PhoneHost implements DeskHost {
     if (!step || step.status !== 'pending') throw new ProtocolError('denied', 'This approval is no longer pending.');
     if (this.deps.busy(thread)) throw new ProtocolError('busy', 'Wait for the current response.');
     if (approve && step.name.startsWith('mcp__')) throw new ProtocolError('denied', 'Review the external tool arguments on the desktop.');
+    if (approve && !visibleReview(stepView(step))) throw new ProtocolError('denied', 'Review this step on the desktop to see it in full.');
     if (approve && step.risks?.length && !confirmRisk) throw new ProtocolError('denied', 'This command is marked Risky. Confirm it a second time to run it.');
     this.run(thread, () => this.deps.decide(thread, step, approve, note, confirmRisk));
   }
 
   stop(id: string) { this.deps.stop(this.visible(id)); }
 
-  fleetTasks(): FleetTaskView[] { return this.fleet().tasks().slice(0, 50).map(fleetView); }
+  private sharedFleetTasks() { return this.fleet().tasks().filter(task => !task.workspace || this.deps.allows(task.workspace)); }
+
+  fleetTasks(): FleetTaskView[] { return this.sharedFleetTasks().slice(0, 50).map(fleetView); }
 
   async startFleet(input: FleetStartInput): Promise<FleetTaskView> { return fleetView(await this.fleet().start(input)); }
 
-  controlFleet(id: string, action: FleetAction) { this.fleet().control(id, action); }
+  controlFleet(id: string, action: FleetAction) {
+    if (!this.sharedFleetTasks().some(task => task.id === id)) throw new ProtocolError('not-found', 'This task is not shared.');
+    this.fleet().control(id, action);
+  }
 
   private fleet(): FleetBridge {
     if (!this.deps.fleet) throw new ProtocolError('unsupported', 'The task fleet is not running on this PC.');
@@ -180,8 +204,16 @@ export class PhoneHost implements DeskHost {
   /** Streams a reply delta from the desktop's agent to phones following the task. */
   stream(event: StreamEvent) {
     if (!this.isShared(event.threadId)) return;
-    if (event.delta) this.deps.publish(event.threadId, { event: 'text', message: event.messageId, delta: event.delta });
-    if (event.thinking) this.deps.publish(event.threadId, { event: 'thinking', message: event.messageId, delta: event.thinking });
+    for (const kind of ['text', 'thinking'] as const) {
+      const key = event.threadId + ':' + event.messageId + ':' + kind;
+      const part = (kind === 'text' ? event.delta : event.thinking) ?? '';
+      if (!part && !this.#streams.has(key)) continue;
+      const filter = this.#streams.get(key) ?? new PhoneStream();
+      const delta = filter.push(part, Boolean(event.done));
+      if (event.done) this.#streams.delete(key);
+      else this.#streams.set(key, filter);
+      if (delta) this.deps.publish(event.threadId, { event: kind, message: event.messageId, delta });
+    }
     if (event.done) {
       const thread = this.deps.threads().find(item => item.id === event.threadId);
       const message = thread?.messages.find(item => item.id === event.messageId);
@@ -191,12 +223,19 @@ export class PhoneHost implements DeskHost {
   }
 
   output(threadId: string, delta: string) {
-    if (this.isShared(threadId)) this.deps.publish(threadId, { event: 'output', delta });
+    // Raw output may split credentials across chunks. The completed step carries filtered output.
+    if (!this.isShared(threadId) || !delta) return;
+    const key = threadId + ':output';
+    const filter = this.#streams.get(key) ?? new PhoneStream();
+    this.#streams.set(key, filter);
+    const ready = filter.push(delta);
+    if (ready) this.deps.publish(threadId, { event: 'output', delta: ready });
   }
 
   /** Sends the task state and every step that changed since phones last heard about it. */
   changed(thread: Thread) {
     if (!this.isShared(thread.id)) return;
+    if (!thread.steps?.some(step => step.name === 'run_command' && step.status === 'running')) this.#streams.delete(thread.id + ':output');
     const busy = this.deps.busy(thread);
     let seen = this.#sent.get(thread.id);
     if (!seen) { if (this.#sent.size > 200) this.#sent.clear(); this.#sent.set(thread.id, seen = new Map()); }
@@ -212,6 +251,11 @@ export class PhoneHost implements DeskHost {
 
   private isShared(id: string) {
     const thread = this.deps.threads().find(item => item.id === id);
-    return Boolean(thread && thread.mode !== 'chat' && !thread.temporary && this.deps.allows(thread.workspace));
+    const allowed = Boolean(thread && thread.mode !== 'chat' && !thread.temporary && this.deps.allows(thread.workspace));
+    if (!allowed) {
+      for (const key of this.#streams.keys()) if (key.startsWith(id + ':')) this.#streams.delete(key);
+      this.#sent.delete(id);
+    }
+    return allowed;
   }
 }

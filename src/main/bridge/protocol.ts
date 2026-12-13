@@ -77,7 +77,7 @@ export type Request =
   | { id: number; type: 'fleet.control'; task: string; action: FleetAction };
 
 export class ProtocolError extends Error {
-  constructor(readonly code: 'bad-request' | 'not-found' | 'denied' | 'busy' | 'rate-limited' | 'unsupported' | 'failed', message: string) { super(message); }
+  constructor(readonly code: 'bad-request' | 'not-found' | 'denied' | 'busy' | 'rate-limited' | 'unsupported' | 'fleet-disabled' | 'failed', message: string) { super(message); }
 }
 
 function text(value: unknown, limit: number, name: string, blank = false) {

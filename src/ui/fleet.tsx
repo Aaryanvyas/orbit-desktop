@@ -196,8 +196,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
           <span className="fleet-folder-row">
             <code title={folder}>{folder || 'No folder chosen'}</code>
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetPickWorkspace(), value => { if (value) setFolder(value); })}>Choose folder</button>
-            {folder && <button className="secondary" disabled={busy} onClick={() => setFolder('')}>Clear</button>}
+            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetPickWorkspace(), value => { if (value) { setFolder(value); setAutoAccepted(false); } })}>Choose folder</button>
+            {folder && <button className="secondary" disabled={busy} onClick={() => { setFolder(''); setAutoAccepted(false); }}>Clear</button>}
           </span>
         </div>
         {folder && <fieldset className="fleet-wide fleet-autonomy">
@@ -218,7 +218,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <div className="fleet-actions">
           <button disabled={busy || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
             title, goal, model, provider: taskProvider, maxTurns,
-            ...(folder ? { workspace: folder, autonomy } : {}),
+            ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined } : {}),
           }), () => {
             setGoal(''); setTitle(''); setAutoAccepted(false); setSection('tasks');
           })}>Start task</button>
@@ -228,7 +228,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
 
     {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
-        <p>Check a server to choose which tools can run in Act. Each call starts a fresh process.</p></div></div>
+        <p>Check starts the configured program. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
       {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
       {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
@@ -238,7 +238,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <span className="fleet-row-actions">
             <button className="secondary" disabled={busy || checking !== undefined} onClick={() => {
               setChecking(server.name);
-              void window.orbit.mcpCheck(server.name)
+              void window.orbit.mcpCheck(server.name, server.revision)
                 .then(result => { if (!result.ok) setNotice(result.error); })
                 .finally(() => { setChecking(undefined); void refreshMcp(); });
             }}>{checking === server.name ? 'Checking' : 'Check'}</button>

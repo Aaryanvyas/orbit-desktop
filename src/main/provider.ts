@@ -15,7 +15,14 @@ export function providerUrl(kind: ProviderKind, input: string): string {
   if (!['http:', 'https:'].includes(parsed.protocol) || parsed.username || parsed.password || parsed.search || parsed.hash) {
     throw new Error('Enter an HTTP or HTTPS base URL without credentials, a query, or a fragment.');
   }
+  if (parsed.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(parsed.hostname)) {
+    throw new Error('Use HTTPS for a remote model server.');
+  }
   return parsed.href.replace(/\/+$/, '');
+}
+
+export function providerBinding(connection: Pick<Connection, 'kind' | 'url'>) {
+  return JSON.stringify([connection.kind, providerUrl(connection.kind, connection.url)]);
 }
 
 async function request(connection: Connection, suffix: string, key: string | undefined, signal: AbortSignal, body?: object) {

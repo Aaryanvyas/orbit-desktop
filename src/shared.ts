@@ -209,9 +209,9 @@ export type PhoneHealth = { status: 'unreachable' | 'running' | 'paired'; versio
 export interface PhoneDevice { id: string; name: string; added: number; lastSeen?: number; connected: boolean; fingerprint: string }
 export interface PhoneStatus {
   available: boolean; error?: string;
-  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; hosts?: string[];
+  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; hosts?: string[];
   folders?: { id: string; name: string; path: string }[]; devices?: PhoneDevice[];
-  offer?: { qr: string; expires: number }; qr?: { size: number; path: string };
+  offer?: { qr: string; expires: number; fingerprint?: string }; qr?: { size: number; path: string };
 }
 export interface StreamEvent {
   threadId: string;
@@ -316,15 +316,15 @@ export interface Orbit {
   fleetUpdateKey(id: string, patch: { enabled?: boolean; label?: string }): Promise<Reply<void>>;
   fleetRemoveKey(id: string): Promise<Reply<void>>;
   fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number;
-    workspace?: string; autonomy?: 'review' | 'auto' }): Promise<Reply<FleetTask>>;
+    workspace?: string; confirmedWorkspace?: string; autonomy?: 'review' | 'auto' }): Promise<Reply<FleetTask>>;
   fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
   fleetPickWorkspace(): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;
-  mcpCheck(name: string): Promise<Reply<McpServerStatus>>;
+  mcpCheck(name: string, revision: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
-  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
+  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;
   phoneCancelPair(): Promise<Reply<PhoneStatus>>;
   phoneRevoke(id: string): Promise<Reply<PhoneStatus>>;

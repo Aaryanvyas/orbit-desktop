@@ -9,7 +9,7 @@ import { defaultContinuity } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { delegateTool } from './tools';
-import { loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
+import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
@@ -31,9 +31,9 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
-import { HttpStatusError, listModels, probeLocalModels, providerUrl, sendSetupTest, streamChat } from './provider';
+import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
-import { isSecret, Workspace } from './workspace';
+import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
@@ -163,7 +163,7 @@ function validateConnection(value: unknown): Connection {
   if (input.toolProtocol !== undefined && input.toolProtocol !== 'native' && input.toolProtocol !== 'text') throw new Error('Unknown tool protocol.');
   let url: string;
   try { url = providerUrl(kind, expectText(input.url, 2048, true).trim()); }
-  catch { throw new Error('Enter a valid HTTP or HTTPS provider URL.'); }
+  catch { throw new Error('Use HTTPS for remote providers or a local loopback address.'); }
   const contextTokens = input.contextTokens;
   if (contextTokens !== undefined && (!Number.isSafeInteger(contextTokens) || contextTokens < 1 || contextTokens > 1_000_000_000)) {
     throw new Error('Enter a positive context length, or leave it blank.');
@@ -238,7 +238,7 @@ async function runSubAgent(connection: Connection, key: string | undefined, agen
   return answer.trim().slice(0, subAgentAnswerLimit);
 }
 
-/** MCP tools from every configured server. A server that fails to start simply offers no tools. */
+/** Only servers checked by the owner in this session can offer tools. */
 async function chatMcpTools(): Promise<QualifiedMcpTool[]> {
   if (!mcp) return [];
   try { return qualifyMcpTools(await mcp.discover()); } catch { return []; }
@@ -256,10 +256,21 @@ function appendToolResult(thread: Thread, step: ToolStep, result: string) {
 }
 
 async function performTool(thread: Thread, step: ToolStep) {
+  if (step.name === 'delegate') {
+    const { agent, connection, task } = consumeDelegation(step);
+    const signal = commands.get(thread.id)?.signal;
+    if (!signal || thread.mode === 'chat') throw new Error('Ask a sub-agent from a task.');
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    signal.throwIfAborted();
+    return await runSubAgent(connection, key, agent, task, signal) || '(No answer)';
+  }
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
     if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
-    const result = await registry.call(String(step.params.server), String(step.params.tool), parseMcpArguments(step.params.arguments), String(step.params.config ?? ''));
+    const server = String(step.params.server), tool = String(step.params.tool), config = String(step.params.config ?? '');
+    const key = externalKey(server, tool, config);
+    if (permissionFor({ policy: state.externalPolicy }, key) === 'deny') throw new Error('This tool is now blocked.');
+    const result = await registry.call(server, tool, parseMcpArguments(step.params.arguments), config, commands.get(thread.id)?.signal);
     step.commandState = result.isError ? 'failed' : 'completed';
     return result.text || '(No output)';
   }
@@ -311,19 +322,31 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     await persist();
     return;
   }
-  if (step.name === 'run_command') commands.set(thread.id, new AbortController());
+  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name.startsWith('mcp__');
+  if (cancellable) commands.set(thread.id, new AbortController());
   try {
     await persist();
     taskChanged(thread);
+    if (permissionFor(thread.options, step.name) === 'deny') throw new Error('This tool is now blocked.');
+    if (thread.options?.trusted && (await hookFile(await taskWorkspace(thread))).digest !== thread.options.trusted) {
+      throw new Error('Project hooks changed. Review the hooks and request the step again.');
+    }
+    commands.get(thread.id)?.signal.throwIfAborted();
     const output = await performTool(thread, step);
     step.status = step.commandState === 'stopped' ? 'interrupted' :
       step.commandState === 'failed' || step.commandState === 'timed-out' ? 'failed' : 'approved';
     appendToolResult(thread, step, output);
   } catch (error) {
-    step.status = 'failed';
-    appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The workspace item could not be accessed.');
+    if (commands.get(thread.id)?.signal.aborted) {
+      step.status = 'interrupted';
+      step.commandState = 'stopped';
+      appendToolResult(thread, step, 'The owner stopped this step.');
+    } else {
+      step.status = 'failed';
+      appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The workspace item could not be accessed.');
+    }
   } finally {
-    if (step.name === 'run_command') commands.delete(thread.id);
+    if (cancellable) commands.delete(thread.id);
   }
   await persist();
   taskChanged(thread);
@@ -439,7 +462,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
   let externalTools: QualifiedMcpTool[] = [];
   let subAgents: SubAgent[] = [];
   try {
-    const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
     // Only Act can request MCP tools. Each call uses the policy for this server configuration.
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
     const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
@@ -557,11 +580,15 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           break;
         }
         if (step.name === 'delegate') {
-          // A sub-agent has no tools and changes nothing, so its answer comes back without an approval.
+          // A read-only answer can still use provider credits. Respect Ask just as for other tools.
           (thread.steps ??= []).push(step);
           const agent = subAgents.find(item => item.name === String(step.params.agent));
           try {
             if (!agent) throw new Error('That sub-agent is not set up.');
+            if (policy !== 'allow') {
+              stageDelegation(step, agent, connection);
+              break;
+            }
             const answer = await runSubAgent(connection, key, agent, String(step.params.task), signal);
             step.status = 'approved';
             appendToolResult(thread, step, answer || '(No answer)');
@@ -603,7 +630,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             step.status = 'failed';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'Orbit could not preview the requested file.');
           }
-          if (step.status !== 'pending' || policy !== 'allow') break;
+          if (step.status !== 'pending' || policy !== 'allow' || requiresReview(step.changes![0].path)) break;
           await completeTool(thread, step, true, '');
           continue;
         }
@@ -740,7 +767,7 @@ async function startBridge() {
 
 function phoneStatus(): PhoneStatus {
   if (fixtureMode) return { available: true, enabled: true, listening: true, hosts: ['localhost'], port: 18813,
-    offer: { qr: 'demo', expires: Date.now() + 300000 }, qr: qrPath('Demo only') };
+    offer: { qr: 'demo', fingerprint: '42F0 78C5 A123 91DF', expires: Date.now() + 300000 }, qr: qrPath('Demo only') };
   if (!bridge) return { available: false, error: fixtureMode ? undefined : bridgeError ?? 'Phone access is starting.' };
   const status: BridgeStatus = bridge.status();
   return { available: true, ...status, ...(status.offer ? { qr: qrPath(status.offer.qr) } : {}) };
@@ -1033,7 +1060,7 @@ function handleIpc() {
     if (requiresProviderKey(connection.kind) && !key && !previous?.keyMask) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     connection.id = previous?.id ?? randomUUID();
     if (key && !fixtureMode) {
-      await storage.storeKey(connection.id, key);
+      await storage.storeKey(connection.id, key, providerBinding(connection));
       connection.keyMask = maskKey(key);
     } else if (!key) {
       connection.keyMask = previous?.keyMask;
@@ -1049,7 +1076,7 @@ function handleIpc() {
     const connection = validateConnection(value);
     const entered = secret === undefined ? '' : expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
-    return listModels(connection, entered || (saved?.keyMask ? await storage.key(saved.id) : undefined));
+    return listModels(connection, entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined));
   });
   channel('probeLocal', kind => {
     if (kind !== 'lmstudio' && kind !== 'ollama') throw new Error('Choose LM Studio or Ollama.');
@@ -1061,7 +1088,7 @@ function handleIpc() {
     if (fixtureMode) return 'Hello from your local model.';
     const entered = expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
-    const key = entered || (saved?.keyMask ? await storage.key(saved.id) : undefined);
+    const key = entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined);
     if (requiresProviderKey(connection.kind) && !key) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     return sendSetupTest(connection, key);
   });
@@ -1213,7 +1240,7 @@ function handleIpc() {
     const controller = new AbortController();
     streams.set(thread.id, controller);
     try {
-      const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
       const messages: Message[] = [...trimmedTurns(contextTurns(thread.messages, activeSummary(thread.messages, thread.summary))),
         { id: '', role: 'user', text: question }];
       const reply = await streamChat(connection, key, messages, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
@@ -1339,9 +1366,10 @@ function handleIpc() {
   channel('phoneStatus', () => phoneStatus());
   channel('phoneSettings', async value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phone settings.');
-    const input = value as { enabled?: unknown; tailnet?: unknown; port?: unknown };
-    const change: { enabled?: boolean; tailnet?: boolean; port?: number } = {};
+    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; port?: unknown };
+    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number } = {};
     if (input.enabled !== undefined) { if (typeof input.enabled !== 'boolean') throw new Error('Choose on or off.'); change.enabled = input.enabled; }
+    if (input.fleetAccess !== undefined) { if (typeof input.fleetAccess !== 'boolean') throw new Error('Choose on or off.'); change.fleetAccess = input.fleetAccess; }
     if (input.tailnet !== undefined) { if (typeof input.tailnet !== 'boolean') throw new Error('Choose on or off.'); change.tailnet = input.tailnet; }
     if (input.port !== undefined) { if (!Number.isInteger(input.port)) throw new Error('Choose a port from 1024 to 65535.'); change.port = input.port as number; }
     try { await requireBridge().update(change); }
@@ -1377,7 +1405,7 @@ function handleIpc() {
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
   channel('mcpStatus', () => fixtureMode ? { servers: [{ name: 'Field guide', command: 'guide', tools: ['lookup', 'tides'] }], problems: [] } : requireMcp().status());
-  channel('mcpCheck', name => requireMcp().check(expectText(name, 40)));
+  channel('mcpCheck', (name, revision) => requireMcp().check(expectText(name, 40), expectText(revision, 64)));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
     if (streams.has(thread.id)) throw new Error('Wait for the current response.');
@@ -1386,7 +1414,7 @@ function handleIpc() {
     const controller = new AbortController();
     streams.set(thread.id, controller);
     try {
-      const key = connection.keyMask ? await storage.key(connection.id) : undefined;
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
       const done = await compactThread(thread, connection, key, AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]));
       if (!done) throw new Error('This chat is still short, so there is nothing to summarize yet.');
       await persist();
@@ -2074,8 +2102,8 @@ async function ready() {
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
     secrets: {
-      store: (id, secret) => storage.storeKey(id, secret),
-      read: id => storage.key(id),
+      store: (id, secret, binding) => storage.storeKey(id, secret, binding),
+      read: (id, binding) => storage.key(id, binding),
       forget: id => storage.forgetKey(id),
     },
     onError: () => diagnostics?.record('fleet-failed'),
@@ -2120,6 +2148,8 @@ if (!fixtureMode && !app.requestSingleInstanceLock()) {
   app.on('window-all-closed', () => { if (!fixtureMode) app.quit(); });
   app.on('before-quit', event => {
     dictation.close();
+    mcp?.dispose();
+    for (const command of commands.values()) command.abort();
     void bridge?.close().catch(() => undefined);
     quickHotkey.close();
     quickWindow.close();

@@ -48,6 +48,17 @@ it('requires explicit trust, sends JSON, blocks a tool and continues at Stop', a
   await expect(runHooks(scope, digest, 'PreToolUse', call)).rejects.toThrow('changed');
 });
 
+it('invalidates trust if a referenced workspace script changes without a config edit', async () => {
+  const file = join(scope.directory, '.orbit', 'check.cjs');
+  await writeFile(file, 'process.exit(0)');
+  await writeFile(join(scope.directory, '.orbit', 'hooks.json'), JSON.stringify({
+    Stop: [{ command: process.execPath, args: ['.orbit/check.cjs'] }],
+  }));
+  const { digest } = await hookFile(scope);
+  await writeFile(file, 'process.exit(1)');
+  await expect(runHooks(scope, digest, 'Stop', {})).rejects.toThrow('changed');
+});
+
 it('stops slow hooks and rejects invalid timeout values', async () => {
   expect(() => parseHooks('{"Stop":[{"command":"test","timeout":0}]}')).toThrow();
   await writeFile(join(scope.directory, '.orbit', 'hooks.json'), JSON.stringify({
@@ -74,6 +85,9 @@ it('defaults external tools to review, and per-tool decisions override automatic
   expect(permissionFor(policy, 'list_files', true)).toBe('ask');
   expect(permissionFor(policy, 'edit_file')).toBe('allow');
   expect(permissionFor(policy, 'write_file')).toBe('ask');
+  for (const delegate of ['ask', 'allow', 'deny']) {
+    expect(permissionFor(optionsFor({ policy: { delegate } }), 'delegate')).toBe(delegate);
+  }
 });
 
 it('forks an independent chat without saving a temporary session', () => {

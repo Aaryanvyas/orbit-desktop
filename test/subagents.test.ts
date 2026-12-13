@@ -2,7 +2,8 @@ import { mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { loadSubAgents, parseSubAgent, subAgentNote } from '../src/main/subagents';
+import type { Connection, ToolStep } from '../src/shared';
+import { stageDelegation, consumeDelegation, loadSubAgents, parseSubAgent, subAgentNote } from '../src/main/subagents';
 import { Workspace } from '../src/main/workspace';
 import { delegateTool, validateTool } from '../src/main/tools';
 
@@ -19,6 +20,23 @@ afterEach(async () => {
 const reviewer = ['---', 'name: reviewer', 'description: Reviews a change for bugs', '---', 'Look for bugs and name the file and line.'].join('\n');
 
 describe('sub-agent files', () => {
+  it('limits each approval to the original task, instructions, provider and model', () => {
+    const agent = parseSubAgent('reviewer.md', reviewer, 'personal')!;
+    const step: ToolStep = { id: 'one', status: 'pending', name: 'delegate', params: { agent: agent.name, task: 'Review the change' } };
+    const connection: Connection = { id: 'one', name: 'Local', kind: 'lmstudio', url: '', model: 'review' };
+    stageDelegation(step, agent, connection);
+    agent.body = 'Changed';
+    connection.model = 'other';
+    expect(() => consumeDelegation(structuredClone(step))).toThrow('changed');
+    const request = consumeDelegation(step);
+    expect(request.agent.body).toContain('Look for bugs');
+    expect(request.connection.model).toBe('review');
+    expect(() => consumeDelegation(step)).toThrow('changed');
+    stageDelegation(step, agent, connection);
+    step.params.task = 'Changed';
+    expect(() => consumeDelegation(step)).toThrow('changed');
+  });
+
   it('reads the name, description and instructions', () => {
     expect(parseSubAgent('reviewer.md', reviewer, 'personal')).toEqual({
       name: 'reviewer', description: 'Reviews a change for bugs', body: 'Look for bugs and name the file and line.', source: 'personal',

@@ -99,6 +99,36 @@ describe('pairing', () => {
     await expect(again.request('hello', { protocol: 1 })).resolves.toMatchObject({ desk: { name: 'TEST-PC' } });
   });
 
+  it('consumes a fresh offer even for a phone that has paired before', async () => {
+    const current = await setup();
+    const { phone } = await pairPhone(current);
+    await pairPhone(current, phone);
+    expect(current.bridge.status().offer).toBeUndefined();
+    expect(current.bridge.config.devices).toHaveLength(1);
+  });
+
+  it('does not save a pairing for an incompatible first hello', async () => {
+    const { bridge } = await setup();
+    const offer = decodeQr(bridge.createOffer().qr);
+    const client = new DeskClient({ host: '127.0.0.1', port: bridge.port!, deskKey: offer.key, identity: generateKeyPair(),
+      pair: { id: offer.pairing, code: offer.code } });
+    clients.push(client);
+    await client.connect();
+    await expect(client.request('hello', { protocol: 2 })).rejects.toThrow();
+    expect(bridge.config.devices).toEqual([]);
+  });
+
+  it('gates all fleet methods independently from pairing, including an existing session', async () => {
+    const current = await setup();
+    const { client } = await pairPhone(current);
+    await expect(client.request('fleet.list')).rejects.toMatchObject({ code: 'fleet-disabled' });
+    await expect(client.request('fleet.start', { goal: 'Review', model: 'local' })).rejects.toMatchObject({ code: 'fleet-disabled' });
+    await current.bridge.update({ fleetAccess: true });
+    await expect(client.request('fleet.list')).rejects.toMatchObject({ code: 'unsupported' });
+    await current.bridge.update({ fleetAccess: false });
+    await expect(client.request('fleet.control', { task: 'x', action: 'stop' })).rejects.toMatchObject({ code: 'fleet-disabled' });
+  });
+
   it('refuses a wrong code, an unknown phone, and a reused code', async () => {
     const setupResult = await setup();
     const offer = decodeQr(setupResult.bridge.createOffer().qr);

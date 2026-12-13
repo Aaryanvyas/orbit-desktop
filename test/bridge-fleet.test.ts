@@ -41,6 +41,13 @@ describe('fleet views for the phone', () => {
     expect(fleetView(task())).toMatchObject({ id: 'task-1', turns: 1, updated: 500 });
   });
 
+  it('cannot list or control tasks in unshared folders', () => {
+    const host = new PhoneHost({ allows: (folder: string) => folder === 'shared',
+      fleet: { tasks: () => [task({workspace: 'private'}), task({id: 'two', workspace: 'shared'})] } } as unknown as HostDeps);
+    expect(host.fleetTasks().map(item => item.id)).toEqual(['two']);
+    expect(() => host.controlFleet('task-1', 'resume')).toThrow('not shared');
+  });
+
   it('shortens long goals and notes', () => {
     const view = fleetView(task({ goal: 'g'.repeat(900), healthNote: 'n'.repeat(400) }));
     expect(view.goal).toHaveLength(500);

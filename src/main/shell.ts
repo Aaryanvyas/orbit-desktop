@@ -52,12 +52,14 @@ export function reviewShellCommand(source: string, workspace: string): ShellRevi
   return { risks };
 }
 
-const secretVariable = /key|token|secret|password|passwd|credential|auth|session|cookie|private/i;
+const safeVariables = new Set(['path', 'pathext', 'systemroot', 'windir', 'temp', 'tmp', 'userprofile',
+  'appdata', 'localappdata', 'comspec', 'homedrive', 'homepath', 'programfiles', 'programfiles(x86)',
+  'programdata', 'java_home', 'android_home', 'android_sdk_root', 'lang', 'home', 'term']);
 
 export function commandEnvironment(source: NodeJS.ProcessEnv = process.env) {
   const env: Record<string, string> = {};
   for (const [name, value] of Object.entries(source)) {
-    if (value === undefined || secretVariable.test(name) || /^(?:ELECTRON|ORBIT)_/i.test(name)) continue;
+    if (value === undefined || !safeVariables.has(name.toLowerCase())) continue;
     env[name] = value;
   }
   return env;

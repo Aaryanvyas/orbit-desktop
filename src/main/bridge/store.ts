@@ -3,7 +3,7 @@ import { mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { isAbsolute, join } from 'node:path';
 import qrcode from 'qrcode-generator';
 import { generateKeyPair, publicKeyFor, type KeyPair } from './noise';
-import { defaultBridgeConfig, type BridgeConfig } from './server';
+import { defaultBridgeConfig, deviceId, type BridgeConfig } from './server';
 
 const fileName = 'phone-bridge.json';
 const idPattern = /^[A-Za-z0-9_-]{1,64}$/;
@@ -17,6 +17,7 @@ export function parseBridgeConfig(text: string): BridgeConfig {
   if (!data || typeof data !== 'object') return config;
   config.enabled = data.enabled === true;
   config.tailnet = data.tailnet === true;
+  config.fleetAccess = data.fleetAccess === true;
   if (Number.isInteger(data.port) && (data.port as number) >= 1024 && (data.port as number) <= 65535) config.port = data.port as number;
   for (const raw of Array.isArray(data.folders) ? data.folders.slice(0, 20) : []) {
     const item = raw as Record<string, unknown>;
@@ -27,6 +28,9 @@ export function parseBridgeConfig(text: string): BridgeConfig {
   for (const raw of Array.isArray(data.devices) ? data.devices.slice(0, 20) : []) {
     const item = raw as Record<string, unknown>;
     if (typeof item?.id === 'string' && idPattern.test(item.id) && typeof item.key === 'string' && keyPattern.test(item.key)) {
+      const key = Buffer.from(item.key, 'base64url');
+      if (key.toString('base64url') !== item.key || deviceId(key) !== item.id || key.every(byte => byte === 0)
+        || config.devices.some(device => device.id === item.id)) continue;
       config.devices.push({ id: item.id, key: item.key, name: typeof item.name === 'string' ? item.name.slice(0, 60) : 'Phone',
         added: Number(item.added) || 0, ...(Number.isFinite(item.lastSeen) ? { lastSeen: item.lastSeen as number } : {}) });
     }

@@ -2,7 +2,7 @@ import { toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { fleetLimits, type FleetSnapshot, type FleetTask } from '../../fleet-types';
-import { streamChat, providerUrl } from '../provider';
+import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
@@ -15,8 +15,8 @@ export const pooledProviders = ['openai', 'anthropic', 'google', 'openrouter', '
 export type PooledProvider = (typeof pooledProviders)[number];
 
 export interface SecretStore {
-  store(id: string, secret: string): Promise<void>;
-  read(id: string): Promise<string>;
+  store(id: string, secret: string, binding: string): Promise<void>;
+  read(id: string, binding: string): Promise<string>;
   forget(id: string): Promise<void>;
 }
 
@@ -111,7 +111,9 @@ export class FleetService {
     let added = 0;
     for (const secret of fresh) {
       const id = randomUUID();
-      await this.#secrets.store(secretName(id), secret);
+      await this.#secrets.store(secretName(id), secret, providerBinding({
+        kind: input.provider, url: baseUrl ?? presets[input.provider].url,
+      }));
       try {
         this.#pool.add({
           id,
@@ -149,21 +151,24 @@ export class FleetService {
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
-    workspace?: unknown; autonomy?: unknown }): Promise<FleetTask> {
+    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown }): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
     const provider = input.provider === 'any' ? 'any' : input.provider;
     if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
-    let workspace: string | undefined;
+    let workspace: Workspace | undefined;
     if (typeof input.workspace === 'string' && input.workspace.trim()) {
-      workspace = (await Workspace.open(input.workspace.trim())).directory;
+      workspace = await Workspace.open(input.workspace.trim());
+      if (input.autonomy === 'auto' && input.confirmedWorkspace !== workspace.directory) {
+        throw new Error('Confirm automatic changes for this folder first.');
+      }
     }
     const create: CreateTaskInput = {
       goal: input.goal,
       provider: provider as ProviderKind | 'any',
       model: input.model,
-      autonomy: autonomyOf(input.autonomy),
-      ...(workspace ? { workspace } : {}),
+      autonomy: workspace ? autonomyOf(input.autonomy) : 'review',
+      ...(workspace ? { workspace: workspace.directory, workspaceId: workspace.id } : {}),
       ...(typeof input.title === 'string' ? { title: input.title } : {}),
       ...(typeof input.maxTurns === 'number' ? { maxTurns: input.maxTurns } : {}),
     };
@@ -197,15 +202,11 @@ export class FleetService {
   #baseUrl(provider: PooledProvider, value: unknown): string | undefined {
     if (provider !== 'custom') return undefined;
     if (typeof value !== 'string' || !value.trim()) throw new Error('Enter the API address for this provider.');
-    const url = providerUrl('custom', value.trim());
-    const local = /^https?:\/\/(127\.0\.0\.1|localhost)(:|\/|$)/i.test(url);
-    if (!local && !url.startsWith('https://')) throw new Error('Use an HTTPS address for remote providers.');
-    return url;
+    return providerUrl('custom', value.trim());
   }
 
   async #runTurn(request: TurnRequest): Promise<TurnResult> {
     const { key, task } = request;
-    const secret = await this.#secrets.read(secretName(key.id));
     const kind = key.provider as ProviderKind;
     const connection: Connection = {
       id: 'fleet-' + key.id,
@@ -215,6 +216,7 @@ export class FleetService {
       model: task.model,
       toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
+    const secret = await this.#secrets.read(secretName(key.id), providerBinding(connection));
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     const native = task.workspace && connection.toolProtocol === 'native';
     const tools = native ? toolDefinitions('act', 5).filter(tool => fleetTools.some(name => name === tool.function.name)) : undefined;

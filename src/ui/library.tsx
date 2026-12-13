@@ -111,6 +111,9 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
         <p role="status">{!status ? 'Checking…' : status.listening ? 'On. Phones on this network can reach this PC on port ' + status.port + '.' : 'Off. Nothing on this PC listens for phones.'}</p></div></div>
       <label className="checkbox"><input type="checkbox" role="switch" checked={Boolean(status?.enabled)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ enabled: event.target.checked }))}/> Let paired phones connect</label>
+      <label className="checkbox"><input type="checkbox" checked={Boolean(status?.fleetAccess)} disabled={busy || !status}
+        onChange={event => void act(() => window.orbit.phoneSettings({ fleetAccess: event.target.checked }))}/> Allow fleet access</label>
+      <p className="muted">Paired phones can control text tasks and tasks in shared folders. New text tasks use your provider balance. Fleet approvals stay on this PC.</p>
       <label className="checkbox"><input type="checkbox" checked={Boolean(status?.tailnet)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ tailnet: event.target.checked }))}/> Also accept phones on my Tailscale network</label>
       <p className="muted">Off by default. With it on, phones signed in to your own Tailscale account can reach this PC away from home. Orbit never accepts connections from the open internet.</p>
@@ -123,11 +126,12 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
     <section className="setting-card">
-      <div className="section-label"><span className="section-icon"><Icon name="check"/></span><div><h2>Pair a phone</h2><p>Open Desktop task fleet in PC Companion on your phone. Paste this code or choose its QR image. It works once and expires in five minutes.</p></div></div>
+      <div className="section-label"><span className="section-icon"><Icon name="check"/></span><div><h2>Pair a phone</h2><p>Open Orbit Desktop from your profile on Android. Scan the code or paste it, then check the fingerprint. The code works once for five minutes.</p></div></div>
       {offer && status?.qr ? <div className="phone-pairing">
         <svg className="phone-qr" role="img" aria-label="Pairing code" viewBox={'-4 -4 ' + (status.qr.size + 8) + ' ' + (status.qr.size + 8)} shapeRendering="crispEdges">
           <rect x="-4" y="-4" width={status.qr.size + 8} height={status.qr.size + 8} fill="#ffffff"/><path d={status.qr.path} fill="#000000"/></svg>
         <div><p role="status">Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p>
+          <p>PC fingerprint<br/><strong className="mono">{offer.fingerprint}</strong></p>
           {!status.hosts?.length && <p className="error">This PC has no local network address. Connect to Wi-Fi or Ethernet first.</p>}
           <div className="form-actions"><button className="secondary" onClick={() => void window.orbit.copy(offer.qr)}><Icon name="copy"/> Copy as text</button>
             <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneCancelPair())}>Cancel</button></div></div>

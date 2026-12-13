@@ -1,5 +1,6 @@
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
+import type { Connection, ToolStep } from '../shared';
 import type { Workspace } from './workspace';
 
 /**
@@ -20,6 +21,29 @@ export interface SubAgent {
   description: string;
   body: string;
   source: 'personal' | 'workspace';
+}
+
+// Nothing persisted in history can start a delegated request. Approval consumes
+// the original agent, prompt and model exactly once. Keys stay in protected storage.
+const pending = new WeakMap<ToolStep, { agent: SubAgent; connection: Connection; task: string }>();
+
+export function stageDelegation(step: ToolStep, agent: SubAgent, connection: Connection) {
+  if (step.name !== 'delegate' || step.params.agent !== agent.name || typeof step.params.task !== 'string') {
+    throw new Error('Choose a configured sub-agent to ask.');
+  }
+  step.params.model = connection.model;
+  step.params.provider = connection.name;
+  pending.set(step, { agent: { ...agent }, connection: { ...connection }, task: step.params.task });
+}
+
+export function consumeDelegation(step: ToolStep) {
+  const request = pending.get(step);
+  pending.delete(step);
+  if (!request || request.task !== step.params.task || request.agent.name !== step.params.agent ||
+      request.connection.model !== step.params.model || request.connection.name !== step.params.provider) {
+    throw new Error('This request changed. Ask the sub-agent again.');
+  }
+  return request;
 }
 
 export const subAgentFolder = '.orbit/agents';

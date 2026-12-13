@@ -27,6 +27,15 @@ it('uses fixed presets and rejects credentials, file URLs and query arguments', 
     expect(() => providerUrl('custom', value)).toThrow();
   }
 });
+it('only permits cleartext on the local machine', () => {
+  for (const url of ['http://server.test/v1', 'http://localhost.example.org', 'http://192.168.1.17/v1']) {
+    expect(() => providerUrl('custom', url)).toThrow('HTTPS');
+  }
+  for (const url of ['http://localhost:9000', 'http://[::1]:9000', 'http://127.0.0.1:1234/v1']) {
+    expect(providerUrl('custom', url)).toEqual(url);
+  }
+});
+
 it('lists and deduplicates models from the chosen endpoint', async () => {
   const connection = await endpoint((req, res) => {
     expect(req.url).toBe('/v1/models');

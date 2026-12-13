@@ -1,3 +1,4 @@
+import { phoneJson } from './privacy';
 import { createServer, type Server, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -11,9 +12,9 @@ import { defaultPort, encodeQr, pairingProofInput, parseRequest, prologue, proto
 
 export interface BridgeFolder { id: string; name: string; path: string }
 export interface BridgeDevice { id: string; name: string; key: string; added: number; lastSeen?: number }
-export interface BridgeConfig { enabled: boolean; port: number; tailnet: boolean; folders: BridgeFolder[]; devices: BridgeDevice[] }
+export interface BridgeConfig { enabled: boolean; port: number; tailnet: boolean; fleetAccess: boolean; folders: BridgeFolder[]; devices: BridgeDevice[] }
 
-export const defaultBridgeConfig = (): BridgeConfig => ({ enabled: false, port: defaultPort, tailnet: false, folders: [], devices: [] });
+export const defaultBridgeConfig = (): BridgeConfig => ({ enabled: false, port: defaultPort, tailnet: false, fleetAccess: false, folders: [], devices: [] });
 
 /** What the desktop app offers the phone. Every call must enforce the folder allowlist and the approval gate. */
 export interface DeskHost {
@@ -35,9 +36,9 @@ export interface DeskHost {
 export type BridgeLog = (entry: { event: string; device?: string; reach?: string; reason?: string }) => void;
 
 export interface BridgeStatus {
-  enabled: boolean; listening: boolean; port: number; tailnet: boolean; hosts: string[];
+  enabled: boolean; listening: boolean; port: number; tailnet: boolean; fleetAccess: boolean; hosts: string[];
   folders: BridgeFolder[]; devices: (Omit<BridgeDevice, 'key'> & { connected: boolean; fingerprint: string })[];
-  offer?: { qr: string; expires: number }; error?: string;
+  offer?: { qr: string; expires: number; fingerprint: string }; error?: string;
 }
 
 /** True when `path` is the folder or inside it. Case-insensitive on Windows. */
@@ -58,7 +59,7 @@ const limits = {
 };
 
 interface Offer { id: string; code: string; expires: number; attempts: number }
-interface Journal { seq: number; events: { seq: number; data: Buffer }[] }
+interface Journal { bytes: number; seq: number; events: { seq: number; data: Buffer }[] }
 
 class Session {
   readonly reader = new FrameReader();
@@ -72,6 +73,8 @@ class Session {
   pairingDevice: BridgeDevice | undefined;
   pairingOffer: string | undefined;
   authenticated = false;
+  confirming = false;
+  lastRequest = -1;
   timer: NodeJS.Timeout | undefined;
   constructor(readonly socket: Socket, readonly address: string) {}
 }
@@ -84,6 +87,7 @@ export class DeskBridge {
   readonly #journals = new Map<string, Journal>();
   #offer: Offer | undefined;
   #error: string | undefined;
+  #writes: Promise<void> = Promise.resolve();
 
   constructor(private readonly options: {
     identity: KeyPair; config: BridgeConfig; host: DeskHost;
@@ -110,9 +114,9 @@ export class DeskBridge {
     const offer = this.#offer && this.#offer.expires > this.now() ? this.#offer : undefined;
     return {
       enabled: this.#config.enabled, listening: Boolean(this.#server?.listening), port: this.port ?? this.#config.port,
-      tailnet: this.#config.tailnet, hosts: this.hosts(), folders: structuredClone(this.#config.folders),
+      tailnet: this.#config.tailnet, fleetAccess: this.#config.fleetAccess, hosts: this.hosts(), folders: structuredClone(this.#config.folders),
       devices: this.#config.devices.map(({ key, ...device }) => ({ ...device, connected: connected.has(device.id), fingerprint: fingerprint(Buffer.from(key, 'base64url')) })),
-      ...(offer ? { offer: { qr: this.qr(offer), expires: offer.expires } } : {}),
+      ...(offer ? { offer: { qr: this.qr(offer), expires: offer.expires, fingerprint: fingerprint(this.options.identity.publicKey) } } : {}),
       ...(this.#error ? { error: this.#error } : {}),
     };
   }
@@ -122,13 +126,37 @@ export class DeskBridge {
       hosts: this.hosts(), port: this.port ?? this.#config.port, expires: offer.expires });
   }
 
-  async update(change: Partial<Pick<BridgeConfig, 'enabled' | 'tailnet' | 'port'>>) {
+  // Serialize durable writes. A delayed last-seen update must never restore a revoked phone.
+  private persist(pairing?: Session) {
+    const write = this.#writes.then(async () => {
+      const config = this.config;
+      const device = pairing?.pairingDevice;
+      if (device) {
+        if (!config.enabled || pairing!.socket.destroyed || config.devices.length >= 20 ||
+          config.devices.some(other => other.id === device.id)) throw new Error('Pairing unavailable.');
+        config.devices.push(device);
+      }
+      await this.options.save(config);
+      if (device) {
+        if (pairing!.socket.destroyed || !this.#config.enabled) {
+          await this.options.save(this.config);
+          throw new Error('Pairing cancelled.');
+        }
+        this.#config.devices.push(device);
+      }
+    });
+    this.#writes = write.catch(() => undefined);
+    return write;
+  }
+
+  async update(change: Partial<Pick<BridgeConfig, 'enabled' | 'tailnet' | 'fleetAccess' | 'port'>>) {
     if (change.port !== undefined && (!Number.isInteger(change.port) || change.port < 1024 || change.port > 65535)) throw new Error('Choose a port from 1024 to 65535.');
     const restart = (change.port !== undefined && change.port !== this.#config.port) || (change.enabled !== undefined && change.enabled !== this.#config.enabled);
     Object.assign(this.#config, change);
     if (change.tailnet === false) for (const session of this.#sessions) if (reachOf(session.address) === 'tailnet') session.socket.destroy();
-    await this.options.save(this.config);
-    if (restart) { await this.close(); if (this.#config.enabled) await this.start(); }
+    if (restart) await this.close();
+    await this.persist();
+    if (restart && this.#config.enabled) await this.start();
     this.changed();
   }
 
@@ -137,14 +165,15 @@ export class DeskBridge {
     if (this.#config.folders.length >= 20) throw new Error('Allow at most 20 folders.');
     const folder = { id: randomBytes(9).toString('base64url'), name: name.slice(0, 80) || 'Folder', path };
     this.#config.folders.push(folder);
-    await this.options.save(this.config);
+    await this.persist();
     this.changed();
     return folder;
   }
 
   async removeFolder(id: string) {
     this.#config.folders = this.#config.folders.filter(folder => folder.id !== id);
-    await this.options.save(this.config);
+    this.#journals.clear();
+    await this.persist();
     this.changed();
   }
 
@@ -155,13 +184,13 @@ export class DeskBridge {
   async revoke(id: string) {
     this.#config.devices = this.#config.devices.filter(device => device.id !== id);
     for (const session of this.#sessions) if (session.device?.id === id || session.pairingDevice?.id === id) session.socket.destroy();
-    await this.options.save(this.config);
+    await this.persist();
     this.log({ event: 'revoked', device: id });
     this.changed();
   }
 
   createOffer() {
-    if (!this.#server?.listening) throw new Error('Turn on phone access first.');
+    if (!this.#config.enabled || !this.#server?.listening) throw new Error('Turn on phone access first.');
     this.#offer = { id: randomBytes(12).toString('base64url'), code: randomBytes(16).toString('base64url'), expires: this.now() + limits.offerMs, attempts: 0 };
     this.log({ event: 'pairing-offered' });
     this.changed();
@@ -196,6 +225,7 @@ export class DeskBridge {
     const server = this.#server;
     this.#server = undefined;
     this.#offer = undefined;
+    this.#journals.clear();
     for (const session of this.#sessions) session.socket.destroy();
     if (server) await new Promise<void>(done => server.close(() => done()));
     this.changed();
@@ -208,19 +238,22 @@ export class DeskBridge {
     let journal = this.#journals.get(task);
     if (!journal) {
       if (this.#journals.size >= limits.journalTasks) this.#journals.delete(this.#journals.keys().next().value!);
-      this.#journals.set(task, journal = { seq: 0, events: [] });
+      this.#journals.set(task, journal = { bytes: 0, seq: 0, events: [] });
     }
     const seq = ++journal.seq;
-    const data = Buffer.from(JSON.stringify({ type: 'event', task, seq, ...event }), 'utf8');
+    const data = phoneJson({ type: 'event', task, seq, ...event });
     journal.events.push({ seq, data });
-    if (journal.events.length > limits.journal) journal.events.splice(0, journal.events.length - limits.journal);
+    journal.bytes += data.length;
+    while (journal.events.length > limits.journal || journal.bytes > 4 * 1024 * 1024) {
+      journal.bytes -= journal.events.shift()!.data.length;
+    }
     for (const session of this.#sessions) if (session.authenticated && session.subscribed.has(task)) this.write(session, data);
   }
 
   private accept(socket: Socket) {
     const address = normalizeAddress(socket.remoteAddress);
     const reach = reachOf(address);
-    if (!allowedReach(reach, this.#config.tailnet)) { this.log({ event: 'refused', reach, reason: 'outside' }); socket.destroy(); return; }
+    if (!this.#config.enabled || !allowedReach(reach, this.#config.tailnet)) { this.log({ event: 'refused', reach, reason: 'outside' }); socket.destroy(); return; }
     const pending = [...this.#sessions].filter(item => !item.authenticated && item.address === address).length;
     if (this.#sessions.size >= limits.sessions || pending >= limits.unauthenticatedPerAddress || !this.#guard.admit(address)) {
       this.log({ event: 'refused', reach, reason: 'limit' });
@@ -251,6 +284,8 @@ export class DeskBridge {
   }
 
   private receive(session: Session, message: Buffer) {
+    if (session.socket.destroyed || !this.#config.enabled) return;
+    if (session.confirming) return this.fail(session, 'hello-pending');
     if (!session.transport) return this.handshake(session, message);
     const piece = session.transport.receive.decryptWithAd(Buffer.alloc(0), message);
     const whole = session.assembler.push(piece);
@@ -259,14 +294,18 @@ export class DeskBridge {
     session.timer = setTimeout(() => this.fail(session, 'idle'), limits.idleMs);
     let request: Request | undefined;
     try {
+      if (session.authenticated && !session.requests.take()) throw new ProtocolError('rate-limited', 'Too many requests. Wait a moment.');
       request = parseRequest(whole);
+      if (request.id <= session.lastRequest) throw new ProtocolError('bad-request', 'Request numbers must increase.');
+      session.lastRequest = request.id;
       if (!session.authenticated) {
         // The first sealed message proves the phone holds the keys for this session, so pairing is only saved now.
         if (request.type !== 'hello') throw new ProtocolError('denied', 'Say hello first.');
-        void this.confirm(session, request);
+        if (request.protocol !== protocolVersion) return this.fail(session, 'unsupported-version');
+        session.confirming = true;
+        void this.confirm(session, request).catch(() => this.fail(session, 'save-failed'));
         return;
       }
-      if (!session.requests.take()) throw new ProtocolError('rate-limited', 'Too many requests. Wait a moment.');
       const current = request;
       void this.handle(session, current).then(result => this.reply(session, current.id, result),
         error => this.replyError(session, current.id, error));
@@ -296,10 +335,12 @@ export class DeskBridge {
           offer.attempts++;
           if (offer.attempts >= limits.offerAttempts) this.#offer = undefined;
           refusal = 'pairing-failed';
-        } else if (!device) {
-          session.pairingDevice = { id: deviceId(phoneKey), name: name || 'Phone', key: phoneKey.toString('base64url'), added: this.now() };
+        } else {
           session.pairingOffer = offer.id;
-          device = session.pairingDevice;
+          if (!device) {
+            session.pairingDevice = { id: deviceId(phoneKey), name: name || 'Phone', key: phoneKey.toString('base64url'), added: this.now() };
+            device = session.pairingDevice;
+          }
         }
       }
     } else if (!device) refusal = 'not-paired';
@@ -318,21 +359,21 @@ export class DeskBridge {
   }
 
   private async confirm(session: Session, hello: Extract<Request, { type: 'hello' }>) {
-    if (session.pairingDevice) {
+    if (session.pairingOffer) {
       const offer = this.#offer;
       if (!offer || offer.expires <= this.now() || offer.id !== session.pairingOffer) return this.fail(session, 'pairing-expired');
       this.#offer = undefined;
-      this.#config.devices = [...this.#config.devices.filter(item => item.id !== session.pairingDevice!.id), session.pairingDevice];
-      session.device = session.pairingDevice;
-      session.pairingDevice = undefined;
-      this.log({ event: 'paired', device: session.device.id });
+      this.changed();
     }
-    if (!session.device || !this.#config.devices.some(item => item.id === session.device!.id)) return this.fail(session, 'revoked');
-    session.authenticated = true;
+    if (!session.device) return this.fail(session, 'revoked');
     session.device.lastSeen = this.now();
-    const saved = this.#config.devices.find(item => item.id === session.device!.id);
-    if (saved) saved.lastSeen = session.device.lastSeen;
-    await this.options.save(this.config).catch(() => undefined);
+    await this.persist(session);
+    if (!this.#config.enabled || session.socket.destroyed ||
+      !this.#config.devices.some(item => item.key === session.device!.key)) return this.fail(session, 'revoked');
+    if (session.pairingDevice) this.log({ event: 'paired', device: session.device.id });
+    session.pairingDevice = undefined;
+    session.confirming = false;
+    session.authenticated = true;
     this.log({ event: 'connected', device: session.device.id });
     this.changed();
     try { this.reply(session, hello.id, await this.handle(session, hello)); }
@@ -343,6 +384,9 @@ export class DeskBridge {
 
   private async handle(session: Session, request: Request): Promise<unknown> {
     const host = this.options.host;
+    if (request.type.startsWith('fleet.') && !this.#config.fleetAccess) {
+      throw new ProtocolError('fleet-disabled', 'Enable fleet access on the PC.');
+    }
     switch (request.type) {
       case 'hello':
         if (request.protocol !== protocolVersion) throw new ProtocolError('unsupported', 'Update Orbit on this phone or PC so both speak the same version.');
@@ -396,13 +440,13 @@ export class DeskBridge {
   }
 
   private reply(session: Session, id: number, result: unknown) {
-    this.write(session, Buffer.from(JSON.stringify({ type: 'reply', re: id, ok: true, result }), 'utf8'));
+    this.write(session, phoneJson({ type: 'reply', re: id, ok: true, result }));
   }
 
   private replyError(session: Session, id: number | undefined, error: unknown) {
     const known = error instanceof ProtocolError ? error
-      : new ProtocolError('failed', error instanceof Error && !('code' in error) ? error.message : 'Orbit could not complete this request.');
-    this.write(session, Buffer.from(JSON.stringify({ type: 'reply', re: id ?? null, ok: false, error: { code: known.code, message: known.message } }), 'utf8'));
+      : new ProtocolError('failed', 'Orbit could not complete this request.');
+    this.write(session, phoneJson({ type: 'reply', re: id ?? null, ok: false, error: { code: known.code, message: known.message } }));
   }
 
   private write(session: Session, data: Buffer) {

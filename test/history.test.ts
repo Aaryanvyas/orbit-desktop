@@ -65,7 +65,7 @@ it('keeps newer fields and accepts a pre-chat profile and old identities', async
   const storage = new Storage(directory);
   const started = await storage.loadProfile();
   expect(started).toMatchObject({ sessionOnly: false, hadSavedData: true,
-    data: { ...newer, theme: 'system', threads: [] } });
+    data: { ...newer, theme: 'dark', threads: [] } });
   expect(started.problem).toBeUndefined();
   expect(started.keptCopy).toBeUndefined();
   await storage.write(started.data);

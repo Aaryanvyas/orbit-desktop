@@ -3,7 +3,7 @@ import type { Connection, Thread } from '../shared';
 import { efforts, modelKey, permissions, permissionFor, type Options, type ProjectControls, type Effort } from '../preferences';
 
 const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
-  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections' };
+  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent' };
 
 export function TaskControls({ thread, connection, close, save, reads }: {
   thread: Thread; connection?: Connection; close: () => void; save: (thread: Thread) => void; reads: boolean;
@@ -46,7 +46,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
       <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
     {task && <>
       <h3>Tool permissions</h3>
-      <small>Allow skips review for this task. General PowerShell commands always need your approval.</small>
+      <small>Allow skips routine reviews. PowerShell scripts and sensitive file changes always need approval.</small>
       {Object.entries(tools).map(([name, label]) => <label key={name}>{label}
         <select value={permissionFor(value, name, reads)} onChange={event => set({ ...value,
           policy: { ...value.policy, [name]: event.target.value as typeof permissions[number] } })}>

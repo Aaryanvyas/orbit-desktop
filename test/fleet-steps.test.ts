@@ -65,6 +65,15 @@ describe('fleet steps', () => {
     expect(await readFile(join(root, 'report.md'), 'utf8')).toBe('# Findings\n');
   });
 
+  it('requires review for configuration and rejects a different command preview', async () => {
+    const task = taskFor('auto');
+    const config = await step(task, block('write_file', { path: 'AGENTS.md', text: 'Project rules' }));
+    expect(config.approval?.kind).toBe('write_file');
+    const { approval } = await step(taskFor('review'), block('run_command', { command: 'Get-ChildItem' }));
+    await expect(executeApproval(task, { ...approval!, detail: 'A different preview' }, userData,
+      new AbortController().signal)).rejects.toThrow('new review');
+  });
+
   it('preserves intervening work when a reviewed file changes before approval', async () => {
     const task = taskFor('review');
     const { approval } = await step(task, block('write_file', { path: 'notes.md', text: 'Replacement' }));

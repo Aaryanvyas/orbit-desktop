@@ -1,3 +1,4 @@
+import { stopCommandTree } from '../shell';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -38,6 +39,7 @@ const maxTools = 200;
 
 /** Read the user's MCP server list. Anything that does not fit the shape is dropped with a reason. */
 export function parseMcpConfig(text: string): { servers: McpServerConfig[]; problems: string[] } {
+  if (text.length > 256000) return { servers: [], problems: ['MCP settings exceed the size limit.'] };
   const problems: string[] = [];
   let value: unknown;
   try {
@@ -52,19 +54,19 @@ export function parseMcpConfig(text: string): { servers: McpServerConfig[]; prob
     if (servers.length >= maxServers) { problems.push(`Only ${maxServers} MCP servers are supported.`); break; }
     const server = raw as Partial<Record<'command' | 'args' | 'env', unknown>> | null;
     if (!nameLimit.test(name)) { problems.push(`The server name "${name.slice(0, 40)}" can use letters, numbers, dashes and underscores only.`); continue; }
-    if (!server || typeof server !== 'object' || typeof server.command !== 'string' || !server.command.trim() || server.command.length > 260) {
+    if (!server || typeof server !== 'object' || typeof server.command !== 'string' || !server.command.trim() || server.command.length > 260 || /[\0\r\n]/.test(server.command)) {
       problems.push(`${name} needs a command to start it.`);
       continue;
     }
     const args = server.args ?? [];
-    if (!Array.isArray(args) || args.length > maxArgs || args.some(arg => typeof arg !== 'string' || arg.length > 1000)) {
+    if (!Array.isArray(args) || args.length > maxArgs || args.some(arg => typeof arg !== 'string' || arg.length > 1000 || arg.includes('\0'))) {
       problems.push(`${name} has invalid arguments.`);
       continue;
     }
     const env: Record<string, string> = {};
     if (server.env !== undefined) {
       if (!server.env || typeof server.env !== 'object' || Array.isArray(server.env)
-        || Object.entries(server.env as Record<string, unknown>).some(([key, item]) => !/^[A-Z_][A-Z0-9_]*$/i.test(key) || typeof item !== 'string')) {
+        || Object.entries(server.env as Record<string, unknown>).some(([key, item]) => !/^[A-Z_][A-Z0-9_]*$/i.test(key) || typeof item !== 'string' || item.includes('\0') || item.length > 8192)) {
         problems.push(`${name} has invalid environment values.`);
         continue;
       }
@@ -122,6 +124,7 @@ export class McpClient {
   }
 
   async start(): Promise<void> {
+    if (this.#closed) throw new Error('The MCP session is closed.');
     if (this.#child) return;
     const child = this.#spawn(this.#config.command, this.#config.args, {
       env: serverEnvironment(this.#config.env),
@@ -134,7 +137,7 @@ export class McpClient {
     child.stdout.on('data', (chunk: string) => this.#receive(chunk));
     child.stderr.resume();
     child.stdin.on('error', () => this.#failAll(new Error(`${this.#config.name} stopped accepting requests.`)));
-    child.on('error', error => this.#failAll(new Error(`${this.#config.name} could not start: ${error.message}`)));
+    child.on('error', () => this.#failAll(new Error(`${this.#config.name} could not start. Check its command.`)));
     child.on('exit', () => this.#failAll(new Error(`${this.#config.name} stopped.`)));
     await this.#request('initialize', {
       protocolVersion: mcpProtocolVersion,
@@ -182,7 +185,13 @@ export class McpClient {
     if (this.#closed) return;
     this.#closed = true;
     this.#failAll(new Error(`${this.#config.name} was closed.`));
-    this.#child?.kill();
+    const child = this.#child;
+    if (child) {
+      child.stdin.destroy();
+      child.stdout.destroy();
+      child.stderr.destroy();
+      stopCommandTree(child);
+    }
   }
 
   #request(method: string, params: unknown): Promise<unknown> {
@@ -207,7 +216,7 @@ export class McpClient {
     this.#buffer += chunk;
     if (this.#buffer.length > maxLine) {
       this.#failAll(new Error(`${this.#config.name} sent too much data.`));
-      this.#child?.kill();
+      this.close();
       return;
     }
     let index = this.#buffer.indexOf('\n');
@@ -226,7 +235,8 @@ export class McpClient {
     } catch {
       return;
     }
-    if (typeof message.method === 'string' && message.id !== undefined) {
+    if (!message || typeof message !== 'object' || Array.isArray(message)) return;
+    if (typeof message.method === 'string' && (Number.isSafeInteger(message.id) || typeof message.id === 'string')) {
       // The server asked us something. Orbit offers no client features, so decline politely.
       this.#child?.stdin.write(JSON.stringify({ jsonrpc: '2.0', id: message.id, error: { code: -32601, message: 'Not supported by Orbit.' } }) + '\n');
       return;
@@ -237,7 +247,7 @@ export class McpClient {
     this.#pending.delete(message.id);
     clearTimeout(pending.timer);
     if (message.error) {
-      pending.reject(new Error(typeof message.error.message === 'string' ? message.error.message.slice(0, 300) : 'The server reported an error.'));
+      pending.reject(new Error('The MCP server could not complete this request.'));
     } else {
       pending.resolve(message.result);
     }

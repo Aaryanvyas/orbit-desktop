@@ -1,4 +1,6 @@
 import { createHash } from 'node:crypto';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
+import { stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { commandEnvironment, stopCommandTree } from './shell';
 import type { Workspace } from './workspace';
@@ -15,7 +17,7 @@ export function parseHooks(value: string): Hook[] {
     for (const entry of entries) {
       const { command, args = [], timeout = 10000 } = entry ?? {};
       if (typeof command !== 'string' || !command.trim() || /[\r\n\0]/.test(command)
-        || !Array.isArray(args) || !args.every(arg => typeof arg === 'string' && !arg.includes('\0'))
+        || !Array.isArray(args) || args.length > 64 || !args.every(arg => typeof arg === 'string' && !arg.includes('\0'))
         || !Number.isInteger(timeout) || timeout < 100 || timeout > 30000) throw new Error('Check hook commands, arguments and timeouts.');
       hooks.push({ event, command, args, timeout });
     }
@@ -23,12 +25,47 @@ export function parseHooks(value: string): Hook[] {
   return hooks;
 }
 
+async function resolvedCommand(command: string, directory: string) {
+  if (isAbsolute(command)) return command;
+  if (/[\\/]/.test(command)) return resolve(directory, command);
+  // Avoid Windows' implicit current-directory executable search for bare names.
+  const suffix = process.platform === 'win32' && !/\.exe$/i.test(command) ? '.exe' : '';
+  for (const item of (process.env.PATH ?? '').split(delimiter)) {
+    const base = item.replace(/^"|"$/g, '');
+    if (!isAbsolute(base) || relative(directory, base) === '') continue;
+    const file = join(base, command + suffix);
+    if (await stat(file).then(value => value.isFile(), () => false)) return file;
+  }
+  throw new Error('A hook command was not found. Choose an installed program or specify its path.');
+}
+
+/** Bind trust to directly referenced workspace scripts as well as the command line. */
+async function projectFiles(scope: Workspace, hooks: Hook[]) {
+  const inputs = new Map<string, string>();
+  for (const hook of hooks) {
+    hook.command = await resolvedCommand(hook.command, scope.directory);
+    for (const arg of [hook.command, ...hook.args]) {
+      if (!arg || arg.startsWith('-') || arg.length > 1024 || /[\r\n]/.test(arg)) continue;
+      const file = relative(scope.directory, resolve(scope.directory, arg));
+      if (!file || isAbsolute(file) || file.startsWith('..') || inputs.has(file)) continue;
+      // Non-path arguments are common. If one later becomes a file it invalidates the digest.
+      const info = await stat(resolve(scope.directory, file)).catch(() => undefined);
+      if (!info?.isFile()) continue;
+      if (inputs.size >= 32) throw new Error('Too many hook script files.');
+      const bytes = await scope.bytes(file, 1_048_576);
+      inputs.set(file, createHash('sha256').update(bytes).digest('hex'));
+    }
+  }
+  return [...inputs];
+}
+
 export async function hookFile(scope: Workspace) {
   let raw: string;
   try { raw = await scope.text('.orbit/hooks.json', 32000); }
   catch { return { hooks: [], digest: '' }; }
   const hooks = parseHooks(raw);
-  const digest = createHash('sha256').update(JSON.stringify([scope.directory, scope.id, hooks])).digest('hex');
+  const files = await projectFiles(scope, hooks);
+  const digest = createHash('sha256').update(JSON.stringify([scope.directory, scope.id, hooks, files])).digest('hex');
   return { hooks, digest };
 }
 
@@ -70,7 +107,10 @@ export async function runHooks(scope: Workspace, trusted: string | undefined, ev
   if (!trusted) return;
   const { digest, hooks } = await hookFile(scope);
   if (digest !== trusted) throw new Error('Project hooks changed. Review them in Task controls before continuing.');
+  let first = true;
   for (const hook of hooks.filter(item => item.event === event)) {
+    if (!first && (await hookFile(scope)).digest !== trusted) throw new Error('Project hooks changed. Review them again.');
+    first = false;
     const text = await invoke(scope.directory, hook, { event, ...input }, signal);
     if (!text) continue;
     let result;

@@ -75,10 +75,12 @@ describe('McpRegistry discovery and calls', () => {
   it('lists the tools of a configured server and calls one', async () => {
     const folder = await settings({ echo: { command: process.execPath, args: [fixture] } });
     const registry = new McpRegistry(folder);
+    expect(await registry.discover()).toEqual([]);
+    await registry.check('echo');
     const tools = await registry.discover();
     expect(tools.map(tool => tool.tool)).toEqual(['echo', 'shout']);
     expect(tools[0]).toMatchObject({ server: 'echo', tool: 'echo' });
-    const result = await registry.call('echo', 'echo', { text: 'hello' });
+    const result = await registry.call('echo', 'echo', { text: 'hello' }, tools[0].config);
     expect(result).toEqual({ text: 'hello', isError: false });
   });
 
@@ -91,6 +93,7 @@ describe('McpRegistry discovery and calls', () => {
     const folder = await settings({ broken: { command: process.execPath, args: [join(folders[0] ?? '.', 'missing-server.mjs')] } });
     const registry = new McpRegistry(folder);
     expect(await registry.discover()).toEqual([]);
+    await registry.check('broken');
     expect((await registry.status()).servers[0].error).toBeTruthy();
   });
 });

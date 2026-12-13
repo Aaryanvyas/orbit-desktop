@@ -28,6 +28,8 @@ it('rotates on Retry-After, receives a native question and returns the answer on
   try {
     await service.start();
     await service.addKeys({ provider: 'openai', text: 'key-1\nkey-2' });
+    await expect(service.createTask({ goal: 'Update a guide', provider: 'openai', model: 'demo', workspace: directory,
+      autonomy: 'auto', confirmedWorkspace: join(directory, 'other') })).rejects.toThrow('Confirm automatic changes');
     const task = await service.createTask({ goal: 'Review a guide', provider: 'openai', model: 'demo', workspace: directory });
     await vi.waitFor(() => expect(service.snapshot().tasks[0].question).toBe('Which file?'), { timeout: 6500 });
     expect(requests[1].headers).not.toEqual(requests[0].headers);

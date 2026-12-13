@@ -25,7 +25,7 @@ describe('MCP registry', () => {
       broken: { args: [] },
     });
     const status = await new McpRegistry(dir).status();
-    expect(status.servers).toEqual([{ name: 'echo', command: process.execPath }]);
+    expect(status.servers).toEqual([{ name: 'echo', command: process.execPath, revision: expect.any(String) }]);
     expect(status.problems).toHaveLength(1);
   });
 
@@ -55,11 +55,17 @@ describe('MCP registry', () => {
     const echo = { command: process.execPath, args: [resolve('test/fixtures/mcp-echo-server.mjs')] };
     await writeSettings({ echo });
     const registry = new McpRegistry(dir);
+    expect(await registry.discover()).toEqual([]);
+    const original = (await registry.status()).servers[0];
+    await registry.check('echo', original.revision);
     const [first] = await registry.discover();
     expect(first.config).toBe((await registry.status()).servers[0].config);
     await writeSettings({ echo: { ...echo, args: [...echo.args, 'changed'] } });
     expect((await registry.status()).servers[0].tools).toBeUndefined();
     await expect(registry.call('echo', 'echo', {}, first.config)).rejects.toThrow('changed');
+    expect(await registry.discover()).toEqual([]);
+    await expect(registry.check('echo', original.revision)).rejects.toThrow('changed');
+    await registry.check('echo');
     expect((await registry.discover())[0].config).not.toBe(first.config);
   });
 

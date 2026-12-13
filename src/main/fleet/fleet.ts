@@ -55,6 +55,7 @@ export interface CreateTaskInput {
   model: string;
   maxTurns?: number;
   workspace?: string;
+  workspaceId?: string;
   autonomy?: FleetAutonomy;
 }
 
@@ -140,7 +141,7 @@ export class Fleet {
       goal,
       provider: input.provider,
       model: input.model.trim(),
-      ...(input.workspace ? { workspace: input.workspace } : {}),
+      ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
       autonomy: input.autonomy ?? 'review',
       maxTurns,
       status: 'queued',

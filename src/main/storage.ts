@@ -34,6 +34,8 @@ function errorCode(error: unknown) {
   return (error as NodeJS.ErrnoException | null)?.code;
 }
 
+const credentialPrefix = 'orbit-credential-v1:';
+
 function credentialName(id: string) {
   if (!/^[a-zA-Z0-9_-]{1,128}$/.test(id)) throw new Error('Orbit could not open this saved credential.');
   return 'credential-' + id + '.bin';
@@ -112,9 +114,10 @@ export class Storage {
     return pending;
   }
 
-  async storeKey(id: string, key: string) {
+  async storeKey(id: string, key: string, binding = 'identity') {
+    if (binding !== 'identity' && /^phone-identity$/i.test(id)) throw new Error('Choose a model credential.');
     if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Windows could not protect this credential.');
-    const encrypted = await safeStorage.encryptStringAsync(key);
+    const encrypted = await safeStorage.encryptStringAsync(credentialPrefix + JSON.stringify({ id, binding, key }));
     await this.#atomic(credentialName(id), encrypted);
   }
 
@@ -122,7 +125,8 @@ export class Storage {
     await rm(join(this.#dir, credentialName(id)), { force: true });
   }
 
-  async key(id: string): Promise<string> {
+  async key(id: string, binding = 'identity'): Promise<string> {
+    if (binding !== 'identity' && /^phone-identity$/i.test(id)) throw new Error('Choose a model credential.');
     let encrypted: Buffer;
     try { encrypted = await readFile(join(this.#dir, credentialName(id))); }
     catch {
@@ -131,8 +135,16 @@ export class Storage {
     try {
       const decrypted = await safeStorage.decryptStringAsync(encrypted);
       if (typeof decrypted.result !== 'string') throw new Error();
-      if (decrypted.shouldReEncrypt) await this.storeKey(id, decrypted.result);
-      return decrypted.result;
+      const legacy = !decrypted.result.startsWith(credentialPrefix);
+      let key = decrypted.result;
+      if (!legacy) {
+        const record = JSON.parse(decrypted.result.slice(credentialPrefix.length));
+        if (record.id !== id || record.binding !== binding || typeof record.key !== 'string') throw new Error();
+        key = record.key;
+      }
+      // Bind legacy encrypted records on their first successful read.
+      if (legacy || decrypted.shouldReEncrypt) await this.storeKey(id, key, binding);
+      return key;
     } catch { throw new Error('Windows could not unlock this saved credential.'); }
   }
 

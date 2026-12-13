@@ -98,6 +98,18 @@ describe('task views', () => {
     expect(JSON.stringify(stepView(step))).not.toContain('private');
   });
 
+  it('requires desktop review when a rewrite exceeds the phone diff budget', () => {
+    const view = stepView({ id: 's', name: 'edit_file', params: {}, status: 'pending',
+      changes: [{ path: 'list.txt', before: 'old\n'.repeat(6000), after: 'new\n'.repeat(6000) }] });
+    expect(view.diffTruncated).toBe(true);
+  });
+
+  it('filters sensitive content before taking the output tail', () => {
+    const view = stepView({ id: 's', name: 'run_command', params: {}, status: 'approved',
+      output: 'Authorization: Bearer ' + 'q'.repeat(40) + ' ' + 'z'.repeat(7980) });
+    expect(view.output).not.toContain('qqq');
+  });
+
   it('shortens very large diffs for the phone', () => {
     const view = stepView({ id: 's', name: 'write_file', params: {}, status: 'pending', changes: [{ path: 'big.txt', before: '', after: 'x\n'.repeat(50_000) }] });
     expect(view.diff!.length).toBe(60_000);

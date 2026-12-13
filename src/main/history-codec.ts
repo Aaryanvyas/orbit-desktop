@@ -12,7 +12,7 @@ import { accentNames, presets, projectColors, readingFontNames, themeNames, zoom
 import { activePath, addChild, allTurns, treeOf } from '../tree';
 
 export const defaultData = (): AppData => ({
-  theme: 'system', accent: 'sun', readingFont: 'sans', sidebarCollapsed: false, connections: [], threads: [], prompts: [], personas: [],
+  theme: 'dark', accent: 'sun', readingFont: 'sans', sidebarCollapsed: false, connections: [], threads: [], prompts: [], personas: [],
   quickAsk: quickDefault, projects: [], memory: [], useMemory: false, personal: { name: '', about: '', reply: '' }, firstRun: true,
 });
 
@@ -138,7 +138,8 @@ export function decodeHistory(raw: string): DecodedHistory {
     if (retained.length !== value.length) problem.settingsReset = true;
     return retained;
   }
-  data.connections = list('connections', item => id(item.id) && typeof item.kind === 'string' && Object.hasOwn(presets, item.kind)
+  data.connections = list('connections', item => id(item.id) && !/^(?:phone-identity$|fleet-)/i.test(item.id)
+    && typeof item.kind === 'string' && Object.hasOwn(presets, item.kind)
     && textFields(item, ['name', 'url', 'model']) && optionalText(item, ['keyMask'])) as AppData['connections'];
   // Prompt titles and persona names are their stable identities in every released desktop schema.
   data.prompts = list('prompts', item => id(item.title) && typeof item.text === 'string') as AppData['prompts'];

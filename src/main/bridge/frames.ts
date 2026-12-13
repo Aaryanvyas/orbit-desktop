@@ -50,7 +50,7 @@ export class Assembler {
   #size = 0;
   /** Returns the whole message once its last piece arrives. */
   push(piece: Buffer): Buffer | undefined {
-    if (!piece.length || piece[0]! > 1) throw new Error('The message is damaged.');
+    if (!piece.length || piece[0]! > 1 || (piece[0] === 1 && piece.length === 1) || this.#parts.length >= 256) throw new Error('The message is damaged.');
     this.#size += piece.length - 1;
     if (this.#size > maxAssembled) throw new Error('The message is too large.');
     this.#parts.push(piece.subarray(1));

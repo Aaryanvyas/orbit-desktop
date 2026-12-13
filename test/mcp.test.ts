@@ -44,7 +44,7 @@ describe('MCP stdio client', () => {
   it('surfaces a JSON-RPC error from the server', async () => {
     const mcp = client();
     await mcp.start();
-    await expect(mcp.callTool('nope', {})).rejects.toThrow(/Unknown tool/);
+    await expect(mcp.callTool('nope', {})).rejects.toThrow(/could not complete/);
   });
 
   it('times out a server that never answers and stays usable afterwards', async () => {

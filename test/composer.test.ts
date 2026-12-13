@@ -69,7 +69,7 @@ it('ranks paths by file name, then path, then letters in order', () => {
 });
 
 it('collects @paths from a message without email addresses or repeats', () => {
-  expect(mentionedPaths('Fix @src/app.ts and @src/app.ts, see @docs/ and mail a@b.com (@test/x.ts)')).toEqual(['src/app.ts', 'docs/', 'test/x.ts']);
+  expect(mentionedPaths('Fix @src/app.ts and @src/app.ts, see @docs/ and mail orcaonmars@users.noreply.github.com (@test/x.ts)')).toEqual(['src/app.ts', 'docs/', 'test/x.ts']);
   expect(mentionedPaths('Ends with a dot @README.md.')).toEqual(['README.md']);
   expect(mentionedPaths(Array.from({ length: 12 }, (_, index) => '@f' + index).join(' '))).toHaveLength(8);
 });

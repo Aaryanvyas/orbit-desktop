@@ -8,7 +8,7 @@ export function horizonPosition(date: Date): { x: number; y: number; moon: boole
 
 export function greeting(date: Date, name?: string): string {
   const hour = date.getHours();
-  if (hour < 5 || hour >= 23) return 'Still up?';
+  if (hour < 5 || hour >= 23) return 'Welcome to Orbit';
   const words = hour < 12 ? 'Good morning' : hour < 18 ? 'Good afternoon' : 'Good evening';
   const first = name?.trim().split(/\s+/)[0];
   return first ? words + ', ' + first : words;

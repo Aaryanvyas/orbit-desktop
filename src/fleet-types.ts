@@ -62,6 +62,7 @@ export interface FleetTask {
   model: string;
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
+  workspaceId?: string;
   autonomy: FleetAutonomy;
   question?: string;
   approval?: FleetApproval;
