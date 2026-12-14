@@ -84,12 +84,12 @@ describe('MCP HTTP client', () => {
 
   it('reports an error status from the server', async () => {
     const server = await fixture({ style: 'json', status: 500 });
-    await expect(client(server.url).start()).rejects.toThrow('remote answered with HTTP 500.');
+    await expect(client(server.url).start()).rejects.toThrow('remote could not answer right now. Try again later, or check that the server is running.');
   });
 
   it('sends configured headers and explains a refused request', async () => {
     const server = await fixture({ style: 'json', requireHeader: ['Authorization', 'Bearer test-token'] });
-    await expect(client(server.url).start()).rejects.toThrow(/refused the request \(HTTP 401\)/);
+    await expect(client(server.url).start()).rejects.toThrow(/remote turned down the request\. Check its headers/);
     const mcp = client(server.url, { Authorization: 'Bearer test-token' });
     await mcp.start();
     expect((await mcp.listTools()).length).toBe(2);
@@ -121,14 +121,14 @@ describe('MCP HTTP client', () => {
     const server = await fixture({ style: 'json' });
     const url = server.url;
     await fixtures.pop()?.close();
-    await expect(client(url).start()).rejects.toThrow(/could not be reached/);
+    await expect(client(url).start()).rejects.toThrow(/couldn't reach remote\. Check your connection and its URL/);
   });
 
   it('refuses to follow redirects, so headers never go to another address', async () => {
     const fetched: RequestInit[] = [];
     const fake = (async (_url: unknown, init?: RequestInit) => { fetched.push(init!); throw new TypeError('redirect'); }) as typeof fetch;
     const mcp = new McpHttpClient({ name: 'remote', type: 'http', url: 'https://example.test/mcp', headers: {} }, { fetch: fake });
-    await expect(mcp.start()).rejects.toThrow(/could not be reached/);
+    await expect(mcp.start()).rejects.toThrow(/couldn't reach remote\. Check your connection and its URL/);
     expect(fetched[0].redirect).toBe('error');
   });
 
@@ -210,6 +210,6 @@ describe('MCP registry with HTTP servers', () => {
     const dir = await settings({ remote: { type: 'http', url: server.url } });
     const result = await new McpRegistry(dir).check('remote');
     expect(result.tools).toBeUndefined();
-    expect(result.error).toBe('remote answered with HTTP 503.');
+    expect(result.error).toBe('remote could not answer right now. Try again later, or check that the server is running.');
   });
 });

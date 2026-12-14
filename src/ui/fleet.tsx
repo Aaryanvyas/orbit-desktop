@@ -8,7 +8,6 @@ import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 import { ErrorNote } from './error-note';
-import { friendlyError } from '../friendly-error';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
 
@@ -52,6 +51,17 @@ export function formatBudget(task: Pick<FleetTask, 'budgetMs' | 'budgetUsedMs'>)
   return rest ? `${hours} h ${rest} min left` : `${hours} h left`;
 }
 
+/** A calm message when the time budget field holds a value Fleet cannot use. Empty means no limit. */
+export function budgetProblem(value: string): string | undefined {
+  const text = value.trim();
+  if (!text) return undefined;
+  const hours = Number(text);
+  if (!Number.isFinite(hours) || hours < fleetLimits.minBudgetHours || hours > fleetLimits.maxBudgetHours) {
+    return `Enter a time budget from ${fleetLimits.minBudgetHours} to ${fleetLimits.maxBudgetHours} hours, or leave it empty for no limit.`;
+  }
+  return undefined;
+}
+
 function excerpt(text: string, limit = 360) {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > limit ? `${clean.slice(0, limit).trimEnd()}…` : clean;
@@ -83,6 +93,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [taskProvider, setTaskProvider] = useState<ProviderKind | 'any'>('any');
   const [maxTurns, setMaxTurns] = useState(40);
   const [budgetHours, setBudgetHours] = useState('');
+  const budgetError = budgetProblem(budgetHours);
   const [open, setOpen] = useState<string>();
   const [now, setNow] = useState(Date.now());
   const [folder, setFolder] = useState('');
@@ -213,7 +224,9 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         </label>
         <label>Time budget in hours (optional)
           <input type="number" min={fleetLimits.minBudgetHours} max={fleetLimits.maxBudgetHours} step={0.1} value={budgetHours}
-            placeholder="No limit" onChange={event => setBudgetHours(event.target.value)}/>
+            placeholder="No limit" aria-invalid={budgetError ? true : undefined} aria-describedby={budgetError ? 'fleet-budget-error' : undefined}
+            onChange={event => setBudgetHours(event.target.value)}/>
+          {budgetError && <ErrorNote id="fleet-budget-error" error={budgetError}/>}
         </label>
         <div className="fleet-wide fleet-folder">
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
@@ -239,7 +252,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <textarea rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
-          <button disabled={busy || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
+          <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
             title, goal, model, provider: taskProvider, maxTurns,
             ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
             ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined } : {}),
@@ -254,14 +267,14 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
         <p>Check starts a local server's program, or opens a new session with an HTTP server. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
       {!mcp && !notice && <p className="fleet-note" role="status">Loading MCP servers...</p>}
-      {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
+      {mcp?.problems.map(problem => <ErrorNote key={problem} error={problem}/>)}
       {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet. A local server needs a command; an HTTP server needs "type": "http" and an https URL, with optional headers.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
         {mcp.servers.map(server => <li key={server.name}>
           <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.transport === 'http' ? 'HTTP · ' : 'Local · '}{server.command}</small></span>
           <span className={'fleet-pill ' + (server.error ? 'disabled' : server.tools ? 'ready' : '')}>{server.error ? 'Failed' : server.tools ? `${server.tools.length} tools` : 'Not checked'}</span>
           <span className="fleet-row-actions">
-            <button className="secondary" disabled={busy || checking !== undefined} onClick={() => {
+            <button className="secondary" aria-label={(checking === server.name ? 'Checking ' : 'Check ') + server.name} disabled={busy || checking !== undefined} onClick={() => {
               setChecking(server.name);
               void window.orbit.mcpCheck(server.name, server.revision)
                 .then(result => { if (!result.ok) setNotice(result.error); })
@@ -280,7 +293,6 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
                 {permissions.map(p => <option value={p} key={p}>{p === 'ask' ? 'Ask first' : p === 'allow' ? 'Always allow' : 'Deny'}</option>)}
               </select></label>;
           })}
-          {server.error && <span className="fleet-key-note" title={server.error}>{friendlyError(server.error, server.name).message}</span>}
         </li>)}
       </ul>}
     </section>}

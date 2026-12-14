@@ -6,8 +6,10 @@ export interface ComposerOption { key: string; label: string; detail?: string; n
 export const composerMenuId = 'composer-menu';
 export const optionId = (index: number) => 'composer-option-' + index;
 
-export function ComposerMenu({ label, options, selected, empty, choose, hover }: {
+export function ComposerMenu({ label, options, selected, empty, problem, choose, hover }: {
   label: string; options: readonly ComposerOption[]; selected: number; empty: string;
+  /** Why some entries may be missing, such as a skills folder Orbit cannot read. The raw text stays in the tooltip. */
+  problem?: { message: string; detail?: string };
   choose: (index: number) => void; hover: (index: number) => void;
 }) {
   return <div className="composer-menu flyout" id={composerMenuId} role="listbox" aria-label={label}>
@@ -20,6 +22,7 @@ export function ComposerMenu({ label, options, selected, empty, choose, hover }:
       {option.detail && <span className="composer-option-detail">{option.detail}</span>}
       {option.note && <span className="composer-option-note">{option.note}</span>}
     </div>) : <p className="composer-menu-empty">{empty}</p>}
+    {problem && <p className="composer-menu-empty error" role="alert" title={problem.detail && problem.detail !== problem.message ? problem.detail : undefined}>{problem.message}</p>}
     <p className="composer-menu-keys" aria-hidden="true"><kbd>Up</kbd> <kbd>Down</kbd> to move, <kbd>Enter</kbd> to choose, <kbd>Esc</kbd> to close</p>
   </div>;
 }
@@ -55,10 +58,9 @@ export function helpText(custom: readonly SlashCommand[], inTask: boolean) {
     lines.push('', '## Your commands', '');
     for (const command of commands) lines.push('/' + command.name + '  ' + command.description + tag(command));
   }
-  if (skills.length) {
-    lines.push('', '## Your skills', '');
-    for (const skill of skills) lines.push('/' + skill.name + '  ' + skill.description + tag(skill));
-  }
+  lines.push('', '## Your skills', '');
+  if (skills.length) for (const skill of skills) lines.push('/' + skill.name + '  ' + skill.description + tag(skill));
+  else lines.push('No skills found yet. See Skills below to add one.');
   lines.push('', '## Mentions', '',
     inTask ? 'Type @ and a file or folder name to attach it from the task folder. Files are sent as text and folders as a list of their contents.'
       : 'In a Plan or Act task, type @ and a file or folder name to attach it from the task folder.',

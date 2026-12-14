@@ -133,6 +133,7 @@ function App() {
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuClosed, setMenuClosed] = useState<string>();
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
+  const [skillProblem, setSkillProblem] = useState<{ message: string; detail?: string }>();
   const [mentionFiles, setMentionFiles] = useState<{ threadId: string; items: { path: string; kind: string }[] }>();
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
@@ -246,6 +247,7 @@ function App() {
     if (token?.kind !== 'command') return;
     let live = true;
     void window.orbit.commands(thread?.id).then(result => { if (live && result.ok) setSlashCommands(result.value); });
+    void window.orbit.skillProblem().then(result => { if (live) setSkillProblem(result.ok ? result.value : undefined); }, () => undefined);
     return () => { live = false; };
   }, [token?.kind, thread?.id]);
   useEffect(() => {
@@ -919,7 +921,8 @@ function App() {
   }
   async function rewind(message: Message, scope: RewindScope) {
     if (!thread || pending) return;
-    const result = await window.orbit.rewind(thread.id, message.id, scope);
+    const result = await window.orbit.rewind(thread.id, message.id, scope)
+      .catch(() => ({ ok: false as const, error: "Orbit couldn't rewind this chat. Nothing was changed. Try again." }));
     if (!result.ok) { setStatus(result.error); return; }
     record(result.value.thread);
     const text = result.value.text;
@@ -1409,8 +1412,8 @@ function App() {
               }}>Edit</button></div>)}</div>
             <form className="composer" onSubmit={event => { event.preventDefault(); void submit(); }}>
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}
-                empty={token.kind === 'command' ? 'No command starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
-                choose={chooseMenu} hover={setMenuIndex}/>}
+                empty={token.kind === 'command' ? 'No command or skill starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
+                problem={token.kind === 'command' ? skillProblem : undefined} choose={chooseMenu} hover={setMenuIndex}/>}
               {promptMenu && <div className="prompt-popover flyout" role="group" aria-label="Saved prompts" onKeyDown={event => {
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPromptMenu(false); compose.current?.focus(); return; }
                 moveFocus(event);

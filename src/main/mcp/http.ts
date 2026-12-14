@@ -1,3 +1,4 @@
+import { mcpErrorMessage, type McpFailure } from '../../friendly-error';
 import { McpClient, McpSession, type McpHttpServerConfig, type McpServerConfig } from './client';
 
 /**
@@ -106,11 +107,7 @@ export class McpHttpClient extends McpSession {
       });
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
-        throw new Reported(response.status === 404 && this.#session
-          ? `${name} ended the session.`
-          : response.status === 401 || response.status === 403
-            ? `${name} refused the request (HTTP ${response.status}). Check its headers.`
-            : `${name} answered with HTTP ${response.status}.`);
+        throw new Reported(mcpErrorMessage(name, httpFailure(response.status, Boolean(this.#session))));
       }
       if (message.method === 'initialize') {
         const session = response.headers.get('mcp-session-id');
@@ -131,19 +128,19 @@ export class McpHttpClient extends McpSession {
           parsed = JSON.parse(await readText(response, name));
         } catch (error) {
           if (error instanceof Reported) throw error;
-          throw new Reported(`${name} sent a response Orbit could not read.`);
+          throw new Reported(mcpErrorMessage(name, 'http-unreadable'));
         }
         const answer = settle(parsed, id);
         if (answer) return answer.value;
-        throw new Reported(`${name} sent a response Orbit could not read.`);
+        throw new Reported(mcpErrorMessage(name, 'http-unreadable'));
       }
       await response.body?.cancel().catch(() => undefined);
-      throw new Reported(`${name} sent a response Orbit could not read.`);
+      throw new Reported(mcpErrorMessage(name, 'http-unreadable'));
     } catch (error) {
       if (error instanceof Reported) throw error;
       if (this.#closed) throw new Error(`${name} was closed.`);
-      if (timedOut) throw new Error(`${name} did not answer in time.`);
-      throw new Error(`${name} could not be reached. Check its URL.`);
+      if (timedOut) throw new Error(mcpErrorMessage(name, 'http-timeout'));
+      throw new Error(mcpErrorMessage(name, 'http-unreachable'));
     } finally {
       clearTimeout(timer);
       this.#controllers.delete(controller);
@@ -154,7 +151,7 @@ export class McpHttpClient extends McpSession {
   async #readEvents(response: Response, id: number): Promise<unknown> {
     const name = this.#config.name;
     const reader = response.body?.getReader();
-    if (!reader) throw new Reported(`${name} ended the response without an answer.`);
+    if (!reader) throw new Reported(mcpErrorMessage(name, 'http-unreadable'));
     const decoder = new TextDecoder();
     let buffer = '';
     let data: string[] = [];
@@ -164,7 +161,7 @@ export class McpHttpClient extends McpSession {
         const { done, value } = await reader.read();
         if (done) break;
         total += value.byteLength;
-        if (total > maxResponse) throw new Reported(`${name} sent too much data.`);
+        if (total > maxResponse) throw new Reported(mcpErrorMessage(name, 'too-much'));
         buffer += decoder.decode(value, { stream: true });
         for (;;) {
           const match = /\r\n|\r|\n/.exec(buffer);
@@ -183,7 +180,7 @@ export class McpHttpClient extends McpSession {
       }
       const answer = data.length ? this.#dispatch(data.join('\n'), id) : undefined;
       if (answer) return answer.value;
-      throw new Reported(`${name} ended the response without an answer.`);
+      throw new Reported(mcpErrorMessage(name, 'http-unreadable'));
     } finally {
       void reader.cancel().catch(() => undefined);
     }
@@ -205,6 +202,14 @@ export class McpHttpClient extends McpSession {
     }
     return settle(parsed, id);
   }
+}
+
+/** Which plain message fits an HTTP error status from an MCP server. */
+export function httpFailure(status: number, hasSession: boolean): McpFailure {
+  if (status === 404) return hasSession ? 'http-session' : 'http-not-found';
+  if (status === 401 || status === 403) return 'http-refused';
+  if (status === 408 || status === 504) return 'http-timeout';
+  return 'http-status';
 }
 
 /** Find the response to request `id` in a message or batch. */
@@ -229,7 +234,7 @@ async function readText(response: Response, name: string): Promise<string> {
       const { done, value } = await reader.read();
       if (done) break;
       total += value.byteLength;
-      if (total > maxResponse) throw new Reported(`${name} sent too much data.`);
+      if (total > maxResponse) throw new Reported(mcpErrorMessage(name, 'too-much'));
       text += decoder.decode(value, { stream: true });
     }
     return text + decoder.decode();

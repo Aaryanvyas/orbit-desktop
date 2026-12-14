@@ -1,7 +1,8 @@
-import { Fragment, useEffect, useRef, useState } from 'react';
+import { Fragment, useEffect, useId, useRef, useState } from 'react';
 import type { Connection } from '../shared';
 import { replyModels } from '../comparison';
 import { rewindSummary, type RewindScope } from '../rewind';
+import { moveFocus } from './keyboard';
 import { Icon } from './visuals';
 
 export function BranchArrows({ siblings, id, onMove, disabled }: {
@@ -100,18 +101,23 @@ export function RewindMenu({ messages, checkpoints, blocked, rewind }: {
 }) {
   const menu = useRef<HTMLDetailsElement>(null);
   const [choice, setChoice] = useState<RewindScope>();
+  const summaryId = useId();
+  const opener = useRef<HTMLElement>(null);
   function close() {
     if (menu.current) menu.current.open = false;
     setChoice(undefined);
+    // Put focus back on the rewind button so keyboard users are not left at the top of the page.
+    opener.current?.focus();
   }
   return <details ref={menu} className="message-menu" onToggle={event => { if (!event.currentTarget.open) setChoice(undefined); }}>
-    <summary className="icon-plain" aria-label="Rewind to here" title={blocked ?? 'Rewind to here'}
+    <summary ref={opener} className="icon-plain" aria-label="Rewind to here" title={blocked ?? 'Rewind to here'}
       aria-disabled={Boolean(blocked)} onClick={event => { if (blocked) event.preventDefault(); }}>
       <Icon name="rewind" size={17}/>
     </summary>
-    <div className="flyout">
-      {choice ? <div className="rewind-confirm" role="group" aria-label="Confirm rewind">
-        <p>{rewindSummary(choice, messages, checkpoints)}</p>
+    <div className="flyout" role="group" aria-label={choice ? undefined : 'Rewind chat, files or both'}
+      onKeyDown={event => moveFocus(event)}>
+      {choice ? <div className="rewind-confirm" role="group" aria-label="Confirm rewind" aria-describedby={summaryId}>
+        <p id={summaryId}>{rewindSummary(choice, messages, checkpoints)}</p>
         <div>
           <button type="button" className="secondary" onClick={close}>Cancel</button>
           <button type="button" className="primary" autoFocus disabled={Boolean(blocked)} onClick={() => { close(); rewind(choice); }}>Rewind</button>

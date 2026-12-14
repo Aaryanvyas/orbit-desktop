@@ -304,6 +304,7 @@ export interface Orbit {
   chooseWorkspace(id: string): Promise<Reply<Thread>>;
   compact(thread: string): Promise<Reply<Thread>>;
   commands(thread?: string): Promise<Reply<import('./composer').SlashCommand[]>>;
+  skillProblem(): Promise<Reply<{ message: string; detail?: string } | undefined>>;
   files(id: string, deep?: boolean): Promise<Reply<{ path: string; kind: 'file' | 'folder' }[]>>;
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;

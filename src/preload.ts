@@ -86,6 +86,7 @@ const orbit: Orbit = {
   chooseWorkspace: id => ipcRenderer.invoke('orbit:workspace', id),
   compact: thread => ipcRenderer.invoke('orbit:compact', thread),
   commands: thread => ipcRenderer.invoke('orbit:commands', thread),
+  skillProblem: () => ipcRenderer.invoke('orbit:skillProblem'),
   files: (id, deep) => ipcRenderer.invoke('orbit:files', id, deep),
   preview: (id, path) => ipcRenderer.invoke('orbit:preview', id, path),
   decideTool: (thread, id, approved, feedback, confirmRisk) => ipcRenderer.invoke('orbit:decideTool', thread, id, approved, feedback, confirmRisk),

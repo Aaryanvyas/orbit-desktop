@@ -72,7 +72,8 @@ export function portErrorMessage(error: unknown, port: number): string {
   return 'Orbit could not open the phone port. Turn phone access off and on again.';
 }
 
-export type McpFailure = 'missing' | 'denied' | 'start' | 'stopped' | 'input' | 'timeout' | 'unreadable' | 'too-much' | 'tool';
+export type McpFailure = 'missing' | 'denied' | 'start' | 'stopped' | 'input' | 'timeout' | 'unreadable' | 'too-much' | 'tool'
+  | 'http-refused' | 'http-not-found' | 'http-status' | 'http-session' | 'http-timeout' | 'http-unreachable' | 'http-unreadable';
 
 /** A calm message for an MCP server that failed, naming the server and what to check. */
 export function mcpErrorMessage(server: string, failure: McpFailure): string {
@@ -86,6 +87,13 @@ export function mcpErrorMessage(server: string, failure: McpFailure): string {
     case 'unreadable': return `${server} sent replies Orbit could not read. Check that the command starts an MCP server that speaks JSON on standard output.`;
     case 'too-much': return `${server} sent too much data at once. Check the server's settings, then try again.`;
     case 'tool': return `${server} could not complete this request. Check the tool's input or the server's own settings, then try again.`;
+    case 'http-refused': return `${server} turned down the request. Check its headers in mcp.json, such as the API key or token.`;
+    case 'http-not-found': return `${server} has no MCP server at that address. Check its URL in mcp.json.`;
+    case 'http-status': return `${server} could not answer right now. Try again later, or check that the server is running.`;
+    case 'http-session': return `${server} ended the session. Choose Check in Fleet to start a new one.`;
+    case 'http-timeout': return `${server} did not answer in time. Check that the server is running and its URL in mcp.json is right, then try again.`;
+    case 'http-unreachable': return `Orbit couldn't reach ${server}. Check your connection and its URL in mcp.json.`;
+    case 'http-unreadable': return `${server} sent a response Orbit could not read. Check that its URL in mcp.json points to an MCP server that uses Streamable HTTP.`;
   }
 }
 
@@ -161,6 +169,20 @@ export function friendlyError(error: unknown, name = 'the model server'): Friend
     return { message: 'Something went wrong. Try again, and if it keeps happening, check the details.', detail };
   }
   return { message: raw };
+}
+
+/**
+ * A calm message when Orbit cannot get the files ready for a rewind. Nothing has changed at that
+ * point, so it says so. It never names a path.
+ */
+export function rewindErrorMessage(error: unknown): string {
+  const code = codeOf(error) ?? textOf(error).match(/\b(E[A-Z]{3,})\b/)?.[1];
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return "Orbit couldn't rewind the files because it isn't allowed to change some of them. Nothing was changed. Check the task folder's permissions, then try again.";
+  }
+  if (code === 'EBUSY' || code === 'ELOCKED') return "Orbit couldn't rewind the files because one is open in another app. Nothing was changed. Close it there, then try again.";
+  if (code === 'ENOSPC') return "Orbit couldn't rewind the files because the disk is full. Nothing was changed. Free up some space, then try again.";
+  return "Orbit couldn't rewind the files. Nothing was changed. Try again.";
 }
 
 export type HookFailure = 'timeout' | 'exit' | 'missing' | 'output';
