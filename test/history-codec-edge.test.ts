@@ -160,7 +160,7 @@ describe('decodeHistory edge cases', () => {
 
   it('counts memory alone as saved data', () => {
     const result = decode({ memory: [{ id: 'm1', text: 'Likes tea', created: 5 }, { id: 'm2', text: 'x', created: Infinity }] });
-    expect(result.data.memory.map(item => item.id)).toEqual(['m1']);
+    expect(result.data.memory?.map(item => item.id)).toEqual(['m1']);
     expect(result.hadSavedData).toBe(true);
   });
 
