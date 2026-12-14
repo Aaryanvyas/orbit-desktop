@@ -101,6 +101,7 @@ function App() {
   useEffect(() => { activeThreadRef.current = active; }, [active]);
   const [phoneHealth, setPhoneHealth] = useState<PhoneHealth>();
   const [modelOpen, setModelOpen] = useState(false);
+  const [modelQuery, setModelQuery] = useState('');
   const [status, setStatus] = useState('');
   const [pendingAction, setPending] = useState<string>();
   const [watch, setWatch] = useState<StreamEvent['watch']>();
@@ -649,7 +650,7 @@ function App() {
     }
     if (name === 'new') { await newThread(mode === 'chat' ? 'chat' : 'plan', false, { projectId: project?.id }); return true; }
     if (name === 'plan') { await newThread('plan'); return true; }
-    if (name === 'model') { setModelOpen(true); return true; }
+    if (name === 'model') { setModelQuery(args.trim().slice(0, 100)); setModelOpen(true); return true; }
     if (name === 'review') { if (inTask) await reviewChanges(args); else setStatus('Open a folder in a Plan or Act task, then use /review.'); return true; }
     if (name === 'files') { if (inTask) await showFiles(); else setStatus('Open a folder in a Plan or Act task to browse files.'); return true; }
     if (name === 'prompts') { setPromptMenu(true); return true; }
@@ -1324,7 +1325,7 @@ function App() {
               <button className="icon-plain" aria-label="New chat" title="New chat (Ctrl+N)" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/></button>
             </>}
             {view === 'thread' && <ModelMenu connections={data.connections} selected={connection} model={mode === 'plan' && thread?.options?.plan || thread?.model}
-              open={modelOpen} toggle={() => setModelOpen(value => !value)} choose={(id, name) => void choose(id, name)}
+              open={modelOpen} toggle={() => { setModelQuery(''); setModelOpen(value => !value); }} choose={(id, name) => void choose(id, name)} query={modelQuery}
               settings={() => { setView('settings'); setModelOpen(false); }}/>}
           </div>
           {view === 'thread' && <div className="header-actions">

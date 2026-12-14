@@ -31,7 +31,7 @@ The agent keeps a checklist above the task as it works. The ring next to the sen
 
 ### Commands and mentions
 
-Type `/` to browse commands. `/clear` starts a new conversation and keeps the current one. `/model`, `/plan`, `/act`, `/status` and `/compact` control the task. Use `/controls` to choose a reply style, set reasoning effort for a supported model, or enter a planning or fallback model ID on the current provider. Orbit tries the fallback once on HTTP 429 if no output has arrived.
+Type `/` to browse commands. `/clear` starts a new conversation and keeps the current one. `/model`, `/plan`, `/act`, `/status` and `/compact` control the task. Type part of a model name after `/model`, such as `/model mini`, to open the model menu already searched. Use `/controls` to choose a reply style, set reasoning effort for a supported model, or enter a planning or fallback model ID on the current provider. Orbit tries the fallback once on HTTP 429 if no output has arrived.
 
 Use `/fork` to copy a saved chat, `/export` to save Markdown, and `/recap` or `/side your question` to get an answer outside the transcript. During a reply, press Tab to queue a text follow-up. Queued messages are held in the open window. In Act, `!` followed by a command opens a review card.
 
