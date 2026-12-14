@@ -33,10 +33,11 @@ export function toolNames(mode: Mode, level: number): ToolName[] {
   return [...reads, 'update_todos', 'write_file', 'edit_file', ...(level >= 4 ? ['run_command' as const] : []), 'ask_user', 'finish'];
 }
 /** The tool that hands one task to a named sub-agent. Only offered when sub-agents exist. */
-export function delegateTool(agents: readonly { name: string; description: string }[]): ExtraTool {
+export function delegateTool(agents: readonly { name: string; description: string }[], reads = false): ExtraTool {
   return {
     name: 'delegate',
-    description: 'Hand one self-contained task to a sub-agent and get its answer. Sub-agents have no tools. Available agents: ' + agents.map(agent => agent.name + ' (' + agent.description + ')').join('; '),
+    description: 'Hand one self-contained task to a sub-agent and get its answer. '
+      + (reads ? 'Sub-agents can list, read and search the task folder but cannot change anything.' : 'Sub-agents have no tools.') + ' Available agents: ' + agents.map(agent => agent.name + ' (' + agent.description + ')').join('; '),
     parameters: {
       type: 'object', additionalProperties: false, required: ['agent', 'task'],
       properties: { agent: { type: 'string', enum: agents.map(agent => agent.name) }, task: { type: 'string', maxLength: 20_000 } },

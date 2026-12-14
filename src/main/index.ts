@@ -14,7 +14,7 @@ import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { delegateTool } from './tools';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
-import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
+import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswer, subAgentNote, subAgentReadTools, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
@@ -64,7 +64,7 @@ import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { hostname } from 'node:os';
-import { accentNames, currentPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
+import { accentNames, currentPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolName, type ToolStep, type Zoom } from '../shared';
 
 const milestone = 5;
 
@@ -278,12 +278,30 @@ async function chatSubAgents(thread: Thread): Promise<SubAgent[]> {
   } catch { return []; }
 }
 
-/** One sub-agent answers one task as a plain model call. It gets no tools and nothing from the chat except the task text. */
-async function runSubAgent(connection: Connection, key: string | undefined, agent: SubAgent, task: string, signal: AbortSignal) {
-  let answer = '';
-  await streamChat(connection, key, [{ id: '', role: 'user', text: task.slice(0, subAgentTaskLimit) }], signal, delta => { answer += delta; },
-    agent.body + '\n\nYou are a sub-agent. Answer the task directly and completely. You cannot change files or run commands.');
-  return answer.trim().slice(0, subAgentAnswerLimit);
+/** Reads a sub-agent may run itself: only in a task folder, and only those this task allows without review. */
+function subAgentReads(thread: Thread, connection: Connection): ToolName[] {
+  if (!thread.workspace || thread.mode === 'chat' || connection.toolProtocol === 'text') return [];
+  return subAgentReadTools.filter(name => permissionFor(thread.options, name, state.approveReads) === 'allow');
+}
+
+/** One sub-agent answers one task. It gets nothing from the chat except the task text, and it can never change anything. */
+async function runSubAgent(thread: Thread, connection: Connection, key: string | undefined, agent: SubAgent, task: string, signal: AbortSignal) {
+  const reads = subAgentReads(thread, connection);
+  const system = agent.body + '\n\nYou are a sub-agent. Answer the task directly and completely. You cannot change files or run commands.'
+    + (reads.length ? ' You can look at files in the task folder with your read tools when the task needs it.' : '');
+  return subAgentAnswer((messages, tools) => streamChat(connection, key, messages, signal, () => {}, system, tools), task, reads,
+    async (name, params) => performRead(await taskWorkspace(thread), name, params), signal);
+}
+
+/** The read-only workspace tools. Paths go through the workspace, which blocks links, parent folders and secret files. */
+async function performRead(scope: Workspace, name: ToolName, params: ToolStep['params']) {
+  const path = String(params.path ?? '.');
+  if (name === 'list_files') {
+    return (await scope.list(path, 200, true)).map(item => (item.kind === 'folder' ? 'folder ' : 'file   ') + item.path).join('\n') || 'No discoverable files.';
+  }
+  if (name === 'read_file') return await scope.lines(path, params.start as number | undefined, params.end as number | undefined) || 'No lines in this range.';
+  if (name === 'search_files') return scope.search(String(params.pattern), path);
+  throw new Error('This tool is unavailable here.');
 }
 
 /** Only servers checked by the owner in this session can offer tools. */
@@ -311,7 +329,7 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
     run.throwIfAborted();
     signal.throwIfAborted();
-    return await runSubAgent(connection, key, agent, task, signal) || '(No answer)';
+    return await runSubAgent(thread, connection, key, agent, task, signal) || '(No answer)';
   }
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
@@ -355,13 +373,7 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     const names = step.changes.map(change => change.path).join(', ');
     return (step.name === 'restore' ? 'Restored ' : 'Updated ') + names + '.';
   }
-  const path = String(step.params.path ?? '.');
-  if (step.name === 'list_files') {
-    return (await scope.list(path, 200, true)).map(item => (item.kind === 'folder' ? 'folder ' : 'file   ') + item.path).join('\n') || 'No discoverable files.';
-  }
-  if (step.name === 'read_file') return await scope.lines(path, step.params.start as number | undefined, step.params.end as number | undefined) || 'No lines in this range.';
-  if (step.name === 'search_files') return scope.search(String(step.params.pattern), path);
-  throw new Error('This tool is unavailable here.');
+  return performRead(scope, step.name as ToolName, step.params);
 }
 
 async function completeTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, run: ReturnType<typeof runBudget>) {
@@ -543,7 +555,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     // Skills are text the owner or the project wrote. Reading one changes nothing, so Deny is the only other choice.
     skills = thread.mode === 'chat' || permissionFor(thread.options, 'use_skill') !== 'allow' ? [] : await chatSkills(thread);
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
-      ...(subAgents.length ? [delegateTool(subAgents)] : []), ...(skills.length ? [skillTool(skills)] : [])];
+      ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -606,7 +618,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         checkDispatch();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
-        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined, skills.length && !comparison ? skillNote(skills) : undefined]
+        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents, subAgentReads(thread, connection).length > 0) : undefined, skills.length && !comparison ? skillNote(skills) : undefined]
           .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
@@ -733,7 +745,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
               stageDelegation(step, agent, connection);
               break;
             }
-            const answer = await runSubAgent(connection, key, agent, String(step.params.task), signal);
+            const answer = await runSubAgent(thread, connection, key, agent, String(step.params.task), signal);
             step.status = 'approved';
             appendToolResult(thread, step, answer || '(No answer)');
           } catch (error) {
