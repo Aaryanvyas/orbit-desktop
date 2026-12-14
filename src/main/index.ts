@@ -9,7 +9,7 @@ import { QuickWindow } from './quick-window';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
-import { defaultContinuity } from '../shared';
+import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { delegateTool } from './tools';
@@ -1573,6 +1573,13 @@ function handleIpc() {
     }
     await persist();
   });
+  channel('setQueued', async (id, values) => {
+    const thread = findThread(id);
+    if (!Array.isArray(values) || values.length > maxQueued) throw new Error('Queue up to ' + maxQueued + ' follow-ups.');
+    const list = values.map(item => expectText(item, 64_000, true).trim()).filter(Boolean);
+    if (list.length) thread.queued = list; else delete thread.queued;
+    await persist();
+  });
   channel('spellcheck', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.spellcheck = value;
@@ -1872,7 +1879,7 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
     throw new Error('Resolve the pending step first.');
   }
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Invalid message options.');
-  const options = value as { workspaceFiles?: unknown; uploads?: unknown } | undefined;
+  const options = value as { workspaceFiles?: unknown; uploads?: unknown; fromQueue?: unknown } | undefined;
   const connection = chatConnection(thread);
   sending.add(thread.id);
   try {
@@ -1909,6 +1916,11 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
     checkUploadBudget([...thread.messages, message]);
     if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
     uploads.commit(attachments);
+    // A queued follow-up leaves the queue in the same save that adds it to the chat, so a crash never sends it twice.
+    if (options?.fromQueue === true && thread.queued?.[0]?.trim() === text) {
+      thread.queued.shift();
+      if (!thread.queued.length) delete thread.queued;
+    }
     appendTurn(thread, message);
     thread.updated = Date.now();
     thread.finished = false;

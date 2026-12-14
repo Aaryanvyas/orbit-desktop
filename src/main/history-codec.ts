@@ -4,7 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
 import { quickDefault, quickOptions } from '../quick-ask';
 import { continuityOptions } from './continuity';
-import { defaultContinuity } from '../shared';
+import { defaultContinuity, maxQueued } from '../shared';
 import { artifactEdits } from '../artifact-edits';
 import { validTodos } from '../todos';
 import { validSummary } from './compaction';
@@ -100,6 +100,8 @@ function recoverThread(value: unknown): Thread {
   }
   if (thread.todos !== undefined && !validTodos(thread.todos)) delete thread.todos;
   if (thread.summary !== undefined && !validSummary(thread.summary)) delete thread.summary;
+  if (thread.queued !== undefined && !(Array.isArray(thread.queued) && thread.queued.length > 0 && thread.queued.length <= maxQueued
+    && thread.queued.every(item => typeof item === 'string' && item.trim() !== '' && item.length <= 64_000))) delete thread.queued;
   let tree = treeOf(thread);
   thread.messages = activePath(tree);
   for (const step of thread.steps ?? []) {

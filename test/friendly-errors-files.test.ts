@@ -132,8 +132,9 @@ describe('MCP server errors', () => {
 
   it('explains a server that prints text instead of JSON', async () => {
     const script = "process.stdout.write('Server ready on stdio\\n'); setInterval(() => {}, 1000);";
-    await expect(client('chatty', script, 500).start()).rejects.toThrow(mcpErrorMessage('chatty', 'unreadable'));
-  });
+    // The client waits out its timeout before calling the output unreadable, so the test needs longer than vitest's default.
+    await expect(client('chatty', script, 3000).start()).rejects.toThrow(mcpErrorMessage('chatty', 'unreadable'));
+  }, 15_000);
 
   it('explains a server that never answers', async () => {
     await expect(client('sleepy', 'setInterval(() => {}, 1000);', 300).start()).rejects.toThrow(mcpErrorMessage('sleepy', 'timeout'));

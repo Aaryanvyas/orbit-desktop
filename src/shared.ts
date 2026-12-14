@@ -133,7 +133,11 @@ export function uploadTooLarge(name: string, kind: Attachment['kind']) {
   return name + ' is too big. The limit for ' + label + ' is ' + uploadSizeMB[kind] + ' MB.';
 }
 
-export interface SendOptions { workspaceFiles?: string[]; uploads?: string[] }
+export interface SendOptions {
+  workspaceFiles?: string[]; uploads?: string[];
+  /** The text is the first queued follow-up, which leaves the saved queue as it is sent. */
+  fromQueue?: boolean;
+}
 
 export interface TaskSummary { text: string; upTo: string; created: number; replaced: number }
 /** Chat continuity settings: automatic continuation and how long a silent reply is waited for. */
@@ -189,8 +193,13 @@ export interface ReplyJournal {
   stalled?: boolean;
 }
 
+/** At most this many follow-ups wait in one chat. */
+export const maxQueued = 10;
+
 export interface Thread extends Partial<ChatTree> {
   resume?: ReplyJournal;
+  /** Text follow-ups queued during a reply, oldest first. Saved so they survive a close or crash. */
+  queued?: string[];
   options?: import('./preferences').Options;
   id: string;
   title: string;
@@ -366,6 +375,8 @@ export interface Orbit {
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
+  /** Save the follow-ups waiting in a chat, oldest first. */
+  setQueued(threadId: string, values: string[]): Promise<Reply<void>>;
   controls(id: string): Promise<Reply<import('./preferences').ProjectControls>>;
   preferences(id: string, value: import('./preferences').Options): Promise<Reply<Thread>>;
   externalPolicy(key: string, permission: import('./preferences').Permission): Promise<Reply<void>>;

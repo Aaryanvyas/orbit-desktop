@@ -33,7 +33,7 @@ The agent keeps a checklist above the task as it works. The ring next to the sen
 
 Type `/` to browse commands. `/clear` starts a new conversation and keeps the current one. `/model`, `/plan`, `/act`, `/status` and `/compact` control the task. Type part of a model name after `/model`, such as `/model mini`, to open the model menu already searched. Use `/controls` to choose a reply style, set reasoning effort for a supported model, or enter a planning or fallback model ID on the current provider. Orbit tries the fallback once on HTTP 429 if no output has arrived.
 
-Use `/fork` to copy a saved chat, `/export` to save Markdown, and `/recap` or `/side your question` to get an answer outside the transcript. During a reply, press Tab to queue a text follow-up. Queued messages are held in the open window. In Act, `!` followed by a command opens a review card.
+Use `/fork` to copy a saved chat, `/export` to save Markdown, and `/recap` or `/side your question` to get an answer outside the transcript. During a reply, press Tab to queue a text follow-up, up to 10 per chat. Queued follow-ups are saved with the chat: if Orbit closes or crashes, the reply continues when it opens again and the follow-ups send after it. In Act, `!` followed by a command opens a review card.
 
 Save a custom command as a Markdown file in `.orbit/commands` in a project or in the `commands` folder in Orbit's data folder. The file name becomes the command. The optional first line `description: ...` sets the menu text. Use `$ARGUMENTS` where the words after the command go.
 

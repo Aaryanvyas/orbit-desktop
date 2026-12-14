@@ -18,7 +18,7 @@ import { ComparisonView } from './comparison-view';
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
-import { defaultContinuity } from '../shared';
+import { defaultContinuity, maxQueued } from '../shared';
 import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
@@ -156,6 +156,7 @@ function App() {
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [queue, setQueue] = useState<{ id: string; value: string }[]>([]);
+  const queueRetries = useRef(0);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const compose = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -336,7 +337,9 @@ function App() {
       setOpening(false);
       if (!result.ok) { setLoadError(result.error); return; }
       setData(result.value);
-      const resumed = result.value.threads.find(item => item.resume);
+      // Follow-ups queued before Orbit closed wait in their chats again and send after the reply finishes.
+      setQueue(result.value.threads.flatMap(item => (item.queued ?? []).map(value => ({ id: item.id, value }))));
+      const resumed = result.value.threads.find(item => item.resume) ?? result.value.threads.find(item => item.queued?.length);
       if (resumed) setActive(resumed.id);
       setWhatsNewAvailable(result.value.whatsNew.available);
       setUpgradedCleanly(!result.value.historyNotice);
@@ -515,9 +518,14 @@ function App() {
     setStreamThinking('');
     if (!queued) { drafts.current.discard(draftSlot(target.id, target.projectId)); setDraft(''); }
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
-    const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id) });
-    if (result.ok) { record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
-    else {
+    const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id), ...(queued ? { fromQueue: true } : {}) });
+    if (result.ok) { if (queued) queueRetries.current = 0; record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
+    else if (queued && queueRetries.current < 3) {
+      // The reply before it may still be closing. Put the follow-up back at the front and try again shortly.
+      queueRetries.current++;
+      setTimeout(() => setQueue(items => [{ id: target.id, value }, ...items]), 1000);
+    } else {
+      if (queued) queueRetries.current = 0;
       if (activeThreadRef.current === target.id) {
         setStatus(result.error);
         setDraft(current => [value, current].filter(Boolean).join('\n'));
@@ -563,7 +571,10 @@ function App() {
       if (draft.trim().startsWith('/') || draft.trim().startsWith('!')) { setStatus('Queue a message without a command.'); return; }
       if (attachments.length || uploadDraft.files.length) { setStatus('Remove attachments before queuing a text follow-up.'); return; }
       setStatus('');
+      const waiting = queue.filter(item => item.id === thread.id).map(item => item.value);
+      if (waiting.length >= maxQueued) { setStatus('Up to ' + maxQueued + ' follow-ups can wait. Send one after this reply.'); return; }
       setQueue(items => [...items, { id: thread.id, value: draft.trim() }]);
+      void window.orbit.setQueued(thread.id, [...waiting, draft.trim()]);
       setDraft('');
       return;
     }
@@ -1514,7 +1525,8 @@ function App() {
             {voice.error && <VoiceNotice error={voice.error}/>}
             <div className="queued-list scroll" aria-live="polite">{queue.filter(item => item.id === active).map((item, index) => <div className="queued-note" key={index}>
               <span>Queued · {item.value}</span><button className="secondary" onClick={() => {
-                setQueue(items => items.filter(entry => entry !== item)); focusComposer(); setDraft(old => [old, item.value].filter(Boolean).join('\n'));
+                setQueue(items => items.filter(entry => entry !== item));
+                void window.orbit.setQueued(item.id, queue.filter(entry => entry.id === item.id && entry !== item).map(entry => entry.value)); focusComposer(); setDraft(old => [old, item.value].filter(Boolean).join('\n'));
               }}>Edit</button></div>)}</div>
             <form className="composer" onSubmit={event => { event.preventDefault(); void submit(); }}>
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}

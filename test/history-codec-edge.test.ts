@@ -140,6 +140,16 @@ describe('decodeHistory edge cases', () => {
     expect(result.problem?.settingsReset).toBe(true);
   });
 
+  it('keeps queued follow-ups only when they are a short list of text', () => {
+    const chat = (queued: unknown) => decode({ ...defaultData(), firstRun: false, threads: [{ id: 'q', title: 'Q', mode: 'chat', updated: 1, messages: [], queued }] }).data.threads[0];
+    expect(chat(['Then run the tests', 'And summarize']).queued).toEqual(['Then run the tests', 'And summarize']);
+    expect(chat([]).queued).toBeUndefined();
+    expect(chat(['ok', 7]).queued).toBeUndefined();
+    expect(chat(['  ']).queued).toBeUndefined();
+    expect(chat(Array.from({ length: 11 }, (_, i) => 'item ' + i)).queued).toBeUndefined();
+    expect(chat('not a list').queued).toBeUndefined();
+  });
+
   it('never restores transient notices', () => {
     const result = decode({ quickAskNotice: 'old', historyNotice: 'old' });
     expect(result.data).not.toHaveProperty('quickAskNotice');
