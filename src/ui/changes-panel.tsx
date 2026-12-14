@@ -115,7 +115,10 @@ export function ChangesPanel({ threadId, refresh, busy, onReview }: { threadId: 
             <button type="button" className="primary" disabled={!ready} onClick={() => void commit()}>{committing ? 'Committing…' : 'Commit'}</button>
           </div>
         </div>
-      </> : changes?.repository && <p className="work-empty-activity">Nothing to commit. Changes the task makes in this folder appear here.</p>}
+      </> : changes?.repository && <div className="changes-empty">
+        <p className="work-empty-activity">Nothing to commit. Changes the task makes in this folder appear here.</p>
+        {onReview && <button type="button" className="secondary" disabled={busy} title="Review the commits this branch adds to its base branch" onClick={onReview}>Review this branch</button>}
+      </div>}
       {note && <p className="changes-note" role="status">{note}</p>}
     </details>
   </section>;
