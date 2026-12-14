@@ -114,6 +114,7 @@ const orbit: Orbit = {
   copyShareCode: (type, name) => ipcRenderer.invoke('orbit:copyShareCode', type, name),
   persona: name => ipcRenderer.invoke('orbit:persona', name),
   importBackup: () => ipcRenderer.invoke('orbit:importBackup'),
+  importSession: () => ipcRenderer.invoke('orbit:importSession'),
   phoneHealth: () => ipcRenderer.invoke('orbit:phoneHealth'),
   fleetSnapshot: () => ipcRenderer.invoke('orbit:fleetSnapshot'),
   fleetAddKeys: input => ipcRenderer.invoke('orbit:fleetAddKeys', input),
