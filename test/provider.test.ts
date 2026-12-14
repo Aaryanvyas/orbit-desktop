@@ -1,6 +1,6 @@
 import { createServer, type RequestListener } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { consumeStream, listModels, providerError, probeLocalModels, providerUrl, sendSetupTest, streamChat } from '../src/main/provider';
 import type { Connection } from '../src/shared';
 
@@ -21,6 +21,28 @@ function byteStream(value: string) {
     controller.close();
   } });
 }
+it.each([
+  ['lmstudio', '', true],
+  ['custom', 'http://127.0.0.1:1234/v1/', true],
+  ['custom', 'http://127.0.0.1:1234/other', false],
+  ['custom', 'https://example.test/v1', false],
+  ['ollama', '', false],
+] as const)('requests stream usage only at the LM Studio endpoint (%s %s)', async (kind, url, enabled) => {
+  const connection: Connection = { id: 'local', kind, name: 'Test', url, model: 'local' };
+  const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
+    const body = JSON.parse(String(init?.body));
+    const usage = body.stream_options?.include_usage ? 'data: {"choices":[],"usage":{"total_tokens":101}}\n\n' : '';
+    return new Response('data: {"choices":[{"delta":{"content":"24"}}]}\n\n' + usage + 'data: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  try {
+    const result = await streamChat(connection, undefined, [], AbortSignal.timeout(1000), () => {});
+    const body = JSON.parse(String(send.mock.calls[0][1]?.body));
+    expect(body.stream_options).toEqual(enabled ? { include_usage: true } : undefined);
+    expect(result.content).toBe('24');
+    expect(result.tokens).toBe(enabled ? 101 : undefined);
+  } finally { send.mockRestore(); }
+});
 it('uses fixed presets and rejects credentials, file URLs and query arguments', () => {
   expect(providerUrl('google', 'https://unused.invalid')).toBe('https://generativelanguage.googleapis.com/v1beta/openai');
   for (const value of ['file:///tmp', 'https://user:pw@localhost', 'https://localhost/?q=1']) {
