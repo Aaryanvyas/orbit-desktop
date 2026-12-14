@@ -48,6 +48,22 @@ describe('fleet approvals and tool results', () => {
     expect(task.pendingNudge).toContain('Updated notes.md.');
   });
 
+  it('shows only the approval request when a change lands at the turn limit', async () => {
+    const env = setup();
+    env.respondWith(async () => ({ text: longReply, tokens: 5, approval }));
+    const task = env.fleet.create({ goal: 'Update the notes in the workspace folder', provider: 'openai', model: 'm', workspace: 'C:/notes', autonomy: 'review', maxTurns: 1 });
+    env.fleet.tick();
+    await env.fleet.drain();
+
+    expect(task.approval).toEqual(approval);
+    expect(task.error).toBeUndefined();
+    env.fleet.runApprovedStep(task.id, async () => 'Updated notes.md.');
+    await env.fleet.drain();
+    expect(task.status).toBe('queued');
+    expect(task.pendingNudge).toContain('Updated notes.md.');
+    expect(task.maxTurns).toBe(2);
+  });
+
   it('refuses to begin a step when nothing is waiting', () => {
     const env = setup();
     const task = env.fleet.create({ goal: 'Audit the billing service for retry bugs', provider: 'openai', model: 'm' });

@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpStatus } from '../src/main/mcp/registry';
 import { externalKey, type Permission } from '../src/preferences';
-import type { FleetKey, FleetSchedule, FleetSnapshot, FleetTask } from '../src/fleet-types';
+import { fleetLimits, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../src/fleet-types';
 import { Fleet, formatBudget } from '../src/ui/fleet';
 
 // The fleet loads its data in effects, which never run in a server render. To show real data, each
@@ -134,6 +134,17 @@ describe('fleet tasks', () => {
     expect(article(html, 'Task c')).toContain('<b>Needs you</b>');
     expect(article(html, 'Task d')).toContain('<b>Paused</b><span>Paused. Resume to continue.</span>');
     expect(article(html, 'Task e')).toContain('<b>Restarted</b>');
+  });
+
+  it('uses a singular turn limit and offers Resume only when more turns are possible', () => {
+    const turn = { index: 1, at: 1, keyLabel: 'Local', nudge: '', status: 'done' as const, text: 'A step', tokens: 1 };
+    const html = render({ snapshot: snapshot({ tasks: [
+      task('a', 'needs-attention', { maxTurns: 1, turns: [turn] }),
+      task('b', 'needs-attention', { maxTurns: fleetLimits.maxTurns, turns: Array.from({ length: fleetLimits.maxTurns }, (_, i) => ({ ...turn, index: i + 1 })) }),
+    ] }) });
+    expect(article(html, 'Task a')).toContain('1 of 1 turn ');
+    expect(article(html, 'Task a')).toContain('>Resume</button>');
+    expect(article(html, 'Task b')).not.toContain('>Resume</button>');
   });
 
   it('shows health, turns, budget and model on the detail line', () => {
