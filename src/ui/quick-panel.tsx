@@ -100,9 +100,9 @@ export default function QuickPanel() {
       {busy && <OrbitIndicator writing={Boolean(reply?.text)}/>}
       {busy && waiting && <p className="muted" role="status">Still waiting for the model.</p>}
       <ThoughtLine text={reply?.thinking} milliseconds={reply?.thinkingMs}/>
-      {reply?.role === 'assistant' && reply.text && <div className="markdown"><RenderMessage text={reply.text}/></div>}
-      {reply?.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
-      {(error || reply?.error) && <p className="reply-error" role="status">{error || reply?.error}</p>}
+      {reply?.role === 'assistant' && reply.text && <div className="markdown" aria-live="polite" aria-busy={busy}><RenderMessage text={reply.text}/></div>}
+      {reply?.status === 'cancelled' && <p className="stopped-reply" role="status">Stopped</p>}
+      {(error || reply?.error) && <p className="reply-error" role="alert">{error || reply?.error}</p>}
       {thread && !busy && <div className="quick-actions">
         {reply?.status === 'error' && <button type="button" className="secondary" disabled={Boolean(draft.trim())}
           onClick={() => void send(question)}>Try again</button>}

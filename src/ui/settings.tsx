@@ -71,6 +71,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   const [notice, setNotice] = useState('');
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
+  const failed = bad && !busy && Boolean(notice);
   async function connect() {
     setBusy(true); setBad(false); setNotice('');
     const result = await window.orbit.models(edit, key);
@@ -127,11 +128,12 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           <label className="checkbox"><input type="checkbox" role="switch" checked={quick.enabled} disabled={quickBusy}
             onChange={event => void updateQuick({ ...quick, enabled: event.target.checked })}/> Quick ask</label>
           <p className="muted">Open a small Orbit window from any app with a shortcut. Orbit has to be running.</p>
-          <label>Quick ask shortcut<select value={quick.key} disabled={quickBusy} onChange={event => {
+          <label>Quick ask shortcut<select value={quick.key} disabled={quickBusy}
+            aria-describedby={data.quickAskNotice ? 'quick-ask-notice' : undefined} onChange={event => {
             const key = quickKeys.find(item => item === event.target.value);
             if (key) void updateQuick({ ...quick, key });
           }}>{quickKeys.map(key => <option key={key}>{key}</option>)}</select></label>
-          {data.quickAskNotice && <p className="error" role="status">{data.quickAskNotice}</p>}
+          {data.quickAskNotice && <p className="error" role="alert" id="quick-ask-notice">{data.quickAskNotice}</p>}
         </div>
         {voiceMissing && <p className="muted">{voiceHint}</p>}
         {openWhatsNew && <button type="button" className="secondary whats-new-reopen" onClick={openWhatsNew}>What's new</button>}
@@ -144,14 +146,15 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
               {Object.entries(presets).map(([kind, spec]) => <option key={kind} value={kind}>{spec.label}</option>)}
             </select></label>
             <label>Connection name<input value={edit.name} maxLength={80} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
-            <label className="wide">Base URL<input value={edit.url} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>
-            <label>Model<input value={edit.model} list="available-models" placeholder="Enter a model ID" maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
-            <label>API key <span className="muted">{requiresProviderKey(edit.kind) ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off" maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>
+            <label className="wide">Base URL<input value={edit.url} aria-describedby={failed ? 'connection-notice' : undefined} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>
+            <label>Model<input value={edit.model} aria-describedby={failed ? 'connection-notice' : undefined} list="available-models" placeholder="Enter a model ID" maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
+            <label>API key <span className="muted">{requiresProviderKey(edit.kind) ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off"
+              aria-required={requiresProviderKey(edit.kind) && !edit.keyMask} aria-describedby={failed ? 'connection-notice' : undefined} maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>
             <label>Context length (tokens)<input type="number" min={1} max={1000000000} step={1} value={edit.contextTokens ?? ''}
               onChange={event => setEdit({ ...edit, contextTokens: event.target.value ? Number(event.target.value) : undefined })}/></label>
             <label>Agent tool protocol<select value={edit.toolProtocol ?? 'native'} onChange={event => setEdit({ ...edit, toolProtocol: event.target.value as Connection['toolProtocol'] })}><option value="native">Native tool calling</option><option value="text">Text block fallback</option></select></label>
           </div>
-          {(notice || busy) && <p className={bad && !busy ? 'error' : 'muted'} role="status">{busy ? 'Working with the model connection…' : notice}</p>}
+          {(notice || busy) && <p id="connection-notice" className={failed ? 'error' : 'muted'} role={failed ? 'alert' : 'status'}>{busy ? 'Working with the model connection…' : notice}</p>}
           <div className="form-actions"><button type="button" disabled={busy} onClick={() => void connect()} className="secondary"><Icon name="bolt" size={16}/> Test connection</button><button className="primary" disabled={busy}>Save connection</button></div>
         </form>
         <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>

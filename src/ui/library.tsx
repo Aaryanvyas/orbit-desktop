@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
 import { ErrorNote } from './error-note';
+import { moveFocus } from './keyboard';
 
 export function Library({ data, update, close, usePrompt, initial = 'prompts' }: {
   data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void;
@@ -38,7 +39,7 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
   }
   return <section className="settings scroll"><div className="page-inner">
     <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import Android chats.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
-    <div className="segment library-tabs" role="group" aria-label="Library section">{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
+    <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
     {status && (error ? <ErrorNote error={status}/> : <p className="page-notice" role="status">{status}</p>)}
     {tab === 'prompts' && <>
       <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Saved prompts</h2><p>Use a prompt to put it in the composer.</p></div></div>
@@ -147,7 +148,7 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
           <rect x="-4" y="-4" width={status.qr.size + 8} height={status.qr.size + 8} fill="#ffffff"/><path d={status.qr.path} fill="#000000"/></svg>
         <div><p role="status">Expires in {Math.floor(left / 60)}:{String(left % 60).padStart(2, '0')}</p>
           <p>PC fingerprint<br/><strong className="mono">{offer.fingerprint}</strong></p>
-          {!status.hosts?.length && <p className="error">This PC has no local network address. Connect to Wi-Fi or Ethernet first.</p>}
+          {!status.hosts?.length && <p className="error" role="alert">This PC has no local network address. Connect to Wi-Fi or Ethernet first.</p>}
           <div className="form-actions"><button className="secondary" onClick={() => void window.orbit.copy(offer.qr)}><Icon name="copy"/> Copy as text</button>
             <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneCancelPair())}>Cancel</button></div></div>
       </div> : <>

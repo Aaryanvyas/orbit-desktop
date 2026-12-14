@@ -1,5 +1,6 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Connection } from '../shared';
+import { moveFocus } from './keyboard';
 import { Icon, OrbitIndicator } from './visuals';
 
 interface Props {
@@ -15,8 +16,19 @@ interface Props {
 type Models = { status: 'loading' | 'error' } | { status: 'ready'; names: string[] };
 
 export function ModelMenu({ connections, selected, model, open, toggle, choose, settings }: Props) {
-  return <div className="model-menu">
-    <button type="button" className="model-chip" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
+  const chip = useRef<HTMLButtonElement>(null);
+  return <div className="model-menu" onKeyDown={event => {
+    if (!open) return;
+    if (event.key === 'ArrowDown' && event.target === chip.current) {
+      event.preventDefault();
+      event.currentTarget.querySelector<HTMLElement>('.model-groups button:not(:disabled), .model-groups input')?.focus();
+    } else if (event.key === 'Escape') {
+      event.preventDefault(); event.stopPropagation();
+      toggle();
+      chip.current?.focus();
+    }
+  }}>
+    <button ref={chip} type="button" className="model-chip" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
       <span>{model ?? selected?.model ?? 'Choose a model'}</span><Icon name="down" size={16}/>
     </button>
     {open && <ModelGroups connections={connections} selected={selected} model={model} choose={choose} settings={settings}/>}
@@ -47,7 +59,7 @@ function ModelGroups({ connections, selected, model, choose, settings }: Omit<Pr
     group?.status === 'ready' ? Array.from(new Set([item.model, ...group.names])).filter(Boolean) : [];
   const count = connections.reduce((total, item) => total + names(item, available[item.id]).length, 0);
   const filter = query.trim().toLocaleLowerCase();
-  return <div className="flyout model-groups" role="group" aria-label="Models">
+  return <div className="flyout model-groups" role="group" aria-label="Models" onKeyDown={event => moveFocus(event)}>
     {connections.length > 0 && <label className="model-search"><Icon name="search" size={16}/>
       <input aria-label="Search models" placeholder="Search available models" value={query} onChange={event => setQuery(event.target.value)}/>
     </label>}
