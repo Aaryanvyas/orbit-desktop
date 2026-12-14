@@ -4,9 +4,9 @@ import { HttpStatusError, type streamChat } from '../src/main/provider';
 import { respond } from '../src/main/index';
 import { budgetConnection, closingReply, continueReply, recovery } from '../src/main/reply-journal';
 import { decodeHistory } from '../src/main/history-codec';
-import { stalledNudge } from '../src/main/continuity';
+import { continuationLimit, stalledNudge } from '../src/main/continuity';
 import { SaveError } from '../src/main/storage';
-import type { Thread, Connection } from '../src/shared';
+import { currentPlan, type Thread, type Connection } from '../src/shared';
 
 vi.mock('electron', () => ({
   app: { isPackaged: true, commandLine: { appendSwitch() {}, removeSwitch() {}, getSwitchValue: () => '' },
@@ -88,6 +88,29 @@ it.each(['STATUS: DONE', 'STATUS: CONTINUE', 'Example\nSTATUS: CONTINUE\nMore te
     expect(thread.resume).toBeUndefined();
   },
 );
+
+it.each(['CONTINUE', 'DONE'])('checks a Plan at the automatic step limit before offering Start (%s)', async status => {
+  let count = 0;
+  const { result } = begin(async (_model, _key, _messages, _signal, delta) => {
+    const step = ++count;
+    const content = step + '. Check item ' + step + '.\nSTATUS: ' + (step > continuationLimit ? status : 'CONTINUE');
+    delta(content);
+    return { content, calls: [], tokens: 4 };
+  }, undefined, 30, true, 'plan');
+  const thread = await result;
+  expect(count).toBe(1 + continuationLimit);
+  const last = thread.messages.find(message => message.continuation === continuationLimit);
+  expect(last?.status).toBe('done');
+  if (status === 'CONTINUE') {
+    expect(last?.pausedAtLimit).toBe(true);
+    expect(thread.messages.at(-1)?.text).toContain('Send a message to continue.');
+    expect(currentPlan(thread)).toBeUndefined();
+  } else {
+    expect(thread.messages.at(-1)).toBe(last);
+    expect(last?.pausedAtLimit).toBeUndefined();
+    expect(currentPlan(thread)).toContain('1. Check item 1.');
+  }
+});
 
 it('labels Plan continuations separately from the text', async () => {
   let count = 0;
