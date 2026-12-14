@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'loadError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -289,6 +289,21 @@ describe('fleet MCP servers', () => {
     expect(html).toContain('<button class="secondary" aria-label="Checking b" disabled="">Checking</button>');
     expect(html).toContain('<button class="secondary" aria-label="Check a" disabled="">Check</button>');
     expect(count(html, 'disabled="">Check')).toBe(2);
+  });
+
+  it('offers sign-in for a server that asked, sign-out once signed in, and cancel while waiting', () => {
+    const http = { command: 'https://example.com/mcp', transport: 'http' as const };
+    const html = render({ section: 'mcp', mcp: status({ servers: [
+      { name: 'a', revision: 'r1', ...http, signIn: 'needed', error: 'a needs you to sign in.' },
+      { name: 'b', revision: 'r2', ...http, signIn: 'signed-in', tools: ['search'] },
+    ] }) });
+    expect(html).toContain('<span class="fleet-pill disabled">Sign-in needed</span>');
+    expect(html).toContain('<button aria-label="Sign in to a">Sign in</button>');
+    expect(html).toContain('<button class="secondary" aria-label="Sign out of b">Sign out</button>');
+    const waiting = render({ section: 'mcp', signingIn: 'a', mcp: status({ servers: [{ name: 'a', revision: 'r1', ...http, signIn: 'needed' }] }) });
+    expect(waiting).toContain('<button class="secondary" aria-label="Cancel sign-in to a">Cancel sign-in</button>');
+    expect(waiting).toContain('Finish signing in to a in your browser.');
+    expect(waiting).toContain('<button class="secondary" aria-label="Check a" disabled="">Check</button>');
   });
 });
 

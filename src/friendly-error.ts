@@ -73,7 +73,8 @@ export function portErrorMessage(error: unknown, port: number): string {
 }
 
 export type McpFailure = 'missing' | 'denied' | 'start' | 'stopped' | 'input' | 'timeout' | 'unreadable' | 'too-much' | 'tool'
-  | 'http-refused' | 'http-not-found' | 'http-status' | 'http-session' | 'http-timeout' | 'http-unreachable' | 'http-unreadable';
+  | 'http-refused' | 'http-not-found' | 'http-status' | 'http-session' | 'http-timeout' | 'http-unreachable' | 'http-unreadable'
+  | 'http-sign-in' | 'http-signed-out';
 
 /** A calm message for an MCP server that failed, naming the server and what to check. */
 export function mcpErrorMessage(server: string, failure: McpFailure): string {
@@ -88,6 +89,8 @@ export function mcpErrorMessage(server: string, failure: McpFailure): string {
     case 'too-much': return `${server} sent too much data at once. Check the server's settings, then try again.`;
     case 'tool': return `${server} could not complete this request. Check the tool's input or the server's own settings, then try again.`;
     case 'http-refused': return `${server} turned down the request. Check its headers in mcp.json, such as the API key or token.`;
+    case 'http-sign-in': return `${server} needs you to sign in. Choose Sign in in Fleet, then approve Orbit in your browser.`;
+    case 'http-signed-out': return `${server} no longer accepts Orbit's sign-in. Choose Sign in in Fleet to sign in again.`;
     case 'http-not-found': return `${server} has no MCP server at that address. Check its URL in mcp.json.`;
     case 'http-status': return `${server} could not answer right now. Try again later, or check that the server is running.`;
     case 'http-session': return `${server} ended the session. Choose Check in Fleet to start a new one.`;

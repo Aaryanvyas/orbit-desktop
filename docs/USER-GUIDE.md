@@ -114,6 +114,8 @@ Orbit connects to Model Context Protocol servers over stdio. In `mcp.json` in Or
 
 In **Task fleet → MCP servers**, check a server to set individual tools to Ask first, Always allow or Deny. Calls require review by default. Each check and call starts a fresh process and closes it afterward, so server memory does not carry across calls. A changed configuration requires new permission choices.
 
+Some remote servers ask you to sign in instead of taking a key in a header. When a check finds one, the server shows **Sign-in needed** and a **Sign in** button. Orbit opens the sign-in page in your browser; approve Orbit there and come back. Orbit checks the server again by itself. **Cancel sign-in** stops waiting, and **Sign out** forgets the sign-in. Sign-ins are kept encrypted on this computer and are only sent to the address they were made for. A server with its own `Authorization` header in `mcp.json` always uses that header.
+
 ## Design references
 
 The Plan and Act split, approval before every write, and checkpoints were compared with the design of [Cline](https://github.com/cline/cline) (Apache License 2.0) while this release was prepared. No Cline source code is included. The stall, continuation and drift handling in the task fleet is adapted from the Task Continuity Agent by orcaonmars (MIT), reimplemented in TypeScript.

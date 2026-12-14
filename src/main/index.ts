@@ -57,6 +57,8 @@ import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodeP
 import { FleetService } from './fleet/service';
 import { fleetFixture } from './fleet/fixture';
 import { McpRegistry } from './mcp/registry';
+import { createMcpClient } from './mcp/http';
+import { McpOAuth, safeEndpoint } from './mcp/oauth';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
@@ -1746,6 +1748,9 @@ function handleIpc() {
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
   channel('mcpStatus', () => fixtureMode ? { servers: [{ name: 'Field guide', command: 'guide', tools: ['lookup', 'tides'] }], problems: [] } : requireMcp().status());
   channel('mcpCheck', (name, revision) => requireMcp().check(expectText(name, 40), expectText(revision, 64)));
+  channel('mcpSignIn', (name, revision) => requireMcp().signIn(expectText(name, 40), expectText(revision, 64)));
+  channel('mcpCancelSignIn', name => requireMcp().cancelSignIn(expectText(name, 40)));
+  channel('mcpSignOut', name => requireMcp().signOut(expectText(name, 40)));
   channel('compact', async threadId => {
     const thread = findThread(threadId);
     if (streams.has(thread.id)) throw new Error('Wait for the current response.');
@@ -2479,7 +2484,13 @@ async function ready() {
     },
     onError: () => diagnostics?.record('fleet-failed'),
   });
-  mcp = new McpRegistry(app.getPath('userData'));
+  mcp = new McpRegistry(app.getPath('userData'), createMcpClient, new McpOAuth({
+    store: storage,
+    openBrowser: async url => {
+      if (!safeEndpoint(url)) throw new Error('The sign-in address is not safe to open.');
+      await shell.openExternal(url);
+    },
+  }));
   if (fixtureMode) fleet.useFixture(fleetFixture(Date.now()));
   if (!fixtureMode) await fleet.start().catch(() => diagnostics?.record('fleet-failed'));
   if (!fixtureMode) await startBridge().catch(() => undefined);

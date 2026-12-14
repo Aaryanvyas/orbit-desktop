@@ -21,7 +21,7 @@ The order weighs how often people need the feature, how much it changes a coding
 7. ~~**Headless runs.**~~ Done: `Orbit --task "<goal>" --model <name>` runs one fleet task without a window, using a copy of the saved key pool, prints the result and exits 0, 2 (waiting for the owner) or 1. `--folder`, `--auto`, `--turns`, `--hours`, `--output` and `--provider` match the New task form.
 8. **Browser control.** The Codex Chrome plugin, Claude in Chrome and the Cline browser tool. Large surface with security risk; revisit after the items above.
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
-10. **MCP OAuth.** Remote servers that need sign-in cannot be added yet.
+10. **MCP OAuth.** Done. Remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
 
 Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab completion of slash command arguments (Claude Code), a status line with context use (Claude Code), and an OS-level sandbox (Codex, Claude Code).
 
@@ -118,7 +118,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | skipped | Saved prompts can describe a sequence. A resumable workflow runner needs separate persistence and permission controls. |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |
-| MCP servers over HTTP | yes | yes | yes | partial | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. No OAuth yet (gap 10). Tested against a local fixture server. |
+| MCP servers over HTTP | yes | yes | yes | done | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. OAuth sign-in with PKCE, dynamic client registration and token refresh (`src/main/mcp/oauth.ts`). Tested against local fixture servers. |
 | MCP tools inside chat | yes | yes | yes | done | Act defaults to desktop review. Each check and call uses a fresh process so a server cannot retain state between chats. |
 | Plugins / marketplace | yes | yes | yes | gap | Third-party distribution and updates need a separate trust model first. Gap 9. |
 | Scheduled tasks (automations) | Automations | `/schedule` | Cline Desktop | done | Fleet schedules: hourly, daily, weekdays or weekly, in local time. The time budget limits each run's spending. Orbit must be open; there is no background service. Unit tests in `test/fleet-schedules.test.ts`. |
