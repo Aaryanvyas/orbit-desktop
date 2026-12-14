@@ -3,6 +3,7 @@ import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
 import type { FleetSnapshot, FleetTask } from './fleet-types';
 import type { McpServerStatus, McpStatus } from './main/mcp/registry';
+import type { FontPrefs } from './preferences';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
 export type Accent = 'sun' | 'tide' | 'nebula' | 'ember' | 'glacier';
 export type ReadingFont = 'sans' | 'serif';
@@ -189,6 +190,7 @@ export interface AppData {
   theme: Theme;
   accent?: Accent;
   readingFont?: ReadingFont;
+  fonts?: FontPrefs;
   sidebarCollapsed?: boolean;
   sidebarWidth?: number;
   zoom?: Zoom;
@@ -250,6 +252,7 @@ export interface Orbit {
   setTheme(theme: Theme): Promise<Reply<void>>;
   setAccent(accent: Accent): Promise<Reply<void>>;
   setReadingFont(font: ReadingFont): Promise<Reply<void>>;
+  setFonts(fonts: FontPrefs): Promise<Reply<FontPrefs>>;
   setSidebarCollapsed(collapsed: boolean): Promise<Reply<void>>;
   setSidebarWidth(width: number): Promise<Reply<void>>;
   setModel(id: string, model: string, threadId?: string): Promise<Reply<void>>;

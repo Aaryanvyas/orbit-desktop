@@ -1,4 +1,4 @@
-import { optionsFor } from '../preferences';
+import { fontsFor, optionsFor } from '../preferences';
 import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
 import { quickDefault, quickOptions } from '../quick-ask';
@@ -162,6 +162,7 @@ export function decodeHistory(raw: string): DecodedHistory {
   if (typeof data.theme !== 'string' || !Object.hasOwn(themeNames, data.theme)) data.theme = defaults.theme;
   if (typeof data.accent !== 'string' || !Object.hasOwn(accentNames, data.accent)) data.accent = defaults.accent;
   if (typeof data.readingFont !== 'string' || !Object.hasOwn(readingFontNames, data.readingFont)) data.readingFont = defaults.readingFont;
+  data.fonts = fontsFor(parsed.fonts);
 
   const personal = parsed.personal;
   if (Object.hasOwn(parsed, 'personal') && (!object(personal) || !textFields(personal, ['name', 'about', 'reply']))) {
