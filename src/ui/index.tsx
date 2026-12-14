@@ -192,6 +192,8 @@ function App() {
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
     });
     setShowJumpToLatest(false);
+    // The button goes away once used, so hand focus to the newest message instead of the page body.
+    [...element.querySelectorAll<HTMLElement>('[data-message-id]')].at(-1)?.focus({ preventScroll: true });
   }
   function showOlder() {
     const element = log.current;
@@ -1286,14 +1288,15 @@ function App() {
               <h1>Open a folder to start a task</h1>
               <p>Give Orbit a project folder so it can help you plan the work.</p>
               {!thread?.workspace && <button className="primary" onClick={() => void chooseWorkspace()}><Icon name="folder" size={16}/> Open folder</button>}
-            </div> : <div className="messages">
+            </div> : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
+              aria-busy={Boolean(visiblePending)}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'
                 ? <SummaryNotice key={message.id} text={message.text} replaced={thread?.summary?.text === message.text ? thread.summary.replaced : undefined}/>
                 : message.role === 'tool'
                 ? <details key={message.id} className="tool-output"><summary><StepStatus state={thread?.steps?.find(step => step.callId === message.toolId)?.status}/> Workspace tool output</summary><pre>{message.text}</pre></details>
-                : message.role === 'user' ? <div key={message.id} className="user-row" data-message-id={message.id} tabIndex={-1}>
+                : message.role === 'user' ? <div key={message.id} className="user-row" role="article" aria-label="You" data-message-id={message.id} tabIndex={-1}>
                   {message.attachments?.length ? <SentAttachments files={message.attachments} open={file => void showUpload(file)}/> : null}
                   {editingMessage?.id === message.id && thread ? <form className="edit-message" onSubmit={event => {
                     event.preventDefault();
@@ -1309,7 +1312,7 @@ function App() {
                     <div className="message-actions">
                       {activeTree && <BranchArrows siblings={siblingsOf(activeTree, message.id)} id={message.id}
                         onMove={offset => void changeBranch(message, offset)} disabled={Boolean(pending)}/>}
-                      <CopyMessage text={message.text}/>
+                      <CopyMessage text={message.text} label="Copy message"/>
                       {mode === 'chat' && <button type="button" className="icon-plain" aria-label="Edit" title="Edit"
                         disabled={Boolean(pending)} onClick={() => setEditingMessage({ id: message.id, text: message.text })}><Icon name="edit" size={17}/></button>}
                       {activeTree && thread && <RewindMenu checkpoints={rewindCheckpoints(activeTree, thread.steps ?? [], message.id).length}
@@ -1328,7 +1331,7 @@ function App() {
                   stop={() => void window.orbit.stop(openComparison.threadId)} save={text => void saveCode(text)} canvas={openCanvas}/>
                 : message.text || message.thinking || message.status === 'cancelled' || message.status === 'error'
                   ? <div key={message.id} data-message-id={message.id} tabIndex={-1} className={'assistant-row' + (message.id === lastReply ? ' last-reply' : '')}
-                      title={message.model}>
+                      title={message.model} role="article" aria-label={message.model ?? thread?.model ?? connection?.model ?? 'Orbit'}>
                     <span className="assistant-marker"><Mark/>
                       {(message.model || thread?.model || connection?.model) && <small className={message.model && message.model !== (thread?.model ?? connection?.model) ? 'model-name' : 'model-name same'}>
                         {message.model ?? thread?.model ?? connection?.model}
@@ -1348,7 +1351,7 @@ function App() {
                         {activeTree && <BranchArrows siblings={siblingsOf(activeTree, message.id)} id={message.id}
                           onMove={offset => void changeBranch(message, offset)} disabled={Boolean(pending)}/>}
                         {message.text && <>
-                          <CopyMessage text={message.text}/>
+                          <CopyMessage text={message.text} label="Copy reply"/>
                           <button type="button" className="icon-plain" aria-label={reading === message.id ? 'Stop reading' : 'Read aloud'}
                             title={reading === message.id ? 'Stop reading' : 'Read aloud'} onClick={() => startReading(message)}>
                             <Icon name={reading === message.id ? 'stop' : 'speak'} size={17}/>
@@ -1379,11 +1382,12 @@ function App() {
                       </div>
                     </div>
                   </div> : null)}
-              {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div className="user-row">
+              {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div className="user-row" role="article" aria-label="You">
                 <SentAttachments files={outgoingFiles} open={file => void showUpload(file)}/>
                 {outgoing && <div className="user-bubble">{outgoing}</div>}
               </div>}{runningCommand && <section className="approval"><div className="section-label"><StepStatus state="running"/><div><h2>Command output</h2><p className="path-text">{approval?.params.command}</p></div></div><pre className="command-console scroll">{commandOutput || 'Waiting for output…'}</pre></section>}
-              {!runningCommand || streamText ? <div className="assistant-row">
+              {!runningCommand || streamText ? <div className="assistant-row" role="article" aria-busy="true"
+                aria-label={thread?.model ?? connection?.model ?? 'Orbit'}>
                 <span className="assistant-marker"><OrbitIndicator writing={Boolean(streamText)}/></span>
                 <div className="answer">
                   {!streamText && <ThoughtLine running/>}

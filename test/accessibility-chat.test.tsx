@@ -1,0 +1,99 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import { CopyMessage } from '../src/ui/message-actions';
+import { imageName, RenderMessage, ThoughtLine } from '../src/ui/visuals';
+
+const source = (name: string) => readFileSync(resolve('src/ui', name), 'utf8').replace(/\r\n/g, '\n');
+
+describe('chat transcript structure', () => {
+  const app = source('index.tsx');
+
+  it('marks the message list as a named log that is busy while a reply streams', () => {
+    expect(app).toMatch(/className="messages" role="log" aria-label="Messages" aria-relevant="additions"\s+aria-busy=\{Boolean\(visiblePending\)\}/);
+  });
+
+  it('names each message after who sent it', () => {
+    expect(app.match(/className="user-row" role="article" aria-label="You"/g)?.length).toBe(2);
+    expect(app).toContain('role="article" aria-label={message.model ?? thread?.model ?? connection?.model ?? \'Orbit\'}');
+    expect(app).toMatch(/className="assistant-row" role="article" aria-busy="true"\s+aria-label=\{thread\?\.model \?\? connection\?\.model \?\? 'Orbit'\}/);
+  });
+
+  it('names message copy buttons with what they copy', () => {
+    expect(app).toContain('<CopyMessage text={message.text} label="Copy message"/>');
+    expect(app).toContain('<CopyMessage text={message.text} label="Copy reply"/>');
+    expect(app).not.toMatch(/<CopyMessage text=\{message\.text\}\/>/);
+  });
+
+  it('keeps jump to latest a named button and moves focus to the newest message', () => {
+    expect(app).toMatch(/<button type="button" className="jump-latest" aria-label="Jump to latest message"/);
+    const jump = app.slice(app.indexOf('function jumpToLatest()'), app.indexOf('function showOlder()'));
+    expect(jump).toContain("querySelectorAll<HTMLElement>('[data-message-id]')");
+    expect(jump).toContain('focus({ preventScroll: true })');
+  });
+});
+
+describe('copy buttons', () => {
+  it('names the message copy button and holds an empty polite status for "Copied"', () => {
+    const html = renderToStaticMarkup(<CopyMessage text="hello" label="Copy reply"/>);
+    expect(html).toContain('aria-label="Copy reply"');
+    expect(html).toMatch(/<span class="visually-hidden" role="status" aria-live="polite"><\/span>/);
+    expect(html).not.toContain('hello');
+  });
+
+  it('names code block copy buttons after the language and announces through a hidden status', () => {
+    const html = renderToStaticMarkup(<RenderMessage text={'```python\nprint(1)\n```'}/>);
+    expect(html).toContain('aria-label="Copy python code"');
+    expect(html).toMatch(/<span class="visually-hidden" role="status" aria-live="polite"><\/span>/);
+    const plain = renderToStaticMarkup(<RenderMessage text={'```\nplain\n```'}/>);
+    expect(plain).toContain('aria-label="Copy code"');
+  });
+
+  it('keeps the table copy name matching its visible text', () => {
+    const html = renderToStaticMarkup(<RenderMessage text={'| a | b |\n| - | - |\n| 1 | 2 |'}/>);
+    expect(html).toContain('aria-label="Copy as CSV"');
+    expect(html).toContain('role="status"');
+  });
+
+  it('has a visually hidden utility class in the theme', () => {
+    expect(source('theme.css')).toMatch(/\.visually-hidden \{[^}]*clip-path:inset\(50%\)/);
+  });
+});
+
+describe('reasoning disclosure', () => {
+  it('uses a collapsed button with aria-expanded that controls the reasoning text', () => {
+    const html = renderToStaticMarkup(<ThoughtLine text="step one" milliseconds={4000}/>);
+    expect(html).not.toContain('<details');
+    expect(html).not.toContain('<summary');
+    const button = html.match(/<button[^>]*>/)?.[0] ?? '';
+    expect(button).toContain('type="button"');
+    expect(button).toContain('aria-expanded="false"');
+    const controls = button.match(/aria-controls="([^"]+)"/)?.[1];
+    expect(controls).toBeTruthy();
+    expect(html).toContain('id="' + controls + '"');
+    expect(html).toMatch(/class="thought-text scroll" hidden=""/);
+    expect(html).toContain('Thought for 4 seconds');
+  });
+
+  it('shows no toggle while still thinking', () => {
+    expect(renderToStaticMarkup(<ThoughtLine running/>)).not.toContain('<button');
+  });
+});
+
+describe('Markdown links and images', () => {
+  it('never renders a live link that could open outside the app', () => {
+    const html = renderToStaticMarkup(<RenderMessage text="[docs](https://example.com/docs)"/>);
+    expect(html).not.toContain('<a ');
+    expect(html).not.toContain('href=');
+  });
+
+  it('describes images by alt text, then by file name', () => {
+    expect(renderToStaticMarkup(<RenderMessage text="![chart of sales](https://example.com/a.png)"/>)).toContain('chart of sales');
+    expect(renderToStaticMarkup(<RenderMessage text="![](https://example.com/img/sales%20chart.png?size=2)"/>)).toContain('sales chart.png');
+    expect(imageName('')).toBe('');
+    expect(imageName(undefined)).toBe('');
+    expect(imageName('photo.jpg#top')).toBe('photo.jpg');
+    expect(imageName('https://example.com/bad%E0%A4%A.png')).toBe('bad%E0%A4%A.png');
+  });
+});

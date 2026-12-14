@@ -19,7 +19,7 @@ export function BranchArrows({ siblings, id, onMove, disabled }: {
   </span>;
 }
 
-export function CopyMessage({ text }: { text: string }) {
+export function CopyMessage({ text, label = 'Copy' }: { text: string; label?: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -29,10 +29,14 @@ export function CopyMessage({ text }: { text: string }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);
   }
-  return <button className="icon-plain" type="button" aria-label={copied ? 'Copied' : 'Copy'}
-    title={copied ? 'Copied' : 'Copy'} onClick={() => void copy()}>
-    <Icon name={copied ? 'check' : 'copy'} size={17}/>
-  </button>;
+  // The name stays the same so focus does not re-announce the button; the hidden status says "Copied".
+  return <>
+    <button className="icon-plain" type="button" aria-label={label}
+      title={copied ? 'Copied' : label} onClick={() => void copy()}>
+      <Icon name={copied ? 'check' : 'copy'} size={17}/>
+    </button>
+    <span className="visually-hidden" role="status" aria-live="polite">{copied ? 'Copied' : ''}</span>
+  </>;
 }
 
 export type Retry = (style?: 'shorter' | 'longer', model?: string) => void;
