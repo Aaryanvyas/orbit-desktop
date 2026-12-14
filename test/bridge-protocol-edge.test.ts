@@ -1,0 +1,162 @@
+import { describe, expect, it } from 'vitest';
+import { Assembler, FrameReader, frame, maxAssembled, maxPiece, pieces } from '../src/main/bridge/frames';
+import { maxNoiseMessage } from '../src/main/bridge/noise';
+import { decodeQr, encodeQr, pairingProofInput, parseRequest, ProtocolError, qrPrefix } from '../src/main/bridge/protocol';
+
+const request = (value: unknown) => parseRequest(Buffer.from(JSON.stringify(value), 'utf8'));
+function refused(value: unknown) {
+  try { request(value); } catch (error) { return error instanceof ProtocolError ? error.code : 'other'; }
+  return 'accepted';
+}
+
+describe('frame edges', () => {
+  it('frames a message of exactly the largest size and refuses one byte more', () => {
+    const framed = frame(Buffer.alloc(maxNoiseMessage, 7));
+    expect(framed.readUInt16BE(0)).toBe(maxNoiseMessage);
+    expect(() => frame(Buffer.alloc(maxNoiseMessage + 1))).toThrow(/too large/);
+  });
+
+  it('reads frames delivered one byte at a time and keeps the rest pending', () => {
+    const reader = new FrameReader();
+    const bytes = Buffer.concat([frame(Buffer.from('one')), frame(Buffer.from('été', 'utf8')), Buffer.from([0, 9, 1])]);
+    const out: string[] = [];
+    for (const byte of bytes) out.push(...reader.push(Buffer.from([byte])).map(item => item.toString('utf8')));
+    expect(out).toEqual(['one', 'été']);
+    expect(reader.pending).toBe(3);
+  });
+
+  it('refuses an empty frame even after good ones in the same chunk', () => {
+    const reader = new FrameReader();
+    expect(() => reader.push(Buffer.concat([frame(Buffer.from('ok')), Buffer.from([0, 0])]))).toThrow(/Empty frame/);
+  });
+
+  it('returns copies that later chunks cannot change', () => {
+    const reader = new FrameReader();
+    const chunk = frame(Buffer.from('abc'));
+    const [first] = reader.push(chunk);
+    chunk.fill(0);
+    expect(first.toString()).toBe('abc');
+  });
+
+  it('splits an empty message into one final piece', () => {
+    const [only, ...rest] = pieces(Buffer.alloc(0));
+    expect(rest).toEqual([]);
+    expect([...only]).toEqual([0]);
+    expect(new Assembler().push(only)).toEqual(Buffer.alloc(0));
+  });
+
+  it('splits at exact piece boundaries without an empty trailing piece', () => {
+    const message = Buffer.alloc(maxPiece * 2, 1);
+    const parts = pieces(message);
+    expect(parts.map(part => part[0])).toEqual([1, 0]);
+    expect(parts.every(part => part.length === maxPiece + 1)).toBe(true);
+    const assembler = new Assembler();
+    expect(assembler.push(parts[0])).toBeUndefined();
+    expect(assembler.push(parts[1])?.equals(message)).toBe(true);
+  });
+
+  it('refuses a message just over the assembled limit', () => {
+    expect(() => pieces(Buffer.alloc(maxAssembled + 1))).toThrow(/too large/);
+    expect(pieces(Buffer.alloc(maxAssembled)).at(-1)?.[0]).toBe(0);
+  });
+
+  it.each([[Buffer.alloc(0)], [Buffer.from([2, 1])], [Buffer.from([1])]])('refuses a damaged piece %#', piece => {
+    expect(() => new Assembler().push(piece)).toThrow(/damaged/);
+  });
+
+  it('refuses more than 256 pieces for one message', () => {
+    const assembler = new Assembler();
+    for (let index = 0; index < 256; index++) assembler.push(Buffer.from([1, 0]));
+    expect(() => assembler.push(Buffer.from([0, 0]))).toThrow(/damaged/);
+  });
+
+  it('starts fresh after a whole message', () => {
+    const assembler = new Assembler();
+    assembler.push(Buffer.from([1, 65]));
+    expect(assembler.push(Buffer.from([0, 66]))?.toString()).toBe('AB');
+    expect(assembler.push(Buffer.from([0, 67]))?.toString()).toBe('C');
+  });
+});
+
+describe('request parsing edges', () => {
+  it('refuses bytes that are not UTF-8 and JSON that is not an object', () => {
+    expect(() => parseRequest(Buffer.from([0x7b, 0xff, 0x7d]))).toThrow(/not valid JSON/);
+    expect(refused([1, 2])).toBe('bad-request');
+    expect(refused('ping')).toBe('bad-request');
+  });
+
+  it.each([-1, 1.5, '1', Number.MAX_SAFE_INTEGER + 2])('refuses request id %s', id => {
+    expect(refused({ id, type: 'ping' })).toBe('bad-request');
+  });
+
+  it('reports unknown request types as unsupported', () => {
+    expect(refused({ id: 1, type: 'task.delete', task: 'a' })).toBe('unsupported');
+    expect(refused({ id: 1 })).toBe('unsupported');
+  });
+
+  it('ignores unknown fields', () => {
+    expect(request({ id: 0, type: 'ping', extra: { deep: true } })).toEqual({ id: 0, type: 'ping' });
+  });
+
+  it.each(['a b', 'a/b', '..', 'é', 'x'.repeat(129), ''])('refuses task id %j', task => {
+    expect(refused({ id: 1, type: 'task.get', task })).toBe('bad-request');
+  });
+
+  it('accepts a 128 character id and a prompt at the length limit', () => {
+    expect(request({ id: 1, type: 'task.get', task: 'a'.repeat(128) })).toMatchObject({ task: 'a'.repeat(128) });
+    expect(refused({ id: 1, type: 'task.start', folder: 'f', prompt: 'p'.repeat(64_000) })).toBe('accepted');
+    expect(refused({ id: 1, type: 'task.start', folder: 'f', prompt: 'p'.repeat(64_001) })).toBe('bad-request');
+    expect(refused({ id: 1, type: 'task.send', task: 't', text: '   ' })).toBe('bad-request');
+  });
+
+  it('defaults the fleet provider and allows a blank title', () => {
+    expect(request({ id: 2, type: 'fleet.start', goal: 'Fix tests', model: 'm' })).toEqual({ id: 2, type: 'fleet.start', goal: 'Fix tests', model: 'm', provider: 'any' });
+    expect(request({ id: 2, type: 'fleet.start', goal: 'g', model: 'm', title: '' })).toMatchObject({ title: '' });
+    expect(refused({ id: 2, type: 'fleet.start', goal: 'g', model: 'm', provider: 'p'.repeat(33) })).toBe('bad-request');
+  });
+
+  it('checks fleet actions, subscriptions and decisions', () => {
+    expect(refused({ id: 1, type: 'fleet.control', task: 't', action: 'delete' })).toBe('bad-request');
+    expect(refused({ id: 1, type: 'task.subscribe', task: 't', after: -1 })).toBe('bad-request');
+    expect(request({ id: 1, type: 'task.subscribe', task: 't', after: 0 })).toMatchObject({ after: 0 });
+    expect(refused({ id: 1, type: 'step.decide', task: 't', step: 's', approve: 'yes' })).toBe('bad-request');
+    expect(refused({ id: 1, type: 'step.decide', task: 't', step: 's', approve: true, confirmRisk: 1 })).toBe('bad-request');
+    expect(request({ id: 1, type: 'step.decide', task: 't', step: 's', approve: false, note: '' }))
+      .toEqual({ id: 1, type: 'step.decide', task: 't', step: 's', approve: false, note: '' });
+  });
+
+  it('requires a numeric protocol in hello and limits the app name', () => {
+    expect(refused({ id: 1, type: 'hello' })).toBe('bad-request');
+    expect(request({ id: 1, type: 'hello', protocol: 1 })).toEqual({ id: 1, type: 'hello', protocol: 1 });
+    expect(refused({ id: 1, type: 'hello', protocol: 1, app: 'a'.repeat(81) })).toBe('bad-request');
+  });
+});
+
+describe('pairing code edges', () => {
+  const offer = { name: '桌面 PC', key: Buffer.alloc(32, 9), pairing: 'p1', code: '123456', hosts: ['192.168.0.2', 'fe80::1'], port: 18813, expires: 99 };
+
+  it('round-trips unicode names and finds the code inside surrounding text', () => {
+    const encoded = encodeQr(offer);
+    expect(encoded.startsWith(qrPrefix)).toBe(true);
+    const decoded = decodeQr('scan: ' + encoded + '  ');
+    expect(decoded).toEqual({ ...offer, key: offer.key });
+    expect(decoded.key.equals(offer.key)).toBe(true);
+  });
+
+  it('refuses codes from other apps and damaged bodies', () => {
+    expect(() => decodeQr('otherapp:1:abc')).toThrow(/not an Orbit Desk/);
+    const body = (value: unknown) => qrPrefix + Buffer.from(JSON.stringify(value)).toString('base64url');
+    expect(() => decodeQr(body({ v: 2, k: '', i: '', c: '', h: [], p: 1 }))).toThrow(/damaged/);
+    expect(() => decodeQr(body({ v: 1, k: '', i: '', c: '', h: 'host', p: 1 }))).toThrow(/damaged/);
+  });
+
+  it('binds the proof to the pairing id and the order of the keys', () => {
+    const a = Buffer.alloc(32, 1);
+    const b = Buffer.alloc(32, 2);
+    const input = pairingProofInput('pair', a, b);
+    expect(input.subarray(0, 23).toString('utf8')).toBe('orbit-desk-pair-1\0pair\0');
+    expect(input.length).toBe(23 + 64);
+    expect(input.equals(pairingProofInput('pair', b, a))).toBe(false);
+    expect(input.equals(pairingProofInput('pair2', a, b))).toBe(false);
+  });
+});
