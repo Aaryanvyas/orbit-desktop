@@ -11,7 +11,8 @@ import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { DraftCache, draftSlot } from './draft-cache';
 import { AttachmentList, DropOverlay, ImageViewer, SentAttachments, useUploads } from './uploads';
-import { BranchArrows, CopyMessage, RetryMenu } from './message-actions';
+import { BranchArrows, CopyMessage, RetryMenu, RewindMenu } from './message-actions';
+import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } from '../rewind';
 import { ComparisonView } from './comparison-view';
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
@@ -908,6 +909,14 @@ function App() {
     setStreamThinking('');
     setPending(undefined); setStreamText('');
   }
+  async function rewind(message: Message, scope: RewindScope) {
+    if (!thread || pending) return;
+    const result = await window.orbit.rewind(thread.id, message.id, scope);
+    if (!result.ok) { setStatus(result.error); return; }
+    record(result.value.thread);
+    const text = result.value.text;
+    if (text) { setDraft(current => current.trim() ? text + '\n' + current : text); focusComposer(); }
+  }
   async function restore(stepId: string) {
     if (!thread) return;
     const result = await window.orbit.restore(thread.id, stepId);
@@ -1283,6 +1292,9 @@ function App() {
                       <CopyMessage text={message.text}/>
                       {mode === 'chat' && <button type="button" className="icon-plain" aria-label="Edit" title="Edit"
                         disabled={Boolean(pending)} onClick={() => setEditingMessage({ id: message.id, text: message.text })}><Icon name="edit" size={17}/></button>}
+                      {activeTree && thread && <RewindMenu checkpoints={rewindCheckpoints(activeTree, thread.steps ?? [], message.id).length}
+                        messages={rewoundMessages(activeTree, message.id).filter(turn => turn.role !== 'tool' && !turn.displayOnly).length}
+                        blocked={rewindBlocked({ streaming: Boolean(pending), steps: thread.steps })} rewind={scope => void rewind(message, scope)}/>}
                     </div>
                   </>}
                 </div>

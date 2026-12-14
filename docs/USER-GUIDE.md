@@ -25,6 +25,8 @@ Choose **New task**, open a folder and ask for a plan. Plan can inspect files. *
 
 In Act, the agent can propose any PowerShell command. It runs in the task folder with secret environment variables removed, and you can stop it at any time; it stops on its own after 10 minutes. Orbit labels risky commands, such as deleting folders or using paths outside the task folder, with **Risky** and the reason, and asks a second time before running them. Commands that ask for administrator rights are blocked. If your model does not support native tool calls, choose **Text block fallback** in the connection settings.
 
+To go back, open **Rewind to here** on one of your messages. **Chat only** removes that message and everything after it and puts its text back in the composer; the removed turns stay as an earlier version you can reach with the version arrows. **Files only** restores the file checkpoints made after that message, newest first, through the usual restore review. **Chat and files** does both. Orbit asks you to confirm first, and rewind is unavailable while a reply is streaming or a review is pending. It also works in temporary chats.
+
 The agent keeps a checklist above the task as it works. The ring next to the send button shows how much of the model's context the task uses. Near 80 percent, Orbit summarizes older work so the task can continue; select the ring or type `/compact` to do it sooner. The full history stays in the chat.
 
 ### Commands and mentions

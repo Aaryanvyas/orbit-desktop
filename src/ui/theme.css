@@ -622,6 +622,11 @@ button, summary { transition: background-color 120ms var(--easing), color 120ms 
 .message-menu summary { list-style:none; cursor:pointer; }
 .message-menu summary::-webkit-details-marker { display:none; }
 .message-menu .flyout { inset:auto auto 100% 0; }
+.user-row .message-menu .flyout { inset:auto 0 100% auto; }
+.rewind-confirm { display:grid; gap:8px; padding:6px 8px; }
+.rewind-confirm p { margin:0; }
+.rewind-confirm div { display:flex; gap:8px; justify-content:flex-end; }
+.rewind-confirm div button { width:auto; justify-content:center; }
 .message-menu button { justify-content:space-between; }
 .retry-models { max-height:160px; padding-left:8px; }
 .retry-models .muted { padding:4px 8px; }

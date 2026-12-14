@@ -110,7 +110,7 @@ This table lists the features and customization options in three tools, and wher
 | Diff review of changes | `/diff` | `/diff` | yes | done | Diff view on each proposed change. |
 | Review a change set | `/review` | `/code-review` | no | skipped | The existing review UI covers individual proposals. Repository-wide review would also need a baseline and filtering for unrelated work. |
 | Checkpoints of files and chat | no | yes | yes | done | Each change is checkpointed. Restore a checkpoint's files from the activity list. |
-| Restore files only, or chat only | no | yes | yes | partial | Files: per-checkpoint restore. Chat: retry, edit and version branches keep the earlier reply. A separate rewind command is not built. |
+| Restore files only, or chat only | no | yes | yes | done | **Rewind to here** on a user message: chat only, files only, or both, with a confirmation. Files go through the usual restore review, newest checkpoint first. The rewound turns stay as an earlier version. Unit tests in `test/rewind.test.ts`. |
 | Git worktrees for parallel tasks | yes | `/batch` | `--worktree` | skipped | Folder selection stays explicit. Automatic branch creation and cleanup would change repositories outside the task folder. |
 | Commit and PR helpers | yes | `/ship` | no | skipped | Orbit does not push or open PRs for the user. |
 
