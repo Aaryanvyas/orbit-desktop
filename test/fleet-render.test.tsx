@@ -194,7 +194,8 @@ describe('fleet tasks', () => {
 
   it('turns every task control off while busy', () => {
     const row = article(render({ snapshot: snapshot({ tasks: [task('a', 'running')] }), busy: true }), 'Task a');
-    expect(count(row, 'disabled=""')).toBe(3);
+    expect(row).toContain('<button class="secondary" disabled="">Send guidance</button>');
+    expect(count(row, 'disabled=""')).toBe(4);
   });
 });
 
@@ -306,6 +307,22 @@ describe('fleet MCP servers', () => {
     expect(waiting).toContain('<button class="secondary" aria-label="Cancel sign-in to a">Cancel sign-in</button>');
     expect(waiting).toContain('Finish signing in to a in your browser.');
     expect(waiting).toContain('<button class="secondary" aria-label="Check a" disabled="">Check</button>');
+  });
+});
+
+describe('fleet steering', () => {
+  it('offers guidance on working tasks and lists what is waiting', () => {
+    const html = render({ section: 'tasks', snapshot: snapshot({ tasks: [
+      task('a', 'running', { title: 'Alpha', guidance: ['Keep the API'] }),
+      task('b', 'done', { title: 'Beta' }),
+      task('c', 'needs-attention', { title: 'Gamma', question: 'Which format?' }),
+    ] }) });
+    expect(count(html, '<summary>Add guidance</summary>')).toBe(1);
+    expect(html).toContain('aria-label="Guidance for Alpha"');
+    expect(html).toContain('<button class="secondary" disabled="">Send guidance</button>');
+    expect(html).toContain('<div class="fleet-guidance" role="status"><strong>Waiting for the next step</strong><ul><li>Keep the API</li></ul></div>');
+    const drafted = render({ section: 'tasks', answers: { 'steer:a': 'Use tabs' }, snapshot: snapshot({ tasks: [task('a', 'running', { title: 'Alpha' })] }) });
+    expect(drafted).toContain('<button class="secondary">Send guidance</button>');
   });
 });
 

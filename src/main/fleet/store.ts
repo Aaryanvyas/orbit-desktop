@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
-import { fleetLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
+import { fleetLimits, steerLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
 import type { PoolRecord } from './keys';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
@@ -104,6 +104,14 @@ function isPoolRecord(value: unknown): value is PoolRecord {
     && typeof record.fingerprint === 'string' && typeof record.enabled === 'boolean';
 }
 
+/** A short list of the owner's guidance notes, or nothing when there are none. */
+function notes(value: unknown, max: number, key: 'guidance' | 'steered'): Partial<Pick<FleetTask, 'guidance' | 'steered'>> {
+  if (!Array.isArray(value)) return {};
+  const list = value.filter((item): item is string => typeof item === 'string' && item.trim() !== '')
+    .map(item => item.slice(0, steerLimits.length)).slice(-max);
+  return list.length ? { [key]: list } : {};
+}
+
 function text(value: unknown, max: number, fallback = ''): string {
   return typeof value === 'string' ? value.slice(0, max) : fallback;
 }
@@ -194,6 +202,8 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     stalls: count(task.stalls),
     consecutiveErrors: count(task.consecutiveErrors),
     pendingNudge: text(task.pendingNudge, 8200),
+    ...notes(task.guidance, steerLimits.pending, 'guidance'),
+    ...notes(task.steered, steerLimits.kept, 'steered'),
     ...(task.question ? { question: text(task.question, 2000) } : {}),
     ...(task.error ? { error: text(task.error, 500) } : {}),
     createdAt: count(task.createdAt),

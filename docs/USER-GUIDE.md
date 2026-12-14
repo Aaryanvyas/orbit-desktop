@@ -84,6 +84,10 @@ Orbit checks each running task. If it gets no response for two minutes, Orbit ca
 
 Windows encrypts stored keys. Only a masked value appears in the key list. Choose a folder on the desktop for file tools, or leave it blank for a text task. Folder tasks can ask questions directly on the task card. Automatic mode can apply edits and run confined inspections. General shell commands require a desktop decision, and Fleet rejects commands flagged as risky.
 
+### Guide a running task
+
+Open **Add guidance** on a task that is still working, write a short note such as "Keep the public API as it is", and choose **Send guidance**. The step in progress is not interrupted. The task reads your note at its next step and keeps following it after that; later guidance wins over earlier guidance. Notes that have not reached the task yet are listed under **Waiting for the next step**. To answer a question the task asked, use the answer box instead.
+
 ### Separate copies
 
 When a folder task's folder is inside a Git repository, tick **Work in a separate copy**. Fleet makes a Git worktree on a new `orbit/` branch from the folder's last commit, so tasks running side by side never edit the same files. Uncommitted changes in your folder are not included. When the task is not running, **Keep as branch** commits what is left and removes the copy; **Discard copy** removes the copy and its branch. Removing the task keeps its work on the branch.

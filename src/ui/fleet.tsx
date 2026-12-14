@@ -432,6 +432,21 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}
         {task.error && <ErrorNote error={task.error}/>}
         {task.checkpoint && <p className="fleet-checkpoint"><strong>Checkpoint</strong> {excerpt(task.checkpoint, 260)}</p>}
+        {!task.question && task.status !== 'done' && task.status !== 'stopped' && <details className="fleet-steer">
+          <summary>Add guidance</summary>
+          <form onSubmit={event => {
+            event.preventDefault();
+            void run(() => window.orbit.fleetSteer(task.id, answers['steer:' + task.id]), () => setAnswers(old => ({ ...old, ['steer:' + task.id]: '' })));
+          }}>
+            <textarea aria-label={'Guidance for ' + task.title} maxLength={2000} rows={2} value={answers['steer:' + task.id] ?? ''}
+              placeholder="For example: keep the public API as it is."
+              onChange={event => setAnswers({ ...answers, ['steer:' + task.id]: event.target.value })}/>
+            <span className="fleet-steer-row"><small>The task reads it at its next step and keeps following it.</small>
+              <button className="secondary" disabled={busy || !answers['steer:' + task.id]?.trim() || (task.guidance?.length ?? 0) >= 5}>Send guidance</button></span>
+          </form>
+        </details>}
+        {task.guidance?.length ? <div className="fleet-guidance" role="status"><strong>Waiting for the next step</strong>
+          <ul>{task.guidance.map((item, index) => <li key={index}>{item}</li>)}</ul></div> : null}
         <button className="fleet-toggle" aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
           {open === task.id ? 'Hide turns' : `Show turns (${task.turns.length})`}
         </button>

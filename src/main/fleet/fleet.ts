@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ProviderKind } from '../../shared';
-import { budgetFromHours, budgetUsedNote, fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
+import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
@@ -394,18 +394,26 @@ export class Fleet {
     const signal = controller.signal;
     const nudge = task.pendingNudge || (task.turns.length ? nudges.next : nudges.start);
     const keyLabel = lease.key.label;
+    const guidance = task.guidance ?? [];
+    const sent = guidance.length ? guidanceNote(guidance) + '\n\n' + nudge : nudge;
     try {
       const result = await this.#runTurn({
         task,
         key: lease.key,
         system: systemPrompt(task),
-        history: history(task, nudge),
+        history: history(task, sent),
         signal,
         onProgress: () => { task.lastActivity = this.#clock(); },
       });
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
-      this.#completeTurn(task, nudge, keyLabel, result.text, result.tokens);
+      if (guidance.length) {
+        // Guidance added while this turn ran stays waiting for the next one.
+        const waiting = (task.guidance ?? []).slice(guidance.length);
+        if (waiting.length) task.guidance = waiting; else delete task.guidance;
+        task.steered = [...(task.steered ?? []), ...guidance].slice(-steerLimits.kept);
+      }
+      this.#completeTurn(task, sent, keyLabel, result.text, result.tokens);
       this.#applyOutcome(task, result);
     } catch (error) {
       this.#handleFailure(task, lease, nudge, keyLabel, controller, error);
@@ -472,6 +480,22 @@ export class Fleet {
     this.#flights.set(id, flight);
     task.health = 'healthy';
     task.healthNote = 'Running the approved step.';
+    this.#save(task);
+    this.#notify();
+  }
+
+  /**
+   * Add the owner's guidance to a task that is still working. It reaches the model with the next
+   * turn, and stays in the task's instructions after that. A running turn is not interrupted.
+   */
+  steer(id: string, value: string) {
+    const task = this.require(id);
+    const text = value.trim().slice(0, steerLimits.length);
+    if (!text) throw new Error('Enter the guidance to send.');
+    if (task.status === 'done' || task.status === 'stopped') throw new Error('This task has ended. Start a new task instead.');
+    if (task.question) throw new Error('Answer the task\'s question instead.');
+    if ((task.guidance ?? []).length >= steerLimits.pending) throw new Error('Wait for the task to read the guidance you already sent.');
+    task.guidance = [...(task.guidance ?? []), text];
     this.#save(task);
     this.#notify();
   }
@@ -661,9 +685,14 @@ function systemPrompt(task: FleetTask): string {
     systemRules,
     `Goal:\n${task.goal.slice(0, fleetLimits.maxGoalLength)}`,
     task.checkpoint ? `Checkpoint so far:\n${task.checkpoint}` : 'There is no checkpoint yet.',
+    ...(task.steered?.length ? ['Guidance from the owner, oldest first. Follow it; later guidance wins:\n' + task.steered.map(item => '- ' + item).join('\n')] : []),
     'Reply with the next concrete step and its result. When your progress changes, add a section that starts with "CHECKPOINT:" and lists what is done and what remains.',
     'End every reply with one line: STATUS: CONTINUE, or STATUS: DONE when the goal is fully met.',
   ].join('\n\n');
+}
+
+function guidanceNote(guidance: string[]) {
+  return 'The owner added guidance while you worked. Follow it from now on:\n' + guidance.map(item => '- ' + item).join('\n');
 }
 
 function history(task: FleetTask, nudge: string): { role: 'user' | 'assistant'; text: string }[] {

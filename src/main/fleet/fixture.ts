@@ -23,7 +23,8 @@ export function fleetFixture(now: number): { keys: PoolRecord[]; tasks: FleetTas
   const tasks: FleetTask[] = [
     { ...base, id: 'fx-task-1', title: 'Audit billing retries', goal: 'Audit the billing service for retry bugs and write the findings to a markdown report.',
       status: 'running', health: 'healthy', checkpoint: 'Done: mapped the retry paths and read the refund flow.\nRemaining: check webhook replay and write the report.',
-      turns, pendingNudge: 'Continue with the next concrete step toward the goal.', lastActivity: now - 8_000 },
+      turns, pendingNudge: 'Continue with the next concrete step toward the goal.', lastActivity: now - 8_000,
+      guidance: ['Leave the webhook code alone. Only report on it.'] },
     { ...base, id: 'fx-task-2', title: 'Summarize release notes', goal: 'Summarize the release notes for version 1.1 into five short bullets for the changelog.',
       status: 'needs-attention', health: 'drifting', healthNote: 'The last two replies do not mention the goal.',
       checkpoint: '', turns: [], pendingNudge: '', error: 'The task kept drifting from the goal after 6 corrections.', autonomy: 'review' as const, createdAt: now - 7_200_000 },

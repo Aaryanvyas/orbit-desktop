@@ -319,6 +319,8 @@ export class FleetService {
 
   answer(id: string, value: string) { this.#fleet.answer(id, value); }
 
+  steer(id: string, value: string) { this.#fleet.steer(id, value); }
+
   control(id: unknown, action: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
     switch (action) {
