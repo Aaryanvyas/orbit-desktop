@@ -287,7 +287,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           {repeat !== 'once' && <p className="hint fleet-wide">Schedules run while Orbit is open. A run missed while it was closed starts when Orbit opens, if it was due in the last 24 hours. A run is skipped while the previous one is unfinished.</p>}
         </div>
         <label className="fleet-wide">Goal
-          <textarea rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
+          <textarea className="fleet-goal" rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
           <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {

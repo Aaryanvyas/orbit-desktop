@@ -84,6 +84,30 @@ Orbit checks each running task. If it gets no response for two minutes, Orbit ca
 
 Windows encrypts stored keys. Only a masked value appears in the key list. Choose a folder on the desktop for file tools, or leave it blank for a text task. Folder tasks can ask questions directly on the task card. Automatic mode can apply edits and run confined inspections. General shell commands require a desktop decision, and Fleet rejects commands flagged as risky.
 
+### Separate copies
+
+When a folder task's folder is inside a Git repository, tick **Work in a separate copy**. Fleet makes a Git worktree on a new `orbit/` branch from the folder's last commit, so tasks running side by side never edit the same files. Uncommitted changes in your folder are not included. When the task is not running, **Keep as branch** commits what is left and removes the copy; **Discard copy** removes the copy and its branch. Removing the task keeps its work on the branch.
+
+### Schedules
+
+Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget, so the budget limits what one run can spend. A run is skipped while the previous one is unfinished. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens. The **Schedules** tab shows the next run and the history, with **Run now**, **Turn off** and **Remove**.
+
+### Run a task from a terminal
+
+`Orbit --task "<goal>" --model <name>` runs one fleet task without opening a window, using the keys saved in Task fleet, and prints the result. Run it from the folder that holds `Orbit.exe`, or give its full path. It works while the Orbit window is open, and the run is not added to your task list.
+
+```powershell
+.\Orbit.exe --task "Summarize CHANGELOG.md in five bullets" --model gpt-5-mini --folder . --output summary.md
+```
+
+Options: `--provider`, `--folder`, `--auto` (apply changes in the folder without asking), `--turns`, `--hours` and `--output`. Windows does not show a desktop app's output in an interactive console, so use `--output` or pipe the output. The exit code is 0 when the task finished, 2 when it waits for you (an approval, a question or the time budget), and 1 when it failed.
+
+## Review and import
+
+- `/review [focus]` in a Plan or Act task, or **Review** in the Changes panel, asks the model for a findings-first review of the folder's uncommitted changes. Files that may hold secrets are never sent.
+- **Search the web** in Chat or Task controls lets OpenRouter, or an OpenAI search model, search for replies in that chat. Cited pages are listed under each reply.
+- Library > Chat backups > **Choose a session** imports a Claude Code or Codex `.jsonl` session as a chat to continue with any model.
+
 ## MCP servers
 
 Orbit connects to Model Context Protocol servers over stdio. In `mcp.json` in Orbit's data folder, define a `servers` object with each server's `command`, `args` and optional `env`. Use full executable paths on Windows. Only configure servers you trust. Orbit may launch them to discover tools when Act starts.

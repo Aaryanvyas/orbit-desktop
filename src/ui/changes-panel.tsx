@@ -81,7 +81,7 @@ export function ChangesPanel({ threadId, refresh, busy, onReview }: { threadId: 
     <details onToggle={event => { if (event.currentTarget.open) void load(true); }}>
       <summary>
         <span className="work-activity-heading">Changes</span>
-        <span className="work-activity-count">{changesSummary(changes)}</span>
+        <span className="work-activity-count">{changes ? changesSummary(changes) : error ? 'Unavailable. Open for details.' : ''}</span>
         {files.some(file => file.state === 'conflicted') && <span className="work-activity-alert">Conflicts to resolve</span>}
       </summary>
       {error && <ErrorNote error={error} className="error changes-error"/>}
