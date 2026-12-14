@@ -1,7 +1,9 @@
 import { lstat, opendir, open, realpath } from 'node:fs/promises';
+import type { BigIntStats } from 'node:fs';
 import path, { win32 } from 'node:path';
 import { Worker } from 'node:worker_threads';
 import ignore, { type Ignore } from 'ignore';
+import { fileErrorMessage } from '../friendly-error';
 
 const skipped = new Set(['node_modules', '.git', 'build', 'dist', 'release', '.next', 'target']);
 const secret = /^(?:\.env.*|\.npmrc|\.netrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(?:rsa|ecdsa|ed25519|dsa).*|credentials.*|signing.*\.properties|local\.properties|\.git)$|\.(?:pem|key|jks|keystore|p12|pfx)$/i;
@@ -41,8 +43,14 @@ export class Workspace {
 
   static async open(directory: string, previous?: string) {
     if (/^[\\/]{2}/.test(directory)) throw new Error('Choose a local workspace folder.');
-    const root = await realpath(directory);
-    const stat = await lstat(root, { bigint: true });
+    let root: string;
+    let stat: BigIntStats;
+    try {
+      root = await realpath(directory);
+      stat = await lstat(root, { bigint: true });
+    } catch (error) {
+      throw new Error(fileErrorMessage(error, 'the workspace folder') ?? 'Orbit could not open the workspace folder.');
+    }
     if (!stat.isDirectory() || stat.isSymbolicLink()) throw new Error('Choose a local workspace folder.');
     if (previous && previous !== identity(stat)) throw new Error('The workspace folder changed. Reopen it in a new task.');
     return new Workspace(root, identity(stat));

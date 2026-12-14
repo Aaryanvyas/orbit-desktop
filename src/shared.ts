@@ -93,6 +93,10 @@ export function unreadableFile(name: string) {
   return "Orbit can't read " + name + '. Try a PDF, Word, text or image file.';
 }
 
+export function damagedFile(name: string) {
+  return "Orbit can't read " + name + '. The file may be damaged. Open it in the app that made it, save a new copy and add that.';
+}
+
 export function uploadTooLarge(name: string, kind: Attachment['kind']) {
   const label = { image: 'images', pdf: 'PDFs', docx: 'Word files', text: 'text files' }[kind];
   return name + ' is too big. The limit for ' + label + ' is ' + uploadSizeMB[kind] + ' MB.';

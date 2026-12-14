@@ -4,9 +4,10 @@ import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
 import { getDocumentProxy } from 'unpdf';
 import { decodeText, limitText } from './attachment-text';
+import { fileErrorMessage } from '../friendly-error';
 import { docxText, EmptyDocx, hasDocxDocument } from './docx';
 import { zipLocalSignature } from './zip';
-import { fileExtension, maxDraftUploads, textExtensions, unreadableFile, uploadSizeMB, uploadTooLarge,
+import { damagedFile, fileExtension, maxDraftUploads, textExtensions, unreadableFile, uploadSizeMB, uploadTooLarge,
   type Attachment } from '../shared';
 
 export { decodeText, limitText } from './attachment-text';
@@ -71,8 +72,8 @@ export function inputKind(name: string, bytes: Buffer, image: boolean): Attachme
       validateSize(name, 'docx', bytes.length);
       try {
         if (hasDocxDocument(bytes)) return 'docx';
-      } catch { /* Present the same error for malformed and unsupported ZIP files. */ }
-      throw new Error(unreadableFile(name));
+      } catch { /* A broken archive named .docx is reported as damaged below. */ }
+      throw new Error(fileExtension(name) === 'docx' ? damagedFile(name) : unreadableFile(name));
     }
     if (name === 'Pasted text' || textTypes.has(fileExtension(name))) return 'text';
   }
@@ -178,9 +179,13 @@ export class AttachmentStore {
     const directory = await this.#directory(temporary);
     await verifyFolder(directory);
     const target = join(directory, name);
-    const info = await lstat(target);
-    if (!info.isFile() || info.isSymbolicLink()) throw new Error('Orbit could not read the attachment.');
-    return readFile(target);
+    try {
+      const info = await lstat(target);
+      if (!info.isFile() || info.isSymbolicLink()) throw new Error('Orbit could not read the attachment.');
+      return await readFile(target);
+    } catch (error) {
+      throw new Error(fileErrorMessage(error, 'this attachment') ?? 'Orbit could not read the attachment.');
+    }
   }
 
   async add(value: unknown, input: unknown, image: boolean, temporary = false, draft = true): Promise<Attachment> {
@@ -229,7 +234,9 @@ export class AttachmentStore {
       await Promise.allSettled(names.map(path => rm(path, { force: true })));
       if (error instanceof EmptyPdf) throw new Error(name + ' has no text Orbit can read. It may be a scan.');
       if (error instanceof EmptyDocx) throw new Error(name + ' has no text Orbit can read.');
-      throw new Error(unreadableFile(name));
+      const disk = fileErrorMessage(error, "Orbit's attachments folder");
+      if (disk) throw new Error(disk);
+      throw new Error(kind === 'pdf' || kind === 'docx' ? damagedFile(name) : unreadableFile(name));
     } finally {
       if (draft) this.#inFlight--;
     }

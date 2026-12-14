@@ -22,6 +22,73 @@ const networkCodes: Record<string, (name: string, title: string) => string> = {
   CERT_HAS_EXPIRED: name => `Orbit couldn't make a secure connection to ${name}. Check the address in ${connectionSettings}.`,
 };
 
+const fileCodes: Record<string, (thing: string, title: string) => string> = {
+  ENOENT: thing => `Orbit can't find ${thing}. It may have been moved, renamed or deleted. Choose it again.`,
+  ENOTDIR: thing => `Orbit can't find ${thing}. It may have been moved, renamed or deleted. Choose it again.`,
+  EACCES: thing => `Orbit doesn't have permission to open ${thing}. Check its permissions or choose another location.`,
+  EPERM: thing => `Orbit doesn't have permission to open ${thing}. Check its permissions or choose another location.`,
+  EBUSY: (_thing, title) => `${title} is in use by another app. Close it there, then try again.`,
+  ELOCKED: (_thing, title) => `${title} is in use by another app. Close it there, then try again.`,
+  EISDIR: (_thing, title) => `${title} is a folder. Choose a file instead.`,
+  EROFS: (_thing, title) => `${title} is on a read-only drive. Choose another location.`,
+  ENOSPC: () => "There isn't enough free disk space. Free up some space, then try again.",
+  EMFILE: () => 'Too many files are open right now. Close some apps, then try again.',
+  ENFILE: () => 'Too many files are open right now. Close some apps, then try again.',
+};
+
+/** Capitalizes "the file" for the start of a sentence but leaves a file name such as report.pdf alone. */
+const capitalize = (text: string) => /^(?:the|this)\s/.test(text) ? text.charAt(0).toUpperCase() + text.slice(1) : text;
+
+/**
+ * A calm message for a file system error such as ENOENT or EACCES, or undefined for any other error.
+ * It names the thing, never the path, so no part of the user's folders lands in the headline.
+ */
+export function fileErrorMessage(error: unknown, thing = 'the file'): string | undefined {
+  const code = codeOf(error) ?? textOf(error).match(/\b(E[A-Z]{3,})\b/)?.[1];
+  return code ? fileCodes[code]?.(thing, capitalize(thing)) : undefined;
+}
+
+/**
+ * A calm message when the renderer cannot read a file someone picked or dropped.
+ * Browsers report a moved file as NotFoundError and a locked or forbidden one as NotReadableError.
+ */
+export function pickedFileMessage(error: unknown, file: string): string | undefined {
+  const kind = error && typeof error === 'object' ? (error as { name?: unknown }).name : undefined;
+  if (kind === 'NotFoundError') return `${file} was moved or deleted before Orbit could read it. Find it and add it again.`;
+  if (kind === 'NotReadableError' || kind === 'SecurityError') {
+    return `Orbit can't open ${file}. It may be open in another app or need permission. Close it there, then add it again.`;
+  }
+  return fileErrorMessage(error, file);
+}
+
+/** A calm message when the phone port cannot open. */
+export function portErrorMessage(error: unknown, port: number): string {
+  const code = codeOf(error);
+  if (code === 'EADDRINUSE') return `Another app is using port ${port}, which Orbit uses for phones. Close that app, then turn phone access off and on again.`;
+  if (code === 'EACCES' || code === 'EPERM') return `Orbit isn't allowed to use port ${port}. Check your firewall or security software, then turn phone access off and on again.`;
+  if (code === 'EADDRNOTAVAIL' || code === 'ENETDOWN' || code === 'ENETUNREACH') {
+    return 'This PC has no network connection. Connect to Wi-Fi or Ethernet, then turn phone access off and on again.';
+  }
+  return 'Orbit could not open the phone port. Turn phone access off and on again.';
+}
+
+export type McpFailure = 'missing' | 'denied' | 'start' | 'stopped' | 'input' | 'timeout' | 'unreadable' | 'too-much' | 'tool';
+
+/** A calm message for an MCP server that failed, naming the server and what to check. */
+export function mcpErrorMessage(server: string, failure: McpFailure): string {
+  switch (failure) {
+    case 'missing': return `${server} couldn't start because its program wasn't found. Check the command in mcp.json, and that the program is installed.`;
+    case 'denied': return `${server} couldn't start because Orbit isn't allowed to run its program. Check the command in mcp.json and its permissions.`;
+    case 'start': return `${server} couldn't start. Check its command and arguments in mcp.json, then choose Check again.`;
+    case 'stopped': return `${server} stopped unexpectedly. Check its command and settings in mcp.json, then choose Check again.`;
+    case 'input': return `${server} stopped accepting requests. Choose Check in Fleet to start it again.`;
+    case 'timeout': return `${server} did not answer in time. Make sure it starts on its own without asking for input, then try again.`;
+    case 'unreadable': return `${server} sent replies Orbit could not read. Check that the command starts an MCP server that speaks JSON on standard output.`;
+    case 'too-much': return `${server} sent too much data at once. Check the server's settings, then try again.`;
+    case 'tool': return `${server} could not complete this request. Check the tool's input or the server's own settings, then try again.`;
+  }
+}
+
 /** A friendly sentence for an HTTP status from a model provider. */
 export function statusMessage(status: number, name = 'The model server'): string {
   if (status === 401 || status === 403) return `${name} turned down the API key. Check it in ${connectionSettings}.`;
@@ -74,6 +141,9 @@ export function friendlyError(error: unknown, name = 'the model server'): Friend
   const code = codeOf(error) ?? raw.match(/\b(E[A-Z]{3,}|UND_ERR_[A-Z_]+|CERT_HAS_EXPIRED)\b/)?.[1];
   const byCode = code ? networkCodes[code] : undefined;
   if (byCode) return { message: byCode(name, title), detail };
+  const byFile = code ? fileCodes[code] : undefined;
+  if (byFile) return { message: byFile('the file', 'The file'), detail };
+  if (code === 'EADDRINUSE') return { message: 'Another app is using the port Orbit needs. Close that app, then try again.', detail };
   if (/\b(?:AbortError|TimeoutError)\b|timed? ?out\b/i.test(raw)) {
     return { message: `${title} took too long to respond. Try again in a moment.`, detail };
   }

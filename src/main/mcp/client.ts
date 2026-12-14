@@ -2,6 +2,7 @@ import { stopCommandTree } from '../shell';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { mcpErrorMessage } from '../../friendly-error';
 
 /**
  * A small client for the Model Context Protocol over stdio: newline-delimited JSON-RPC 2.0
@@ -175,7 +176,7 @@ export abstract class McpSession {
     let cursor: string | undefined;
     for (let page = 0; page < 20; page++) {
       const result = await this.request('tools/list', cursor ? { cursor } : {}) as { tools?: unknown; nextCursor?: unknown };
-      if (!Array.isArray(result?.tools)) throw new Error(`${this.name} sent a tool list Orbit could not read.`);
+      if (!Array.isArray(result?.tools)) throw new Error(mcpErrorMessage(this.name, 'unreadable'));
       for (const item of result.tools) {
         const tool = item as Partial<McpTool>;
         if (typeof tool?.name !== 'string' || !nameLimit.test(tool.name)) continue;
@@ -219,6 +220,8 @@ export class McpClient extends McpSession {
   #nextId = 1;
   #buffer = '';
   #closed = false;
+  /** Set when the server printed a line that was not JSON, so a later failure can say why. */
+  #unreadable = false;
 
   constructor(config: McpStdioServerConfig, options: McpClientOptions = {}) {
     super();
@@ -244,9 +247,13 @@ export class McpClient extends McpSession {
     child.stdout.setEncoding('utf8');
     child.stdout.on('data', (chunk: string) => this.#receive(chunk));
     child.stderr.resume();
-    child.stdin.on('error', () => this.#failAll(new Error(`${this.#config.name} stopped accepting requests.`)));
-    child.on('error', () => this.#failAll(new Error(`${this.#config.name} could not start. Check its command.`)));
-    child.on('exit', () => this.#failAll(new Error(`${this.#config.name} stopped.`)));
+    const name = this.#config.name;
+    child.stdin.on('error', () => this.#failAll(new Error(mcpErrorMessage(name, 'input'))));
+    child.on('error', error => {
+      const code = (error as NodeJS.ErrnoException).code;
+      this.#failAll(new Error(mcpErrorMessage(name, code === 'ENOENT' ? 'missing' : code === 'EACCES' || code === 'EPERM' ? 'denied' : 'start')));
+    });
+    child.on('exit', () => this.#failAll(new Error(mcpErrorMessage(name, this.#unreadable ? 'unreadable' : 'stopped'))));
     await this.request('initialize', {
       protocolVersion: mcpProtocolVersion,
       capabilities: {},
@@ -275,7 +282,7 @@ export class McpClient extends McpSession {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.#pending.delete(id);
-        reject(new Error(`${this.#config.name} did not answer in time.`));
+        reject(new Error(mcpErrorMessage(this.#config.name, this.#unreadable ? 'unreadable' : 'timeout')));
       }, this.#timeoutMs);
       this.#pending.set(id, { resolve, reject, timer });
       child.stdin.write(JSON.stringify({ jsonrpc: '2.0', id, method, params }) + '\n');
@@ -289,7 +296,7 @@ export class McpClient extends McpSession {
   #receive(chunk: string) {
     this.#buffer += chunk;
     if (this.#buffer.length > maxLine) {
-      this.#failAll(new Error(`${this.#config.name} sent too much data.`));
+      this.#failAll(new Error(mcpErrorMessage(this.#config.name, 'too-much')));
       this.close();
       return;
     }
@@ -307,6 +314,7 @@ export class McpClient extends McpSession {
     try {
       message = JSON.parse(line);
     } catch {
+      this.#unreadable = true;
       return;
     }
     if (!message || typeof message !== 'object' || Array.isArray(message)) return;
@@ -321,7 +329,7 @@ export class McpClient extends McpSession {
     this.#pending.delete(message.id);
     clearTimeout(pending.timer);
     if (message.error) {
-      pending.reject(new Error('The MCP server could not complete this request.'));
+      pending.reject(new Error(mcpErrorMessage(this.#config.name, 'tool')));
     } else {
       pending.resolve(message.result);
     }
