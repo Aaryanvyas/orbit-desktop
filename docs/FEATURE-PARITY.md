@@ -18,7 +18,7 @@ The order weighs how often people need the feature, how much it changes a coding
 4. ~~**Scheduled automations.**~~ Done: set **Repeat** on a new fleet task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget. Runs never stack: a run is skipped while the last one is unfinished. The **Schedules** tab shows the next run and the run history. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens.
 5. ~~**Web search.**~~ Partly done: **Search the web** in Chat or Task controls asks OpenRouter (any model) or an OpenAI search model to search, and the reply ends with a list of the pages it cites. Off by default; the provider runs the search, so Orbit itself sends nothing. Still open: Anthropic web search and Gemini grounding, which their OpenAI-compatible endpoints do not offer, so they need native API support first.
 6. ~~**Import tasks from other agents.**~~ Done: Library > Chat backups > **Choose a session** opens a Claude Code or Codex `.jsonl` session and adds its conversation as an Orbit chat to continue with any model. Tool calls, tool output, thinking and the agents' own context are left out. Importing the same session again adds nothing.
-7. **Headless runs.** `codex exec`, `claude -p` and the Cline CLI run one task from a terminal or CI. Plan: `orbit --task` that runs a fleet task and prints the result.
+7. ~~**Headless runs.**~~ Done: `Orbit --task "<goal>" --model <name>` runs one fleet task without a window, using a copy of the saved key pool, prints the result and exits 0, 2 (waiting for the owner) or 1. `--folder`, `--auto`, `--turns`, `--hours`, `--output` and `--provider` match the New task form.
 8. **Browser control.** The Codex Chrome plugin, Claude in Chrome and the Cline browser tool. Large surface with security risk; revisit after the items above.
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
 10. **MCP OAuth.** Remote servers that need sign-in cannot be added yet.
@@ -168,7 +168,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Several agents working at once | threads | background agents, agent view | Kanban, CLI | done | Task fleet runs up to 50 tasks with a shared key pool and health per task. |
 | One screen for all background work | sidebar | `claude agents` | Kanban board | done | Task fleet, also on the paired phone. |
 | Steer a running task | steering queue | yes | yes | partial | Chat queues follow-ups for after the reply. Fleet corrects looping or drifting tasks on its own, but the owner cannot add guidance to a running fleet task. |
-| Headless or CI runs | `codex exec` | `claude -p` | `cline "…"` | gap | Gap 7. |
+| Headless or CI runs | `codex exec` | `claude -p` | `cline "…"` | done | `Orbit --task`. Uses the keys saved in Task fleet; works while the window is open; the run is not kept. Unit tests in `test/headless.test.ts`. |
 | Editor extension | VS Code | VS Code, JetBrains | VS Code | skipped | Orbit is a standalone desktop app with its own diff review. |
 | Cloud tasks | yes | web sessions | no | skipped | Orbit runs on the owner's computer and keys by design. |
 | Phone companion | ChatGPT app | mobile app | no | done | Encrypted pairing, approvals and fleet control from the Orbit Android app. |

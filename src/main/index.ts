@@ -38,6 +38,7 @@ import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoint
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
 import { importLimits, parseAgentSession } from './agent-import';
+import { parseHeadlessArgs, runHeadless } from './headless';
 import { gitChanges, gitCommit, gitDiff, gitReviewDiff, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
@@ -2533,7 +2534,28 @@ function mainFailure(event: DiagnosticEvent, reason?: unknown) {
   app.exit(1);
 }
 
-if (!fixtureMode && !app.requestSingleInstanceLock()) {
+const headless = fixtureMode ? undefined : parseHeadlessArgs(process.argv);
+if (headless) {
+  // A headless run opens no window and takes no single-instance lock, so it works while Orbit is open.
+  if ('error' in headless) {
+    process.stderr.write(headless.error + '\n');
+    app.exit(1);
+  } else {
+    void app.whenReady().then(() => {
+      const keys = new Storage(app.getPath('userData'));
+      return runHeadless(headless, {
+        userData: app.getPath('userData'),
+        makeFleet: directory => new FleetService({ directory, userData: app.getPath('userData'), secrets: {
+          store: async () => { throw new Error('Add keys in the Orbit window.'); },
+          read: (id, binding) => keys.key(id, binding),
+          forget: async () => undefined,
+        } }),
+        write: text => { process.stdout.write(text); },
+        error: text => { process.stderr.write(text); },
+      });
+    }).then(code => app.exit(code), () => app.exit(1));
+  }
+} else if (!fixtureMode && !app.requestSingleInstanceLock()) {
   process.stderr.write('Orbit is already open for this profile. Close that window, or start again with --user-data-dir=<an absolute folder> for a separate profile.\n');
   app.exit(1);
 } else {

@@ -1,0 +1,162 @@
+import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { FleetSnapshot, FleetTask } from '../fleet-types';
+
+export interface HeadlessArgs {
+  goal: string;
+  model?: string;
+  provider?: string;
+  folder?: string;
+  turns?: number;
+  hours?: number;
+  output?: string;
+  auto: boolean;
+}
+
+export const headlessHelp = [
+  'Usage: Orbit --task "<goal>" --model <model> [options]',
+  '',
+  'Runs one fleet task without opening a window, using the keys saved in Task fleet.',
+  '',
+  '  --model <name>       Model to use, as the provider lists it (required)',
+  '  --provider <name>    openai, anthropic, google, openrouter, custom or any (default any)',
+  '  --folder <path>      Folder the task may read; changes wait for approval unless --auto',
+  '  --auto               Apply changes and run allowed commands in the folder without asking',
+  '  --turns <n>          Turn limit (default 40)',
+  '  --hours <n>          Time budget in hours',
+  '  --output <file>      Also write the result to this file',
+  '',
+  'Exit codes: 0 done, 2 waiting for you (an approval, a question or the time budget), 1 failed.',
+].join('\n');
+
+const valueFlags = ['model', 'provider', 'folder', 'turns', 'hours', 'output'] as const;
+
+/**
+ * Reads `--task` and its options from the command line. Undefined when Orbit should open normally.
+ * Both `--name value` and `--name=value` work.
+ */
+export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()): HeadlessArgs | { error: string } | undefined {
+  const index = argv.findIndex(arg => arg === '--task' || arg.startsWith('--task='));
+  if (index < 0) return undefined;
+  const values: Record<string, string> = {};
+  let auto = false;
+  for (let i = index; i < argv.length; i++) {
+    const arg = argv[i];
+    const match = /^--([a-z]+)(?:=([\s\S]*))?$/.exec(arg);
+    if (!match) continue;
+    const [, name, inline] = match;
+    if (name === 'auto') { auto = true; continue; }
+    if (name !== 'task' && !(valueFlags as readonly string[]).includes(name)) continue;
+    const value = inline ?? argv[i + 1];
+    if (inline === undefined) i++;
+    if (value === undefined || (inline === undefined && value.startsWith('--'))) return { error: `--${name} needs a value.\n\n${headlessHelp}` };
+    values[name] = value;
+  }
+  const goal = values.task?.trim();
+  if (!goal) return { error: 'Describe the task after --task.\n\n' + headlessHelp };
+  if (!values.model?.trim()) return { error: 'Choose a model with --model.\n\n' + headlessHelp };
+  const number = (name: 'turns' | 'hours') => {
+    if (values[name] === undefined) return undefined;
+    const value = Number(values[name]);
+    if (!Number.isFinite(value) || value <= 0) throw new Error(`--${name} needs a positive number.`);
+    return value;
+  };
+  try {
+    const turns = number('turns');
+    const hours = number('hours');
+    if (auto && !values.folder) return { error: '--auto needs a --folder to work in.' };
+    return {
+      goal, model: values.model.trim(), auto,
+      ...(values.provider ? { provider: values.provider.trim().toLowerCase() } : {}),
+      ...(values.folder ? { folder: resolve(cwd, values.folder) } : {}),
+      ...(turns ? { turns: Math.floor(turns) } : {}),
+      ...(hours ? { hours } : {}),
+      ...(values.output ? { output: resolve(cwd, values.output) } : {}),
+    };
+  } catch (error) {
+    return { error: (error as Error).message };
+  }
+}
+
+/** The part of the fleet a headless run uses. */
+export interface HeadlessFleet {
+  start(): Promise<void>;
+  dispose(): Promise<void>;
+  snapshot(): FleetSnapshot;
+  createTask(input: Record<string, unknown>): Promise<FleetTask>;
+}
+
+export interface HeadlessDeps {
+  userData: string;
+  makeFleet(directory: string): HeadlessFleet;
+  write(text: string): void;
+  error(text: string): void;
+  pollMs?: number;
+}
+
+/** Whether a task needs nothing more from Orbit: finished, or waiting for the owner. */
+export function headlessOutcome(task: FleetTask): { code: 0 | 1 | 2; note: string } | undefined {
+  if (task.status === 'done') return { code: 0, note: '' };
+  if (task.approval) return { code: 2, note: 'The task is waiting for approval: ' + task.approval.summary + '. Run it with --auto, or open Task fleet.' };
+  if (task.question) return { code: 2, note: 'The task asked: ' + task.question };
+  if (task.status === 'paused' && task.healthNote) return { code: 2, note: task.healthNote };
+  if (task.status === 'needs-attention' || task.status === 'stopped') return { code: 1, note: task.error || task.healthNote || 'The task stopped.' };
+  return undefined;
+}
+
+/** The task's answer: the text of its last finished turn, then its checkpoint notes. */
+export function headlessResult(task: FleetTask) {
+  const last = [...task.turns].reverse().find(turn => turn.status === 'done' && answerOf(turn.text));
+  return (last ? answerOf(last.text) : task.checkpoint.trim()) || '(The task finished without a written result.)';
+}
+
+/** A turn's text without the fleet's own markers: the STATUS line and the CHECKPOINT notes. */
+function answerOf(text: string) {
+  const checkpoint = /^\s*\**\s*CHECKPOINT\s*\**\s*:/im.exec(text);
+  return (checkpoint ? text.slice(0, checkpoint.index) : text).replace(/^\s*\**\s*STATUS\s*:.*$/gim, '').trim();
+}
+
+/**
+ * Runs one task to an end. The key pool is copied into a temporary folder, so the run never writes
+ * the open app's fleet files, and the task itself is not kept.
+ */
+export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promise<number> {
+  const directory = await mkdtemp(join(tmpdir(), 'orbit-task-'));
+  let fleet: HeadlessFleet | undefined;
+  try {
+    await mkdir(join(directory, 'fleet'), { recursive: true });
+    try { await copyFile(join(deps.userData, 'fleet', 'pool.json'), join(directory, 'fleet', 'pool.json')); }
+    catch { deps.error('No fleet keys are saved. Open Orbit, choose Task fleet > Keys, and add a key first.\n'); return 1; }
+    fleet = deps.makeFleet(directory);
+    await fleet.start();
+    if (!fleet.snapshot().keys.some(key => key.enabled)) { deps.error('No fleet key is turned on. Open Task fleet > Keys and turn one on.\n'); return 1; }
+    const task = await fleet.createTask({
+      goal: args.goal, model: args.model, provider: args.provider ?? 'any',
+      ...(args.turns ? { maxTurns: args.turns } : {}),
+      ...(args.hours ? { budgetHours: args.hours } : {}),
+      ...(args.folder ? { workspace: args.folder, autonomy: args.auto ? 'auto' : 'review' } : {}),
+      // Typing --auto with a folder is the confirmation the desktop asks for with a checkbox.
+      ...(args.folder && args.auto ? { confirmedWorkspace: args.folder } : {}),
+    });
+    deps.error(`Running "${task.title}" with ${args.model}…\n`);
+    for (;;) {
+      await new Promise(done => setTimeout(done, deps.pollMs ?? 500));
+      const current = fleet.snapshot().tasks.find(item => item.id === task.id);
+      if (!current) { deps.error('The task left the fleet.\n'); return 1; }
+      const outcome = headlessOutcome(current);
+      if (!outcome) continue;
+      const result = headlessResult(current);
+      if (outcome.code !== 1) deps.write(result + '\n');
+      if (args.output) await writeFile(args.output, result + '\n', 'utf8');
+      if (outcome.note) deps.error(outcome.note + '\n');
+      return outcome.code;
+    }
+  } catch (error) {
+    deps.error((error instanceof Error ? error.message : 'The task could not start.') + '\n');
+    return 1;
+  } finally {
+    await fleet?.dispose().catch(() => undefined);
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
+  }
+}
