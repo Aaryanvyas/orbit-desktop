@@ -1,7 +1,7 @@
 /** The phone never receives connection records. Also filter credentials pasted into task content. */
 export function phoneText(value: string) {
   return value
-    .replace(/(?:sk-|gsk_|AIza|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}/g, '[hidden]')
+    .replace(/(?<![a-zA-Z0-9])(?:sk-|gsk_|AIza|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}/g, '[hidden]')
     .replace(/\b(bearer\s+|(?:api[_-]?key|auth[_-]?token|access[_-]?token|password|client[_-]?secret)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1[hidden]')
     .replace(/orbit-desk:1:[a-zA-Z0-9_-]+/g, '[pairing code]');
 }
