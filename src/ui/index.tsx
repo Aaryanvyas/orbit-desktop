@@ -6,7 +6,7 @@ import { numberedPlan, uploadAccept, type Attachment, type PhoneHealth, type App
 import { Icon, Mark, OrbitIndicator, RenderMessage, ThoughtLine } from './visuals';
 import { groupChats } from './groups';
 import { ModelMenu } from './model-menu';
-import { EmptyChat } from './empty-chat';
+import { EmptyChat, EmptyTask } from './empty-chat';
 import { useChatFollow } from './use-chat-follow';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
@@ -963,10 +963,12 @@ function App() {
       window.removeEventListener('paste', paste);
     };
   });
-  async function chooseWorkspace() {
-    if (!thread) return;
-    const result = await window.orbit.chooseWorkspace(thread.id);
-    if (result.ok) record(result.value); else setStatus(result.error);
+  async function chooseWorkspace(target = thread) {
+    if (!target) return;
+    const result = await window.orbit.chooseWorkspace(target.id);
+    if (!result.ok) { setStatus(result.error); return; }
+    record(result.value);
+    if (result.value.workspace) focusComposer();
   }
   async function showFiles() {
     if (!thread?.workspace) return;
@@ -1060,9 +1062,7 @@ function App() {
   }
   async function openFolderTask() {
     const target = thread?.mode === 'plan' && !thread.workspace ? thread : await newThread('plan');
-    if (!target) return;
-    const result = await window.orbit.chooseWorkspace(target.id);
-    if (result.ok) record(result.value); else setStatus(result.error);
+    if (target) await chooseWorkspace(target);
   }
   async function switchTheme() {
     const light = data.theme === 'light' || (data.theme === 'system' && matchMedia('(prefers-color-scheme: light)').matches);
@@ -1386,11 +1386,8 @@ function App() {
               persona={data.personas.find(persona => persona.name === (thread?.persona ?? data.activePersona))}
               name={data.personal?.name} projectName={project?.name}
               attach={pickFiles} setPrompt={text => { setDraft(text); compose.current?.focus(); }}/>
-            : <div className="welcome task-welcome">
-              <h1>Open a folder to start a task</h1>
-              <p>Give Orbit a project folder so it can help you plan the work.</p>
-              {!thread?.workspace && <button className="primary" onClick={() => void chooseWorkspace()}><Icon name="folder" size={16}/> Open folder</button>}
-            </div> : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
+            : <EmptyTask hasWorkspace={inTask} openFolder={() => void chooseWorkspace()}/>
+            : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
               aria-busy={Boolean(visiblePending)} key={active}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
