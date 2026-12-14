@@ -246,3 +246,93 @@ export const screenErrorMarker = 'Orbit screen error';
 
 /** The calm headline shown in place of a screen that crashed. */
 export const screenErrorMessage = 'Something went wrong on this screen. Your chats are saved.';
+
+const localProviders = new Set(['LM Studio', 'Ollama']);
+
+/**
+ * A short message for a failed Settings > Test connection, naming the provider and the field to check.
+ * It takes the text the main process sent back and leaves messages it cannot place to friendlyError.
+ */
+export function connectionTestMessage(error: unknown, provider: string, model = ''): string {
+  const raw = textOf(error).trim();
+  const code = codeOf(error) ?? raw.match(/\b([A-Z][A-Z_]{3,})\b/)?.[1] ?? '';
+  const local = localProviders.has(provider);
+  const status = statusOf(error) ?? Number(raw.match(/\b(?:status|HTTP)\s*:?\s*([45]\d\d)\b/i)?.[1] ?? 0);
+  const address = local ? `Check that ${provider} is running and its server is on` : 'Check the Base URL field';
+  if (/^Enter your .*API key/i.test(raw)) return `Enter your ${provider} API key in the API key field, then test again.`;
+  if (/\bproxy\b/i.test(raw) || status === 407 || /PROXY/.test(code)) {
+    return `A proxy on your network blocked the connection to ${provider}. Check your proxy settings, then test again.`;
+  }
+  if (/CERT|SSL|TLS|SELF_SIGNED|UNABLE_TO_VERIFY|ERR_TLS/.test(code) || /\b(?:certificate|ssl|tls)\b/i.test(raw)) {
+    return `Orbit couldn't make a secure connection to ${provider}. Check the Base URL field, and if your network inspects traffic, check its certificate.`;
+  }
+  if (/\bmodel[_ ](?:not[_ ]found|does not exist)|\bno such model\b|\bunknown model\b|\bmodel .{1,80} (?:not found|does not exist)/i.test(raw)) {
+    return `${provider} doesn't have ${model ? `the model ${model}` : 'that model'}. Check the Model field, or pick one from the list.`;
+  }
+  if (status === 401 || status === 403 || /\b(?:API key|unauthori[sz]ed|invalid[_ ]api[_ ]key)\b/i.test(raw)) {
+    return `${provider} turned down the API key. Check the API key field, then test again.`;
+  }
+  if (status === 404 || code === 'ENOTFOUND' || /couldn't find the model server|did not return an OpenAI-compatible model list/i.test(raw)) {
+    return `${provider} didn't answer at that address. ${local ? `${address} the default port` : 'Check the Base URL field'}, then test again.`;
+  }
+  if (code === 'ETIMEDOUT' || /UND_ERR_.*TIMEOUT/.test(code) || /\btook too long\b|\btimed? ?out\b|\bTimeoutError\b/i.test(raw)) {
+    return `${provider} took too long to answer. ${local ? `Check that ${provider} is running` : 'Check your connection and the Base URL field'}, then test again.`;
+  }
+  if (code === 'ECONNREFUSED' || /\bnothing (?:answered|is listening)\b|\bcan't reach\b|\bcouldn't reach\b|^fetch failed\.?$/i.test(raw)) {
+    return local ? `${provider} isn't running, or nothing answered at the Base URL. Start ${provider}, then test again.`
+      : `Orbit couldn't reach ${provider}. Check your connection and the Base URL field, then test again.`;
+  }
+  return friendlyError(error, provider).message;
+}
+
+/** A short success line for Test connection that says which model answered. */
+export function connectionTestSuccess(provider: string, model: string | undefined, count: number): string {
+  if (model) return `Connected to ${provider}. ${model} answered.`;
+  return count ? `Connected to ${provider}. Choose a model from the list.` : `Connected to ${provider}, but it didn't list any models. Type a model ID in the Model field.`;
+}
+
+export type ShortcutFailure = 'taken' | 'invalid';
+
+/** A calm message when the Quick ask shortcut can't be set up, with what to try next. */
+export function shortcutMessage(failure: ShortcutFailure, key?: string): string {
+  const which = key ? key : 'that shortcut';
+  if (failure === 'invalid') return `Orbit can't use ${which} as a shortcut. Pick one from the Quick ask shortcut list.`;
+  return `Another app may already be using ${which}, so Quick ask is off. Pick a different shortcut, or close the other app and turn Quick ask on again.`;
+}
+
+export type CodeKind = 'prompt pack' | 'persona' | 'chat backup';
+export type CodeFailure = 'damaged' | 'wrong-kind' | 'newer' | 'too-large' | 'empty' | 'missing';
+
+/** A calm message for an imported code or backup that Orbit can't use. */
+export function importCodeMessage(kind: CodeKind, failure: CodeFailure, found?: CodeKind): string {
+  const article = kind === 'persona' ? 'This persona code' : kind === 'prompt pack' ? 'This prompt pack code' : 'This chat backup';
+  switch (failure) {
+    case 'damaged': return `${article} is damaged or incomplete. Copy the whole code again, then paste it.`;
+    case 'wrong-kind': return `This looks like a ${found ?? 'different'} code, not a ${kind}. Paste it where Orbit imports a ${found ?? 'code of that kind'}.`;
+    case 'newer': return `${article} comes from a newer version of Orbit. Update Orbit, then try again.`;
+    case 'too-large': return `${article} is too large to import. Share fewer items, then try again.`;
+    case 'empty': return `${article} is empty. Copy it again, then paste it.`;
+    case 'missing': return `No supported Orbit ${kind} code was found. Copy the whole code, including the part before the colon, then paste it.`;
+  }
+}
+
+/** Files too big or of an unsupported type use uploadTooLarge and unreadableFile in shared.ts. */
+export type AttachRejection = 'folder' | 'too-many' | 'empty';
+
+/** One calm line for a file that can't be attached, so the other files can still go through. */
+export function attachRejectionMessage(file: string, reason: AttachRejection, limit?: number): string {
+  switch (reason) {
+    case 'folder': return `${file} is a folder. Add the files inside it instead.`;
+    case 'too-many': return `${file} wasn't added because one message can take ${limit ?? 'only so many'} files. Send these first, then add the rest.`;
+    case 'empty': return `${file} is empty, so there's nothing to attach.`;
+  }
+}
+
+/** A quiet status when a copy button couldn't write to the clipboard. */
+export const copyFailedMessage = "Couldn't copy. Try again, or select the text and copy it yourself.";
+
+/** A calm message when the canvas preview can't load or draw. */
+export function previewErrorMessage(canRetry: boolean): string {
+  return canRetry ? "The preview couldn't load. Choose Retry, or check the code for mistakes."
+    : "The preview couldn't load. Check the code for mistakes, then open it again.";
+}

@@ -2,7 +2,7 @@ import { useRef, useState } from 'react';
 import { fileExtension, imageExtensions, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
   type Attachment, type Reply } from '../shared';
 import { Icon, Mark, OrbitIndicator } from './visuals';
-import { pickedFileMessage } from '../friendly-error';
+import { attachRejectionMessage, pickedFileMessage } from '../friendly-error';
 
 const imageTypes = new Set<string>(imageExtensions);
 
@@ -30,6 +30,11 @@ async function normalizeImage(file: File, png: boolean) {
 }
 
 export async function prepareUpload(file: File) {
+  if (!file.size) {
+    // A dropped folder shows up as an empty file that can't be read.
+    const readable = await file.arrayBuffer().then(() => true, () => false);
+    throw new Error(attachRejectionMessage(file.name, readable ? 'empty' : 'folder'));
+  }
   const extension = fileExtension(file.name);
   const kind = imageTypes.has(extension) || file.type.startsWith('image/') ? 'image'
     : extension === 'pdf' ? 'pdf' : extension === 'docx' ? 'docx' : 'text';
@@ -83,9 +88,9 @@ export function useUploads() {
     const slots = Math.max(0, maxDraftUploads - values.current.filter(row => !row.error).length);
     const accepted = files.slice(0, slots);
     const entries: UploadRow[] = accepted.map(file => ({ key: crypto.randomUUID(), name: file.name, source: file, stage: 'reading' }));
-    const rejected = files.length > accepted.length ? [{
-      key: crypto.randomUUID(), name: files[accepted.length].name, error: 'You can add up to 10 files to one message.',
-    }] : [];
+    const rejected = files.slice(accepted.length).map(file => ({
+      key: crypto.randomUUID(), name: file.name, error: attachRejectionMessage(file.name, 'too-many', maxDraftUploads),
+    }));
     publish([...values.current, ...entries, ...rejected]);
     for (const [index, entry] of entries.entries()) {
       if (values.current.some(item => item.key === entry.key)) await addOne(accepted[index], entry, threadId);

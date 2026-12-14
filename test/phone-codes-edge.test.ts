@@ -106,7 +106,7 @@ describe('chat backups', () => {
     expect(() => decodeChatBackup('  ')).toThrow(/empty/);
     expect(() => decodeChatBackup('{nope')).toThrow(/not a valid/);
     expect(() => decodeChatBackup(JSON.stringify({ format: 'other', conversations: [] }))).toThrow(/supported/);
-    expect(() => decodeChatBackup(JSON.stringify({ format: 'hydrogen-chat-backup', version: 2, conversations: [] }))).toThrow(/supported/);
+    expect(() => decodeChatBackup(JSON.stringify({ format: 'hydrogen-chat-backup', version: 2, conversations: [] }))).toThrow(/newer version/);
     expect(() => decodeChatBackup(JSON.stringify({ format: 'hydrogen-chat-backup', conversations: [{ id: 'a', messages: 'x' }] }))).toThrow(/damaged/);
     expect(() => decodeChatBackup(JSON.stringify({ format: 'hydrogen-chat-backup', conversations: [{ id: 'a', messages: [{ role: 'user', content: 3 }] }] }))).toThrow(/damaged/);
     expect(decodeChatBackup(pack(chatPrefix, { format: 'hydrogen-chat-backup', conversations: [] }))).toEqual([]);
