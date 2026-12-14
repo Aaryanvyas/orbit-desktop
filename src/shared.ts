@@ -366,6 +366,8 @@ export interface Orbit {
   aside(id: string, question: string): Promise<Reply<string>>;
   command(id: string, source: string): Promise<Reply<Thread>>;
   fleetAnswer(id: string, answer: string): Promise<Reply<void>>;
+  /** Add guidance to a task that is still working. It reaches the model with the next turn. */
+  fleetSteer(id: string, guidance: string): Promise<Reply<void>>;
   continuity(value: ContinuitySettings): Promise<Reply<void>>;
   startAct(id: string): Promise<Reply<Thread>>;
   restore(id: string, step: string): Promise<Reply<Thread>>;

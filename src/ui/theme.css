@@ -1185,3 +1185,13 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-runs { margin-top:6px; font-size:0.85rem; }
 .fleet-runs ol { margin:6px 0 0; padding-left:20px; color:var(--muted); }
 .fleet-form textarea.fleet-goal { font-family:inherit; font-size:0.95rem; line-height:1.5; }
+.fleet-steer { margin-top:8px; }
+.fleet-steer summary { cursor:pointer; color:var(--muted); font-size:13px; width:max-content; }
+.fleet-steer summary:hover { color:var(--text); }
+.fleet-steer form { display:grid; gap:8px; margin-top:8px; }
+.fleet-steer textarea { width:100%; box-sizing:border-box; resize:vertical; font:inherit; font-size:0.95rem; line-height:1.5; color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:6px; padding:8px 10px; }
+.fleet-steer-row { display:flex; align-items:center; justify-content:space-between; gap:12px; }
+.fleet-steer-row small { color:var(--faint); font-size:12px; }
+.fleet-guidance { margin-top:8px; padding:8px 12px; border-left:2px solid var(--accent); font-size:13px; }
+.fleet-guidance strong { font-weight:600; font-size:12px; color:var(--muted); }
+.fleet-guidance ul { margin:4px 0 0; padding-left:18px; }

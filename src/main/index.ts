@@ -1549,6 +1549,7 @@ function handleIpc() {
     return thread;
   });
   channel('fleetAnswer', (id, text) => requireFleet().answer(expectText(id, 128), expectText(text, 4000)));
+  channel('fleetSteer', (id, text) => requireFleet().steer(expectText(id, 128), expectText(text, 2000)));
   channel('continuity', async value => {
     const next = continuityOptions(value);
     if (!next) throw new Error('Choose on or off, and a stall limit from the list.');

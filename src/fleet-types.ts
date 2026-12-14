@@ -22,6 +22,9 @@ export interface FleetKey {
 }
 
 export type FleetTaskStatus = 'queued' | 'waiting-key' | 'running' | 'paused' | 'needs-attention' | 'done' | 'stopped';
+/** Limits on the owner's guidance for a running task. */
+export const steerLimits = { length: 2000, pending: 5, kept: 10 } as const;
+
 export type FleetHealth = 'healthy' | 'stalled' | 'drifting' | 'looping' | 'finished';
 
 export interface FleetTurn {
@@ -92,6 +95,10 @@ export interface FleetTask {
   consecutiveErrors: number;
   /** The instruction to send with the next turn. */
   pendingNudge: string;
+  /** Guidance the owner added that has not reached the model yet. Sent with the next turn. */
+  guidance?: string[];
+  /** Guidance the model has already received. Kept in the instructions for every later turn. */
+  steered?: string[];
   error?: string;
   createdAt: number;
   updatedAt: number;

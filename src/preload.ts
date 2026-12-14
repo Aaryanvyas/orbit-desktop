@@ -103,6 +103,7 @@ const orbit: Orbit = {
   aside: (id, question) => ipcRenderer.invoke('orbit:aside', id, question),
   command: (id, source) => ipcRenderer.invoke('orbit:commandRequest', id, source),
   fleetAnswer: (id, answer) => ipcRenderer.invoke('orbit:fleetAnswer', id, answer),
+  fleetSteer: (id, guidance) => ipcRenderer.invoke('orbit:fleetSteer', id, guidance),
   continuity: value => ipcRenderer.invoke('orbit:continuity', value),
   startAct: id => ipcRenderer.invoke('orbit:startAct', id),
   restore: (id, step) => ipcRenderer.invoke('orbit:restore', id, step),
