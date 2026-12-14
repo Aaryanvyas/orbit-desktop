@@ -1,5 +1,6 @@
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
+import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchLimits, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
 import { statusMessage } from '../friendly-error';
 import { presets, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
@@ -73,12 +74,12 @@ async function errorDetail(response: Response) {
 }
 
 async function requestAt(url: string, key: string | undefined, signal: AbortSignal, body?: object,
-  fetcher = fetch, connection?: Connection) {
+  fetcher = fetch, connection?: Connection, auth?: Record<string, string>) {
   let response: Response;
   try {
     response = await fetcher(url, {
       redirect: 'error', signal, method: body ? 'POST' : 'GET',
-      headers: { ...(key ? { Authorization: 'Bearer ' + key } : {}), ...(body ? { 'Content-Type': 'application/json' } : {}) },
+      headers: { ...(auth ?? (key ? { Authorization: 'Bearer ' + key } : {})), ...(body ? { 'Content-Type': 'application/json' } : {}) },
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
@@ -228,6 +229,39 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
   return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens };
 }
 
+/** Reads a searched reply from Anthropic's or Gemini's own API, with the cited pages listed after it. */
+export async function consumeNativeStream(kind: NativeKind, body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
+  onThinking: (text: string) => void = () => {}) {
+  let content = '', thinking = '', ended = false, input = 0, output = 0, total: number | undefined;
+  const sources = new Map<string, string>(), found = new Map<string, string>();
+  const add = (into: Map<string, string>) => (url: unknown, title: unknown) => {
+    if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url) || into.has(url) || into.size >= nativeSearchLimits.sources) return;
+    into.set(url, typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
+  };
+  const sink = {
+    text: (text: string) => { content += text; check(); onDelta(text); },
+    thinking: (text: string) => { thinking += text; check(); onThinking(text); },
+    source: add(sources),
+    tokens: (count: number, part: 'input' | 'output' | 'total') => { if (part === 'input') input = count; else if (part === 'output') output = count; else total = count; },
+    end: () => { ended = true; },
+  };
+  function check() { if (content.length + thinking.length > 1_000_000) throw new Error('The streamed reply exceeded the size limit.'); }
+  await readEvents(body, data => {
+    if (kind === 'anthropic') anthropicEvent(data, sink, add(found)); else geminiEvent(data, sink);
+    return kind === 'anthropic' && ended;
+  });
+  if (!ended) throw new Error('The stream ended before the model finished.');
+  // Anthropic cites the pages it quotes. Without a citation, the pages it searched are the next best list.
+  const cited = sources.size ? sources : found;
+  if (cited.size) {
+    const listed = sourceList(cited);
+    content += listed;
+    onDelta(listed);
+  }
+  const tokens = total ?? (input + output || undefined);
+  return { content, ...(thinking ? { thinking } : {}), calls: [] as ToolCall[], tokens };
+}
+
 /** The web pages a searched reply cited, as a Markdown list after the reply. */
 export function sourceList(sources: Map<string, string>) {
   const lines = [...sources].map(([url, title]) => {
@@ -287,19 +321,25 @@ export async function streamChat(connection: Connection, key: string | undefined
     };
   }
   const search = webSearchFields(connection);
+  const native = usesNativeSearch(connection) ? connection.kind : undefined;
   try {
-    const response = await request(connection, 'chat/completions', key, signal, {
-      model: connection.model, stream: true, ...reasoning(connection), ...search,
-      messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
-      // OpenAI search models take no function tools, so a searched reply goes without them.
-      ...(tools?.length && !('web_search_options' in search) ? { tools } : {}),
-    });
+    const response = native
+      ? await requestAt(nativeSearchUrl(native, providerUrl(connection.kind, connection.url), connection.model), key, signal,
+        native === 'anthropic' ? anthropicBody(connection, nativeTurns(visible, content), system) : geminiBody(nativeTurns(visible, content), system),
+        fetch, connection, nativeSearchHeaders(native, key))
+      : await request(connection, 'chat/completions', key, signal, {
+        model: connection.model, stream: true, ...reasoning(connection), ...search,
+        messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
+        // OpenAI search models take no function tools, so a searched reply goes without them.
+        ...(tools?.length && !('web_search_options' in search) ? { tools } : {}),
+      });
     if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
     try {
-      return await consumeStream(response.body, progress(onDelta), progress(onThinking), true);
+      return native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking))
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true);
     } catch {
       if (signal.aborted) {
         if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
@@ -308,4 +348,9 @@ export async function streamChat(connection: Connection, key: string | undefined
       throw new Error(hadOutput ? 'The reply stopped early.' : "The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
   } finally { clearWait(); }
+}
+
+/** Turns for a native searched reply: tool results are read as the owner's text, and tool calls are left out. */
+function nativeTurns(messages: readonly Message[], content: Awaited<ReturnType<typeof attachmentContent>>) {
+  return messages.map((message, index) => ({ role: message.role === 'assistant' ? 'assistant' as const : 'user' as const, content: content[index] }));
 }

@@ -76,7 +76,8 @@ export interface Connection {
 export function webSearchProblem(kind: ProviderKind, model: string): string | undefined {
   if (kind === 'openrouter') return undefined;
   if (kind === 'openai') return /search/i.test(model) ? undefined : 'Choose an OpenAI search model, such as one whose name ends in -search-preview or -search-api.';
-  if (kind === 'anthropic' || kind === 'google') return presets[kind].label + ' does not offer web search through the endpoint Orbit uses. Use OpenRouter or an OpenAI search model.';
+  // Anthropic and Gemini search through their own APIs. See native-search.ts.
+  if (kind === 'anthropic' || kind === 'google') return undefined;
   return 'Local and custom servers do not search the web.';
 }
 
