@@ -32,6 +32,14 @@ describe('status and checkpoint parsing', () => {
     expect(parseStatus('no status here')).toBeUndefined();
   });
 
+  it('recognizes only a final uppercase inline marker and leaves it out of checkpoints', () => {
+    expect(parseStatus('First step. STATUS: CONTINUE')).toBe('continue');
+    expect(parseStatus('STATUS: CONTINUE\nFinished. **STATUS: DONE**\n')).toBe('done');
+    expect(parseStatus('Current status: done')).toBeUndefined();
+    expect(parseStatus('Print STATUS: DONE when finished.')).toBeUndefined();
+    expect(extractCheckpoint('CHECKPOINT: Total 43. STATUS: CONTINUE')).toBe('Total 43.');
+  });
+
   it('pulls the latest checkpoint section and leaves out the status line', () => {
     const text = 'Did a step.\nCHECKPOINT:\nDone: parsed logs.\nRemaining: write report.\nSTATUS: CONTINUE';
     expect(extractCheckpoint(text)).toBe('Done: parsed logs.\nRemaining: write report.');

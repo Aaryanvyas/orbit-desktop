@@ -17,6 +17,17 @@ describe('chat continuity', () => {
     expect(stripStatus('No status here')).toBe('No status here');
   });
 
+  it('continues a plan when the model appends the status to the last sentence', () => {
+    const step = '2. Choose programming language and development environment for the calculator.';
+    const latest = step + ' STATUS: CONTINUE';
+    expect(continuationFor({ goal: 'Design a calculator', replies: [], latest, used: 1, allowed: true }).action).toBe('continue');
+    expect(stripStatus(latest)).toBe(step);
+    expect(stripStatus(step + ' **STATUS: DONE**  ')).toBe(step);
+    for (const literal of ['Current status: done', 'Write STATUS: DONE in this file.', 'Use `STATUS: CONTINUE`']) {
+      expect(stripStatus(literal)).toBe(literal);
+    }
+  });
+
   it('continues after a reply that asks to continue, with a nudge', () => {
     const decision = continuationFor({ goal, replies: [{ text: long('Reading the billing files. '), status: 'done' }],
       latest: 'Reading the billing files.\nSTATUS: CONTINUE', used: 0, allowed: true });
