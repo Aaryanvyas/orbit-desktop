@@ -17,8 +17,8 @@ function isLocal(kind: ProviderKind): kind is LocalProviderKind {
 }
 
 function setupError(message: string, kind: ProviderKind) {
-  if (/rate limited|429/.test(message)) return 'The provider is rate limited or out of quota. Check your quota or try again later.';
-  if (/rejected the API key|denied access/.test(message)) return 'The provider rejected access. Check your API key and whether it can use this model.';
+  if (/rate limited|hit a limit|429/.test(message)) return 'The provider is rate limited or out of quota. Check your quota or try again later.';
+  if (/rejected the API key|turned down the API key|denied access/.test(message)) return 'The provider rejected access. Check your API key and whether it can use this model.';
   if (/rejected the request \(404\)/.test(message)) return 'The model or endpoint was not found. Check the base URL and the model ID.';
   if (isLocal(kind) && /not listening|nothing is listening|too long|could not reach/i.test(message)) {
     return 'Could not reach ' + presets[kind].label + '. Start its local server and try again.';

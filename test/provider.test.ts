@@ -122,8 +122,8 @@ it.each(['reasoning_content', 'reasoning'])('streams %s separately from the answ
 it.each([
   [undefined, '', "Can't reach Mock. Make sure it's running, then try again."],
   [409, 'no models loaded', 'Mock is running, but no model is loaded. Load one, then try again.'],
-  [401, '', "Mock didn't accept the API key. Check it in Settings."],
-  [403, '', "Mock didn't accept the API key. Check it in Settings."],
+  [401, '', "Mock turned down the API key. Check it in Settings > Model connection."],
+  [403, '', "Mock turned down the API key. Check it in Settings > Model connection."],
   [429, '', "Mock says you've hit a limit. Wait a minute, then try again."],
   [400, 'This model does not support images', "This model can't read images. Pick a vision model, or remove the image."],
 ])('explains provider failures without reflecting the response', (status, detail, message) => {
@@ -137,7 +137,7 @@ it('explains a wrong endpoint and a closed loopback listener', async () => {
     response.end('unused route');
   });
   await expect(streamChat(connection, undefined, [], AbortSignal.timeout(1000), () => {}))
-    .rejects.toThrow("Couldn't find the model server at that address. Check the address and model in Settings.");
+    .rejects.toThrow("Couldn't find the model server at that address. Check the address and model in Settings > Model connection.");
   await new Promise<void>(resolve => { server!.close(() => resolve()); server!.closeAllConnections(); });
   server = undefined;
   await expect(streamChat(connection, undefined, [], AbortSignal.timeout(1000), () => {}))
@@ -152,7 +152,7 @@ it('handles hosted-style unauthorized replies through a loopback test double', a
     response.end('This server echoed ' + value);
   });
   await expect(streamChat(connection, value, [], AbortSignal.timeout(1000), () => {}))
-    .rejects.toThrow("Mock didn't accept the API key. Check it in Settings.");
+    .rejects.toThrow("Mock turned down the API key. Check it in Settings > Model connection.");
 });
 
 it('reports the first-token wait while leaving Stop available', async () => {
