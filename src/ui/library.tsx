@@ -1,8 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
 import { ErrorNote } from './error-note';
 import { moveFocus } from './keyboard';
+import { itemName } from './personal';
 
 export function Library({ data, update, close, usePrompt, initial = 'prompts' }: {
   data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void;
@@ -15,11 +16,14 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
   const [status, setStatus] = useState('');
   const [error, setError] = useState(false);
   const [backupPending, setBackupPending] = useState(false);
+  const [codeInvalid, setCodeInvalid] = useState(false);
+  const codeField = useRef<HTMLTextAreaElement>(null);
   function note(text: string, failed = false) { setStatus(text); setError(failed); }
   async function fromCode() {
     if (tab === 'backups') return;
     const result = await window.orbit.importCode(tab, code);
-    if (!result.ok) { note(result.error, true); return; }
+    if (!result.ok) { note(result.error, true); setCodeInvalid(true); codeField.current?.focus(); return; }
+    setCodeInvalid(false);
     update(result.value); setCode(''); note(tab === 'prompts' ? 'Prompt pack imported.' : 'Persona added to the library.');
   }
   async function copy(type: 'prompts' | 'persona', name?: string) {
@@ -39,11 +43,11 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
   }
   return <section className="settings scroll"><div className="page-inner">
     <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import Android chats.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
-    <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
-    {status && (error ? <ErrorNote error={status}/> : <p className="page-notice" role="status">{status}</p>)}
+    <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); setCodeInvalid(false); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
+    {status && (error ? <ErrorNote id="library-error" error={status}/> : <p className="page-notice" role="status">{status}</p>)}
     {tab === 'prompts' && <>
       <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Saved prompts</h2><p>Use a prompt to put it in the composer.</p></div></div>
-        <div className="saved-list">{data.prompts.map(prompt => <button key={prompt.text} className="saved-item" onClick={() => usePrompt(prompt.text)}><span><strong>{prompt.title}</strong><small>{prompt.text}</small></span><Icon name="send" size={16}/></button>)}
+        <div className="saved-list">{data.prompts.map(prompt => <button key={prompt.text} className="saved-item" aria-label={'Use prompt ' + itemName(prompt.title || prompt.text)} onClick={() => usePrompt(prompt.text)}><span><strong>{prompt.title}</strong><small>{prompt.text}</small></span><Icon name="send" size={16}/></button>)}
           {!data.prompts.length && <p className="muted">No saved prompts yet. Write one and choose Save prompt, or import a prompt pack.</p>}</div>
         <form className="prompt-editor" onSubmit={event => {
           event.preventDefault();
@@ -54,19 +58,23 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
         }}>
           <label>Title<input value={title} onChange={event => setTitle(event.target.value)} maxLength={60} placeholder="Optional name"/></label>
           <label>Prompt<textarea value={body} onChange={event => setBody(event.target.value)} maxLength={4000} rows={2} placeholder="Enter a prompt you use often"/></label>
-          <div className="form-actions"><button type="button" className="secondary" disabled={!data.prompts.length} onClick={() => void copy('prompts')}>Copy prompt pack</button><button className="primary" disabled={!body.trim()}>Save prompt</button></div>
+          <div className="form-actions"><button type="button" className="secondary" disabled={!data.prompts.length} aria-describedby={data.prompts.length ? undefined : 'prompt-pack-reason'} onClick={() => void copy('prompts')}>Copy prompt pack</button><button className="primary" disabled={!body.trim()} aria-describedby={body.trim() ? undefined : 'save-prompt-reason'}>Save prompt</button></div>
+          {!data.prompts.length && <p id="prompt-pack-reason" className="visually-hidden">Save a prompt first to copy a prompt pack.</p>}
+          {!body.trim() && <p id="save-prompt-reason" className="visually-hidden">Enter a prompt to save it.</p>}
         </form>
       </section>
     </>}
     {tab === 'persona' && <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="bulb"/></span><div><h2>Personas</h2><p>Choose the instructions to use for new chats.</p></div></div><div className="saved-list">
-      {data.personas.map(persona => <div className="persona-item" key={persona.name}><span><strong>{persona.name}</strong><small>{persona.tagline || 'Imported Orbit persona'}</small></span><button className="secondary" onClick={() => void copy('persona', persona.name)}>Copy code</button><button className="primary" aria-pressed={persona.name === data.activePersona} onClick={() => {
+      {data.personas.map(persona => <div className="persona-item" key={persona.name}><span><strong>{persona.name}</strong><small>{persona.tagline || 'Imported Orbit persona'}</small></span><button className="secondary" aria-label={'Copy code for persona ' + itemName(persona.name)} onClick={() => void copy('persona', persona.name)}>Copy code</button><button className="primary" aria-label={(persona.name === data.activePersona ? 'In use: ' : 'Use in new chats: ') + itemName(persona.name)} aria-pressed={persona.name === data.activePersona} onClick={() => {
         void window.orbit.persona(persona.name === data.activePersona ? undefined : persona.name).then(result => result.ok ? update(result.value) : note(result.error, true));
       }}>{persona.name === data.activePersona ? 'In use' : 'Use in new chats'}</button></div>)}
       {!data.personas.length && <p className="muted">No personas yet. Copy a persona code from Orbit on Android and import it below.</p>}
     </div></section>}
     {tab !== 'backups' ? <section className="setting-card"><form className="prompt-editor" onSubmit={event => { event.preventDefault(); void fromCode(); }}>
-      <label>{tab === 'prompts' ? 'Import an Orbit prompt pack' : 'Import an Orbit persona'}<textarea value={code} onChange={event => setCode(event.target.value)} placeholder={tab === 'prompts' ? 'orbit-prompts:v1:…' : 'orbit-persona:v1:…'} rows={2} maxLength={124000}/></label>
-      <div className="form-actions align-end"><button className="primary" disabled={!code.trim()}>Import code</button></div>
+      <label>{tab === 'prompts' ? 'Import an Orbit prompt pack' : 'Import an Orbit persona'}<textarea ref={codeField} value={code} aria-invalid={codeInvalid || undefined} aria-describedby={codeInvalid && error ? 'library-error' : undefined}
+        onChange={event => { setCode(event.target.value); setCodeInvalid(false); }} placeholder={tab === 'prompts' ? 'orbit-prompts:v1:…' : 'orbit-persona:v1:…'} rows={2} maxLength={124000}/></label>
+      <div className="form-actions align-end"><button className="primary" disabled={!code.trim()} aria-describedby={code.trim() ? undefined : 'import-code-reason'}>Import code</button></div>
+      {!code.trim() && <p id="import-code-reason" className="visually-hidden">Paste a share code to import it.</p>}
     </form></section> : <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="file"/></span><div><h2>Import Android chats</h2><p>Choose an Orbit chat backup JSON file. Existing chats stay in your library.</p></div></div><button className="primary" disabled={backupPending} onClick={() => void importBackup()}>Choose a backup</button></section>}
   </div></section>;
 }
@@ -137,7 +145,7 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Folders your phone can use</h2><p>Phone coding tasks stay in shared folders. Task controls determine which tools require approval.</p></div></div>
       {status?.folders?.length ? <ul className="phone-list">{status.folders.map(folder => <li key={folder.id}><span><strong>{folder.name}</strong><span className="muted">{folder.path}</span></span>
-        <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneRemoveFolder(folder.id))}>Remove</button></li>)}</ul>
+        <button className="secondary" disabled={busy} aria-label={'Remove folder ' + itemName(folder.name)} onClick={() => void act(() => window.orbit.phoneRemoveFolder(folder.id))}>Remove</button></li>)}</ul>
         : <p className="muted">No folders yet. Choose Add a folder to let your phone work in one.</p>}
       <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
@@ -154,14 +162,15 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       </div> : <>
         {expired && <p className="muted" role="status">{pairingExpiredNote}</p>}
         {status && !status.enabled && <p className="muted">Turn on Let paired phones connect to show a pairing code.</p>}
-        <button className="primary" disabled={busy || !status?.listening} onClick={() => void act(() => window.orbit.phonePair())}>Show pairing code</button></>}
-      {!status?.listening && <p className="muted">Turn on phone access first.</p>}
+        <button className="primary" disabled={busy || !status?.listening} aria-describedby={status?.listening ? undefined : 'pair-reason'}
+          onClick={() => void act(() => window.orbit.phonePair())}>Show pairing code</button></>}
+      {!status?.listening && <p id="pair-reason" className="muted">Turn on phone access first.</p>}
     </section>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="phone"/></span><div><h2>Paired phones</h2><p>Check that the code matches the one your phone shows. Revoke a phone you lose or no longer use.</p></div></div>
       {status?.devices?.length ? <ul className="phone-list">{status.devices.map(device => <li key={device.id}><span><strong>{device.name}</strong>
         <span className="muted">{device.connected ? 'Connected now' : ago(device.lastSeen)} · {device.fingerprint}</span></span>
-        <button className="secondary danger-text" disabled={busy} onClick={() => void act(() => window.orbit.phoneRevoke(device.id))}>Revoke</button></li>)}</ul>
+        <button className="secondary danger-text" disabled={busy} aria-label={'Revoke phone ' + itemName(device.name)} onClick={() => void act(() => window.orbit.phoneRevoke(device.id))}>Revoke</button></li>)}</ul>
         : <p className="muted">No phones are paired.</p>}
     </section></>}
   </div></section>;

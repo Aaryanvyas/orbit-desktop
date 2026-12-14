@@ -7,6 +7,9 @@ import { ErrorNote } from './error-note';
 type Card = { model: string; reply?: Message; streaming?: boolean; waiting?: boolean; error?: string };
 type Actions = { keep: () => void; busy: boolean; save: (text: string) => void; canvas: (item: CanvasItem) => void };
 
+/** Why Keep this one is unavailable while a reply is still arriving or being kept. */
+export const keepWait = 'Available once both replies finish';
+
 function ReplyCard({ model, reply, streaming, waiting, error, keep, busy, save, canvas }: Card & Actions) {
   const characters = [...model];
   const suffixLength = characters.length > 16 ? 8 : 0;
@@ -18,7 +21,8 @@ function ReplyCard({ model, reply, streaming, waiting, error, keep, busy, save, 
       <span className="compare-name" title={model} aria-hidden="true">
         <span>{characters.slice(0, split).join('')}</span><span>{characters.slice(split).join('')}</span>
       </span>
-      <button type="button" className="secondary" disabled={busy} onClick={keep}>Keep this one</button>
+      <button type="button" className="secondary" disabled={busy} onClick={keep} aria-label={'Keep this one, the reply from ' + model}
+        title={busy ? keepWait : undefined}>Keep this one</button>
     </header>
     <div className="compare-body">
       {streaming && <OrbitIndicator writing={Boolean(reply?.text)} size={18}/>}

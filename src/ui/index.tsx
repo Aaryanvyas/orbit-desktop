@@ -40,9 +40,7 @@ import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
 import { Library, Phone, phoneDot } from './library';
-import { Fleet } from './fleet';
 import { Palette, type PaletteAction } from './palette';
-import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
 import { fontVariables } from '../preferences';
 import { moveFocus, nextIndex } from './keyboard';
@@ -55,6 +53,8 @@ const QuickPanel = lazy(() => import('./quick-panel'));
 const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
+const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
+const Fleet = lazy(() => import('./fleet').then(({ Fleet }) => ({ default: Fleet })));
 
 const blankData: AppData = { theme: 'dark', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
 const fixture = new URLSearchParams(location.search).get('fixture');
@@ -1119,7 +1119,7 @@ function App() {
     {opening || loadError ? <main className="startup-state">
       {opening ? <p role="status">Opening Orbit…</p> : <><p role="alert">{loadError}</p>
         <button className="primary" onClick={() => { setLoadError(''); setOpening(true); setLoadAttempt(loadAttempt + 1); }}>Try again</button></>}
-    </main> : <Onboarding connections={data.connections} onFinish={finishSetup} onSkip={() => finishSetup()}/>}
+    </main> : <Suspense fallback={<p role="status">Opening Orbit…</p>}><Onboarding connections={data.connections} onFinish={finishSetup} onSkip={() => finishSetup()}/></Suspense>}
   </div>;
   return <div className="app-shell">
     <a className="skip-workspace" href="#orbit-main" onClick={event => {
@@ -1258,8 +1258,8 @@ function App() {
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
           view === 'library' ? <Library data={data} update={setData} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
           view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
-          view === 'fleet' ? <Fleet policy={data.externalPolicy} change={(key, permission) => setData(old => ({ ...old,
-            externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/> : <>
+          view === 'fleet' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading fleet…</div></section>}><Fleet policy={data.externalPolicy} change={(key, permission) => setData(old => ({ ...old,
+            externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/></Suspense> : <>
           {thread?.temporary && <div className="temporary-banner"><span><Icon name="temporary" size={16}/>Temporary chat. It won't be saved.</span></div>}
           {thread?.workspace && <div className="scope-bar"><Icon name="folder" size={16}/><span title={thread.workspace}>{thread.workspace}</span><button className="secondary" onClick={() => void showFiles()}>Browse files</button>{thread.instructions && <button className="secondary" onClick={() => { setFiles(undefined); setPreview({ title: 'Notes for Orbit', text: thread.instructions! }); }}>Notes</button>}</div>}
           {!historyDismissed && data.historyNotice && <div className="history-notice voice-notice" role="status">

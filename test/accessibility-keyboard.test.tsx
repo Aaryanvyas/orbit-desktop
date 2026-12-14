@@ -114,7 +114,7 @@ describe('error and status announcements', () => {
   it('announces errors as alerts on the settings, project, library and quick ask screens', () => {
     expect(source('settings.tsx')).toContain("role={failed ? 'alert' : 'status'}");
     expect(source('projects.tsx')).toContain('<ErrorNote error={error}/>');
-    expect(source('library.tsx')).toContain('<ErrorNote error={status}/>');
+    expect(source('library.tsx')).toContain('<ErrorNote id="library-error" error={status}/>');
     expect(source('error-note.tsx')).toContain('role="alert"');
     expect(source('quick-panel.tsx')).toContain('<ErrorNote error={error || reply?.error || \'\'} name={info.model} className="reply-error"/>');
   });

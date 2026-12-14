@@ -3,6 +3,13 @@ import type { AppData, MemoryItem, PersonalSettings, Thread } from '../shared';
 import { Icon } from './visuals';
 import { ErrorNote } from './error-note';
 
+/** Shortens an item's text so an action button can name it without reading out a whole paragraph. */
+export function itemName(text: string, limit = 60) {
+  const flat = text.replace(/\s+/g, ' ').trim();
+  if (!flat) return 'without a name';
+  return flat.length > limit ? flat.slice(0, limit - 3).trimEnd() + '...' : flat;
+}
+
 interface SettingsProps { data: AppData; update: (next: AppData) => void }
 
 export function Personal({ data, update }: SettingsProps) {
@@ -44,7 +51,7 @@ export function Memory({ data, update }: SettingsProps) {
     <label className="checkbox"><input type="checkbox" role="switch" checked={Boolean(data.useMemory)}
       onChange={event => void toggle(event.target.checked)}/> Use memory in chats</label>
     <div className="memory-list">{data.memory?.map(item => <div key={item.id}><p>{item.text}</p>
-      <button type="button" className="icon-plain danger-text" aria-label="Delete memory" title="Delete memory"
+      <button type="button" className="icon-plain danger-text" aria-label={'Delete memory ' + itemName(item.text)} title="Delete memory"
         onClick={() => void remove(item)}><Icon name="close" size={16}/></button>
     </div>)}</div>
     {!data.memory?.length && <p className="muted">Nothing saved yet. Choose Remember this on a message to add it here.</p>}
@@ -57,8 +64,8 @@ export function ArchivedChats({ chats, unarchive, remove }: {
 }) {
   return <section className="setting-card"><div className="section-label"><h2>Archived chats</h2></div>
     {chats.map(chat => <div className="archived-chat" key={chat.id}><span>{chat.title}</span>
-      <button type="button" className="secondary" onClick={() => unarchive(chat)}>Unarchive</button>
-      <button type="button" className="secondary danger-text" onClick={() => remove(chat)}>Delete</button>
+      <button type="button" className="secondary" aria-label={'Unarchive chat ' + itemName(chat.title)} onClick={() => unarchive(chat)}>Unarchive</button>
+      <button type="button" className="secondary danger-text" aria-label={'Delete chat ' + itemName(chat.title)} onClick={() => remove(chat)}>Delete</button>
     </div>)}
     {!chats.length && <p className="muted">No archived chats.</p>}
   </section>;

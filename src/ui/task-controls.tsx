@@ -63,9 +63,10 @@ export function TaskControls({ thread, connection, close, save, reads }: {
       <h3>Project hooks</h3>
       {info && !info.hooks.length && <small>Add commands to .orbit/hooks.json to check tools or continue a task.</small>}
       {info?.hooks.map((hook, index) => <div key={index}>{hook.event} · {hook.timeout / 1000} s<pre>{hook.command}</pre></div>)}
-      {!!info?.hooks.length && <small>Trusted commands run locally with your account and can change files. Review the scripts they call.</small>}
+      {!!info?.hooks.length && <small id="hook-trust-note">Trusted commands run locally with your account and can change files. Review the scripts they call.</small>}
       {info && (!!info.hooks.length || value.trusted) && <label>Trust these hooks for this task
         <input type="checkbox" checked={!!value.trusted && value.trusted === info.digest}
+          aria-describedby={info.hooks.length ? 'hook-trust-note' : undefined}
           onChange={event => set({ ...value, trusted: event.target.checked ? info.digest : undefined })}/></label>}
     </>}
     <footer>
