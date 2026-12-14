@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Connection, Thread } from '../shared';
 import { efforts, modelKey, permissions, permissionFor, type Options, type ProjectControls, type Effort } from '../preferences';
+import { ErrorNote } from './error-note';
 
 const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
   edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent' };
@@ -68,7 +69,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
           onChange={event => set({ ...value, trusted: event.target.checked ? info.digest : undefined })}/></label>}
     </>}
     <footer>
-      {error && <p role="alert" className="error">{error}</p>}
+      {error && <ErrorNote error={error}/>}
       <button type="submit" className="primary">Save changes</button>
     </footer>
   </form></div>;

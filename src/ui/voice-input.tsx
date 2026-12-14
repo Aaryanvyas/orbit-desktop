@@ -4,8 +4,8 @@ import { Icon } from './visuals';
 
 const errors: Record<DictationError, string> = {
   no_recognizer: 'Voice typing needs a Windows speech recognizer for your language. Add one in Windows Settings, Time and language, Speech.',
-  no_microphone: "Orbit can't use the microphone. Turn on microphone access for desktop apps in Windows Settings.",
-  failed: 'Voice typing stopped. Try again.',
+  no_microphone: "Orbit can't use a microphone. Check that one is connected, and that microphone access for desktop apps is on in Windows Settings, Privacy and security.",
+  failed: 'The Windows speech service stopped. Try again, and if it keeps happening, restart Orbit.',
   silence: "Didn't catch that. Try again.",
 };
 
@@ -126,7 +126,7 @@ export function VoiceDraft({ recording }: { recording: Recording }) {
   const text = withWords(recording.base, recording.words);
   const preview = withWords(text, recording.guess).slice(text.length);
   return <div className="voice-draft" role="textbox" aria-label="Message Orbit" aria-readonly="true">
-    {text || preview ? <>{text}<span>{preview}</span></> : <span>Listening</span>}
+    {text || preview ? <>{text}<span>{preview}</span></> : <span>{recording.phase === 'starting' ? 'Starting the microphone...' : 'Listening...'}</span>}
   </div>;
 }
 

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import type { Message, Thread } from '../shared';
 import type { QuickInfo } from '../quick-ask';
 import { Icon, OrbitIndicator, RenderMessage, ThoughtLine } from './visuals';
+import { ErrorNote } from './error-note';
 
 const idleInfo: QuickInfo = { theme: 'system' };
 
@@ -102,7 +103,7 @@ export default function QuickPanel() {
       <ThoughtLine text={reply?.thinking} milliseconds={reply?.thinkingMs}/>
       {reply?.role === 'assistant' && reply.text && <div className="markdown" aria-live="polite" aria-busy={busy}><RenderMessage text={reply.text}/></div>}
       {reply?.status === 'cancelled' && <p className="stopped-reply" role="status">Stopped</p>}
-      {(error || reply?.error) && <p className="reply-error" role="alert">{error || reply?.error}</p>}
+      {(error || reply?.error) && <ErrorNote error={error || reply?.error || ''} name={info.model} className="reply-error"/>}
       {thread && !busy && <div className="quick-actions">
         {reply?.status === 'error' && <button type="button" className="secondary" disabled={Boolean(draft.trim())}
           onClick={() => void send(question)}>Try again</button>}

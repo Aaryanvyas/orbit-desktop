@@ -536,7 +536,7 @@ export class Fleet {
         task.status = 'needs-attention';
         task.health = assessment.health;
         task.healthNote = assessment.note;
-        task.error = `The task kept ${assessment.health === 'looping' ? 'repeating itself' : 'drifting from the goal'} after ${this.#maxInterventions} corrections.`;
+        task.error = `The task kept ${assessment.health === 'looping' ? 'repeating itself' : 'drifting from the goal'} after ${this.#maxInterventions} corrections. Make the goal more specific, then choose Resume.`;
         return;
       }
       task.status = 'queued';
@@ -567,7 +567,7 @@ export class Fleet {
       task.lastActivity = at;
       if (task.stalls > this.#maxStalls) {
         task.status = 'needs-attention';
-        task.error = `The model stopped responding ${task.stalls} times in a row.`;
+        task.error = `The model stopped responding ${task.stalls} times in a row. Check the provider or the key, then choose Resume.`;
         return;
       }
       const delay = retryDelayMs(task.stalls);
@@ -594,7 +594,8 @@ export class Fleet {
     }
     if (outcome.kind === 'rejected') {
       task.status = 'queued';
-      task.healthNote = 'A key was rejected and has been turned off. Trying another key.';
+      task.healthNote = outcome.credit ? 'A key ran out of credit and has been turned off. Trying another key.'
+        : 'A key was rejected and has been turned off. Trying another key.';
       return;
     }
     task.consecutiveErrors += 1;

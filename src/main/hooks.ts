@@ -4,6 +4,7 @@ import { stat } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { commandEnvironment, stopCommandTree } from './shell';
 import type { Workspace } from './workspace';
+import { hookErrorMessage } from '../friendly-error';
 
 type EventName = 'PreToolUse' | 'Stop';
 interface Hook { event: EventName; command: string; args: string[]; timeout: number }
@@ -36,7 +37,7 @@ async function resolvedCommand(command: string, directory: string) {
     const file = join(base, command + suffix);
     if (await stat(file).then(value => value.isFile(), () => false)) return file;
   }
-  throw new Error('A hook command was not found. Choose an installed program or specify its path.');
+  throw new Error(hookErrorMessage('missing'));
 }
 
 /** Bind trust to directly referenced workspace scripts as well as the command line. */
@@ -76,6 +77,7 @@ function invoke(cwd: string, hook: Hook, input: object, signal?: AbortSignal) {
       env: commandEnvironment(), stdio: ['pipe', 'pipe', 'ignore'] });
     let output = '';
     let failed = false;
+    let failure: 'timeout' | 'exit' | 'missing' = 'exit';
     const fail = () => {
       if (failed) return;
       failed = true;
@@ -85,9 +87,13 @@ function invoke(cwd: string, hook: Hook, input: object, signal?: AbortSignal) {
       child.stdin.destroy();
       stopCommandTree(child);
     };
-    const timer = setTimeout(fail, hook.timeout);
+    const timer = setTimeout(() => { failure = 'timeout'; fail(); }, hook.timeout);
     signal?.addEventListener('abort', fail, { once: true });
-    child.once('error', fail);
+    child.once('error', error => {
+      const code = (error as { code?: unknown }).code;
+      if (code === 'ENOENT' || code === 'EACCES') failure = 'missing';
+      fail();
+    });
     child.stdin.on('error', () => {});
     child.stdout.setEncoding('utf8').on('data', chunk => {
       output += chunk;
@@ -96,7 +102,7 @@ function invoke(cwd: string, hook: Hook, input: object, signal?: AbortSignal) {
     child.once('close', code => {
       clearTimeout(timer);
       signal?.removeEventListener('abort', fail);
-      if (failed || code !== 0) reject(new Error('The project hook stopped this step. Check the command and its timeout.'));
+      if (failed || code !== 0) reject(new Error(hookErrorMessage(failure, hook.timeout)));
       else resolve(output.trim());
     });
     child.stdin.end(JSON.stringify(input) + '\n');
@@ -114,7 +120,7 @@ export async function runHooks(scope: Workspace, trusted: string | undefined, ev
     const text = await invoke(scope.directory, hook, { event, ...input }, signal);
     if (!text) continue;
     let result;
-    try { result = JSON.parse(text); } catch { throw new Error('The hook must return JSON or no output.'); }
+    try { result = JSON.parse(text); } catch { throw new Error(hookErrorMessage('output')); }
     if (event === 'PreToolUse' && (result?.block === true || result?.decision === 'block')) {
       throw new Error('The project hook blocked this tool.');
     }

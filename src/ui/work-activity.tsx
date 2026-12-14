@@ -1,6 +1,7 @@
 import type { ToolStep } from '../shared';
 import { StepStatus } from './utility-panels';
 import { ChangePreview } from './diff';
+import { subagentErrorMessage } from '../friendly-error';
 
 export function activitySummary(steps: readonly ToolStep[]) {
   const completed = steps.filter(step => step.status === 'approved').length;
@@ -40,7 +41,8 @@ export function WorkActivity({ steps }: { steps: readonly ToolStep[] }) {
               {step.params.path && <p>File: <code>{String(step.params.path)}</code></p>}
               {step.params.command && <p>Command: <code>{String(step.params.command)}</code></p>}
               {step.changes?.length ? <ChangePreview changes={step.changes}/> : null}
-              {step.output && <pre className="scroll">{step.output}</pre>}
+              {step.name === 'delegate' && step.status === 'failed' && step.output ? <SubagentFailure name={String(step.params.agent)} error={step.output}/>
+                : step.output && <pre className="scroll">{step.output}</pre>}
               {step.status === 'pending' && <p>Review the exact action below before granting approval.</p>}
             </div>
           </details>
@@ -48,4 +50,10 @@ export function WorkActivity({ steps }: { steps: readonly ToolStep[] }) {
       </ol> : <p className="work-empty-activity">No computer actions yet. Plans and reviewable steps appear here as they happen.</p>}
     </details>
   </section>;
+}
+
+/** A sub-agent that could not finish, in plain words, with the raw text kept in the tooltip. */
+export function SubagentFailure({ name, error }: { name: string; error: string }) {
+  const { message, detail } = subagentErrorMessage(name, error);
+  return <p className="error" role="alert" title={detail && detail !== message ? detail : undefined}>{message}</p>;
 }

@@ -8,6 +8,7 @@ import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 import { ErrorNote } from './error-note';
+import { friendlyError } from '../friendly-error';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
 
@@ -23,6 +24,12 @@ const keyLabels: Record<FleetKey['state'], string> = {
   busy: 'In use',
   cooling: 'Resting',
   disabled: 'Off',
+};
+
+/** Tooltips that say what each key state means and what happens next. */
+export const keyHints: Partial<Record<FleetKey['state'], string>> = {
+  cooling: 'The provider asked Orbit to wait. Orbit uses this key again when the wait ends.',
+  disabled: 'Orbit does not use this key. Choose Turn on to use it again.',
 };
 
 const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 1 });
@@ -83,6 +90,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [autoAccepted, setAutoAccepted] = useState(false);
   const [mcp, setMcp] = useState<McpStatus>();
   const [checking, setChecking] = useState<string>();
+  const [loadError, setLoadError] = useState('');
 
   async function refreshMcp() {
     const result = await window.orbit.mcpStatus();
@@ -96,7 +104,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   }
   async function refresh() {
     const result = await window.orbit.fleetSnapshot();
-    if (result.ok) setSnapshot(result.value);
+    if (result.ok) { setSnapshot(result.value); setLoadError(''); }
+    else setLoadError(result.error);
   }
   async function run<T>(work: () => Promise<Result<T>>, done?: (value: T) => void) {
     setBusy(true);
@@ -122,6 +131,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
     {notice && <ErrorNote error={notice}/>}
+    {loadError && <ErrorNote error={loadError}/>}
 
     <div className="fleet-summary" role="group" aria-label="Fleet totals">
       <Stat label="Running" value={totals ? `${totals.running} of ${snapshot?.concurrency ?? 0}` : '…'}/>
@@ -161,11 +171,12 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           })}>Add keys</button>
         </div>
       </div>
-      {keys.length === 0 && <p className="fleet-note">No keys yet. Paste one or more keys above, then choose Add keys.</p>}
+      {!snapshot && !loadError && <p className="fleet-note" role="status">Loading keys...</p>}
+      {snapshot && keys.length === 0 && <p className="fleet-note">No keys yet. Paste one or more keys above, then choose Add keys.</p>}
       {keys.length > 0 && <ul className="fleet-keys" aria-label="Saved keys">
         {keys.map(key => <li key={key.id}>
           <span className="fleet-key-name"><strong>{key.label}</strong><small>{presets[key.provider].label} · {key.mask}</small></span>
-          <span className={'fleet-pill ' + key.state}>{keyLabels[key.state]}{key.state === 'cooling' && key.cooldownUntil ? ` · ${formatWait(key.cooldownUntil - now)}` : ''}</span>
+          <span className={'fleet-pill ' + key.state} title={keyHints[key.state]}>{keyLabels[key.state]}{key.state === 'cooling' && key.cooldownUntil ? ` · ${formatWait(key.cooldownUntil - now)}` : ''}</span>
           <span className="fleet-key-usage">{key.requests} requests · {compact.format(key.tokens)} tokens{key.rateLimits ? ` · ${key.rateLimits} limits` : ''}</span>
           {key.disabledReason && <span className="fleet-key-note">{key.disabledReason}</span>}
           <span className="fleet-row-actions">
@@ -242,7 +253,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
         <p>Check starts a local server's program, or opens a new session with an HTTP server. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
-      {!mcp && !notice && <p className="fleet-note" role="status">Loading MCP servers</p>}
+      {!mcp && !notice && <p className="fleet-note" role="status">Loading MCP servers...</p>}
       {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
       {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet. A local server needs a command; an HTTP server needs "type": "http" and an https URL, with optional headers.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
@@ -269,13 +280,14 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
                 {permissions.map(p => <option value={p} key={p}>{p === 'ask' ? 'Ask first' : p === 'allow' ? 'Always allow' : 'Deny'}</option>)}
               </select></label>;
           })}
-          {server.error && <span className="fleet-key-note">{server.error}</span>}
+          {server.error && <span className="fleet-key-note" title={server.error}>{friendlyError(server.error, server.name).message}</span>}
         </li>)}
       </ul>}
     </section>}
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
       <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Add a key, then choose New task to start working.'}</p></div></div>
+      {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
       {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>

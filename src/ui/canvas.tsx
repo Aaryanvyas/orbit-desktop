@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, RenderMessage } from './visuals';
 import { Syntax } from './syntax';
+import { ErrorNote } from './error-note';
 import type { CanvasItem } from './canvas-content';
 
 export function Canvas({ versions, selected, change, close, copy, save, resize, storeWidth, savedSource, saveEdit, unsavedSource, saveDraft }: {
@@ -113,7 +114,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
         savedSource !== undefined ? 'Saved local copy' : 'Original response · read only'}</span>
       <span>{lines.toLocaleString()} lines · {source.length.toLocaleString()} characters</span>
     </div>
-    {error && <div className="error" role="alert">{error}</div>}
+    {error && <ErrorNote error={error}/>}
     {editing ? <div className="canvas-editor-wrap">
       <p>Unsaved changes stay in this window when switching chats. Save to keep them after restart. The original answer and workspace are unchanged.</p>
       <textarea aria-label="Edit artifact source" spellCheck={false} value={draft} maxLength={1_000_000}
@@ -121,6 +122,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       <p>Ctrl+S saves this local version. Esc discards unsaved changes.</p>
     </div> : previewing ? <div className="canvas-preview">
       <p>Preview runs offline in a sandbox with no Orbit access.</p>
+      {!previewId && !error && <p className="muted" role="status">Loading the preview...</p>}
       {previewId && <iframe title="Canvas preview" sandbox="allow-scripts" src={'orbit-preview://' + previewId + '/'}/>}
     </div> : item.kind === 'document'
       ? <div className="canvas-document markdown scroll"><RenderMessage text={source}/></div>
