@@ -13,7 +13,7 @@ import { activePath, addChild, allTurns, treeOf } from '../tree';
 
 export const defaultData = (): AppData => ({
   theme: 'dark', accent: 'sun', readingFont: 'sans', sidebarCollapsed: false, connections: [], threads: [], prompts: [], personas: [],
-  quickAsk: quickDefault, projects: [], memory: [], useMemory: false, personal: { name: '', about: '', reply: '' }, firstRun: true,
+  quickAsk: quickDefault, projects: [], memory: [], useMemory: false, personal: { name: '', about: '', reply: '' }, firstRun: true, fonts: {},
 });
 
 export type DecodedHistory = { data: AppData; problem?: HistoryProblem; hadSavedData: boolean };
