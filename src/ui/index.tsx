@@ -1115,7 +1115,7 @@ function App() {
         <div className="sidebar-top">
           <button className="sidebar-row" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/><span>New chat</span><kbd>Ctrl N</kbd></button>
           <button className="sidebar-row" onClick={() => setPaletteOpen(true)}><Icon name="search" size={18}/><span>Search</span><kbd>Ctrl K</kbd></button>
-          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} onClick={() => setView('library')}><Icon name="book" size={18}/><span>Library</span></button>
+          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}><Icon name="book" size={18}/><span>Library</span></button>
         </div>
         <nav className="history scroll" aria-label="Chats">
           <section><div className="projects-label"><h2>Projects</h2>
@@ -1123,12 +1123,12 @@ function App() {
               setNewProjectName(''); setNewProjectColor('stone'); setProjectDialog('new');
             }}><Icon name="plus" size={16}/></button></div>
             {data.projects?.map(item => <button className={'sidebar-row project-row' + (project?.id === item.id ? ' active' : '')}
-              type="button" key={item.id} title={item.name} onClick={() => showProject(item)}>
+              type="button" key={item.id} title={item.name} aria-current={project?.id === item.id ? 'page' : undefined} onClick={() => showProject(item)}>
               <i className="project-color" data-swatch={item.color}/><span>{item.name}</span></button>)}
           </section>
           {groups.map(group => <section key={group.label}>
             <h2>{group.label}</h2>{group.chats.map(item => <div key={item.id} className={'chat-history-row' + (item.id === active && view === 'thread' ? ' active' : '')}>
-              <button className="chat-history-title" title={item.title} onClick={() => changeThread(item.id)}>{item.title}</button>
+              <button className="chat-history-title" title={item.title} aria-current={item.id === active && view === 'thread' ? 'page' : undefined} onClick={() => changeThread(item.id)}>{item.title}</button>
               <details className="thread-actions"><summary aria-label="Chat actions" title="Chat actions"><Icon name="more" size={16}/></summary>
                 <div className="flyout">
                   <button type="button" onClick={event => {
@@ -1155,8 +1155,8 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
-          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
-          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
+          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} aria-current={view === 'phone' ? 'page' : undefined} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
             <button className="icon-plain" aria-label="Settings" title="Settings" onClick={() => setView('settings')}><Icon name="gear" size={18}/></button>

@@ -59,6 +59,14 @@ describe('screen reader names', () => {
     expect(open).toMatch(/role="group" aria-label="Models"/);
   });
 
+  it('reads the full name of a shortened upload', () => {
+    const name = 'quarterly-planning-notes-final-version.pdf';
+    const file: Attachment = { id: 'p1', kind: 'pdf', name, size: 4096, mime: 'application/pdf', pages: 2 };
+    const markup = renderToStaticMarkup(<AttachmentList rows={[{ key: 'k', name, file }]} open={noop}/>);
+    expect(markup).toContain('<span class="visually-hidden">' + name + '</span>');
+    expect(markup).toMatch(/<span aria-hidden="true">[^<]*\.\.\.[^<]*<\/span>/);
+  });
+
   it('names scrollable diff panes as regions', () => {
     const markup = renderToStaticMarkup(<ChangePreview changes={[{ path: 'a.txt', before: 'one', after: 'two' }]}/>);
     expect(markup).toMatch(/<pre[^>]*tabindex="0"[^>]*role="region"[^>]*aria-label="[^"]+"/);
@@ -79,10 +87,18 @@ describe('keyboard access', () => {
 
   it('only puts aria-label on generic containers that also have a role', () => {
     const bare = sources.flatMap(([name, text]) =>
-      [...text.matchAll(/<(?:div|span)\b[^<>]*?>/g)].map(match => match[0])
+      [...text.matchAll(/<(?:div|span|strong|small|em|b|i|code)\b[^<>]*?>/g)].map(match => match[0])
         .filter(tag => /\saria-label=/.test(tag) && !/\srole=/.test(tag))
         .map(tag => name + ': ' + tag.slice(0, 80)));
     expect(bare).toEqual([]);
+  });
+
+  it('tells screen readers which row or toggle is active', () => {
+    const missing = sources.flatMap(([name, text]) =>
+      [...text.matchAll(/<button\b[^<>]*?' active'[^<>]*?>/g)].map(match => match[0])
+        .filter(tag => !/\saria-(?:current|pressed)=/.test(tag))
+        .map(tag => name + ': ' + tag.slice(0, 80)));
+    expect(missing).toEqual([]);
   });
 
   it('keeps focusable text panes named', () => {

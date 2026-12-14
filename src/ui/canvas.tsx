@@ -80,7 +80,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       }}/>
     <header className="canvas-header">
       <h2 title={item.fileName}>{item.fileName ?? (item.kind === 'page' ? 'Page' : item.kind === 'document' ? 'Document' : 'Code')}</h2>
-      {versions.length > 1 && <div className="branch-arrows">
+      {versions.length > 1 && <div className="branch-arrows" role="group" aria-label="Canvas versions">
         <button type="button" className="icon-plain" disabled={selected === 0 || dirty} onClick={() => change(selected - 1)}
           aria-label="Previous canvas version" title="Previous canvas version"><Icon name="left" size={14}/></button>
         <span>v{selected + 1}</span>
