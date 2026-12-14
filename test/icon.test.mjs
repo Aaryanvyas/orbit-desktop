@@ -3,9 +3,6 @@ import { expect, it } from 'vitest';
 import { orbitIcon } from '../scripts/icon.mjs';
 
 const sizes = [16, 20, 24, 32, 40, 48, 64, 128, 256];
-const tile = [31, 30, 27, 255];
-const ring = [241, 236, 228, 255];
-const dot = [242, 177, 76, 255];
 const ico = orbitIcon();
 const images = sizes.map((size, index) => {
   const entry = 6 + index * 16;
@@ -49,27 +46,45 @@ it('writes a contiguous 32-bit ICO image group with all nine target sizes', () =
   expect(position).toBe(ico.length);
 });
 
-it.each(images)('draws a decoded $size px Orbit tile, ring and dot', ({ size, bytes }) => {
+/** Pixel position of a point in the icon's 72-unit view box (18 to 90), matching scripts/icon.mjs. */
+function at(size, x, y) {
+  const tileSize = size <= 24 ? size : size * 7 / 8;
+  const offset = (size - tileSize) / 2;
+  return [Math.floor(offset + (x - 18) * tileSize / 72), Math.floor(offset + (y - 18) * tileSize / 72)];
+}
+
+it.each(images)('draws a decoded $size px Orbit tile, ring, tail and sun', ({ size, bytes }) => {
   const pixel = decodePng(bytes, size);
-  const center = size / 2;
-  const width = size <= 24 ? size : size * 7 / 8;
-  const radius = width / 4;
+  const look = (x, y) => pixel(...at(size, x, y));
   expect(pixel(0, 0)[3]).toBe(0);
-  expect(pixel(Math.floor(size * .2), Math.floor(size * .2))).toEqual(tile);
-  expect(pixel(Math.floor(center + radius / 2), Math.floor(center - radius * Math.sqrt(3) / 2))).toEqual(dot);
-  const ringX = Math.floor(center - radius / 2);
-  const ringY = Math.floor(center + radius * Math.sqrt(3) / 2);
-  const around = [pixel(ringX, ringY), pixel(ringX + 1, ringY), pixel(ringX, ringY - 1)];
-  expect(around).toContainEqual(ring);
+  const field = look(30, 30);
+  expect(field[3]).toBe(255);
+  expect(Math.max(...field.slice(0, 3))).toBeLessThan(90);
+  const centre = look(54, 54);
+  expect(Math.max(...centre.slice(0, 3))).toBeLessThan(90);
+  const [sr, sg, sb, sa] = look(68.5, 39.5);
+  expect([sa, sr > 240, sg > 110 && sg < 225, sb < 110]).toEqual([255, true, true, true]);
+  const [rr, rg, rb, ra] = look(54, 74.5);
+  expect([ra, rr > 240, rg > 200, rb > 140]).toEqual([255, true, true, true]);
+  if (size >= 32) {
+    // Below 32 px the tail is about two pixels wide, so its colour only survives blended with the field.
+    const [tr, tg, tb] = look(35, 75);
+    expect([tr > 235, tg > 175, tb > 95]).toEqual([true, true, true]);
+  }
   expect(Array.from({ length: size }, (_, x) => pixel(x, Math.floor(size * .18))[3])
     .some(alpha => alpha > 0 && alpha < 255)).toBe(true);
 });
 
-it('keeps a clear tile-colored gap between the large ring ends and the dot', () => {
+it('keeps clear field between the ring ends and the sun', () => {
   const pixel = decodePng(images.at(-1).bytes, 256);
-  const center = 128;
-  const radius = 56;
-  for (const angle of [-88, -32].map(degrees => degrees * Math.PI / 180)) {
-    expect(pixel(Math.floor(center + radius * Math.cos(angle)), Math.floor(center + radius * Math.sin(angle)))).toEqual(tile);
+  for (const degrees of [-70, -20]) {
+    const angle = degrees * Math.PI / 180;
+    const [r, g, b] = pixel(...at(256, 54 + 20.5 * Math.cos(angle), 54 + 20.5 * Math.sin(angle)));
+    expect(Math.max(r, g, b)).toBeLessThan(90);
   }
+});
+
+it('folds the tail with a darker gold only at sizes above 32 px', () => {
+  const fold = size => decodePng(images.find(image => image.size === size).bytes, size)(...at(size, 38, 75.6));
+  expect(fold(256)[2]).toBeLessThan(fold(32)[2]);
 });
