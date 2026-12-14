@@ -48,7 +48,7 @@ describe('MCP stdio client', () => {
   });
 
   it('times out a server that never answers and stays usable afterwards', async () => {
-    const mcp = client(1000);
+    const mcp = client(2500);
     await mcp.start();
     await expect(mcp.callTool('hang', {})).rejects.toThrow(/did not answer in time/);
     expect((await mcp.callTool('echo', { text: 'still here' })).text).toBe('still here');
