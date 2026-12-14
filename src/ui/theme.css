@@ -1198,3 +1198,7 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .changes-empty { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; padding-right:18px; }
 .changes-empty .secondary { margin:0 0 4px 18px; }
 .changes-empty .work-empty-activity { margin:0; flex:1 1 260px; }
+/* Settings on/off options with a note: spaced from the row above, the note aligned with the label text. */
+.settings-toggle { margin-top:18px; }
+.settings-toggle .checkbox { color:var(--text); }
+.settings-toggle .font-note { margin:4px 0 0 24px; }
