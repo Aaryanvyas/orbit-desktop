@@ -1285,8 +1285,8 @@ function App() {
               <h1>Open a folder to start a task</h1>
               <p>Give Orbit a project folder so it can help you plan the work.</p>
               {!thread?.workspace && <button className="primary" onClick={() => void chooseWorkspace()}><Icon name="folder" size={16}/> Open folder</button>}
-            </div> : <div className="messages" key={active} role="log" aria-label="Messages" aria-relevant="additions"
-              aria-busy={Boolean(visiblePending)}>
+            </div> : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
+              aria-busy={Boolean(visiblePending)} key={active}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'

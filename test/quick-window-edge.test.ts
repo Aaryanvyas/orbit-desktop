@@ -11,7 +11,7 @@ vi.mock('electron', () => {
     BrowserWindow: class extends EventEmitter {
       visible = false;
       destroyed = false;
-      webContents = Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn() });
+      webContents = Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn(), getZoomFactor: () => 1 });
       setBounds(value: { x: number; y: number; width: number; height: number }) { bounds.push(value); }
       loadURL(url: string) { loaded.push(url); return Promise.resolve(); }
       show() { this.visible = true; }
