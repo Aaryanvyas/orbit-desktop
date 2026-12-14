@@ -5,7 +5,7 @@ import { efforts, modelKey, permissions, permissionFor, type Options, type Proje
 import { ErrorNote } from './error-note';
 
 const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
-  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent' };
+  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent', use_skill: 'Read a skill' };
 
 // The same arc runs from dawn to full light at each effort level. No idle loop.
 function EffortOrbit({ level }: { level?: Effort }) {
@@ -75,7 +75,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
       {Object.entries(tools).map(([name, label]) => <label key={name}>{label}
         <select value={permissionFor(value, name, reads)} onChange={event => set({ ...value,
           policy: { ...value.policy, [name]: event.target.value as typeof permissions[number] } })}>
-          {permissions.map(mode => <option value={mode} key={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
+          {permissions.filter(mode => name !== 'use_skill' || mode !== 'ask').map(mode => <option value={mode} key={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
         </select></label>)}
       <h3>Instructions</h3>
       {info && !info.rules.length && <small>Add ORBIT.md to the project to share instructions.</small>}

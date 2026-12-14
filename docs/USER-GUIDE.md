@@ -39,7 +39,7 @@ Save a custom command as a Markdown file in `.orbit/commands` in a project or in
 
 #### Skills
 
-A skill is a folder with a `SKILL.md` file, in `.orbit/skills` in a project or in the `skills` folder in Orbit's data folder. Front matter `name` and `description` set the menu entry; the folder name is used when `name` is missing. Skills appear in the `/` menu next to your commands. Choosing one sends its instructions with that message only. Orbit never loads a skill on its own and never runs scripts or other files in the folder. Project skills are read only in a task with that folder. Links, junctions and files over 32 KB are skipped, and a command or built-in with the same name takes priority.
+A skill is a folder with a `SKILL.md` file, in `.orbit/skills` in a project or in the `skills` folder in Orbit's data folder. Front matter `name` and `description` set the menu entry; the folder name is used when `name` is missing. Skills appear in the `/` menu next to your commands. Choosing one sends its instructions with that message only. In a task, the model also sees each skill's name and description and can read a skill when it fits the request; the transcript shows **Read the … skill** when it does. To stop that for a task, set **Read a skill** to Deny in Task controls. Orbit never runs scripts or other files in a skill folder. Project skills are read only in a task with that folder. Links, junctions and files over 32 KB are skipped, and a command or built-in with the same name takes priority.
 
 Type `@` and a file or folder name in a task to attach it from the task folder. Files are sent as text and folders as a list of their contents, up to 8 per message.
 

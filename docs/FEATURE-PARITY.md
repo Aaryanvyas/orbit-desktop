@@ -21,7 +21,8 @@ The order weighs how often people need the feature, how much it changes a coding
 7. ~~**Headless runs.**~~ Done: `Orbit --task "<goal>" --model <name>` runs one fleet task without a window, using a copy of the saved key pool, prints the result and exits 0, 2 (waiting for the owner) or 1. `--folder`, `--auto`, `--turns`, `--hours`, `--output` and `--provider` match the New task form.
 8. **Browser control.** The Codex Chrome plugin, Claude in Chrome and the Cline browser tool. Large surface with security risk; revisit after the items above.
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
-10. **MCP OAuth.** Done. Remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
+10. ~~**MCP OAuth.**~~ Done: remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
+11. ~~**Skills the model picks.**~~ Done: in a task, the model sees each skill's name and description and reads one with the read-only `use_skill` tool when it fits the request. The transcript names the skill it read. **Read a skill** in Task controls can be set to Deny. Scripts in a skill folder are still never run.
 
 Smaller gap: an OS-level sandbox (Codex, Claude Code).
 
@@ -114,7 +115,7 @@ Smaller gap: an OS-level sandbox (Codex, Claude Code).
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Lifecycle hooks | `hooks` (inline) | 34 events | `.cline/hooks` | done | Trusted PreToolUse and Stop commands with JSON input, timeouts and configuration change detection. |
-| Skills (folders with SKILL.md) | yes | yes | yes | partial | Explicit skills only: `.orbit/skills/<name>/SKILL.md` in a task folder and a personal `skills` folder. Chosen from the `/` menu for one message. No automatic loading and no bundled scripts are run. |
+| Skills (folders with SKILL.md) | yes | yes | yes | done | `.orbit/skills/<name>/SKILL.md` in a task folder and a personal `skills` folder. Chosen from the `/` menu for one message, or read by the model in a task with `use_skill` when the description fits. Bundled scripts are never run. Unit tests in `test/skills-auto.test.ts`. |
 | Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | skipped | Saved prompts can describe a sequence. A resumable workflow runner needs separate persistence and permission controls. |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |
@@ -128,7 +129,7 @@ Smaller gap: an OS-level sandbox (Codex, Claude Code).
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Diff review of changes | `/diff` | `/diff` | yes | done | Diff view on each proposed change. |
-| Review a change set | Code Review | `/code-review` | no | done | `/review [focus]` and **Review** in the Changes panel. Uncommitted work only; a branch against its base is not covered yet. A command or skill of your own named `review` keeps the name; the button still reaches the built-in review. Unit tests in `test/git.test.ts` and `test/composer.test.ts`. |
+| Review a change set | Code Review | `/code-review` | no | done | `/review [focus]` and **Review** in the Changes panel. With nothing uncommitted, **Review this branch** reviews the commits the branch adds to its base. A command or skill of your own named `review` keeps the name; the button still reaches the built-in review. Unit tests in `test/git.test.ts` and `test/composer.test.ts`. |
 | Checkpoints of files and chat | no | yes | yes | done | Each change is checkpointed. Restore a checkpoint's files from the activity list. |
 | Restore files only, or chat only | no | yes | yes | done | **Rewind to here** on a user message: chat only, files only, or both, with a confirmation. Files go through the usual restore review, newest checkpoint first. The rewound turns stay as an earlier version. Unit tests in `test/rewind.test.ts`. |
 | Git worktrees for parallel tasks | yes | `--worktree`, background agents | Kanban | done | Opt-in per fleet task. The copy starts from the last commit and lives in Orbit's data folder; removing the task keeps its work on the branch. Plan and Act tasks in chat do not use worktrees yet. Unit tests in `test/fleet-worktree.test.ts`. |

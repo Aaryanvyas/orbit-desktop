@@ -62,6 +62,11 @@ import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } fr
 import './theme.css';
 import { ErrorBoundary } from './error-boundary';
 
+/** A tool result inside the transcript. A skill read is named, since it is the owner's own instructions. */
+function ToolOutput({ step, text }: { step?: ToolStep; text: string }) {
+  return <details className="tool-output"><summary><StepStatus state={step?.status}/> {step?.name === 'use_skill' ? 'Read the ' + String(step.params.name) + ' skill' : 'Workspace tool output'}</summary><pre>{text}</pre></details>;
+}
+
 const QuickPanel = lazy(() => import('./quick-panel'));
 const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
@@ -1417,7 +1422,7 @@ function App() {
               {paintedMessages.map(message => message.notice === 'summary'
                 ? <SummaryNotice key={message.id} text={message.text} replaced={thread?.summary?.text === message.text ? thread.summary.replaced : undefined}/>
                 : message.role === 'tool'
-                ? <details key={message.id} className="tool-output"><summary><StepStatus state={thread?.steps?.find(step => step.callId === message.toolId)?.status}/> Workspace tool output</summary><pre>{message.text}</pre></details>
+                ? <ToolOutput key={message.id} step={thread?.steps?.find(step => step.callId === message.toolId)} text={message.text}/>
                 : message.role === 'user' ? <div key={message.id} className="user-row" role="article" aria-label="You" data-message-id={message.id} tabIndex={-1}>
                   {message.attachments?.length ? <SentAttachments files={message.attachments} open={file => void showUpload(file)}/> : null}
                   {editingMessage?.id === message.id && thread ? <form className="edit-message" onSubmit={event => {

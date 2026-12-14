@@ -48,7 +48,7 @@ export function optionsFor(input: unknown): Options {
 export function permissionFor(options: Options | undefined, tool: string, reads = false): Permission {
   const policy = options?.policy;
   if (policy && Object.hasOwn(policy, tool)) return policy[tool];
-  return tool === 'delegate' || (reads && ['list_files','read_file','search_files'].includes(tool)) ? 'allow' : 'ask';
+  return tool === 'delegate' || tool === 'use_skill' || (reads && ['list_files','read_file','search_files'].includes(tool)) ? 'allow' : 'ask';
 }
 
 export function forkChat(thread: Thread, id: string, now: number): Thread {
