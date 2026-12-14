@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import { streamingBlocks } from './streaming';
 import { toCsv } from './csv';
 import { Syntax } from './syntax';
 import { codeCanvas, codeCanvases, type CanvasItem } from './canvas-content';
@@ -101,7 +102,7 @@ export function imageName(src?: string): string {
   try { return decodeURIComponent(name); } catch { return name; }
 }
 
-type MessageProps = { text: string; save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
+type MessageProps = { text: string; streaming?: boolean; save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
 type MarkdownOptions = Pick<ComponentProps<typeof Markdown>, 'remarkPlugins' | 'rehypePlugins'>;
 
 const MathMessage = lazy(async () => {
@@ -110,6 +111,8 @@ const MathMessage = lazy(async () => {
 });
 
 export const RenderMessage = memo(function RenderMessage(props: MessageProps) {
+  if (props.streaming) return streamingBlocks(props.text).map((text, index) =>
+    <RenderMessage key={index} text={text}/>);
   if (!/\$|\\[([]/.test(props.text)) return <MessageMarkdown {...props}/>;
   return <Suspense fallback={<MessageMarkdown {...props}/>}><MathMessage {...props}/></Suspense>;
 });
@@ -143,7 +146,7 @@ const thoughtToggle = {
 export function ThoughtLine({ text, milliseconds, running }: { text?: string; milliseconds?: number; running?: boolean }) {
   const [open, setOpen] = useState(false);
   const panel = useId();
-  if (running) return <div className="thought-line"><Mark size={14} orbiting/>Thinking</div>;
+  if (running) return <div className="thought-line" aria-hidden="true">Thinking</div>;
   if (!text) return null;
   const seconds = Math.round((milliseconds ?? 0) / 1000);
   return <div className="thought-line" style={{ display: 'block' }}>

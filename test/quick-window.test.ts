@@ -7,7 +7,7 @@ vi.mock('electron', () => {
   return {
     BrowserWindow: class extends EventEmitter {
       visible = false;
-      webContents = Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn() });
+      webContents = Object.assign(new EventEmitter(), { send: vi.fn(), setWindowOpenHandler: vi.fn(), getZoomFactor: () => 1 });
       setBounds() {}
       loadURL() { return Promise.resolve(); }
       show() { this.visible = true; }
@@ -31,6 +31,22 @@ it('keeps the same Quick ask window when blur hides it', async () => {
     expect(window?.isVisible()).toBe(false);
     expect(await quick.show('orbit://app', false)).toBe(window);
     expect(window?.isVisible()).toBe(true);
+  } finally { quick.close(); }
+});
+
+it('fits Quick ask to the zoomed content without compounding zoom each time it opens', async () => {
+  const quick = new QuickWindow();
+  try {
+    const window = await quick.show('orbit://app', false);
+    if (!window) throw new Error('Missing Quick ask window');
+    vi.spyOn(window.webContents, 'getZoomFactor').mockReturnValue(1.5);
+    const resize = vi.spyOn(window, 'setBounds');
+    quick.resize(120);
+    expect(resize).toHaveBeenLastCalledWith(expect.objectContaining({ height: 180 }));
+    await quick.show('orbit://app', false);
+    expect(resize).toHaveBeenLastCalledWith(expect.objectContaining({ height: 180 }));
+    quick.resize(400);
+    expect(resize).toHaveBeenLastCalledWith(expect.objectContaining({ height: 480 }));
   } finally { quick.close(); }
 });
 

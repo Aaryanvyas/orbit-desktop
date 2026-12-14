@@ -28,7 +28,7 @@ function ReplyCard({ model, reply, streaming, waiting, error, keep, busy, save, 
       {streaming && <OrbitIndicator writing={Boolean(reply?.text)} size={18}/>}
       {waiting && <p className="muted" role="status">Still waiting for the model.</p>}
       <ThoughtLine text={reply?.thinking} milliseconds={reply?.thinkingMs}/>
-      {reply?.text && <div className="markdown"><RenderMessage text={reply.text} save={streaming ? undefined : save}
+      {reply?.text && <div className="markdown"><RenderMessage text={reply.text} streaming={streaming} save={streaming ? undefined : save}
         canvas={streaming ? undefined : canvas}/></div>}
       {reply?.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
       {failure && <ErrorNote error={failure} name={model} className="reply-error"/>}

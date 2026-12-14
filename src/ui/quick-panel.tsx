@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Message, Thread } from '../shared';
 import type { QuickInfo } from '../quick-ask';
 import { Icon, OrbitIndicator, RenderMessage, ThoughtLine } from './visuals';
@@ -45,16 +45,25 @@ export default function QuickPanel() {
     });
     return () => { unsubShown(); unsubReset(); unsub(); };
   }, []);
-  useEffect(() => {
+  const showingReply = Boolean(question || error);
+  useLayoutEffect(() => {
     document.documentElement.dataset.theme = info.theme;
     document.documentElement.dataset.accent = info.accent ?? 'sun';
     document.documentElement.dataset.readingFont = info.readingFont ?? 'sans';
     const element = root.current;
     if (!element) return;
-    const observe = new ResizeObserver(() => void window.orbit.quickResize(Math.ceil(element.getBoundingClientRect().height)));
-    observe.observe(element);
+    const questionBar = element.querySelector('form')!;
+    const body = element.querySelector('.quick-body');
+    // Measure natural content inside the viewport, so the window can grow and
+    // a zoomed reply stays scrollable even when the display clamps its bounds.
+    const observe = new ResizeObserver(() => {
+      const bodyHeight = body ? body.getBoundingClientRect().height + 1 : 0;
+      void window.orbit.quickResize(Math.ceil(questionBar.getBoundingClientRect().height + bodyHeight + 2));
+    });
+    observe.observe(questionBar);
+    if (body) observe.observe(body);
     return () => observe.disconnect();
-  }, [info]);
+  }, [info, showingReply]);
   useEffect(() => {
     document.documentElement.classList.add('quick-document');
     return () => document.documentElement.classList.remove('quick-document');
@@ -99,12 +108,12 @@ export default function QuickPanel() {
         <Icon name="stop" size={16}/></button> : <button className="send-button" title="Send message" aria-label="Send message"
           disabled={!draft.trim() || !info.model}><Icon name="send" size={17}/></button>}
     </form>
-    {(question || error) && <div className="quick-content scroll">
+    {showingReply && <div className="quick-content scroll"><div className="quick-body">
       {question && <div className="user-bubble">{question}</div>}
       {busy && <OrbitIndicator writing={Boolean(reply?.text)}/>}
       {busy && waiting && <p className="muted" role="status">Still waiting for the model.</p>}
       <ThoughtLine text={reply?.thinking} milliseconds={reply?.thinkingMs}/>
-      {reply?.role === 'assistant' && reply.text && <div className="markdown" aria-live="polite" aria-busy={busy}><RenderMessage text={reply.text}/></div>}
+      {reply?.role === 'assistant' && reply.text && <div className="markdown" aria-live="polite" aria-busy={busy}><RenderMessage text={reply.text} streaming={busy}/></div>}
       {reply?.status === 'cancelled' && <p className="stopped-reply" role="status">Stopped</p>}
       {(error || reply?.error) && <ErrorNote error={error || reply?.error || ''} name={info.model} className="reply-error"/>}
       {thread && !busy && <div className="quick-actions">
@@ -115,6 +124,6 @@ export default function QuickPanel() {
         <button type="button" className="secondary" onClick={() => void window.orbit.quickOpen(thread.id)}>Open in Orbit</button>
       </div>}
       <CopyNote state={copied}/>
-    </div>}
+    </div></div>}
   </main>;
 }

@@ -6,6 +6,23 @@ import { ErrorNote } from './error-note';
 const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
   edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent' };
 
+// The same arc runs from dawn to full light at each effort level. No idle loop.
+function EffortOrbit({ level }: { level?: Effort }) {
+  return <svg aria-hidden="true" className="effort-orbit" data-level={level ?? 'auto'} width="88" height="34" viewBox="0 0 88 34">
+    <path d="M2 27 Q44 -9 86 27" fill="none" stroke="currentColor" opacity=".38"/>
+    <path className="sky-band" d="M8 30 Q44 1 80 30" fill="none" stroke="currentColor"/>
+    <path className="sky-light" d="M16 32 Q44 11 72 32" fill="none" stroke="currentColor" opacity=".25"/>
+    <g className="sky-sun">
+      <circle r="10" fill="currentColor" opacity=".12"/>
+      <circle r="5.5" fill="currentColor" stroke="var(--surface)" strokeWidth="2"/>
+    </g>
+    <g fill="currentColor" className="sky-light">
+      <path d="M20 2 Q21 6 24 6 Q21 7 20 10 Q19 7 16 6 Q19 6 20 2"/>
+      <circle cx="35" cy="3" r="1"/><circle cx="68" cy="8" r="1.25"/><circle cx="9" cy="14" r=".8"/>
+    </g>
+  </svg>;
+}
+
 export function TaskControls({ thread, connection, close, save, reads }: {
   thread: Thread; connection?: Connection; close: () => void; save: (thread: Thread) => void; reads: boolean;
 }) {
@@ -36,7 +53,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
     <label>Rate limit fallback<input value={value.fallback ?? ''} maxLength={200} placeholder="Optional model ID"
       onChange={event => set({ ...value, fallback: event.target.value })}/></label>
     <small>Models use the current provider. Orbit tries the fallback once if the provider is busy.</small>
-    {model && connection && connection.kind !== 'anthropic' && <label>Reasoning effort<select value={value.effort?.[key] ?? ''}
+    {model && connection && connection.kind !== 'anthropic' && <label>Reasoning effort<EffortOrbit level={value.effort?.[key]}/><select value={value.effort?.[key] ?? ''}
       onChange={event => {
         const effort = { ...value.effort };
         if (!event.target.value) delete effort[key]; else effort[key] = event.target.value as Effort;

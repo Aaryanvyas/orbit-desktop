@@ -7,6 +7,7 @@ import { Icon, Mark, OrbitIndicator, RenderMessage, ThoughtLine } from './visual
 import { groupChats } from './groups';
 import { ModelMenu } from './model-menu';
 import { EmptyChat } from './empty-chat';
+import { useChatFollow } from './use-chat-follow';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { DraftCache, draftSlot } from './draft-cache';
@@ -79,7 +80,7 @@ function App() {
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const sidebarResize = useRef<{ x: number; width: number }>();
   const liveSidebarWidth = useRef<number>();
-  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 520px)').matches);
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 800px)').matches);
   const [active, setActive] = useState<string>();
   const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'keys' || fixture === 'new-task' || fixture === 'mcp' ? 'fleet' : fixture?.startsWith('continuity') || fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
   const [draft, setDraft] = useState('');
@@ -185,9 +186,11 @@ function App() {
   const sidebarHidden = narrow ? !narrowSidebar : Boolean(data.sidebarCollapsed || (canvas && compact));
   const saveReplyCode = useCallback((text: string) => void saveCode(text), []);
   const showReplyCanvas = useCallback((item: CanvasItem) => openCanvas(item), []);
+  const following = useChatFollow(log, active, view, visibleMessages.length > 0 || pending === active && !!pending);
   function jumpToLatest() {
     const element = log.current;
     if (!element) return;
+    following.current = true;
     element.scrollTo({
       top: element.scrollHeight,
       behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
@@ -199,6 +202,7 @@ function App() {
   function showOlder() {
     const element = log.current;
     if (!active || !element || !historyStart || historyAnchor.current) return;
+    following.current = false;
     historyAnchor.current = { top: element.scrollTop, height: element.scrollHeight };
     setHistory({ id: active, count: historyCount + 60 });
   }
@@ -209,11 +213,8 @@ function App() {
     }
     historyAnchor.current = undefined;
   }, [historyStart, active]);
-  useLayoutEffect(() => {
-    if (visibleMessages.length > 60 && log.current) log.current.scrollTop = log.current.scrollHeight;
-  }, [active]);
   useEffect(() => {
-    const width = matchMedia('(max-width: 520px)');
+    const width = matchMedia('(max-width: 800px)');
     const changed = () => { setNarrow(width.matches); setNarrowSidebar(false); };
     width.addEventListener('change', changed);
     changed();
@@ -331,7 +332,7 @@ function App() {
     const phoneChange = window.orbit.onPhone(phoneState);
     return () => { quickChat(); unsubscribe(); unsubscribeCommand(); phoneThread(); phoneChange(); if (stream.current.frame) cancelAnimationFrame(stream.current.frame); };
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const root = document.documentElement;
     root.dataset.theme = data.theme;
     root.dataset.accent = data.accent ?? 'sun';
@@ -340,11 +341,6 @@ function App() {
       if (value) root.style.setProperty(name, value); else root.style.removeProperty(name);
     }
   }, [data.theme, data.accent, data.readingFont, data.fonts]);
-  useEffect(() => {
-    if (log.current && log.current.scrollHeight - log.current.scrollTop - log.current.clientHeight < 160) {
-      log.current.scrollTop = log.current.scrollHeight;
-    }
-  }, [streamText, thread?.messages.length, active]);
 
   useEffect(() => {
     if (!toast) return;
@@ -1275,7 +1271,7 @@ function App() {
           {thread && thread.mode !== 'chat' && <WorkActivity steps={thread.steps ?? []}/>}
           <div className="thread scroll" ref={log} onScroll={event => {
             const element = event.currentTarget;
-            setShowJumpToLatest(shouldShowJumpToLatest(element, Boolean(visibleMessages.length || visiblePending)));
+            setShowJumpToLatest(!following.current && shouldShowJumpToLatest(element, Boolean(visibleMessages.length || visiblePending)));
             if (element.scrollTop < 32) showOlder();
           }}>
             {project && !thread && !visiblePending ? <ProjectPage key={project.id} project={project} update={updateProject}
@@ -1289,7 +1285,7 @@ function App() {
               <h1>Open a folder to start a task</h1>
               <p>Give Orbit a project folder so it can help you plan the work.</p>
               {!thread?.workspace && <button className="primary" onClick={() => void chooseWorkspace()}><Icon name="folder" size={16}/> Open folder</button>}
-            </div> : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
+            </div> : <div className="messages" key={active} role="log" aria-label="Messages" aria-relevant="additions"
               aria-busy={Boolean(visiblePending)}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
@@ -1393,7 +1389,8 @@ function App() {
                 <div className="answer">
                   {!streamText && <ThoughtLine running/>}
                   {waitingForModel && <p className="muted" role="status">Still waiting for the model.</p>}
-                  {streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText}/></div></>}
+                  {streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText} streaming/></div></>}
+                  <div className="message-actions" aria-hidden="true"/>
                 </div>
               </div> : null}</>}
               {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>{step.name === 'run_command' ? 'Command blocked' : 'Tool blocked'}</h2><p>{step.output}</p></div></div>{step.params.command && <pre className="command-console">{step.params.command}</pre>}</section>)}
