@@ -18,8 +18,8 @@ const silent: typeof streamChat = async (_connection, _key, _messages, signal, _
   wait?.change(true);
   return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('Stopped'))));
 };
-function begin(stream: typeof streamChat, options?: Thread['options'], stallSeconds: 30 | 300 = 30, autoContinue = true) {
-  const thread: Thread = { id: 'test', title: 'Test', updated: 0, mode: 'chat', options, messages: [{ id: 'm', role: 'user', text: 'Hello' }] };
+function begin(stream: typeof streamChat, options?: Thread['options'], stallSeconds: 30 | 300 = 30, autoContinue = true, mode: Thread['mode'] = 'chat') {
+  const thread: Thread = { id: 'test', title: 'Test', updated: 0, mode, options, messages: [{ id: 'm', role: 'user', text: 'Hello' }] };
   const data = defaultData();
   thread.connectionId = connection.id;
   data.connections = [connection];
@@ -75,14 +75,29 @@ it('retries a rate limit once with the selected fallback', async () => {
   expect((await result).messages.at(-1)).toMatchObject({ text: 'Ready', model: 'backup', status: 'done' });
 });
 
-it('labels continuations separately from the text', async () => {
+it.each(['STATUS: DONE', 'STATUS: CONTINUE', 'Example\nSTATUS: CONTINUE\nMore text'])(
+  'keeps literal status lines in plain chat without another request: %s', async content => {
+    const stream = vi.fn<typeof streamChat>(async (_model, _key, _messages, _signal, delta) => {
+      delta(content);
+      return { content, calls: [], tokens: 4 };
+    });
+    const thread = await begin(stream).result;
+    expect(stream).toHaveBeenCalledTimes(1);
+    expect(thread.messages.at(-1)).toMatchObject({ status: 'done', text: content });
+    expect(thread.resume).toBeUndefined();
+  },
+);
+
+it('labels Plan continuations separately from the text', async () => {
   let count = 0;
   const { result } = begin(async (_model, _key, _messages, _signal, delta) => {
     const content = ++count === 1 ? 'Hello\nSTATUS: CONTINUE' : 'Done';
     delta(content);
     return { content, calls: [], tokens: 4 };
-  });
-  expect((await result).messages.at(-1)).toMatchObject({ text: 'Done', continuation: 1 });
+  }, undefined, 30, true, 'plan');
+  const thread = await result;
+  expect(thread.messages[1].text).toBe('Hello');
+  expect(thread.messages.at(-1)).toMatchObject({ text: 'Done', continuation: 1 });
 });
 
 it('continues a stalled partial in place, without duplicating a replayed prefix', async () => {

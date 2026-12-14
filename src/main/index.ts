@@ -658,7 +658,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           assistant.usedTokens = result.tokens;
           if (!comparison) thread.usedTokens = result.tokens;
         }
-        if (comparison) break;
+        // Only runs that asked for a status line should interpret one. Chat can quote these lines verbatim.
+        if (!instruction) break;
         const latest = assistant.text;
         assistant.text = stripStatus(latest);
         runReplies.push({ text: assistant.text, status: 'done' });
