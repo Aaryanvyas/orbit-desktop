@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
-import { fleetLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn } from '../../fleet-types';
+import { fleetLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import type { PoolRecord } from './keys';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
@@ -167,6 +167,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     model: text(task.model, 256),
     ...(typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? { workspaceId: task.workspaceId } : {}),
     ...(typeof task.workspace === 'string' && task.workspace ? { workspace: text(task.workspace, 1024) } : {}),
+    ...(typeof task.workspace === 'string' && task.workspace && worktreeOf(task.worktree) ? { worktree: worktreeOf(task.worktree) } : {}),
     autonomy: task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
     ...(sanitizeApproval(task.approval) ? { approval: sanitizeApproval(task.approval) } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
@@ -186,4 +187,12 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     updatedAt: count(task.updatedAt),
     lastActivity: count(task.lastActivity),
   };
+}
+
+function worktreeOf(value: unknown): FleetWorktree | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const { root, branch, source } = value as Partial<FleetWorktree>;
+  if (typeof root !== 'string' || !root || root.length > 1024 || typeof source !== 'string' || !source || source.length > 1024) return undefined;
+  if (typeof branch !== 'string' || !/^orbit\/[a-z0-9-]{1,60}$/.test(branch)) return undefined;
+  return { root, branch, source };
 }

@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'mcp', 'checking', 'loadError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'mcp', 'checking', 'loadError'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -317,5 +317,21 @@ describe('fleet new task', () => {
     expect(auto).toContain('<button disabled="">Start task</button>');
     const accepted = render({ section: 'create', folder: 'C:\\work', goal: 'g', model: 'm', autonomy: 'auto', autoAccepted: true });
     expect(accepted).toContain('<button>Start task</button>');
+    expect(review).toContain('<strong>Work in a separate copy</strong>');
+    expect(render({ section: 'create', goal: 'g', model: 'm' })).not.toContain('Work in a separate copy');
+    expect(render({ section: 'create', folder: 'C:\\work', autonomy: 'auto', separate: true })).toContain('change files in its copy of this folder');
+  });
+
+  it('shows a separate copy with its branch and asks before discarding it', () => {
+    const worktree = { root: 'C:\\data\\worktrees\\abc', branch: 'orbit/tidy-abc123', source: 'C:\\work\\site' };
+    const running = article(render({ snapshot: snapshot({ tasks: [task('a', 'running', { workspace: 'C:\\data\\worktrees\\abc', worktree })] }) }), 'Task a');
+    expect(running).toContain('Separate copy of <code title="C:\\work\\site">C:\\work\\site</code> on branch <code>orbit/tidy-abc123</code>');
+    expect(running).not.toContain('Keep as branch');
+    const stopped = article(render({ snapshot: snapshot({ tasks: [task('a', 'stopped', { workspace: 'C:\\data\\worktrees\\abc', worktree })] }) }), 'Task a');
+    expect(stopped).toContain('>Keep as branch</button>');
+    expect(stopped).toContain('>Discard copy</button>');
+    const confirming = article(render({ snapshot: snapshot({ tasks: [task('a', 'done', { workspace: 'C:\\data\\worktrees\\abc', worktree })] }), discarding: 'a' }), 'Task a');
+    expect(confirming).toContain('role="alert">Discard the copy and branch orbit/tidy-abc123? Its work is deleted.</span>');
+    expect(confirming).toContain('class="primary destructive"');
   });
 });

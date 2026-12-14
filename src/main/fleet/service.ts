@@ -9,6 +9,7 @@ import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
 import { FleetStore } from './store';
 import { autonomyOf, executeApproval, fleetTools, fleetToolRules, runStep } from './steps';
 import { Workspace } from '../workspace';
+import { createWorktree, finishWorktree } from './worktree';
 
 /** Providers that take a pasted API key. Local servers need no key, so they are not pooled. */
 export const pooledProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
@@ -151,7 +152,7 @@ export class FleetService {
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
-    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown }): Promise<FleetTask> {
+    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown }): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
     const provider = input.provider === 'any' ? 'any' : input.provider;
     if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
@@ -163,17 +164,52 @@ export class FleetService {
         throw new Error('Confirm automatic changes for this folder first.');
       }
     }
+    if (typeof input.goal === 'string' && !input.goal.trim()) throw new Error('Describe the goal before starting the task.');
+    const id = randomUUID();
+    let copy: Awaited<ReturnType<typeof createWorktree>> | undefined;
+    if (workspace && input.separate === true) {
+      const title = typeof input.title === 'string' && input.title.trim() ? input.title : input.goal.trim().split('\n')[0];
+      copy = await createWorktree(workspace.directory, this.#userData, id, title);
+      try { workspace = await Workspace.open(copy.directory); } catch (error) {
+        await finishWorktree(copy.worktree, title, 'discard').catch(this.#onError);
+        throw error;
+      }
+    }
     const create: CreateTaskInput = {
+      id,
       goal: input.goal,
       provider: provider as ProviderKind | 'any',
       model: input.model,
       autonomy: workspace ? autonomyOf(input.autonomy) : 'review',
       ...(workspace ? { workspace: workspace.directory, workspaceId: workspace.id } : {}),
+      ...(copy ? { worktree: copy.worktree } : {}),
       ...(typeof input.title === 'string' ? { title: input.title } : {}),
       ...(typeof input.maxTurns === 'number' ? { maxTurns: input.maxTurns } : {}),
       ...(typeof input.budgetHours === 'number' ? { budgetHours: input.budgetHours } : {}),
     };
-    return this.#fleet.create(create);
+    try {
+      return this.#fleet.create(create);
+    } catch (error) {
+      if (copy) await finishWorktree(copy.worktree, '', 'discard').catch(this.#onError);
+      throw error;
+    }
+  }
+
+  /**
+   * Ends a task's separate copy. 'keep' saves any uncommitted work as a commit on the task's branch
+   * and removes the checkout; 'discard' removes the checkout and its branch.
+   */
+  async finishCopy(id: unknown, mode: unknown) {
+    if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
+    if (mode !== 'keep' && mode !== 'discard') throw new Error('Choose whether to keep or discard the copy.');
+    const task = this.#fleet.require(id);
+    if (!task.worktree) throw new Error('This task works in its own folder, not a separate copy.');
+    if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') throw new Error('Pause or stop the task first.');
+    const result = await finishWorktree(task.worktree, task.title, mode);
+    this.#fleet.closeWorktree(id, mode === 'keep'
+      ? `Work kept on branch ${result.branch}${result.committed ? ', with the last changes committed' : ''}. The separate copy was removed.`
+      : 'The separate copy and its branch were discarded.');
+    return result;
   }
 
   answer(id: string, value: string) { this.#fleet.answer(id, value); }
@@ -184,9 +220,20 @@ export class FleetService {
       case 'pause': return this.#fleet.pause(id);
       case 'resume': return this.#fleet.resume(id);
       case 'stop': return this.#fleet.stop(id);
-      case 'remove': return this.#fleet.remove(id);
+      case 'remove': return this.#removeTask(id);
       default: throw new Error('Unknown task action.');
     }
+  }
+
+  /** A task with a separate copy keeps its work on its branch before it leaves the fleet. */
+  async #removeTask(id: string) {
+    const task = this.#fleet.require(id);
+    if (task.worktree) {
+      if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
+      await this.#fleet.drain().catch(() => undefined);
+      await finishWorktree(task.worktree, task.title, 'keep');
+    }
+    return this.#fleet.remove(id);
   }
 
   setConcurrency(value: unknown) {

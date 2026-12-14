@@ -121,6 +121,7 @@ const orbit: Orbit = {
   fleetRemoveKey: id => ipcRenderer.invoke('orbit:fleetRemoveKey', id),
   fleetCreateTask: input => ipcRenderer.invoke('orbit:fleetCreateTask', input),
   fleetControl: (id, action) => ipcRenderer.invoke('orbit:fleetControl', id, action),
+  fleetFinishCopy: (id, mode) => ipcRenderer.invoke('orbit:fleetFinishCopy', id, mode),
   fleetDecide: (id, approvalId, approved) => ipcRenderer.invoke('orbit:fleetDecide', id, approvalId, approved),
   fleetPickWorkspace: () => ipcRenderer.invoke('orbit:fleetPickWorkspace'),
   fleetConcurrency: value => ipcRenderer.invoke('orbit:fleetConcurrency', value),

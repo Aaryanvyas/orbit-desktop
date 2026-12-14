@@ -43,8 +43,11 @@ describe('fleet views for the phone', () => {
 
   it('cannot list or control tasks in unshared folders', () => {
     const host = new PhoneHost({ allows: (folder: string) => folder === 'shared',
-      fleet: { tasks: () => [task({workspace: 'private'}), task({id: 'two', workspace: 'shared'})] } } as unknown as HostDeps);
-    expect(host.fleetTasks().map(item => item.id)).toEqual(['two']);
+      fleet: { tasks: () => [task({workspace: 'private'}), task({id: 'two', workspace: 'shared'}),
+        task({ id: 'copy', workspace: 'data/worktrees/c', worktree: { root: 'data/worktrees/c', branch: 'orbit/c-123456', source: 'shared' } }),
+        task({ id: 'hidden-copy', workspace: 'data/worktrees/d', worktree: { root: 'data/worktrees/d', branch: 'orbit/d-123456', source: 'private' } })] } } as unknown as HostDeps);
+    // A task in a separate copy is shared by the folder it was copied from.
+    expect(host.fleetTasks().map(item => item.id)).toEqual(['two', 'copy']);
     expect(() => host.controlFleet('task-1', 'resume')).toThrow('not shared');
   });
 

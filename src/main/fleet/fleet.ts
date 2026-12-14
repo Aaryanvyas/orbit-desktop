@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ProviderKind } from '../../shared';
-import { budgetFromHours, budgetUsedNote, fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn } from '../../fleet-types';
+import { budgetFromHours, budgetUsedNote, fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
@@ -51,6 +51,8 @@ export class StopError extends Error {
 }
 
 export interface CreateTaskInput {
+  /** Chosen ahead when the task's separate copy is named after it. */
+  id?: string;
   title?: string;
   goal: string;
   provider: ProviderKind | 'any';
@@ -58,6 +60,7 @@ export interface CreateTaskInput {
   maxTurns?: number;
   workspace?: string;
   workspaceId?: string;
+  worktree?: FleetWorktree;
   autonomy?: FleetAutonomy;
   /** Optional time budget in hours (0.1 to 72). Absent or zero means no budget. */
   budgetHours?: number;
@@ -146,12 +149,13 @@ export class Fleet {
     const maxTurns = Math.min(Math.max(Math.floor(input.maxTurns ?? fleetLimits.defaultTurns), 1), fleetLimits.maxTurns);
     const budgetMs = budgetFromHours(input.budgetHours);
     const task: FleetTask = {
-      id: randomUUID(),
+      id: input.id ?? randomUUID(),
       title: (input.title ?? '').trim().slice(0, fleetLimits.maxTitleLength) || goal.split('\n')[0].slice(0, 60),
       goal,
       provider: input.provider,
       model: input.model.trim(),
       ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
+      ...(input.workspace && input.worktree ? { worktree: input.worktree } : {}),
       autonomy: input.autonomy ?? 'review',
       maxTurns,
       ...(budgetMs ? { budgetMs, budgetUsedMs: 0 } : {}),
@@ -216,6 +220,24 @@ export class Fleet {
     task.status = 'stopped';
     task.healthNote = 'Stopped by the owner. Saved progress is kept.';
     this.#controllers.get(id)?.abort(new StopError('stopped'));
+    this.#save(task);
+    this.#notify();
+  }
+
+  /** The owner ended the task's separate copy: it no longer has a folder to work in, so it is finished. */
+  closeWorktree(id: string, note: string) {
+    const task = this.require(id);
+    if (this.#flights.has(id) || task.status === 'running') throw new Error('Pause or stop the task first.');
+    // The task's folder is gone, so it cannot continue: it ends here, with its work on the branch or discarded.
+    task.status = 'done';
+    task.health = 'finished';
+    task.question = undefined;
+    task.worktree = undefined;
+    task.workspace = undefined;
+    task.workspaceId = undefined;
+    task.approval = undefined;
+    task.autonomy = 'review';
+    task.healthNote = note;
     this.#save(task);
     this.#notify();
   }
