@@ -1,7 +1,7 @@
 import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
-import type { FleetSnapshot, FleetTask } from './fleet-types';
+import type { FleetSchedule, FleetSnapshot, FleetTask, ScheduleRepeat } from './fleet-types';
 import type { McpServerStatus, McpStatus } from './main/mcp/registry';
 import type { FontPrefs } from './preferences';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
@@ -373,6 +373,9 @@ export interface Orbit {
     workspace?: string; confirmedWorkspace?: string; autonomy?: 'review' | 'auto'; budgetHours?: number; separate?: boolean }): Promise<Reply<FleetTask>>;
   /** Ends a fleet task's separate copy: keep its work on the branch, or discard both. */
   fleetFinishCopy(id: string, mode: 'keep' | 'discard'): Promise<Reply<{ branch: string; committed: boolean }>>;
+  /** Saves a schedule that starts the task again and again while Orbit is open. */
+  fleetCreateSchedule(input: Parameters<Orbit['fleetCreateTask']>[0] & { repeat: ScheduleRepeat; time: string; day?: number }): Promise<Reply<FleetSchedule>>;
+  fleetScheduleControl(id: string, action: 'enable' | 'disable' | 'run' | 'remove'): Promise<Reply<void>>;
   fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
   fleetPickWorkspace(): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;

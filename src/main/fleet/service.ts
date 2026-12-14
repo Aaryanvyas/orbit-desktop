@@ -1,7 +1,7 @@
 import { toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { presets, type Connection, type Message, type ProviderKind } from '../../shared';
-import { fleetLimits, type FleetSnapshot, type FleetTask } from '../../fleet-types';
+import { budgetFromHours, fleetLimits, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
@@ -10,6 +10,7 @@ import { FleetStore } from './store';
 import { autonomyOf, executeApproval, fleetTools, fleetToolRules, runStep } from './steps';
 import { Workspace } from '../workspace';
 import { createWorktree, finishWorktree } from './worktree';
+import { createSchedule, dueAction, maxSchedules, nextRun, readRepeat, recordRun, type ScheduleInput } from './schedules';
 
 /** Providers that take a pasted API key. Local servers need no key, so they are not pooled. */
 export const pooledProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
@@ -29,6 +30,8 @@ export interface FleetServiceOptions {
   onChange?: () => void;
   onFinished?: () => void;
   onError?: (error: unknown) => void;
+  /** Clock for schedules. Tests pass their own. */
+  now?: () => number;
 }
 
 const secretName = (keyId: string) => 'fleet-' + keyId;
@@ -50,6 +53,10 @@ export class FleetService {
   readonly #onChange: () => void;
   readonly #onError: (error: unknown) => void;
   #writes: Promise<unknown> = Promise.resolve();
+  #schedules: FleetSchedule[] = [];
+  #scheduleTimer?: ReturnType<typeof setInterval>;
+  #checking?: Promise<void>;
+  readonly #now: () => number;
 
   constructor(options: FleetServiceOptions) {
     this.#store = new FleetStore(options.directory);
@@ -57,6 +64,7 @@ export class FleetService {
     this.#secrets = options.secrets;
     this.#onChange = options.onChange ?? (() => undefined);
     this.#onError = options.onError ?? (() => undefined);
+    this.#now = options.now ?? Date.now;
     this.#fleet = new Fleet({
       pool: this.#pool,
       runTurn: request => this.#runTurn(request),
@@ -76,10 +84,15 @@ export class FleetService {
     }
     this.#fleet.load(await this.#store.loadTasks());
     this.#fleet.start(1000);
+    this.#schedules = await this.#store.loadSchedules();
+    await this.checkSchedules();
+    this.#scheduleTimer = setInterval(() => { void this.checkSchedules(); }, 15_000);
   }
 
   /** Stop scheduling, pause anything running, and wait until the files are written. */
   async dispose() {
+    clearInterval(this.#scheduleTimer);
+    await this.#checking?.catch(() => undefined);
     this.#fleet.dispose();
     await this.#fleet.drain().catch(() => undefined);
     await this.#writes.catch(() => undefined);
@@ -87,7 +100,99 @@ export class FleetService {
   }
 
   snapshot(): FleetSnapshot {
-    return this.#fleet.snapshot();
+    return { ...this.#fleet.snapshot(), schedules: structuredClone(this.#schedules) };
+  }
+
+  /** Saves a schedule that starts the same task again and again while Orbit is open. */
+  async createSchedule(input: Parameters<FleetService['createTask']>[0] & ScheduleInput): Promise<FleetSchedule> {
+    if (this.#schedules.length >= maxSchedules) throw new Error(`Fleet keeps up to ${maxSchedules} schedules. Remove one first.`);
+    const repeat = readRepeat(input);
+    if (typeof input.goal !== 'string' || !input.goal.trim()) throw new Error('Describe the goal before saving the schedule.');
+    if (input.goal.length > fleetLimits.maxGoalLength) throw new Error(`The goal is longer than ${fleetLimits.maxGoalLength} characters.`);
+    const provider = input.provider === 'any' ? 'any' : input.provider;
+    if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
+    if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
+    const budgetHours = budgetFromHours(input.budgetHours) ? input.budgetHours as number : undefined;
+    let workspace: Workspace | undefined;
+    if (typeof input.workspace === 'string' && input.workspace.trim()) {
+      workspace = await Workspace.open(input.workspace.trim());
+      if (input.autonomy === 'auto' && input.confirmedWorkspace !== workspace.directory) throw new Error('Confirm automatic changes for this folder first.');
+    }
+    const schedule = createSchedule({
+      ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim().slice(0, fleetLimits.maxTitleLength) } : {}),
+      goal: input.goal.trim(),
+      provider: provider as ProviderKind | 'any',
+      model: input.model.trim(),
+      ...(typeof input.maxTurns === 'number' && Number.isFinite(input.maxTurns) ? { maxTurns: Math.floor(input.maxTurns) } : {}),
+      ...(budgetHours ? { budgetHours } : {}),
+      ...(workspace ? { workspace: workspace.directory } : {}),
+      ...(workspace && input.autonomy === 'auto' ? { autonomy: 'auto' as const, confirmedWorkspace: workspace.directory } : {}),
+      ...(workspace && input.separate === true ? { separate: true } : {}),
+    }, repeat, this.#now());
+    this.#schedules.push(schedule);
+    await this.#saveSchedules();
+    this.#onChange();
+    return schedule;
+  }
+
+  async controlSchedule(id: unknown, action: unknown) {
+    const schedule = this.#schedules.find(item => item.id === id);
+    if (!schedule) throw new Error('That schedule is no longer in the fleet.');
+    const now = this.#now();
+    if (action === 'enable') {
+      schedule.enabled = true;
+      schedule.nextRun = nextRun(schedule, now);
+    } else if (action === 'disable') schedule.enabled = false;
+    else if (action === 'run') await this.#startRun(schedule, now);
+    else if (action === 'remove') this.#schedules = this.#schedules.filter(item => item !== schedule);
+    else throw new Error('Unknown schedule action.');
+    await this.#saveSchedules();
+    this.#onChange();
+  }
+
+  /** Starts every schedule that is due. Runs one check at a time. */
+  checkSchedules(): Promise<void> {
+    this.#checking ??= this.#checkDue().catch(this.#onError).finally(() => { this.#checking = undefined; });
+    return this.#checking;
+  }
+
+  async #checkDue() {
+    const now = this.#now();
+    let changed = false;
+    for (const schedule of [...this.#schedules]) {
+      const action = dueAction(schedule, now);
+      if (action === 'wait') continue;
+      changed = true;
+      const due = schedule.nextRun;
+      schedule.nextRun = nextRun(schedule, now);
+      if (action === 'skip') recordRun(schedule, { at: due, result: 'skipped', note: 'Orbit was closed at the scheduled time.' });
+      else await this.#startRun(schedule, now);
+    }
+    if (changed) {
+      await this.#saveSchedules();
+      this.#onChange();
+    }
+  }
+
+  /** One run: skipped while the last run is unfinished, so runs never pile up. */
+  async #startRun(schedule: FleetSchedule, at: number) {
+    const lastTask = [...schedule.runs].reverse().find(run => run.taskId)?.taskId;
+    const previous = lastTask ? this.#fleet.task(lastTask) : undefined;
+    if (previous && previous.status !== 'done' && previous.status !== 'stopped') {
+      const working = previous.status === 'running' || previous.status === 'queued' || previous.status === 'waiting-key';
+      recordRun(schedule, { at, result: 'skipped', note: working ? 'The previous run was still working.' : 'The previous run is waiting for you.' });
+      return;
+    }
+    try {
+      const task = await this.createTask({ ...schedule.task, title: schedule.task.title ?? schedule.title });
+      recordRun(schedule, { at, result: 'started', taskId: task.id });
+    } catch (error) {
+      recordRun(schedule, { at, result: 'failed', note: error instanceof Error ? error.message.slice(0, 300) : 'The run could not start.' });
+    }
+  }
+
+  #saveSchedules() {
+    return this.#enqueue(() => this.#store.saveSchedules(this.#schedules));
   }
 
   /** Screenshot harness only: show synthetic keys and tasks. The scheduler is not started. */

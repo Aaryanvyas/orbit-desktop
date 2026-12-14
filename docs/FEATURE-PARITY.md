@@ -15,7 +15,7 @@ The order weighs how often people need the feature, how much it changes a coding
 1. ~~**Review and commit a task's changes.**~~ Done: the Changes panel lists a task folder's uncommitted files with the same diff view as a proposal, and commits the chosen files with a written message. Pushing stays the owner's step.
 2. ~~**Code review of a change set.**~~ Done: `/review`, or **Review** in the Changes panel, sends the task folder's uncommitted diff for a findings-first review shown beside the chat. Files that may hold secrets, binaries and conflicts are left out and named. Reviewing a branch against its base is still open.
 3. ~~**Isolated worktrees for parallel tasks.**~~ Done: **Work in a separate copy** on a new fleet task makes a git worktree on its own `orbit/` branch, so tasks running side by side never edit the same files. **Keep as branch** commits what is left and removes the copy; **Discard copy** removes both. Chat tasks still work in the chosen folder.
-4. **Scheduled automations.** Codex Automations, Claude Code `/schedule` and Cline Desktop run recurring work. Plan: schedules that start a fleet task while Orbit is open, with a run history and the existing time budget as a spending limit.
+4. ~~**Scheduled automations.**~~ Done: set **Repeat** on a new fleet task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget. Runs never stack: a run is skipped while the last one is unfinished. The **Schedules** tab shows the next run and the run history. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens.
 5. **Web search.** All three can search. Plan: provider-native search tools (OpenAI and Anthropic web search, Gemini grounding), off by default and labeled where results come from, so Orbit itself still sends nothing.
 6. **Import tasks from other agents.** Cline Desktop imports Claude Code and Codex sessions. Plan: open a Claude Code or Codex transcript from disk as a read-only Orbit chat to continue from.
 7. **Headless runs.** `codex exec`, `claude -p` and the Cline CLI run one task from a terminal or CI. Plan: `orbit --task` that runs a fleet task and prints the result.
@@ -121,7 +121,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | MCP servers over HTTP | yes | yes | yes | partial | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. No OAuth yet (gap 10). Tested against a local fixture server. |
 | MCP tools inside chat | yes | yes | yes | done | Act defaults to desktop review. Each check and call uses a fresh process so a server cannot retain state between chats. |
 | Plugins / marketplace | yes | yes | yes | gap | Third-party distribution and updates need a separate trust model first. Gap 9. |
-| Scheduled tasks (automations) | Automations | `/schedule` | Cline Desktop | gap | Fleet time budgets now give unattended runs a spending limit. Gap 4. |
+| Scheduled tasks (automations) | Automations | `/schedule` | Cline Desktop | done | Fleet schedules: hourly, daily, weekdays or weekly, in local time. The time budget limits each run's spending. Orbit must be open; there is no background service. Unit tests in `test/fleet-schedules.test.ts`. |
 
 ## Code review and version control
 
