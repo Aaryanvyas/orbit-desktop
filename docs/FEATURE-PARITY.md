@@ -13,7 +13,7 @@ This table lists the features and customization options in three tools, and wher
 The order weighs how often people need the feature, how much it changes a coding session, and whether Orbit can build it without giving up local-first privacy or provider independence.
 
 1. ~~**Review and commit a task's changes.**~~ Done: the Changes panel lists a task folder's uncommitted files with the same diff view as a proposal, and commits the chosen files with a written message. Pushing stays the owner's step.
-2. **Code review of a change set.** Codex Code Review and Claude Code `/code-review` review a whole diff. Plan: `/review` sends the task folder's uncommitted diff, or a branch compared with its base, for a findings-first review.
+2. ~~**Code review of a change set.**~~ Done: `/review`, or **Review** in the Changes panel, sends the task folder's uncommitted diff for a findings-first review shown beside the chat. Files that may hold secrets, binaries and conflicts are left out and named. Reviewing a branch against its base is still open.
 3. **Isolated worktrees for parallel tasks.** Codex worktrees, Claude Code `--worktree` and Cline Kanban give each parallel agent its own checkout. Task fleet runs tasks side by side in shared folders. Plan: an optional worktree per fleet task, created and removed by Orbit, with the branch kept for review.
 4. **Scheduled automations.** Codex Automations, Claude Code `/schedule` and Cline Desktop run recurring work. Plan: schedules that start a fleet task while Orbit is open, with a run history and the existing time budget as a spending limit.
 5. **Web search.** All three can search. Plan: provider-native search tools (OpenAI and Anthropic web search, Gemini grounding), off by default and labeled where results come from, so Orbit itself still sends nothing.
@@ -128,7 +128,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Diff review of changes | `/diff` | `/diff` | yes | done | Diff view on each proposed change. |
-| Review a change set | Code Review | `/code-review` | no | gap | The existing review UI covers individual proposals. Gap 2. |
+| Review a change set | Code Review | `/code-review` | no | done | `/review [focus]` and **Review** in the Changes panel. Uncommitted work only; a branch against its base is not covered yet. A command or skill of your own named `review` keeps the name; the button still reaches the built-in review. Unit tests in `test/git.test.ts` and `test/composer.test.ts`. |
 | Checkpoints of files and chat | no | yes | yes | done | Each change is checkpointed. Restore a checkpoint's files from the activity list. |
 | Restore files only, or chat only | no | yes | yes | done | **Rewind to here** on a user message: chat only, files only, or both, with a confirmation. Files go through the usual restore review, newest checkpoint first. The rewound turns stay as an earlier version. Unit tests in `test/rewind.test.ts`. |
 | Git worktrees for parallel tasks | yes | `--worktree`, background agents | Kanban | gap | Opt-in per fleet task, created inside the task's own repository. Gap 3. |

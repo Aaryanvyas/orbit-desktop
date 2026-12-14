@@ -137,3 +137,70 @@ export async function gitCommit(directory: string, message: unknown, paths: unkn
   const [hash, subject] = (await git(['log', '-1', '--format=%h%n%s'])).split(/\r?\n/);
   return { hash, subject };
 }
+
+/** How much diff text a review sends to the model. */
+export const reviewLimit = 120_000;
+
+export interface ReviewDiff { text: string; files: number; skipped: string[]; truncated: boolean }
+
+/**
+ * The uncommitted work as one unified diff for a code review. Files that may hold secrets, binary
+ * files and conflicts are left out and named, so the review never sees a key.
+ */
+export async function gitReviewDiff(directory: string, git = gitIn(directory)): Promise<ReviewDiff> {
+  const changes = await gitChanges(directory, git);
+  if (!changes.repository) throw new Error('This folder is not in a Git repository.');
+  const skipped: string[] = [];
+  const tracked: GitChange[] = [];
+  const created: GitChange[] = [];
+  for (const file of changes.files) {
+    if (file.secret || file.state === 'conflicted') skipped.push(file.path);
+    else if (file.state === 'untracked' || file.state === 'added') created.push(file);
+    else tracked.push(file);
+  }
+  const parts: string[] = [];
+  if (tracked.length) {
+    const specs = tracked.flatMap(file => [file.path, ...(file.from ? [file.from] : [])]).map(path => ':(literal)' + path);
+    try {
+      parts.push(await git(['diff', 'HEAD', '--no-ext-diff', '--no-textconv', '--find-renames', '--', ...specs]));
+    } catch (error) {
+      if (!(error instanceof Error && 'git' in error)) throw error;
+      // No commit yet: every file is new.
+      created.push(...tracked);
+    }
+  }
+  for (const file of created) {
+    let content: string;
+    try {
+      content = text(await readFile(join(directory, ...file.path.split('/'))), basename(file.path));
+    } catch {
+      skipped.push(file.path);
+      continue;
+    }
+    const lines = content.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+    parts.push(`diff --git a/${file.path} b/${file.path}\nnew file\n--- /dev/null\n+++ b/${file.path}\n@@ -0,0 +1,${lines.length} @@\n` +
+      lines.map(line => '+' + line).join('\n') + '\n');
+  }
+  let joined = parts.join('');
+  const truncated = joined.length > reviewLimit;
+  if (truncated) joined = joined.slice(0, reviewLimit);
+  return { text: joined, files: changes.files.length - skipped.length, skipped: skipped.sort(), truncated };
+}
+
+export const reviewInstructions = [
+  'You are reviewing uncommitted changes in a project before they are committed.',
+  'Lead with findings, most serious first. For each one give the file and line, what is wrong, a concrete case where it fails, and the fix.',
+  'Look for bugs, security problems, missing error handling, broken edge cases and missing tests. Skip style preferences.',
+  'If you find nothing that needs fixing, say so in one sentence. Then add at most three short notes on risk or follow-up.',
+  'Use Markdown with a short heading per finding. Do not use tools.',
+].join(' ');
+
+/** The message a review sends: the diff, and what was left out. */
+export function reviewPrompt(diff: ReviewDiff, focus = '') {
+  return [
+    focus.trim() ? 'Focus on: ' + focus.trim() + '\n' : '',
+    diff.skipped.length ? 'Left out (secrets, binary or conflicted): ' + diff.skipped.join(', ') + '\n' : '',
+    diff.truncated ? 'The diff was cut short at ' + reviewLimit.toLocaleString('en-US') + ' characters.\n' : '',
+    '```diff\n' + diff.text.replace(/```/g, '`​``') + '\n```',
+  ].join('');
+}

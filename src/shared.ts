@@ -26,6 +26,8 @@ export interface GitChange {
   /** The name looks like a key or credential file. Orbit shows no diff and leaves it unchosen. */
   secret?: boolean;
 }
+export interface ChangeReview { text: string; files: number; skipped: string[]; truncated: boolean }
+
 export interface GitChanges { repository: boolean; branch?: string; files: GitChange[]; truncated?: boolean }
 export interface ToolStep {
   id: string;
@@ -325,6 +327,8 @@ export interface Orbit {
   gitChanges(threadId: string): Promise<Reply<GitChanges>>;
   gitDiff(threadId: string, path: string): Promise<Reply<WorkspaceChange>>;
   gitCommit(threadId: string, message: string, paths: string[]): Promise<Reply<{ hash: string; subject: string }>>;
+  /** A findings-first review of the task folder's uncommitted changes. */
+  review(threadId: string, focus?: string): Promise<Reply<ChangeReview>>;
   editMessage(threadId: string, messageId: string, text: string): Promise<Reply<Thread>>;
   compareMessage(threadId: string, originalId: string, model: string): Promise<Reply<{ thread: Thread; candidateId?: string }>>;
   keepComparedReply(threadId: string, originalId: string, chosenId: string): Promise<Reply<Thread>>;

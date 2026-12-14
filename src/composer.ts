@@ -12,6 +12,8 @@ export interface SlashCommand {
   hint?: string;
   /** Set for a skill folder. Skills are only used when chosen; Orbit never loads them on its own. */
   skill?: boolean;
+  /** A built-in added after people could name their own commands: a custom command or skill with its name wins. */
+  yields?: boolean;
 }
 
 export const commandLimits = { files: 60, bytes: 16_000, description: 120 } as const;
@@ -32,6 +34,7 @@ export const builtInCommands: readonly SlashCommand[] = [
   { name: 'plan', description: 'Start a new Plan task in a folder', source: 'built-in' },
   { name: 'model', description: 'Choose the model for this chat', source: 'built-in' },
   { name: 'files', description: 'Browse the files in this task\'s folder', source: 'built-in', task: true },
+  { name: 'review', description: 'Review this task\'s uncommitted changes for problems', source: 'built-in', task: true, yields: true },
   { name: 'prompts', description: 'Open your saved prompts', source: 'built-in' },
   { name: 'help', description: 'Show what you can type in the message box', source: 'built-in' },
 ];
@@ -96,7 +99,7 @@ export function parseCommandFile(fileName: string, source: Exclude<CommandSource
 
 /** Workspace commands win over personal ones with the same name, and neither can replace a built-in. */
 export function mergeCommands(personal: readonly SlashCommand[], workspace: readonly SlashCommand[]) {
-  const builtIn = new Set(builtInCommands.map(command => command.name));
+  const builtIn = new Set(builtInCommands.filter(command => !command.yields).map(command => command.name));
   const merged = new Map<string, SlashCommand>();
   for (const command of [...personal, ...workspace]) if (!builtIn.has(command.name)) merged.set(command.name, command);
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
@@ -143,10 +146,15 @@ export function parseSkillFile(folderName: string, source: Exclude<CommandSource
 
 /** Adds skills to the custom commands. A command or built-in with the same name keeps it; project skills win over personal ones. */
 export function mergeSkills(commands: readonly SlashCommand[], personal: readonly SlashCommand[], workspace: readonly SlashCommand[]) {
-  const taken = new Set([...builtInCommands, ...commands].map(command => command.name));
+  const taken = new Set([...builtInCommands.filter(command => !command.yields), ...commands].map(command => command.name));
   const skills = new Map<string, SlashCommand>();
   for (const skill of [...personal, ...workspace]) if (!taken.has(skill.name)) skills.set(skill.name, skill);
   return [...commands, ...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+/** The built-ins in effect: one that yields steps aside for a custom command or skill with its name. */
+export function activeBuiltIns(custom: readonly SlashCommand[]) {
+  return builtInCommands.filter(command => !command.yields || !custom.some(item => item.name === command.name));
 }
 
 /** Orders file paths for the @ picker: name starts with the query, then path contains it, then letters in order. */

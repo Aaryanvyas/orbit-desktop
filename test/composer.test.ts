@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
 import { builtInCommands, composerToken, expandCommand, matchCommands, mentionedPaths, mergeCommands, parseCommandFile,
-  parseSlash, rankPaths } from '../src/composer';
+  parseSlash, rankPaths, activeBuiltIns } from '../src/composer';
 import { customCommands, projectNotes } from '../src/main/commands';
 import { Workspace } from '../src/main/workspace';
 import { helpText } from '../src/ui/composer-menu';
@@ -55,9 +55,13 @@ it('reads command files with front matter, a description line or neither', () =>
 
 it('lets project commands replace personal ones but never a built-in', () => {
   const merged = mergeCommands(
-    [{ name: 'review', description: 'personal', source: 'personal', body: 'a' }, { name: 'compact', description: 'x', source: 'personal', body: 'b' }],
-    [{ name: 'review', description: 'project', source: 'workspace', body: 'c' }]);
-  expect(merged).toEqual([{ name: 'review', description: 'project', source: 'workspace', body: 'c' }]);
+    [{ name: 'audit', description: 'personal', source: 'personal', body: 'a' }, { name: 'compact', description: 'x', source: 'personal', body: 'b' }],
+    [{ name: 'audit', description: 'project', source: 'workspace', body: 'c' }, { name: 'review', description: 'mine', source: 'workspace', body: 'd' }]);
+  expect(merged).toEqual([{ name: 'audit', description: 'project', source: 'workspace', body: 'c' }, { name: 'review', description: 'mine', source: 'workspace', body: 'd' }]);
+  // A built-in added later steps aside for the owner's command with the same name; older built-ins never do.
+  expect(activeBuiltIns(merged).some(command => command.name === 'review')).toBe(false);
+  expect(activeBuiltIns([]).find(command => command.name === 'review')).toMatchObject({ source: 'built-in', task: true });
+  expect(activeBuiltIns([{ name: 'compact', description: 'x', source: 'personal', body: 'b' }]).some(command => command.name === 'compact')).toBe(true);
 });
 
 it('ranks paths by file name, then path, then letters in order', () => {
@@ -81,9 +85,9 @@ it('loads personal and project commands from disk and skips oversized files', as
   await writeFile(path.join(data, 'commands', 'standup.md'), 'description: Daily notes\nSummarize what changed today.');
   await writeFile(path.join(data, 'commands', 'huge.md'), 'x'.repeat(20_000));
   await mkdir(path.join(project, '.orbit', 'commands'), { recursive: true });
-  await writeFile(path.join(project, '.orbit', 'commands', 'review.md'), 'Review $ARGUMENTS for bugs.');
+  await writeFile(path.join(project, '.orbit', 'commands', 'audit.md'), 'Review $ARGUMENTS for bugs.');
   const commands = await customCommands(data, await Workspace.open(project));
-  expect(commands.map(command => command.name + ':' + command.source)).toEqual(['review:workspace', 'standup:personal']);
+  expect(commands.map(command => command.name + ':' + command.source)).toEqual(['audit:workspace', 'standup:personal']);
   expect(await customCommands(path.join(data, 'missing'))).toEqual([]);
 });
 

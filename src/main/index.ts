@@ -37,7 +37,7 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
-import { gitChanges, gitCommit, gitDiff } from './git';
+import { gitChanges, gitCommit, gitDiff, gitReviewDiff, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
@@ -1330,6 +1330,26 @@ function handleIpc() {
       throw new Error('Wait for the task to finish its current step, then commit.');
     }
     return gitCommit((await taskWorkspace(thread)).directory, message, paths);
+  });
+  channel('review', async (id, focus) => {
+    const thread = findThread(id);
+    if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
+      throw new Error('Wait for the task to finish its current step, then review.');
+    }
+    const extra = focus === undefined ? '' : expectText(focus, 2000);
+    const diff = await gitReviewDiff((await taskWorkspace(thread)).directory);
+    if (!diff.text.trim()) {
+      throw new Error(diff.skipped.length ? 'Only files Orbit keeps private have changes, so there is nothing to review.' : 'There are no uncommitted changes to review.');
+    }
+    const connection = selectedModel(thread, chatConnection(thread));
+    const controller = new AbortController();
+    streams.set(thread.id, controller);
+    try {
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+      const reply = await streamChat(connection, key, [{ id: '', role: 'user', text: reviewPrompt(diff, extra) }],
+        AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]), () => {}, reviewInstructions, undefined, undefined, uploads);
+      return { text: reply.content, files: diff.files, skipped: diff.skipped, truncated: diff.truncated };
+    } finally { streams.delete(thread.id); }
   });
   channel('resumeBudget', async id => {
     const thread = findThread(id);

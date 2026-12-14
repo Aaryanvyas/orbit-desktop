@@ -51,7 +51,7 @@ import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasIte
 import { ChangePreview } from './diff';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
-import { builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
+import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
 import { Library, Phone, phoneDot } from './library';
 import { Palette, type PaletteAction } from './palette';
 import { shortcut } from './shortcuts';
@@ -111,7 +111,7 @@ function App() {
   const [outgoing, setOutgoing] = useState('');
   const [saveProposal, setSaveProposal] = useState<{ id: string; path: string }>();
   const [files, setFiles] = useState<{ path: string; kind: string }[]>();
-  const [preview, setPreview] = useState<{ title: string; text: string }>();
+  const [preview, setPreview] = useState<{ title: string; text: string; rich?: boolean }>();
   const [attachments, setAttachments] = useState<string[]>([]);
   const [outgoingFiles, setOutgoingFiles] = useState<Attachment[]>([]);
   const [viewImage, setViewImage] = useState<Attachment>();
@@ -300,7 +300,7 @@ function App() {
   const inTask = Boolean(thread && thread.mode !== 'chat' && thread.workspace);
   const rawToken = voice.recording || editingMessage ? undefined : composerToken(draft, Math.min(cursor, draft.length));
   const token = rawToken && (rawToken.kind === 'command' || inTask) && menuClosed !== rawToken.kind + ':' + rawToken.start + ':' + draft.slice(0, rawToken.start) ? rawToken : undefined;
-  const menuCommands = token?.kind === 'command' ? matchCommands(token.query, [...builtInCommands, ...slashCommands], inTask) : [];
+  const menuCommands = token?.kind === 'command' ? matchCommands(token.query, [...activeBuiltIns(slashCommands), ...slashCommands], inTask) : [];
   const menuPaths = token?.kind === 'mention' && mentionFiles?.threadId === thread?.id ? rankPaths(token.query, mentionFiles?.items ?? []) : [];
   const menuOptions = token?.kind === 'command' ? commandOptions(menuCommands) : pathOptions(menuPaths);
   const menuSelected = Math.min(menuIndex, Math.max(0, menuOptions.length - 1));
@@ -485,12 +485,18 @@ function App() {
     }
     const slash = !queued && parseSlash(value);
     if (slash) {
-      if (builtInCommands.some(command => command.name === slash.name)) {
+      let custom = slashCommands.find(command => command.name === slash.name);
+      const builtIn = builtInCommands.find(command => command.name === slash.name);
+      if (builtIn?.yields && !custom) {
+        // The owner may have a command or skill with this name that the menu has not loaded yet.
+        const listed = await window.orbit.commands(thread?.id);
+        if (listed.ok) { setSlashCommands(listed.value); custom = listed.value.find(command => command.name === slash.name); }
+      }
+      if (builtIn && !(builtIn.yields && custom)) {
         if (text === draft) setDraft('');
         await runCommand(slash.name, slash.args);
         return;
       }
-      let custom = slashCommands.find(command => command.name === slash.name);
       if (!custom) {
         const listed = await window.orbit.commands(thread?.id);
         if (listed.ok) { setSlashCommands(listed.value); custom = listed.value.find(command => command.name === slash.name); }
@@ -644,6 +650,7 @@ function App() {
     if (name === 'new') { await newThread(mode === 'chat' ? 'chat' : 'plan', false, { projectId: project?.id }); return true; }
     if (name === 'plan') { await newThread('plan'); return true; }
     if (name === 'model') { setModelOpen(true); return true; }
+    if (name === 'review') { if (inTask) await reviewChanges(args); else setStatus('Open a folder in a Plan or Act task, then use /review.'); return true; }
     if (name === 'files') { if (inTask) await showFiles(); else setStatus('Open a folder in a Plan or Act task to browse files.'); return true; }
     if (name === 'prompts') { setPromptMenu(true); return true; }
     if (name === 'help') {
@@ -652,6 +659,21 @@ function App() {
       return true;
     }
     return false;
+  }
+  /** Asks the model for a findings-first review of the folder's uncommitted work and shows it beside the chat. */
+  async function reviewChanges(focus = '') {
+    if (!thread || pending) { setStatus('Wait for the task to finish its current step, then review.'); return; }
+    const id = thread.id;
+    setPending(id); setStatus('Reviewing the uncommitted changes…');
+    const reply = await window.orbit.review(id, focus.trim() || undefined);
+    setPending(undefined);
+    if (activeThreadRef.current !== id) return;
+    if (!reply.ok) { setStatus(reply.error); return; }
+    const { files, skipped, truncated } = reply.value;
+    const notes = [skipped.length ? 'Not reviewed: ' + skipped.join(', ') + '.' : '', truncated ? 'The changes were too long to review in full.' : ''].filter(Boolean);
+    setFiles(undefined); setCanvas(undefined); setDiffOpen(false); setStatus('');
+    setPreview({ title: 'Review of ' + (files === 1 ? '1 changed file' : files + ' changed files'),
+      text: reply.value.text + (notes.length ? '\n\n---\n\n' + notes.join(' ') : ''), rich: true });
   }
   function changeThread(id: string) {
     pendingSearchFocus.current = undefined;
@@ -1346,7 +1368,7 @@ function App() {
           </div>}
           {thread && thread.mode !== 'chat' && <TodoPanel todos={thread.todos}/>}
           {thread && thread.mode !== 'chat' && !!thread.steps?.length && <WorkActivity steps={thread.steps}/>}
-          {thread && thread.mode !== 'chat' && thread.workspace && <ChangesPanel threadId={thread.id} busy={Boolean(visiblePending)}
+          {thread && thread.mode !== 'chat' && thread.workspace && <ChangesPanel onReview={() => void reviewChanges()} threadId={thread.id} busy={Boolean(visiblePending)}
             refresh={(thread.steps ?? []).map(step => step.status).join() + (visiblePending ? ' working' : '')}/>}
           <div className="thread scroll" ref={log} onScroll={event => {
             const element = event.currentTarget;
@@ -1561,7 +1583,7 @@ function App() {
               </div>}
             </form><div className="composer-caption">{visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
           </div></div>
-          {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <><pre className="scroll">{preview.text}</pre>{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
+          {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <>{preview.rich ? <div className="markdown side-review scroll"><RenderMessage text={preview.text}/></div> : <pre className="scroll">{preview.text}</pre>}{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
           {canvas && versions.length > 0 && <Suspense fallback={null}><Canvas key={canvas.key} versions={versions} selected={canvasIndex}
             change={index => setCanvas(versions[index])} close={() => setCanvas(undefined)}
             copy={text => void copyCanvas(text)} save={(text, document) => void saveCode(text, document)}
