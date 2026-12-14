@@ -137,7 +137,7 @@ export function AttachmentList({ rows, remove, retry, open, sent = false }: {
         </button> : <button type="button" className={'upload-chip' + (error ? ' upload-error' : '')}
           title={error || name} disabled={!file} onClick={() => file && open(file)}>
           <span className="upload-tile" data-type={kind}>{!file && !error ? <OrbitIndicator size={16}/> : kind}</span>
-          <span className="upload-info"><strong aria-label={name}>{shortName(name)}</strong>
+          <span className="upload-info"><strong><span aria-hidden="true">{shortName(name)}</span><span className="visually-hidden">{name}</span></strong>
             <small>{error ?? (file ? detail : stage === 'processing' ? 'Extracting file' : 'Preparing file')}</small></span>
         </button>}
         {error && source && retry && <button type="button" className="retry-upload" aria-label={'Retry ' + name}

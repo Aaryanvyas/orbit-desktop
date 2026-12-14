@@ -107,7 +107,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     </div>
     {notice && <p className="error" role="status">{notice}</p>}
 
-    <div className="fleet-summary" aria-label="Fleet totals">
+    <div className="fleet-summary" role="group" aria-label="Fleet totals">
       <Stat label="Running" value={totals ? `${totals.running} of ${snapshot?.concurrency ?? 0}` : '…'}/>
       <Stat label="Queued" value={String(totals?.queued ?? 0)}/>
       <Stat label="Keys ready" value={totals ? `${totals.ready} of ${totals.keys}` : '…'}/>

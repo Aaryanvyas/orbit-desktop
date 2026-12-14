@@ -65,7 +65,7 @@ function TableBlock({ children }: { children: ReactNode }) {
   const table = useRef<HTMLTableElement>(null);
   return <div className="markdown-table">
     <div className="table-copy"><CopyButton label="Copy as CSV" read={() => table.current ? toCsv(table.current) : ''}/></div>
-    <div className="table-wrap" tabIndex={0} aria-label="Table"><table ref={table}>{children}</table></div>
+    <div className="table-wrap" tabIndex={0} role="region" aria-label="Table"><table ref={table}>{children}</table></div>
   </div>;
 }
 
@@ -85,7 +85,7 @@ function CodeBlock({ code, language, save, canvas }: {
         if (details) details.open = false;
       }}>{wrap ? 'Turn off line wrap' : 'Wrap lines'}</button></div>
     </details>
-  </div></div><pre tabIndex={0} className={wrap ? 'wrap-code' : ''}><code><Syntax code={code} language={language}/></code></pre></div>;
+  </div></div><pre tabIndex={0} role="region" aria-label={language ? language + ' code' : 'Code'} className={wrap ? 'wrap-code' : ''}><code><Syntax code={code} language={language}/></code></pre></div>;
 }
 
 type MessageProps = { text: string; save?: (text: string) => void; canvas?: (item: CanvasItem) => void };

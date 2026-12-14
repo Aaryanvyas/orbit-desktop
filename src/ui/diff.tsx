@@ -22,12 +22,12 @@ function changesBetween(before: string | null, after: string | null): Row[] | un
 function DiffRows({ rows, side, empty }: {
   rows: Row[]; side?: 'before' | 'after'; empty: string;
 }) {
-  return <pre className="scroll diff-code" tabIndex={0} aria-label={side === 'before' ? 'Before' : side === 'after' ? 'After' : 'Inline diff'}>
+  return <pre className="scroll diff-code" tabIndex={0} role="region" aria-label={side === 'before' ? 'Before' : side === 'after' ? 'After' : 'Inline diff'}>
     {rows.length ? rows.map((row, index) => <span className={['diff-row', row.kind, side ? 'diff-one-number' : 'diff-two-numbers'].filter(Boolean).join(' ')} key={index}>
       {side
         ? <span className="diff-line-number" aria-hidden="true">{row[side]}</span>
         : <><span className="diff-line-number" aria-hidden="true">{row.before}</span><span className="diff-line-number" aria-hidden="true">{row.after}</span></>}
-      <span className="diff-sign" aria-label={row.kind ? row.kind + ' line' : undefined}>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' '}</span>
+      <span className="diff-sign" role={row.kind ? 'img' : undefined} aria-label={row.kind ? row.kind + ' line' : undefined}>{row.kind === 'added' ? '+' : row.kind === 'removed' ? '−' : ' '}</span>
       <span>{row.text || ' '}</span>
     </span>) : <span className="diff-empty">{empty}</span>}
   </pre>;

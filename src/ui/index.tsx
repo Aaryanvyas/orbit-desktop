@@ -981,7 +981,7 @@ function App() {
       if (setup || opening || loadError) return;
       const modal = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')].at(-1);
       if (modal && event.key === 'Tab') {
-        const items = Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'));
+        const items = Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]'));
         if (!items.length) return;
         const first = items[0], last = items[items.length - 1];
         if (!modal.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
@@ -1115,7 +1115,7 @@ function App() {
         <div className="sidebar-top">
           <button className="sidebar-row" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/><span>New chat</span><kbd>Ctrl N</kbd></button>
           <button className="sidebar-row" onClick={() => setPaletteOpen(true)}><Icon name="search" size={18}/><span>Search</span><kbd>Ctrl K</kbd></button>
-          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} onClick={() => setView('library')}><Icon name="book" size={18}/><span>Library</span></button>
+          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}><Icon name="book" size={18}/><span>Library</span></button>
         </div>
         <nav className="history scroll" aria-label="Chats">
           <section><div className="projects-label"><h2>Projects</h2>
@@ -1123,12 +1123,12 @@ function App() {
               setNewProjectName(''); setNewProjectColor('stone'); setProjectDialog('new');
             }}><Icon name="plus" size={16}/></button></div>
             {data.projects?.map(item => <button className={'sidebar-row project-row' + (project?.id === item.id ? ' active' : '')}
-              type="button" key={item.id} title={item.name} onClick={() => showProject(item)}>
+              type="button" key={item.id} title={item.name} aria-current={project?.id === item.id ? 'page' : undefined} onClick={() => showProject(item)}>
               <i className="project-color" data-swatch={item.color}/><span>{item.name}</span></button>)}
           </section>
           {groups.map(group => <section key={group.label}>
             <h2>{group.label}</h2>{group.chats.map(item => <div key={item.id} className={'chat-history-row' + (item.id === active && view === 'thread' ? ' active' : '')}>
-              <button className="chat-history-title" title={item.title} onClick={() => changeThread(item.id)}>{item.title}</button>
+              <button className="chat-history-title" title={item.title} aria-current={item.id === active && view === 'thread' ? 'page' : undefined} onClick={() => changeThread(item.id)}>{item.title}</button>
               <details className="thread-actions"><summary aria-label="Chat actions" title="Chat actions"><Icon name="more" size={16}/></summary>
                 <div className="flyout">
                   <button type="button" onClick={event => {
@@ -1155,8 +1155,8 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
-          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
-          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
+          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} aria-current={view === 'phone' ? 'page' : undefined} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
             <button className="icon-plain" aria-label="Settings" title="Settings" onClick={() => setView('settings')}><Icon name="gear" size={18}/></button>
@@ -1381,10 +1381,10 @@ function App() {
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}
                 empty={token.kind === 'command' ? 'No command starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
                 choose={chooseMenu} hover={setMenuIndex}/>}
-              {promptMenu && <div className="prompt-popover flyout" aria-label="Saved prompts">{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
+              {promptMenu && <div className="prompt-popover flyout" role="group" aria-label="Saved prompts">{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
               {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={key => void uploadDraft.remove(key)}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
-              {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
+              {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} aria-label={'Remove ' + file} title={'Remove ' + file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
               {voice.recording ? <VoiceDraft recording={voice.recording}/> : <textarea ref={compose} value={draft} onChange={event => { setDraft(event.target.value); setCursor(event.target.selectionStart); setMenuClosed(undefined); voice.clearError(); }} onKeyDown={composerKey}
                 onSelect={event => setCursor(event.currentTarget.selectionStart)} aria-autocomplete="list"
                 aria-controls={token ? composerMenuId : undefined} aria-activedescendant={token && menuOptions.length ? optionId(menuSelected) : undefined} placeholder={thread?.temporary ? 'Message Orbit (temporary)' : inTask ? 'Describe the work. Type / for commands or @ for files' : project ? 'Message Orbit in ' + project.name : 'Message Orbit'}

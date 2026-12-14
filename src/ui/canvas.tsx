@@ -80,7 +80,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       }}/>
     <header className="canvas-header">
       <h2 title={item.fileName}>{item.fileName ?? (item.kind === 'page' ? 'Page' : item.kind === 'document' ? 'Document' : 'Code')}</h2>
-      {versions.length > 1 && <div className="branch-arrows">
+      {versions.length > 1 && <div className="branch-arrows" role="group" aria-label="Canvas versions">
         <button type="button" className="icon-plain" disabled={selected === 0 || dirty} onClick={() => change(selected - 1)}
           aria-label="Previous canvas version" title="Previous canvas version"><Icon name="left" size={14}/></button>
         <span>v{selected + 1}</span>
@@ -124,7 +124,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       {previewId && <iframe title="Canvas preview" sandbox="allow-scripts" src={'orbit-preview://' + previewId + '/'}/>}
     </div> : item.kind === 'document'
       ? <div className="canvas-document markdown scroll"><RenderMessage text={source}/></div>
-      : <div className="canvas-source scroll" tabIndex={0} aria-label="Code">
+      : <div className="canvas-source scroll" tabIndex={0} role="region" aria-label="Code">
         <pre className="canvas-numbers" aria-hidden="true">{source.split('\n').map((_line, index) => index + 1).join('\n')}</pre>
         <pre><code><Syntax code={source} language={item.language}/></code></pre>
       </div>}
