@@ -25,7 +25,7 @@ describe('MCP registry', () => {
       broken: { args: [] },
     });
     const status = await new McpRegistry(dir).status();
-    expect(status.servers).toEqual([{ name: 'echo', command: process.execPath, revision: expect.any(String) }]);
+    expect(status.servers).toEqual([{ name: 'echo', command: process.execPath, transport: 'stdio', revision: expect.any(String) }]);
     expect(status.problems).toHaveLength(1);
   });
 

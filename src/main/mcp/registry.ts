@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto';
-import { McpClient, loadMcpConfig, type McpServerConfig, type McpTool, type McpToolResult } from './client';
+import { describeMcpServer, loadMcpConfig, type McpServerConfig, type McpSession, type McpTool, type McpToolResult } from './client';
+import { createMcpClient } from './http';
 import type { McpToolDescriptor } from './names';
 
 const fingerprint = (config: McpServerConfig) => createHash('sha256').update(JSON.stringify(config)).digest('hex');
@@ -8,7 +9,10 @@ export interface McpServerStatus {
   revision: string;
   config?: string;
   name: string;
+  /** The command of a local server, or the address of an HTTP server without its query. */
   command: string;
+  /** How Orbit reaches the server. Missing means a local stdio server. */
+  transport?: 'stdio' | 'http';
   /** Tool names from the last check, or undefined if the server has not been checked. */
   tools?: string[];
   error?: string;
@@ -22,20 +26,27 @@ export interface McpStatus {
 export const checkTimeoutMs = 15_000;
 export const callTimeoutMs = 120_000;
 
+const summary = (config: McpServerConfig) => ({
+  name: config.name,
+  revision: fingerprint(config),
+  command: describeMcpServer(config),
+  transport: config.type === 'http' ? 'http' as const : 'stdio' as const,
+});
+
 /**
  * Reads the MCP settings, checks servers on request and calls their tools. Each check or call
- * starts the server, does its work and stops it again, so nothing runs in the background.
+ * starts the server (or opens a new HTTP session), does its work and stops it again, so nothing
+ * runs in the background.
  */
 export class McpRegistry {
   readonly #directory: string;
-  readonly #active = new Set<McpClient>();
+  readonly #active = new Set<McpSession>();
   #disposed = false;
   readonly #checks = new Map<string, { config: string; tools?: string[]; error?: string }>();
   readonly #descriptors = new Map<string, McpTool[]>();
-  readonly #start: (config: McpServerConfig, timeoutMs: number) => McpClient;
+  readonly #start: (config: McpServerConfig, timeoutMs: number) => McpSession;
 
-  constructor(directory: string, start: (config: McpServerConfig, timeoutMs: number) => McpClient =
-    (config, timeoutMs) => new McpClient(config, { timeoutMs })) {
+  constructor(directory: string, start: (config: McpServerConfig, timeoutMs: number) => McpSession = createMcpClient) {
     this.#directory = directory;
     this.#start = start;
   }
@@ -52,7 +63,7 @@ export class McpRegistry {
       problems,
       servers: servers.map(server => {
         const checked = this.#checks.get(server.name);
-        return { name: server.name, revision: fingerprint(server), command: server.command, ...(checked?.config === fingerprint(server) ? checked : {}) };
+        return { ...summary(server), ...(checked?.config === fingerprint(server) ? checked : {}) };
       }),
     };
   }
@@ -81,7 +92,7 @@ export class McpRegistry {
       clearTimeout(timeout);
       client.close();
     }
-    return { name, revision: fingerprint(config), command: config.command, ...this.#checks.get(name) };
+    return { ...summary(config), ...this.#checks.get(name) };
   }
 
   /** Listing tools must never start an executable. Only explicitly checked servers participate. */
