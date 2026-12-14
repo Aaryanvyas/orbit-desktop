@@ -247,7 +247,8 @@ describe('fleet MCP servers', () => {
     expect(render({ section: 'mcp' })).toContain('Loading MCP servers...');
     expect(render({ section: 'mcp', mcp: status() })).toContain('Add a server to mcp.json in the Orbit data folder');
     const problems = render({ section: 'mcp', mcp: status({ problems: ['mcp.json is not valid JSON.'] }) });
-    expect(problems).toContain('<p class="error">mcp.json is not valid JSON.</p>');
+    expect(problems).toContain('<p class="error" role="alert">mcp.json is not valid JSON.</p>');
+    expect(count(problems, 'mcp.json is not valid JSON.')).toBe(1);
     expect(problems).not.toContain('Add a server to mcp.json');
   });
 
@@ -260,7 +261,12 @@ describe('fleet MCP servers', () => {
     expect(html).toContain('<strong>files</strong><small>Local · node server.js</small></span><span class="fleet-pill ">Not checked</span>');
     expect(html).toContain('<strong>docs</strong><small>HTTP · https://example.com/mcp</small></span><span class="fleet-pill ready">2 tools</span>');
     expect(html).toContain('<span class="fleet-pill disabled">Failed</span>');
-    expect(html).toContain('<span class="fleet-key-note" title="spawn missing.exe ENOENT">');
+    const missing = 'Orbit can&#x27;t find the file. It may have been moved, renamed or deleted. Choose it again.';
+    expect(html).toContain('<p class="error fleet-mcp-error" role="alert" title="spawn missing.exe ENOENT">' + missing + '</p>');
+    expect(count(html, missing)).toBe(1);
+    expect(count(html, 'spawn missing.exe ENOENT')).toBe(1);
+    expect(html).not.toContain('fleet-key-note');
+    for (const name of ['files', 'docs', 'broken']) expect(html).toContain(`<button class="secondary" aria-label="Check ${name}">Check</button>`);
     expect(count(html, '>Check</button>')).toBe(3);
   });
 
@@ -280,8 +286,9 @@ describe('fleet MCP servers', () => {
     const html = render({ section: 'mcp', checking: 'b', mcp: status({ servers: [
       { name: 'a', revision: 'r1', command: 'a.exe' }, { name: 'b', revision: 'r2', command: 'b.exe' },
     ] }) });
-    expect(html).toContain('<button class="secondary" disabled="">Checking</button>');
-    expect(html).toContain('<button class="secondary" disabled="">Check</button>');
+    expect(html).toContain('<button class="secondary" aria-label="Checking b" disabled="">Checking</button>');
+    expect(html).toContain('<button class="secondary" aria-label="Check a" disabled="">Check</button>');
+    expect(count(html, 'disabled="">Check')).toBe(2);
   });
 });
 

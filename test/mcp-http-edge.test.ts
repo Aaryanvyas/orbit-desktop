@@ -45,6 +45,13 @@ function client(replies: Reply[], init: Reply = call => json({ jsonrpc: '2.0', i
   return { made, calls };
 }
 const tools = (id: unknown) => ({ jsonrpc: '2.0', id, result: { tools: [{ name: 'echo', description: 'Echo' }] } });
+const unreadable = 'Edge sent a response Orbit could not read. Check that its URL in mcp.json points to an MCP server that uses Streamable HTTP.';
+
+/** The failure names the server and what to check, and never shows a raw status code. */
+async function failsWith(failure: Promise<unknown>, message: string) {
+  await expect(failure).rejects.toThrow(message);
+  await expect(failure).rejects.not.toThrow(/HTTP \d|\b\d{3}\b/);
+}
 
 describe('MCP over HTTP: event streams', () => {
   it('reassembles an event whose line is split across reads, even inside a multi-byte character', async () => {
@@ -103,20 +110,20 @@ describe('MCP over HTTP: event streams', () => {
   it('drops an unfinished last line, as event streams require', async () => {
     const { made } = client([sse(['data: ' + JSON.stringify(tools(2))])]);
     await made.start();
-    await expect(made.listTools()).rejects.toThrow('Edge ended the response without an answer.');
+    await failsWith(made.listTools(), unreadable);
   });
 
   it('reports a stream that ends without an answer', async () => {
     const { made } = client([sse(['data: {"jsonrpc":"2.0","method":"notifications/x"}\n\n', ': still here\n'])]);
     await made.start();
-    await expect(made.listTools()).rejects.toThrow('Edge ended the response without an answer.');
+    await failsWith(made.listTools(), unreadable);
   });
 
   it('stops reading a stream that sends too much data', async () => {
     const filler = ': ' + 'x'.repeat(300_000) + '\n';
     const { made } = client([sse([filler, filler, filler, filler])]);
     await made.start();
-    await expect(made.listTools()).rejects.toThrow('Edge sent too much data.');
+    await failsWith(made.listTools(), "Edge sent too much data at once. Check the server's settings, then try again.");
   });
 
   it('declines a server request with a string id sent inside the stream', async () => {
@@ -167,27 +174,31 @@ describe('MCP over HTTP: JSON bodies and errors', () => {
   });
 
   it.each([
-    [500, 'Edge answered with HTTP 500.'],
-    [302, 'Edge answered with HTTP 302.'],
-    [401, 'Edge refused the request (HTTP 401). Check its headers.'],
-    [403, 'Edge refused the request (HTTP 403). Check its headers.'],
-    [404, 'Edge answered with HTTP 404.'],
+    [500, 'Edge could not answer right now. Try again later, or check that the server is running.'],
+    [302, 'Edge could not answer right now. Try again later, or check that the server is running.'],
+    [401, 'Edge turned down the request. Check its headers in mcp.json, such as the API key or token.'],
+    [403, 'Edge turned down the request. Check its headers in mcp.json, such as the API key or token.'],
+    [404, 'Edge has no MCP server at that address. Check its URL in mcp.json.'],
+    [408, 'Edge did not answer in time. Check that the server is running and its URL in mcp.json is right, then try again.'],
+    [504, 'Edge did not answer in time. Check that the server is running and its URL in mcp.json is right, then try again.'],
   ])('explains HTTP %i', async (status, message) => {
     const { made } = client([new Response('nope', { status })]);
     await made.start();
-    await expect(made.listTools()).rejects.toThrow(message);
+    await failsWith(made.listTools(), message);
   });
 
   it('explains a failed initialize and never sends a redirect-following request', async () => {
     const { made, calls } = client([], new Response('', { status: 503 }));
-    await expect(made.start()).rejects.toThrow('Edge answered with HTTP 503.');
+    await failsWith(made.start(), 'Edge could not answer right now. Try again later, or check that the server is running.');
     expect(calls).toHaveLength(1);
   });
 
   it('turns a network failure into a plain message', async () => {
     const { made } = client([() => { throw new TypeError('fetch failed'); }]);
     await made.start();
-    await expect(made.listTools()).rejects.toThrow('Edge could not be reached. Check its URL.');
+    const failure = made.listTools();
+    await failsWith(failure, "Orbit couldn't reach Edge. Check your connection and its URL in mcp.json.");
+    await expect(failure).rejects.not.toThrow(/fetch failed/);
   });
 });
 
