@@ -4,7 +4,26 @@ This table lists the features and customization options in three tools, and wher
 
 **Sources.** Codex: developers.openai.com/codex (slash commands, CLI features, config reference, app features; some pages redirect to learn.chatgpt.com). Claude Code: code.claude.com/docs (slash commands, hooks, settings, permissions, checkpointing, sub-agents). Cline: docs.cline.bot (Plan & Act, checkpoints, auto-approve, rules, skills, hooks, MCP, CLI reference). Some reference pages were read as summaries, so details in the "Notes" column may be incomplete. Where a row is marked "not verified", check the live docs before relying on it.
 
-**Status.** `done` means the feature works in this branch and has tests or a fixture. `partial` means part of it works. `skipped` means it is out of scope, with the reason.
+**Status.** `done` means the feature works in this branch and has tests or a fixture. `partial` means part of it works. `gap` means at least one of the three tools ships it and Orbit should close it. `skipped` means it is out of scope, with the reason.
+
+**Last full comparison:** December 2026, against the Codex app 26.1209 and CLI 0.177, Claude Code 2.1.346 and Cline 4.1.28 with Cline Desktop and Kanban. Since the previous pass, all three tools moved toward parallel background agents in isolated git worktrees, scheduled automations and in-app git review, so several rows that were `skipped` are now `gap`.
+
+## Gaps, in order of value
+
+The order weighs how often people need the feature, how much it changes a coding session, and whether Orbit can build it without giving up local-first privacy or provider independence.
+
+1. **Review and commit a task's changes.** Codex reviews the diff, stages, commits and pushes from the app. Claude Code background agents commit and open a draft PR. Orbit reviews each proposal but has no view of everything a task changed and cannot commit it. Plan: a Changes panel with the working tree diff and a commit with a written message. Pushing stays the owner's step.
+2. **Code review of a change set.** Codex Code Review and Claude Code `/code-review` review a whole diff. Plan: `/review` sends the task folder's uncommitted diff, or a branch compared with its base, for a findings-first review.
+3. **Isolated worktrees for parallel tasks.** Codex worktrees, Claude Code `--worktree` and Cline Kanban give each parallel agent its own checkout. Task fleet runs tasks side by side in shared folders. Plan: an optional worktree per fleet task, created and removed by Orbit, with the branch kept for review.
+4. **Scheduled automations.** Codex Automations, Claude Code `/schedule` and Cline Desktop run recurring work. Plan: schedules that start a fleet task while Orbit is open, with a run history and the existing time budget as a spending limit.
+5. **Web search.** All three can search. Plan: provider-native search tools (OpenAI and Anthropic web search, Gemini grounding), off by default and labeled where results come from, so Orbit itself still sends nothing.
+6. **Import tasks from other agents.** Cline Desktop imports Claude Code and Codex sessions. Plan: open a Claude Code or Codex transcript from disk as a read-only Orbit chat to continue from.
+7. **Headless runs.** `codex exec`, `claude -p` and the Cline CLI run one task from a terminal or CI. Plan: `orbit --task` that runs a fleet task and prints the result.
+8. **Browser control.** The Codex Chrome plugin, Claude in Chrome and the Cline browser tool. Large surface with security risk; revisit after the items above.
+9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
+10. **MCP OAuth.** Remote servers that need sign-in cannot be added yet.
+
+Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab completion of slash command arguments (Claude Code), a status line with context use (Claude Code), and an OS-level sandbox (Codex, Claude Code).
 
 ## Chat and agent loop
 
@@ -35,8 +54,8 @@ This table lists the features and customization options in three tools, and wher
 | Image inputs | yes | yes | yes | done | Attachments and drag-in. |
 | Document inputs (PDF, DOCX, text) | yes | yes | yes | done | `attachment-text.ts`, `docx.ts`. |
 | Voice dictation | `/voice` | `/voice` | no | done | `dictation.ts`. |
-| Web search | `--search` | web tools | yes | skipped | Needs a provider-side search API. The app keeps data local and does not run search itself. Revisit with a provider integration. |
-| Browser control | no | Chrome extension | yes | skipped | Out of scope for a local-first chat app. |
+| Web search | `--search` | web tools | yes | gap | Planned through provider-native search tools, off by default, so Orbit itself sends nothing. See gap 5. |
+| Browser control | Chrome plugin | Claude in Chrome | yes | gap | All three now ship it. Large security surface; after gaps 1 to 7. |
 | Computer use (desktop control) | yes | no | no | skipped | Out of scope. |
 
 ## Instructions, rules and memory
@@ -49,7 +68,8 @@ This table lists the features and customization options in three tools, and wher
 | Rules that apply only to some paths | no | path-scoped rules | `paths:` frontmatter | done | `paths:` lists match mentioned files and recent tool paths. |
 | Toggle individual rules | no | no | yes | done | Task controls store exclusions per task. |
 | Memory of past work | `memories` | auto memory | no | done | Opt-in saved memories apply across chats and are excluded from temporary chats. |
-| Import memory from another tool | `/import` | `/import` | no | skipped | |
+| Import memory from another tool | `/import` | `/import` | no | skipped | Saved memories are short and typed by hand. Importing whole sessions (gap 6) is the more useful version. |
+| Import tasks from another agent | no | no | Cline Desktop | gap | Gap 6. |
 
 ## Commands and shortcuts
 
@@ -98,21 +118,21 @@ This table lists the features and customization options in three tools, and wher
 | Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | skipped | Saved prompts can describe a sequence. A resumable workflow runner needs separate persistence and permission controls. |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |
-| MCP servers over HTTP | yes | yes | yes | done | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. No OAuth. Tested against a local fixture server. |
+| MCP servers over HTTP | yes | yes | yes | partial | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. No OAuth yet (gap 10). Tested against a local fixture server. |
 | MCP tools inside chat | yes | yes | yes | done | Act defaults to desktop review. Each check and call uses a fresh process so a server cannot retain state between chats. |
-| Plugins / marketplace | yes | yes | yes | skipped | Third-party distribution and updates need a separate trust model. |
-| Scheduled tasks (automations) | yes | `/schedule` | cron | skipped | Unattended starts require a separate background lifecycle and spending controls. |
+| Plugins / marketplace | yes | yes | yes | gap | Third-party distribution and updates need a separate trust model first. Gap 9. |
+| Scheduled tasks (automations) | Automations | `/schedule` | Cline Desktop | gap | Fleet time budgets now give unattended runs a spending limit. Gap 4. |
 
 ## Code review and version control
 
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Diff review of changes | `/diff` | `/diff` | yes | done | Diff view on each proposed change. |
-| Review a change set | `/review` | `/code-review` | no | skipped | The existing review UI covers individual proposals. Repository-wide review would also need a baseline and filtering for unrelated work. |
+| Review a change set | Code Review | `/code-review` | no | gap | The existing review UI covers individual proposals. Gap 2. |
 | Checkpoints of files and chat | no | yes | yes | done | Each change is checkpointed. Restore a checkpoint's files from the activity list. |
 | Restore files only, or chat only | no | yes | yes | done | **Rewind to here** on a user message: chat only, files only, or both, with a confirmation. Files go through the usual restore review, newest checkpoint first. The rewound turns stay as an earlier version. Unit tests in `test/rewind.test.ts`. |
-| Git worktrees for parallel tasks | yes | `/batch` | `--worktree` | skipped | Folder selection stays explicit. Automatic branch creation and cleanup would change repositories outside the task folder. |
-| Commit and PR helpers | yes | `/ship` | no | skipped | Orbit does not push or open PRs for the user. |
+| Git worktrees for parallel tasks | yes | `--worktree`, background agents | Kanban | gap | Opt-in per fleet task, created inside the task's own repository. Gap 3. |
+| Commit a task's changes | stage, commit, push | background agents commit | no | gap | Commit with a written message. Pushing and PRs stay the owner's step. Gap 1. |
 
 ## Continuity (Task Continuity Agent, ported)
 
@@ -123,6 +143,13 @@ This table lists the features and customization options in three tools, and wher
 | Drift detection (replies ignore the goal) | Task Continuity | done for fleet, partial for chat | |
 | Auto-continue on `STATUS: CONTINUE` | Task Continuity | done for fleet and chat | Chat has a Settings switch. Fleet always continues. |
 | Escalation after repeated corrections | Task Continuity | done for fleet | |
+| One switch for automatic recovery | Task Continuity | done | Settings > Keep work going. Off means a silent reply ends with **Needs you** and nothing restarts. |
+| Plain status per reply and task | Task Continuity | done | Watching, Restarted, Done, Needs you, Paused and Off, read by screen readers. |
+| Retries with growing waits | Task Continuity | done for fleet and chat | 30 s, then 60 s. A chat retry continues the same reply in place instead of leaving an error behind. |
+| Resume a chat reply after a close or crash | Task Continuity | done | The unfinished reply is saved with the answer in one write and continues on the next launch, on the same connection only. A changed endpoint or the switch turned off refuses it. Tested in a real Electron app across eight launches (`npm run test:continuity`). |
+| Resume fleet tasks after a restart | Task Continuity | done | A running task continues from its checkpoint. Queued tasks wait for the owner. |
+| Per-task time budgets | Task Continuity | done | Hours from 0.1 to 72 for chats, agent tasks and fleet tasks. Time at an approval does not count. Resume starts a fresh budget. |
+| Recover queued follow-ups after a crash | Task Continuity | partial | Queued messages are saved, but the Electron test does not drive this path yet. |
 
 ## Phone and fleet
 
@@ -133,3 +160,18 @@ This table lists the features and customization options in three tools, and wher
 | Fleet visible from the phone | done | `fleet.list` feeds the Android task list with health and status. |
 | Start fleet tasks from the phone | done | `fleet.start` accepts text tasks only. |
 | Pause, resume and stop fleet tasks from the phone | done | `fleet.control` works over the paired connection. Approvals and answers stay on the desktop. |
+
+## Parallel work, automation and integrations
+
+| Feature | Codex | Claude Code | Cline | Orbit | Notes |
+| --- | --- | --- | --- | --- | --- |
+| Several agents working at once | threads | background agents, agent view | Kanban, CLI | done | Task fleet runs up to 50 tasks with a shared key pool and health per task. |
+| One screen for all background work | sidebar | `claude agents` | Kanban board | done | Task fleet, also on the paired phone. |
+| Steer a running task | steering queue | yes | yes | partial | Chat queues follow-ups for after the reply. Fleet corrects looping or drifting tasks on its own, but the owner cannot add guidance to a running fleet task. |
+| Headless or CI runs | `codex exec` | `claude -p` | `cline "…"` | gap | Gap 7. |
+| Editor extension | VS Code | VS Code, JetBrains | VS Code | skipped | Orbit is a standalone desktop app with its own diff review. |
+| Cloud tasks | yes | web sessions | no | skipped | Orbit runs on the owner's computer and keys by design. |
+| Phone companion | ChatGPT app | mobile app | no | done | Encrypted pairing, approvals and fleet control from the Orbit Android app. |
+| Model provider freedom | OpenAI | Anthropic and its clouds | many | done | Any OpenAI-compatible endpoint, plus OpenAI, Anthropic, OpenRouter and Gemini, with no Orbit account. |
+| Vim keys in the composer | yes | yes | no | gap | Small. |
+| Tab completion of slash command arguments | no | yes | no | gap | Small. |
