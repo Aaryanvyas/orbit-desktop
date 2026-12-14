@@ -1,0 +1,25 @@
+.screen-error {
+  min-height: 100vh;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  padding: 48px 24px;
+  text-align: center;
+  color: var(--text);
+  background: var(--bg);
+}
+
+.screen-error h1 {
+  max-width: 32rem;
+  margin: 0;
+  font-size: 1.25rem;
+  font-weight: 600;
+}
+
+.screen-error p {
+  max-width: 32rem;
+  margin: 0;
+}

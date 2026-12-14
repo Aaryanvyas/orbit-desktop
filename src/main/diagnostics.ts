@@ -3,7 +3,7 @@ import { dirname } from 'node:path';
 
 const diagnosticEvents = [
   'desktop-started', 'startup-failed', 'main-uncaught', 'main-rejected',
-  'renderer-exited', 'child-process-exited', 'preload-failed',
+  'renderer-exited', 'renderer-unresponsive', 'renderer-error', 'save-failed', 'child-process-exited', 'preload-failed',
   'phone-listening', 'phone-paired', 'phone-connected', 'phone-refused', 'phone-revoked', 'phone-approved', 'phone-rejected',
   'fleet-failed',
 ] as const;

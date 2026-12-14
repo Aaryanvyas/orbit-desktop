@@ -49,6 +49,7 @@ import { moveFocus, nextIndex } from './keyboard';
 import { takeRestoredFocus } from './focus-return';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
 import './theme.css';
+import { ErrorBoundary } from './error-boundary';
 
 const QuickPanel = lazy(() => import('./quick-panel'));
 const Settings = lazy(() => import('./settings'));
@@ -1530,5 +1531,5 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(new URLSearchParams(location.search).has('quick-ask')
-  ? <Suspense fallback={null}><QuickPanel/></Suspense> : <App/>);
+createRoot(document.getElementById('root')!).render(<ErrorBoundary>{new URLSearchParams(location.search).has('quick-ask')
+  ? <Suspense fallback={null}><QuickPanel/></Suspense> : <App/>}</ErrorBoundary>);
