@@ -2,7 +2,16 @@ import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, RenderMessage } from './visuals';
 import { Syntax } from './syntax';
 import { ErrorNote } from './error-note';
+import { previewErrorMessage } from '../friendly-error';
 import type { CanvasItem } from './canvas-content';
+
+/** Shown in place of a canvas preview that couldn't load, with Retry when the preview can be loaded again. */
+export function PreviewProblem({ detail, retry }: { detail?: string; retry?: () => void }) {
+  return <div className="canvas-preview-problem" role="alert">
+    <p title={detail}>{previewErrorMessage(Boolean(retry))}</p>
+    {retry && <button type="button" className="secondary" onClick={retry}>Retry</button>}
+  </div>;
+}
 
 export function Canvas({ versions, selected, change, close, copy, save, resize, storeWidth, savedSource, saveEdit, unsavedSource, saveDraft }: {
   versions: CanvasItem[]; selected: number; change: (index: number) => void; close: () => void;
@@ -17,6 +26,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
   const [previewId, setPreviewId] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const [editing, setEditing] = useState(unsavedSource !== undefined && unsavedSource !== source);
   const [draft, setDraft] = useState(unsavedSource ?? source);
   const [saving, setSaving] = useState(false);
@@ -34,11 +44,13 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
   useEffect(() => {
     let alive = true;
     let id = '';
-    setPreviewId(''); setError('');
+    setPreviewId(''); setError(''); setPreviewError('');
     if (previewing) void window.orbit.previewCanvas(source).then(result => {
-      if (!result.ok) { if (alive) setError(result.error); return; }
+      if (!result.ok) { if (alive) setPreviewError(result.error || 'The preview could not load.'); return; }
       id = result.value;
       if (alive) setPreviewId(id); else void window.orbit.releaseCanvas(id);
+    }, (problem: unknown) => {
+      if (alive) setPreviewError(problem instanceof Error && problem.message ? problem.message : 'The preview could not load.');
     });
     return () => {
       alive = false;
@@ -122,7 +134,8 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       <p>Ctrl+S saves this local version. Esc discards unsaved changes.</p>
     </div> : previewing ? <div className="canvas-preview">
       <p>Preview runs offline in a sandbox with no Orbit access.</p>
-      {!previewId && !error && <p className="muted" role="status">Loading the preview...</p>}
+      {!previewId && !error && !previewError && <p className="muted" role="status">Loading the preview...</p>}
+      {previewError && <PreviewProblem detail={previewError} retry={() => setRefresh(value => value + 1)}/>}
       {previewId && <iframe title="Canvas preview" sandbox="allow-scripts" src={'orbit-preview://' + previewId + '/'}/>}
     </div> : item.kind === 'document'
       ? <div className="canvas-document markdown scroll"><RenderMessage text={source}/></div>

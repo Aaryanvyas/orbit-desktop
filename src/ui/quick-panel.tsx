@@ -3,6 +3,7 @@ import type { Message, Thread } from '../shared';
 import type { QuickInfo } from '../quick-ask';
 import { Icon, OrbitIndicator, RenderMessage, ThoughtLine } from './visuals';
 import { ErrorNote } from './error-note';
+import { CopyNote, copyWith, type CopyState } from './copy-status';
 
 const idleInfo: QuickInfo = { theme: 'system' };
 
@@ -15,13 +16,14 @@ export default function QuickPanel() {
   const [waiting, setWaiting] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [copied, setCopied] = useState<CopyState>('');
   const root = useRef<HTMLElement>(null);
   const input = useRef<HTMLTextAreaElement>(null);
   const job = useRef(0);
 
   function clear() {
     job.current++;
-    setDraft(''); setQuestion(''); setReply(undefined); setThread(undefined); setBusy(false); setWaiting(false); setError('');
+    setDraft(''); setQuestion(''); setReply(undefined); setThread(undefined); setBusy(false); setWaiting(false); setError(''); setCopied('');
     input.current?.focus();
   }
   useEffect(() => {
@@ -62,6 +64,7 @@ export default function QuickPanel() {
     const text = value.trim();
     if (!text || !info.model || busy) return;
     const id = ++job.current;
+    setCopied('');
     setDraft(''); setQuestion(text); setReply(undefined); setThread(undefined); setError(''); setBusy(true);
     try {
       const result = await window.orbit.quickSend(text);
@@ -107,9 +110,11 @@ export default function QuickPanel() {
       {thread && !busy && <div className="quick-actions">
         {reply?.status === 'error' && <button type="button" className="secondary" disabled={Boolean(draft.trim())}
           onClick={() => void send(question)}>Try again</button>}
-        {reply?.text && <button type="button" className="secondary" onClick={() => void window.orbit.copy(reply.text)}>Copy</button>}
+        {reply?.text && <button type="button" className="secondary"
+          onClick={() => void copyWith(window.orbit.copy, reply.text).then(setCopied)}>{copied === 'done' ? 'Copied' : 'Copy'}</button>}
         <button type="button" className="secondary" onClick={() => void window.orbit.quickOpen(thread.id)}>Open in Orbit</button>
       </div>}
+      <CopyNote state={copied}/>
     </div>}
   </main>;
 }

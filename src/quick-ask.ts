@@ -1,12 +1,13 @@
 import type { Accent, Connection, ReadingFont, Theme, Thread } from './shared';
 import { fromLinear } from './tree';
+import { shortcutMessage } from './friendly-error';
 
 export const quickKeys = ['Alt+Shift+Space', 'Ctrl+Alt+O', 'Ctrl+Shift+O'] as const;
 export type QuickKey = (typeof quickKeys)[number];
 export type QuickOptions = { enabled: boolean; key: QuickKey };
 export type QuickInfo = { theme: Theme; accent?: Accent; readingFont?: ReadingFont; model?: string };
 export const quickDefault: QuickOptions = { enabled: false, key: quickKeys[0] };
-export const quickConflict = 'Another app is using that shortcut. Pick another one.';
+export const quickConflict = shortcutMessage('taken');
 
 export function quickOptions(value: unknown): QuickOptions | undefined {
   if (!value || typeof value !== 'object' || !('enabled' in value) || !('key' in value)) return;

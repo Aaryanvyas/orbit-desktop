@@ -5,7 +5,8 @@ import { accentNames, defaultContinuity, presets, requiresProviderKey, readingFo
   type Connection, type ReadingFont, type Theme, type Thread, type Zoom } from '../shared';
 import { ArchivedChats, Memory, Personal } from './personal';
 import { Icon } from './visuals';
-import { quickDefault, quickKeys, type QuickOptions } from '../quick-ask';
+import { quickConflict, quickDefault, quickKeys, type QuickOptions } from '../quick-ask';
+import { connectionTestMessage, connectionTestSuccess, shortcutMessage } from '../friendly-error';
 import { voiceHint } from './voice-input';
 import { codeFonts, codeSizes, fontNameLimit, interfaceFonts, sanitizeFontName, type FontPrefs } from '../preferences';
 
@@ -64,9 +65,10 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     try {
       const result = await window.orbit.quickPreferences(options);
       if (result.ok) update({ ...data, quickAsk: result.value.options, quickAskNotice: result.value.notice });
-      else update({ ...data, quickAskNotice: result.error });
+      else update({ ...data, quickAskNotice: /available shortcuts/i.test(result.error) ? shortcutMessage('invalid', options.key) : result.error });
     } finally { setQuickBusy(false); }
   }
+  const quickNotice = data.quickAskNotice === quickConflict ? shortcutMessage('taken', quick.key) : data.quickAskNotice;
   const [edit, setEdit] = useState(() => data.connections.find(item => item.id === data.activeConnection) ?? draftConnection());
   const [key, setKey] = useState('');
   const [models, setModels] = useState<string[]>([]);
@@ -76,11 +78,19 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   const failed = bad && !busy && Boolean(notice);
   async function connect() {
     setBusy(true); setBad(false); setNotice('');
+    const provider = edit.kind === 'custom' ? edit.name.trim() || 'Your server' : presets[edit.kind].label;
+    const model = edit.model.trim();
+    const fail = (error: string) => { setBusy(false); setBad(true); setNotice(connectionTestMessage(error, provider, model)); };
     const result = await window.orbit.models(edit, key);
-    setBusy(false);
-    if (!result.ok) { setBad(true); setNotice(result.error); return; }
+    if (!result.ok) return fail(result.error);
     setModels(result.value);
-    setNotice(result.value.length ? 'Connected. Choose a model from the list.' : 'Connected. This server did not list any models.');
+    if (model && result.value.length && !result.value.includes(model)) return fail('model not found');
+    if (model) {
+      const reply = await window.orbit.testConnection(edit, key);
+      if (!reply.ok) return fail(reply.error);
+    }
+    setBusy(false);
+    setNotice(connectionTestSuccess(provider, model || undefined, result.value.length));
   }
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -141,7 +151,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
             const key = quickKeys.find(item => item === event.target.value);
             if (key) void updateQuick({ ...quick, key });
           }}>{quickKeys.map(key => <option key={key}>{key}</option>)}</select></label>
-          {data.quickAskNotice && <p className="error" role="alert" id="quick-ask-notice">{data.quickAskNotice}</p>}
+          {quickNotice && <p className="error" role="alert" id="quick-ask-notice">{quickNotice}</p>}
         </div>
         {voiceMissing && <p className="muted">{voiceHint}</p>}
         {openWhatsNew && <button type="button" className="secondary whats-new-reopen" onClick={openWhatsNew}>What's new</button>}

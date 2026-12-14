@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { importCodeMessage, type CodeKind } from '../friendly-error';
 import type { Persona, Prompt, Thread, Message, PhoneHealth } from '../shared';
 
 export const promptPrefix = 'orbit-prompts:v1:';
@@ -19,16 +20,26 @@ function field(value: unknown, maximum: number, required = false, trim = true) {
   if (text.length > maximum || (required && !text.trim())) throw new Error('A shared field exceeds its size limit or is blank.');
   return text;
 }
-function unpack(text: string, prefix: string, limit: number) {
+const prefixKinds: [string, CodeKind][] = [['orbit-prompts:', 'prompt pack'], ['orbit-persona:', 'persona'],
+  ['hydrogen-persona:', 'persona'], ['orbit-chat:', 'chat backup']];
+function unpack(text: string, prefix: string, limit: number, kind: CodeKind) {
   const start = text.indexOf(prefix);
-  if (start < 0) throw new Error('No supported Orbit share code was found.');
+  if (start < 0) {
+    const family = prefix.replace(/v\d+:$/, '');
+    if (new RegExp(family.replace(/[-:]/g, '\\$&') + 'v\\d+:').test(text)) throw new Error(importCodeMessage(kind, 'newer'));
+    const found = prefixKinds.find(([marker, other]) => other !== kind && text.includes(marker))?.[1];
+    if (found) throw new Error(importCodeMessage(kind, 'wrong-kind', found));
+    throw new Error(importCodeMessage(kind, 'missing'));
+  }
   const token = text.slice(start + prefix.length).split(/\s/, 1)[0];
-  if (!token || token.length > limit || !/^[A-Za-z0-9_-]+={0,2}$/.test(token)) throw new Error('The Orbit code is empty, too long or damaged.');
+  if (!token) throw new Error(importCodeMessage(kind, 'empty'));
+  if (token.length > limit) throw new Error(importCodeMessage(kind, 'too-large'));
+  if (!/^[A-Za-z0-9_-]+={0,2}$/.test(token)) throw new Error(importCodeMessage(kind, 'damaged'));
   try {
     const bytes = Buffer.from(token, 'base64url');
     if (bytes.toString('base64url') !== token.replace(/=+$/, '')) throw new Error();
     return object(JSON.parse(new TextDecoder('utf-8', { fatal: true }).decode(bytes)));
-  } catch { throw new Error('The Orbit code is damaged.'); }
+  } catch { throw new Error(importCodeMessage(kind, 'damaged')); }
 }
 function pack(prefix: string, object: object) { return prefix + Buffer.from(JSON.stringify(object), 'utf8').toString('base64url'); }
 function titleFrom(text: string) { return text.split('\n').map(value => value.trim()).find(Boolean)?.slice(0, 40).trim() ?? ''; }
@@ -39,7 +50,7 @@ export function validatePrompt(value: unknown): Prompt {
   return { title: field(input.title, 60) || titleFrom(text), text };
 }
 export function decodePrompts(text: string) {
-  const data = unpack(text, promptPrefix, 120_000);
+  const data = unpack(text, promptPrefix, 120_000, 'prompt pack');
   if (!Array.isArray(data.prompts) || data.prompts.length < 1 || data.prompts.length > 20) throw new Error('A prompt pack must contain 1 to 20 prompts.');
   const unique = new Map<string, Prompt>();
   for (const input of data.prompts) {
@@ -68,7 +79,7 @@ export function validatePersona(value: unknown): Persona {
     greeting: field(data.greeting, 200), instructions: field(data.instructions, 4000, true), starters };
 }
 export function decodePersona(text: string) {
-  return validatePersona(unpack(text, text.includes(personaPrefix) ? personaPrefix : legacyPersonaPrefix, 16_000));
+  return validatePersona(unpack(text, text.includes(personaPrefix) || !text.includes(legacyPersonaPrefix) ? personaPrefix : legacyPersonaPrefix, 16_000, 'persona'));
 }
 export function encodePersona(value: Persona) {
   const persona = validatePersona(value);
@@ -95,20 +106,32 @@ export function encodeChatCode(thread: Thread) {
   return value;
 }
 
+function otherCode(text: string) {
+  const found = prefixKinds.find(([marker, other]) => other !== 'chat backup' && text.includes(marker))?.[1];
+  return found ? importCodeMessage('chat backup', 'wrong-kind', found) : undefined;
+}
+
 export function decodeChatBackup(text: string) {
-  if (!text.trim() || text.length > 20_000_000) throw new Error('The chat backup is empty or too large.');
+  if (!text.trim()) throw new Error(importCodeMessage('chat backup', 'empty'));
+  if (text.length > 20_000_000) throw new Error(importCodeMessage('chat backup', 'too-large'));
   let data: Record<string, unknown>;
   try {
-    data = text.trimStart().startsWith(chatPrefix) ? unpack(text, chatPrefix, 20_000_000)
+    data = text.trimStart().startsWith(chatPrefix) ? unpack(text, chatPrefix, 20_000_000, 'chat backup')
       : object(JSON.parse(text.replace(/^\uFEFF/, '')));
-  } catch { throw new Error('This is not a valid Orbit chat backup.'); }
-  if (data.format !== 'hydrogen-chat-backup' || (data.version !== undefined && data.version !== 1) || !Array.isArray(data.conversations)) throw new Error('This is not a supported Orbit chat backup.');
+  } catch (error) {
+    if (text.trimStart().startsWith(chatPrefix) && error instanceof Error) throw error;
+    throw new Error(otherCode(text) ?? 'This is not a valid Orbit chat backup. Choose the backup file again, or copy the whole chat code.');
+  }
+  if (data.format === 'hydrogen-chat-backup' && typeof data.version === 'number' && data.version > 1) throw new Error(importCodeMessage('chat backup', 'newer'));
+  if (data.format !== 'hydrogen-chat-backup' || (data.version !== undefined && data.version !== 1) || !Array.isArray(data.conversations)) {
+    throw new Error('This is not a supported Orbit chat backup. Choose a backup that Orbit or the Orbit phone app made.');
+  }
   const chats = new Map<string, Thread>();
   for (const raw of data.conversations) {
     const chat = object(raw);
     const id = field(chat.id, 128);
     if (!id || chats.has(id)) continue;
-    if (!Array.isArray(chat.messages)) throw new Error('The chat backup is damaged.');
+    if (!Array.isArray(chat.messages)) throw new Error(importCodeMessage('chat backup', 'damaged'));
     const messages: Message[] = [];
     for (const rawMessage of chat.messages) {
       const message = object(rawMessage);
@@ -117,7 +140,7 @@ export function decodeChatBackup(text: string) {
       const mapped = role === 'assistant' ? 'assistant' : role === 'user' ? 'user' : 'tool';
       const status = ['STREAMING', 'DISPATCHED', 'CANCELLED'].includes(String(message.status)) ? 'cancelled'
         : message.status === 'FAILED' ? 'error' : 'done';
-      if (typeof message.content !== 'string') throw new Error('A backup message is damaged.');
+      if (typeof message.content !== 'string') throw new Error(importCodeMessage('chat backup', 'damaged'));
       messages.push({ id: randomUUID(), role: mapped, text: clean(message.content), status,
         ...(mapped === 'tool' || message.comparison === true ? { displayOnly: true } : {}) });
     }
