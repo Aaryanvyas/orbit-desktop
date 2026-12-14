@@ -17,6 +17,16 @@ export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
+/** One uncommitted file in a task folder, relative to that folder. */
+export interface GitChange {
+  path: string;
+  state: 'added' | 'modified' | 'deleted' | 'renamed' | 'untracked' | 'conflicted';
+  /** The previous path of a renamed file. */
+  from?: string;
+  /** The name looks like a key or credential file. Orbit shows no diff and leaves it unchosen. */
+  secret?: boolean;
+}
+export interface GitChanges { repository: boolean; branch?: string; files: GitChange[]; truncated?: boolean }
 export interface ToolStep {
   id: string;
   /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
@@ -312,6 +322,9 @@ export interface Orbit {
   proposeImageSave(id: string): Promise<Reply<{ id: string; path: string } | undefined>>;
   stop(threadId: string): Promise<Reply<void>>;
   resumeBudget(threadId: string): Promise<Reply<Thread>>;
+  gitChanges(threadId: string): Promise<Reply<GitChanges>>;
+  gitDiff(threadId: string, path: string): Promise<Reply<WorkspaceChange>>;
+  gitCommit(threadId: string, message: string, paths: string[]): Promise<Reply<{ hash: string; subject: string }>>;
   editMessage(threadId: string, messageId: string, text: string): Promise<Reply<Thread>>;
   compareMessage(threadId: string, originalId: string, model: string): Promise<Reply<{ thread: Thread; candidateId?: string }>>;
   keepComparedReply(threadId: string, originalId: string, chosenId: string): Promise<Reply<Thread>>;

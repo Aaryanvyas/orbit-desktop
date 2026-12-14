@@ -46,6 +46,7 @@ function ReplyWatch({ message, settings, retryAt }: { message: Partial<Message>;
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
 import { WorkActivity } from './work-activity';
+import { ChangesPanel } from './changes-panel';
 import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasItem } from './canvas-content';
 import { ChangePreview } from './diff';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
@@ -1345,6 +1346,8 @@ function App() {
           </div>}
           {thread && thread.mode !== 'chat' && <TodoPanel todos={thread.todos}/>}
           {thread && thread.mode !== 'chat' && !!thread.steps?.length && <WorkActivity steps={thread.steps}/>}
+          {thread && thread.mode !== 'chat' && thread.workspace && <ChangesPanel threadId={thread.id} busy={Boolean(visiblePending)}
+            refresh={(thread.steps ?? []).map(step => step.status).join() + (visiblePending ? ' working' : '')}/>}
           <div className="thread scroll" ref={log} onScroll={event => {
             const element = event.currentTarget;
             setShowJumpToLatest(!following.current && shouldShowJumpToLatest(element, Boolean(visibleMessages.length || visiblePending)));
