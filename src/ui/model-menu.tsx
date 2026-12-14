@@ -74,11 +74,12 @@ function ModelGroups({ connections, selected, model, choose, settings }: Omit<Pr
           {group?.status === 'error' && <div className="model-state"><span>Couldn't load models</span>
             <button type="button" onClick={() => void load(item)}>Retry</button>
           </div>}
-          {rows.map(name => <button type="button" key={name} onClick={() => choose(item.id, name)}>
+          {rows.length > 0 && <div role="radiogroup" aria-label={item.name + ' models'}>{rows.map(name => <button type="button" role="radio" key={name}
+            aria-checked={selected?.id === item.id && name === (model ?? selected.model)} onClick={() => choose(item.id, name)}>
             <span>{name}{selected?.id === item.id && name === (model ?? selected.model) && item.contextTokens
               ? <small className="model-context-hint">Context: {item.contextTokens.toLocaleString()} tokens</small> : null}</span>
             {selected?.id === item.id && name === (model ?? selected.model) && <Icon name="check" size={16}/>}
-          </button>)}
+          </button>)}</div>}
         </section>;
       })}
       {connections.length === 0 && <p className="model-empty">No model connections yet. Add a local model or provider in Settings.</p>}

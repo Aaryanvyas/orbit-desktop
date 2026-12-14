@@ -15,7 +15,7 @@ const nothing = () => {};
 describe('ChangePreview', () => {
   it('labels a new file and shows every added line with numbers', () => {
     const html = renderToStaticMarkup(<ChangePreview changes={[{ path: 'src/new.ts', before: null, after: 'one\ntwo\n' }]}/>);
-    expect(html).toContain('<strong>src/new.ts</strong><span>New file</span>');
+    expect(html).toContain('<strong role="heading" aria-level="3">src/new.ts</strong><span>New file</span>');
     expect(html).toContain('(file does not exist)');
     expect(count(html, 'aria-label="added line"')).toBe(4);
     expect(count(html, 'aria-label="removed line"')).toBe(0);
@@ -26,8 +26,8 @@ describe('ChangePreview', () => {
       { path: 'gone.txt', before: 'bye', after: null },
       { path: 'edit.txt', before: 'a\nb\nc', after: 'a\nB\nc' },
     ]}/>);
-    expect(html).toContain('<strong>gone.txt</strong><span>Remove file</span>');
-    expect(html).toContain('<strong>edit.txt</strong><span>Edit</span>');
+    expect(html).toContain('<strong role="heading" aria-level="3">gone.txt</strong><span>Remove file</span>');
+    expect(html).toContain('<strong role="heading" aria-level="3">edit.txt</strong><span>Edit</span>');
     // Inline and side by side: one removal per view for the deleted file and the edit.
     expect(count(html, 'aria-label="removed line"')).toBe(4);
     expect(count(html, 'aria-label="added line"')).toBe(2);

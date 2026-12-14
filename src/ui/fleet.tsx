@@ -1,5 +1,5 @@
 import { externalKey, permissions, type Permission } from '../preferences';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
 import { budgetRemainingMs, fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
@@ -74,6 +74,34 @@ function taskTone(task: FleetTask) {
   return 'idle';
 }
 
+/** What a screen reader hears about a task: its status, or the prompt that waits for an answer. */
+export function fleetTaskStatus(task: FleetTask): string {
+  if (task.approval) return 'Waiting for your approval';
+  if (task.question) return 'Has a question for you';
+  return fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label;
+}
+
+/** One polite announcement for the tasks whose status changed since the last snapshot. Empty when none changed. */
+export function fleetAnnouncement(before: ReadonlyMap<string, string> | undefined, tasks: readonly FleetTask[]): string {
+  if (!before) return '';
+  return tasks.flatMap(task => {
+    const was = before.get(task.id);
+    const now = fleetTaskStatus(task);
+    return was !== undefined && was !== now ? [`${task.title}: ${now}.`] : [];
+  }).join(' ');
+}
+
+/** The id of the element that takes focus when a task starts waiting on an answer. */
+export function fleetPromptTarget(task: FleetTask): string | undefined {
+  if (task.approval) return 'fleet-approval-' + task.id;
+  if (task.question) return 'fleet-question-' + task.id;
+  return undefined;
+}
+
+function promptKey(task: FleetTask) {
+  return task.approval ? 'approval:' + task.approval.id : task.question ? 'question:' + task.question : '';
+}
+
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Keys, concurrency and tasks for the fleet. Each running task holds one key. */
@@ -102,6 +130,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [mcp, setMcp] = useState<McpStatus>();
   const [checking, setChecking] = useState<string>();
   const [loadError, setLoadError] = useState('');
+  const [announcement, setAnnouncement] = useState('');
+  const seen = useRef<{ status: Map<string, string>; prompts: Map<string, string> }>();
 
   async function refreshMcp() {
     const result = await window.orbit.mcpStatus();
@@ -131,6 +161,23 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     return () => clearInterval(poll);
   }, []);
 
+  useEffect(() => {
+    if (!snapshot) return;
+    const before = seen.current;
+    seen.current = {
+      status: new Map(snapshot.tasks.map(task => [task.id, fleetTaskStatus(task)])),
+      prompts: new Map(snapshot.tasks.map(task => [task.id, promptKey(task)])),
+    };
+    const message = fleetAnnouncement(before?.status, snapshot.tasks);
+    if (message) setAnnouncement(message);
+    if (!before || section !== 'tasks') return;
+    const fresh = snapshot.tasks.find(task => promptKey(task) && before.prompts.get(task.id) !== promptKey(task));
+    const target = fresh && fleetPromptTarget(fresh);
+    const active = document.activeElement;
+    const typing = active instanceof HTMLElement && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
+    if (target && !typing) document.getElementById(target)?.focus();
+  }, [snapshot]);
+
   const keys = snapshot?.keys ?? [];
   const tasks = snapshot?.tasks ?? [];
   const totals = snapshot?.totals;
@@ -141,6 +188,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <div><h1>Task fleet</h1><p>Track progress, review requests and manage connections.</p></div>
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
+    <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
     {notice && <ErrorNote error={notice}/>}
     {loadError && <ErrorNote error={loadError}/>}
 
@@ -191,8 +239,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <span className="fleet-key-usage">{key.requests} requests · {compact.format(key.tokens)} tokens{key.rateLimits ? ` · ${key.rateLimits} limits` : ''}</span>
           {key.disabledReason && <span className="fleet-key-note">{key.disabledReason}</span>}
           <span className="fleet-row-actions">
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUpdateKey(key.id, { enabled: !key.enabled }))}>{key.enabled ? 'Turn off' : 'Turn on'}</button>
-            <button className="secondary" disabled={busy || key.state === 'busy'} title={key.state === 'busy' ? 'Stop the task using this key first' : 'Remove this key'} onClick={() => void run(() => window.orbit.fleetRemoveKey(key.id))}>Remove</button>
+            <button className="secondary" aria-label={(key.enabled ? 'Turn off ' : 'Turn on ') + key.label} disabled={busy} onClick={() => void run(() => window.orbit.fleetUpdateKey(key.id, { enabled: !key.enabled }))}>{key.enabled ? 'Turn off' : 'Turn on'}</button>
+            <button className="secondary" aria-label={'Remove ' + key.label} disabled={busy || key.state === 'busy'} title={key.state === 'busy' ? 'Stop the task using this key first' : 'Remove this key'} onClick={() => void run(() => window.orbit.fleetRemoveKey(key.id))}>Remove</button>
           </span>
         </li>)}
       </ul>}
@@ -300,17 +348,20 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
       <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Add a key, then choose New task to start working.'}</p></div></div>
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
-      {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
+      {tasks.length > 0 && <div className="fleet-task-list" role="list" aria-label="Task list" style={{ display: 'grid', gap: 10 }}>
+      {tasks.map(task => { const watch = fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length); return <article key={task.id} role="listitem"
+        className={'fleet-task ' + taskTone(task)} aria-labelledby={`fleet-task-${task.id}-title fleet-task-${task.id}-status`}>
         <header>
-          <div className="fleet-task-title"><strong>{task.title}</strong>
-            <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
+          <div className="fleet-task-title"><span role="heading" aria-level={3} id={`fleet-task-${task.id}-title`} tabIndex={-1}><strong>{task.title}</strong></span>
+            <span className="visually-hidden" id={`fleet-task-${task.id}-status`}>{fleetTaskStatus(task)}</span>
+            <small className={'watch-status ' + watch.tone} data-watch={watch.label}><b>{watch.label}</b><span>{watch.detail}</span></small>
             <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} turns{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
-            {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
-            {!task.question && !task.approval && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
-            {task.status !== 'done' && task.status !== 'stopped' && <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'stop'))}>Stop</button>}
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
+            {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" aria-label={'Pause ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
+            {!task.question && !task.approval && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" aria-label={'Resume ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
+            {task.status !== 'done' && task.status !== 'stopped' && <button className="secondary" aria-label={'Stop ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'stop'))}>Stop</button>}
+            <button className="secondary" aria-label={'Remove ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
         {task.workspace && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
@@ -318,11 +369,12 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           event.preventDefault();
           void run(() => window.orbit.fleetAnswer(task.id, answers[task.id]), () => setAnswers(old => ({ ...old, [task.id]: '' })));
         }}>
-          <label>{task.question}<textarea maxLength={4000} value={answers[task.id] ?? ''}
+          <label>{task.question}<textarea id={`fleet-question-${task.id}`} maxLength={4000} value={answers[task.id] ?? ''}
             onChange={event => setAnswers({ ...answers, [task.id]: event.target.value })}/></label>
           <button className="primary" disabled={busy || !answers[task.id]?.trim()}>Send answer</button>
         </form>}
-        {task.approval && <div className="fleet-approval">
+        {task.approval && <div className="fleet-approval" role="group" id={`fleet-approval-${task.id}`} tabIndex={-1}
+          aria-label={'Approval for ' + task.title}>
           <strong>{task.approval.summary}</strong>
           <pre>{task.approval.detail}</pre>
           <span className="fleet-row-actions">
@@ -333,19 +385,27 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}
         {task.error && <ErrorNote error={task.error}/>}
         {task.checkpoint && <p className="fleet-checkpoint"><strong>Checkpoint</strong> {excerpt(task.checkpoint, 260)}</p>}
-        <button className="fleet-toggle" aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
+        <button className="fleet-toggle" aria-controls={open === task.id ? `fleet-task-${task.id}-turns` : undefined} aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
           {open === task.id ? 'Hide turns' : `Show turns (${task.turns.length})`}
         </button>
-        {open === task.id && <ol className="fleet-turns">
+        {open === task.id && <ol className="fleet-turns" id={`fleet-task-${task.id}-turns`} aria-label={'Turns for ' + task.title}>
           {task.turns.length === 0 && <li className="fleet-turn-empty">No turns yet.</li>}
           {task.turns.slice(-12).reverse().map(turn => <li key={turn.index}>
             <span className="fleet-turn-meta">Turn {turn.index} · {turn.keyLabel} · {turn.status === 'done' ? 'Finished' : turn.status === 'stalled' ? 'No response, retried' : 'Failed'}</span>
             {turn.text && <p>{excerpt(turn.text)}</p>}
           </li>)}
         </ol>}
-      </article>)}
+        {open === task.id && task.turns.length > 0 && <button type="button" className="fleet-toggle" onClick={() => document.getElementById(nextTask(tasks, task))?.focus()}>Skip to next task</button>}
+      </article>; })}
+      </div>}
+      <span id="fleet-tasks-end" className="visually-hidden" tabIndex={-1}>End of tasks</span>
     </section>}
   </div></section>;
+}
+
+function nextTask(tasks: readonly FleetTask[], task: FleetTask) {
+  const next = tasks[tasks.indexOf(task) + 1];
+  return next ? `fleet-task-${next.id}-title` : 'fleet-tasks-end';
 }
 
 function Stat({ label, value }: { label: string; value: string }) {

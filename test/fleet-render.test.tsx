@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'mcp', 'checking', 'loadError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'mcp', 'checking', 'loadError', 'announcement'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -111,7 +111,7 @@ describe('fleet tasks', () => {
     const statuses: FleetTask['status'][] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
     const html = render({ snapshot: snapshot({ tasks: statuses.map(status => task(status, status)) }) });
     expect(html).toContain('Newest first. Open a task to see its turns.');
-    const buttons = (status: string) => [...article(html, 'Task ' + status).matchAll(/<button class="(?:primary|secondary)">([^<]+)<\/button>/g)].map(match => match[1]);
+    const buttons = (status: string) => [...article(html, 'Task ' + status).matchAll(/<button class="(?:primary|secondary)" aria-label="[^"]+">([^<]+)<\/button>/g)].map(match => match[1]);
     expect(buttons('queued')).toEqual(['Pause', 'Stop', 'Remove']);
     expect(buttons('waiting-key')).toEqual(['Pause', 'Stop', 'Remove']);
     expect(buttons('running')).toEqual(['Pause', 'Stop', 'Remove']);
@@ -126,11 +126,11 @@ describe('fleet tasks', () => {
       task('a', 'running'), task('b', 'done'), task('c', 'needs-attention'), task('d', 'paused'),
       task('e', 'running', { turns: [{ index: 1, at: 1, keyLabel: 'Key 1', nudge: '', status: 'stalled', text: '', tokens: 0 }] }),
     ] }) });
-    expect(html).toContain('<article class="fleet-task live"><header><div class="fleet-task-title"><strong>Task a</strong>');
+    expect(html).toContain('<article role="listitem" class="fleet-task live" aria-labelledby="fleet-task-a-title fleet-task-a-status"><header><div class="fleet-task-title"><span role="heading" aria-level="3" id="fleet-task-a-title" tabindex="-1"><strong>Task a</strong>');
     expect(article(html, 'Task a')).toContain('<b>Watching</b>');
-    expect(html).toContain('<article class="fleet-task done">');
+    expect(html).toContain('<article role="listitem" class="fleet-task done"');
     expect(article(html, 'Task b')).toContain('<b>Done</b><span>Finished.</span>');
-    expect(html).toContain('<article class="fleet-task warn">');
+    expect(html).toContain('<article role="listitem" class="fleet-task warn"');
     expect(article(html, 'Task c')).toContain('<b>Needs you</b>');
     expect(article(html, 'Task d')).toContain('<b>Paused</b><span>Paused. Resume to continue.</span>');
     expect(article(html, 'Task e')).toContain('<b>Restarted</b>');
@@ -143,7 +143,7 @@ describe('fleet tasks', () => {
     const row = article(html, 'Task a');
     expect(row).toContain('<small>Repeating itself · 0 of 30 turns · 1 h 20 min left · model-x</small>');
     expect(row).toContain('<p class="fleet-note">It keeps repeating the same step.</p>');
-    expect(row).toContain('<article class="fleet-task warn">');
+    expect(row).toContain('<article role="listitem" class="fleet-task warn"');
     expect(row).not.toContain('>Pause</button>');
     expect(formatBudget({ budgetMs: 60_000, budgetUsedMs: 60_000 })).toBe('Time budget used');
   });
@@ -151,7 +151,7 @@ describe('fleet tasks', () => {
   it('shows a question to answer with sending off until there is an answer', () => {
     const html = render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention', { question: 'Which folder should I use?' })] }) });
     const row = article(html, 'Task a');
-    expect(row).toContain('<label>Which folder should I use?<textarea maxLength="4000"></textarea></label>');
+    expect(row).toContain('<label>Which folder should I use?<textarea id="fleet-question-a" maxLength="4000"></textarea></label>');
     expect(row).toContain('<button class="primary" disabled="">Send answer</button>');
     expect(row).not.toContain('>Resume</button>');
     const answered = article(render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention', { question: 'Which folder?' })] }), answers: { a: 'docs' } }), 'Task a');

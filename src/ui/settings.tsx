@@ -140,9 +140,9 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       <div className="page-heading"><div><h1 id="settings-heading" tabIndex={-1} ref={heading}>Settings</h1><p>Manage your model connections and Orbit’s appearance.</p></div>
         <button className="icon-plain" aria-label="Close settings" title="Close settings" onClick={close}><Icon name="close"/></button>
       </div>
-      <section className="setting-card general-settings">
-        <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>General</h2></div></div>
-        <div className="quick-settings">
+      <section className="setting-card general-settings" role="group" aria-labelledby="settings-general">
+        <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2 id="settings-general">General</h2></div></div>
+        <div className="quick-settings" role="group" aria-label="Quick ask">
           <label className="checkbox"><input type="checkbox" role="switch" checked={quick.enabled} disabled={quickBusy}
             onChange={event => void updateQuick({ ...quick, enabled: event.target.checked })}/> Quick ask</label>
           <p className="muted">Open a small Orbit window from any app with a shortcut. Orbit has to be running.</p>
@@ -156,10 +156,10 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         {voiceMissing && <p className="muted">{voiceHint}</p>}
         {openWhatsNew && <button type="button" className="secondary whats-new-reopen" onClick={openWhatsNew}>What's new</button>}
       </section>
-      <section className="setting-card">
-        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Model connection</h2><p>Connect to a model you already use.</p></div></div>
+      <section className="setting-card" role="group" aria-labelledby="settings-connection">
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-connection">Model connection</h2><p>Connect to a model you already use.</p></div></div>
         <form onSubmit={save}>
-          <div className="form-grid">
+          <div className="form-grid" role="group" aria-label="Connection details">
             <label>Provider<select value={edit.kind} onChange={event => { setEdit(draftConnection(event.target.value as Connection['kind'])); setKey(''); setModels([]); setNotice(''); }}>
               {Object.entries(presets).map(([kind, spec]) => <option key={kind} value={kind}>{spec.label}</option>)}
             </select></label>
@@ -177,15 +177,15 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         </form>
         <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
-      <section className="setting-card">
-        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
+      <section className="setting-card" role="group" aria-labelledby="settings-approvals">
+        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {
           const value = event.target.checked;
           void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
       </section>
-      <section className="setting-card continuity">
-        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keep work going</h2><p>Orbit watches each chat and task. It restarts a reply that goes silent and carries on with unfinished steps. Turn it off and Orbit only sends what you ask.</p></div></div>
+      <section className="setting-card continuity" role="group" aria-labelledby="settings-continuity">
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-continuity">Keep work going</h2><p>Orbit watches each chat and task. It restarts a reply that goes silent and carries on with unfinished steps. Turn it off and Orbit only sends what you ask.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
@@ -195,8 +195,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
         }}>{stallChoices.map(seconds => <option key={seconds} value={seconds}>{seconds < 120 ? seconds + ' seconds' : seconds / 60 + ' minutes'}</option>)}</select></label>
       </section>
-      <section className="setting-card appearance">
-        <div className="section-label"><span className="section-icon"><Icon name="sun"/></span><div><h2>Appearance</h2></div></div>
+      <section className="setting-card appearance" role="group" aria-labelledby="settings-appearance">
+        <div className="section-label"><span className="section-icon"><Icon name="sun"/></span><div><h2 id="settings-appearance">Appearance</h2></div></div>
         <div className="appearance-row"><strong>Theme</strong><div className="segment" role="group" aria-label="Theme">
           {(Object.keys(themeNames) as Theme[]).map(value => <button key={value} onClick={() => void theme(value)} aria-pressed={data.theme === value} className={data.theme === value ? 'selected' : ''}>{themeNames[value]}</button>)}
         </div></div>
