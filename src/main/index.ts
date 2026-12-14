@@ -63,7 +63,7 @@ import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { hostname } from 'node:os';
-import { accentNames, numberedPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
+import { accentNames, currentPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolStep, type Zoom } from '../shared';
 
 const milestone = 5;
 
@@ -911,15 +911,15 @@ async function decideTool(thread: Thread, step: ToolStep, approved: boolean, fee
 }
 
 async function startAct(thread: Thread) {
-  if (thread.mode !== 'plan' || streams.has(thread.id) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Finish the pending Plan review first.');
-  const plan = thread.messages.slice().reverse().find(turn => turn.role === 'assistant' && turn.status === 'done' && numberedPlan(turn.text));
+  if (replyBusy(thread)) throw new Error('Finish the pending Plan review first.');
+  const plan = currentPlan(thread);
   const connection = state.connections.find(item => item.id === (thread.connectionId ?? state.activeConnection));
   if (!plan || !connection) throw new Error('A numbered plan and model connection are required.');
   await taskWorkspace(thread);
-  if (thread.mode !== 'plan') throw new Error('Act has already started.');
+  if (replyBusy(thread) || currentPlan(thread) !== plan) throw new Error('The plan changed. Review it before starting Act.');
   thread.mode = 'act';
-  thread.plan = plan.text;
-  appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan.text });
+  thread.plan = plan;
+  appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan });
   return respond(thread, connection);
 }
 

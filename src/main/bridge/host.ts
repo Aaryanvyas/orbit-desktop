@@ -2,7 +2,7 @@ import { phoneText, PhoneStream } from './privacy';
 import { basename } from 'node:path';
 import { formatBudget, type FleetTask } from '../../fleet-types';
 import { createTwoFilesPatch, formatPatch } from 'diff';
-import { numberedPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
+import { currentPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
 import { ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 
@@ -112,8 +112,7 @@ function messageView(message: Thread['messages'][number]): MessageView {
 }
 
 export function planReady(thread: Thread, busy: boolean) {
-  return thread.mode === 'plan' && !busy && !thread.steps?.some(step => ['pending', 'running'].includes(step.status))
-    && thread.messages.some(message => message.role === 'assistant' && message.status === 'done' && numberedPlan(message.text));
+  return !busy && currentPlan(thread) !== undefined;
 }
 
 export function snapshot(thread: Thread, busy: boolean): TaskSnapshot {

@@ -438,3 +438,18 @@ declare global { interface Window { orbit: Orbit } }
 export function numberedPlan(text: string) {
   return /^\s*1[.)]\s+\S/m.test(text);
 }
+
+/** Act can accept only the current completed reply, including its automatic continuations. */
+export function currentPlan(thread: Thread): string | undefined {
+  if (thread.mode !== 'plan' || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) return;
+  const { messages } = thread;
+  let end = messages.length - 1;
+  while (messages[end]?.displayOnly) end--;
+  const complete = (message?: Message) => message?.role === 'assistant' && message.status === 'done'
+    && !message.pausedAtLimit && !message.budgetReached && !message.displayOnly && !message.toolCalls?.length;
+  if (!complete(messages[end])) return;
+  let start = end;
+  while (messages[start].continuation && complete(messages[start - 1])) start--;
+  const text = messages.slice(start, end + 1).map(message => message.text).join('\n\n');
+  return numberedPlan(text) ? text : undefined;
+}
