@@ -1180,3 +1180,4 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-run.failed { color:var(--negative); }
 .fleet-runs { margin-top:6px; font-size:0.85rem; }
 .fleet-runs ol { margin:6px 0 0; padding-left:20px; color:var(--muted); }
+.fleet-form textarea.fleet-goal { font-family:inherit; font-size:0.95rem; line-height:1.5; }
