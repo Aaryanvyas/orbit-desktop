@@ -16,8 +16,8 @@ describe('web search', () => {
     expect(webSearchProblem('openrouter', 'any/model')).toBeUndefined();
     expect(webSearchProblem('openai', 'gpt-5-search-api')).toBeUndefined();
     expect(webSearchProblem('openai', 'gpt-5-mini')).toContain('search model');
-    expect(webSearchProblem('anthropic', 'claude')).toContain('Anthropic does not offer web search');
-    expect(webSearchProblem('google', 'gemini')).toContain('Google Gemini does not offer web search');
+    expect(webSearchProblem('anthropic', 'claude')).toBeUndefined();
+    expect(webSearchProblem('google', 'gemini')).toBeUndefined();
     expect(webSearchProblem('ollama', 'llama')).toBe('Local and custom servers do not search the web.');
   });
 
