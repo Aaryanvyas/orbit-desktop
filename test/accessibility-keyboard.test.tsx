@@ -83,6 +83,8 @@ describe('form labels', () => {
     const fields = [...markup.matchAll(/<(input|select|textarea)\b([^>]*)>/g)].filter(([, , attrs]) => !/type="(?:hidden|file)"/.test(attrs));
     return fields.filter(([whole, , attrs]) => {
       if (/\saria-label(?:ledby)?="[^"]+"/.test(attrs)) return false;
+      const id = /\sid="([^"]+)"/.exec(attrs)?.[1];
+      if (id && markup.includes(`for="${id}"`)) return false;
       const at = markup.indexOf(whole);
       const before = markup.slice(0, at);
       return before.lastIndexOf('<label') <= before.lastIndexOf('</label>');
@@ -107,7 +109,7 @@ describe('form labels', () => {
 });
 
 describe('error and status announcements', () => {
-  const source = (name: string) => readFileSync(resolve('src/ui', name), 'utf8');
+  const source = (name: string) => readFileSync(resolve('src/ui', name), 'utf8').replace(/\r\n/g, '\n');
 
   it('announces errors as alerts on the settings, project, library and quick ask screens', () => {
     expect(source('settings.tsx')).toContain("role={failed ? 'alert' : 'status'}");
