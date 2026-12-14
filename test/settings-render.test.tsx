@@ -180,7 +180,7 @@ describe('personal, memory and archived chats', () => {
     const memory = [{ id: 'm1', text: 'Prefers metric units', created: 1 }, { id: 'm2', text: 'Writes in Markdown', created: 2 }];
     const html = renderToStaticMarkup(<Memory data={{ ...defaultData(), memory, useMemory: true }} update={noop}/>);
     expect(html).toContain('<p>Prefers metric units</p>');
-    expect(count(html, 'aria-label="Delete memory"')).toBe(2);
+    expect(count(html, 'aria-label="Delete memory ')).toBe(2);
     expect(html).toContain('checked=""');
     expect(html).not.toContain('Nothing saved yet.');
     const empty = renderToStaticMarkup(<Memory data={{ ...defaultData(), memory: [] }} update={noop}/>);

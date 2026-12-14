@@ -38,8 +38,8 @@ describe('ProjectPage', () => {
     expect(html).toContain('data-swatch="tide" aria-pressed="true"');
   });
 
-  it('disables saving when the name is blank', () => {
-    expect(page(project({ name: '   ' }))).toContain('<button class="primary" disabled="">Save</button>');
+  it('keeps Save available when the name is blank so submitting can point at the name field', () => {
+    expect(page(project({ name: '   ' }))).toContain('<button class="primary">Save</button>');
   });
 
   it('lists the project files and chats', () => {

@@ -4,6 +4,8 @@ import { AttachmentList, prepareUpload } from './uploads';
 import { ErrorNote } from './error-note';
 import { Icon } from './visuals';
 
+export const projectNameError = 'Enter a project name to save.';
+
 export const projectHint = "How should Orbit work in this project? For example: \"I'm writing my thesis on coral reefs. Keep answers short and cite sources.\"";
 
 export function ProjectColors({ value, change }: { value: ProjectColor; change: (value: ProjectColor) => void }) {
@@ -24,9 +26,16 @@ export function ProjectPage({ project, chats, update, openChat, openFile, delete
   const [instructions, setInstructions] = useState(project.instructions);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [nameError, setNameError] = useState('');
   const input = useRef<HTMLInputElement>(null);
+  const nameField = useRef<HTMLInputElement>(null);
 
   async function save() {
+    if (!name.trim()) {
+      setNameError(projectNameError);
+      nameField.current?.focus();
+      return;
+    }
     setBusy(true); setError('');
     try {
       const result = await window.orbit.saveProject({ id: project.id, name, color, instructions });
@@ -57,12 +66,15 @@ export function ProjectPage({ project, chats, update, openChat, openFile, delete
   return <section className="project-page">
     <div className="page-heading"><div><h1>{project.name}</h1><p>Chats here use this project's instructions and files.</p></div></div>
     <form className="setting-card project-instructions" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <label>Name<input value={name} aria-required="true" maxLength={100} onChange={event => setName(event.target.value)}/></label>
+      <label>Name<input ref={nameField} value={name} aria-required="true" maxLength={100}
+        aria-invalid={nameError ? true : undefined} aria-describedby={nameError ? 'project-name-error' : undefined}
+        onChange={event => { setName(event.target.value); if (event.target.value.trim()) setNameError(''); }}/></label>
+      {nameError && <p id="project-name-error" className="error" role="alert">{nameError}</p>}
       <ProjectColors value={color} change={setColor}/>
       <label>Instructions<textarea value={instructions} placeholder={projectHint}
         rows={2} maxLength={12000} onChange={event => setInstructions(event.target.value)}/></label>
       <div className="form-actions"><button className="secondary danger-text" type="button" disabled={busy} onClick={deleteProject}>Delete project</button>
-        <button className="primary" disabled={busy || !name.trim()}>Save</button></div>
+        <button className="primary" disabled={busy}>Save</button></div>
     </form>
     <section className="setting-card">
       <div className="project-section"><h2>Files</h2><button type="button" className="secondary" disabled={busy || project.files.length >= 20}
