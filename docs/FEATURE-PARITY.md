@@ -17,7 +17,7 @@ The order weighs how often people need the feature, how much it changes a coding
 3. ~~**Isolated worktrees for parallel tasks.**~~ Done: **Work in a separate copy** on a new fleet task makes a git worktree on its own `orbit/` branch, so tasks running side by side never edit the same files. **Keep as branch** commits what is left and removes the copy; **Discard copy** removes both. Chat tasks still work in the chosen folder.
 4. ~~**Scheduled automations.**~~ Done: set **Repeat** on a new fleet task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget. Runs never stack: a run is skipped while the last one is unfinished. The **Schedules** tab shows the next run and the run history. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens.
 5. ~~**Web search.**~~ Partly done: **Search the web** in Chat or Task controls asks OpenRouter (any model) or an OpenAI search model to search, and the reply ends with a list of the pages it cites. Off by default; the provider runs the search, so Orbit itself sends nothing. Still open: Anthropic web search and Gemini grounding, which their OpenAI-compatible endpoints do not offer, so they need native API support first.
-6. **Import tasks from other agents.** Cline Desktop imports Claude Code and Codex sessions. Plan: open a Claude Code or Codex transcript from disk as a read-only Orbit chat to continue from.
+6. ~~**Import tasks from other agents.**~~ Done: Library > Chat backups > **Choose a session** opens a Claude Code or Codex `.jsonl` session and adds its conversation as an Orbit chat to continue with any model. Tool calls, tool output, thinking and the agents' own context are left out. Importing the same session again adds nothing.
 7. **Headless runs.** `codex exec`, `claude -p` and the Cline CLI run one task from a terminal or CI. Plan: `orbit --task` that runs a fleet task and prints the result.
 8. **Browser control.** The Codex Chrome plugin, Claude in Chrome and the Cline browser tool. Large surface with security risk; revisit after the items above.
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
@@ -69,7 +69,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Toggle individual rules | no | no | yes | done | Task controls store exclusions per task. |
 | Memory of past work | `memories` | auto memory | no | done | Opt-in saved memories apply across chats and are excluded from temporary chats. |
 | Import memory from another tool | `/import` | `/import` | no | skipped | Saved memories are short and typed by hand. Importing whole sessions (gap 6) is the more useful version. |
-| Import tasks from another agent | no | no | Cline Desktop | gap | Gap 6. |
+| Import tasks from another agent | no | no | Cline Desktop | done | Claude Code and Codex sessions, read on this PC. Conversation text only. Unit tests in `test/agent-import.test.ts`. |
 
 ## Commands and shortcuts
 

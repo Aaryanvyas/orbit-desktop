@@ -37,6 +37,7 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
+import { importLimits, parseAgentSession } from './agent-import';
 import { gitChanges, gitCommit, gitDiff, gitReviewDiff, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
@@ -1682,6 +1683,21 @@ function handleIpc() {
     state.threads = merged.threads;
     await persist();
     return { added: merged.added, skipped: merged.skipped, data: state };
+  });
+  channel('importSession', async () => {
+    if (!window || fixtureMode) return undefined;
+    const selected = await dialog.showOpenDialog(window, { title: 'Open a Claude Code or Codex session', properties: ['openFile'],
+      filters: [{ name: 'Agent session', extensions: ['jsonl'] }] });
+    if (selected.canceled || !selected.filePaths[0]) return undefined;
+    const source = selected.filePaths[0];
+    if (isSecret(basename(source))) throw new Error('Orbit skips secret files.');
+    const info = await lstat(source);
+    if (!info.isFile() || info.size > importLimits.bytes) throw new Error('Choose a regular session file under 80 MB.');
+    const chat = parseAgentSession(await readFile(source, 'utf8'));
+    const merged = mergeChats(state.threads, [chat]);
+    state.threads = merged.threads;
+    await persist();
+    return { added: merged.added, title: chat.title, id: chat.id, data: state };
   });
   channel('phoneStatus', () => phoneStatus());
   channel('phoneSettings', async value => {

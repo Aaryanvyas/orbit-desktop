@@ -1351,7 +1351,7 @@ function App() {
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
-          view === 'library' ? <Library data={data} update={setData} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
+          view === 'library' ? <Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
           view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
           view === 'fleet' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading fleet…</div></section>}><Fleet policy={data.externalPolicy} change={(key, permission) => setData(old => ({ ...old,
             externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/></Suspense> : <>

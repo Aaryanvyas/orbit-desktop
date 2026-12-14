@@ -5,8 +5,8 @@ import { ErrorNote } from './error-note';
 import { moveFocus } from './keyboard';
 import { itemName } from './personal';
 
-export function Library({ data, update, close, usePrompt, initial = 'prompts' }: {
-  data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void;
+export function Library({ data, update, close, usePrompt, openChat, initial = 'prompts' }: {
+  data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void; openChat?: (id: string) => void;
   initial?: 'prompts' | 'persona' | 'backups';
 }) {
   const [tab, setTab] = useState(initial);
@@ -30,6 +30,17 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
     const result = await window.orbit.copyShareCode(type, name);
     note(result.ok ? 'Share code copied.' : result.error, !result.ok);
   }
+  async function importSession() {
+    setBackupPending(true);
+    note('Choose a Claude Code or Codex session to import…');
+    const result = await window.orbit.importSession();
+    setBackupPending(false);
+    if (!result.ok) { note(result.error, true); return; }
+    if (!result.value) { note(''); return; }
+    update(result.value.data);
+    if (result.value.added && openChat) { openChat(result.value.id); return; }
+    note(result.value.added ? 'Imported ' + result.value.title + '.' : result.value.title + ' is already in your history.');
+  }
   async function importBackup() {
     setBackupPending(true);
     note('Choose a backup file to import…');
@@ -42,7 +53,7 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
     } else note('');
   }
   return <section className="settings scroll"><div className="page-inner">
-    <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import Android chats.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
+    <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import chats from your phone or other agents.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
     <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); setCodeInvalid(false); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
     {status && (error ? <ErrorNote id="library-error" error={status}/> : <p className="page-notice" role="status">{status}</p>)}
     {tab === 'prompts' && <>
@@ -76,6 +87,7 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
       <div className="form-actions align-end"><button className="primary" disabled={!code.trim()} aria-describedby={code.trim() ? undefined : 'import-code-reason'}>Import code</button></div>
       {!code.trim() && <p id="import-code-reason" className="visually-hidden">Paste a share code to import it.</p>}
     </form></section> : <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="file"/></span><div><h2>Import Android chats</h2><p>Choose an Orbit chat backup JSON file. Existing chats stay in your library.</p></div></div><button className="primary" disabled={backupPending} onClick={() => void importBackup()}>Choose a backup</button></section>}
+    {tab === 'backups' && <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="file"/></span><div><h2>Continue a Claude Code or Codex session</h2><p>Choose a session file (.jsonl). Claude Code keeps them in .claude/projects and Codex in .codex/sessions, in your user folder. Orbit imports the conversation text; tool calls and their output stay out. The file is read on this PC and nothing is uploaded.</p></div></div><button className="secondary" disabled={backupPending} onClick={() => void importSession()}>Choose a session</button></section>}
   </div></section>;
 }
 

@@ -377,6 +377,8 @@ export interface Orbit {
   copyShareCode(type: 'prompts' | 'persona', name?: string): Promise<Reply<void>>;
   persona(name: string | undefined): Promise<Reply<AppData>>;
   importBackup(): Promise<Reply<{ added: number; skipped: number; data: AppData } | undefined>>;
+  /** Opens a Claude Code or Codex session file and adds its conversation as a chat. */
+  importSession(): Promise<Reply<{ added: number; title: string; id: string; data: AppData } | undefined>>;
   phoneHealth(): Promise<Reply<PhoneHealth>>;
   fleetSnapshot(): Promise<Reply<FleetSnapshot>>;
   fleetAddKeys(input: { provider: ProviderKind; text: string; baseUrl?: string; label?: string }): Promise<Reply<{ added: number; duplicates: number; rejected: number }>>;
