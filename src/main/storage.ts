@@ -3,6 +3,7 @@ import { mkdir, open, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { safeStorage } from 'electron';
 import type { AppData } from '../shared';
+import { saveErrorMessage } from '../friendly-error';
 import { decodeHistory, defaultData, type DecodedHistory } from './history-codec';
 
 export { defaultData } from './history-codec';
@@ -32,6 +33,17 @@ const historyFiles: HistoryFiles = {
 
 function errorCode(error: unknown) {
   return (error as NodeJS.ErrnoException | null)?.code;
+}
+
+/**
+ * A save that did not reach the disk. Its message is written for people and names no path; the
+ * original error stays in cause for diagnostics. It has no code, so the IPC layer passes the message on.
+ */
+export class SaveError extends Error {
+  constructor(cause: unknown) {
+    super(saveErrorMessage(cause), { cause });
+    this.name = 'SaveError';
+  }
 }
 
 const credentialPrefix = 'orbit-credential-v1:';
@@ -109,7 +121,9 @@ export class Storage {
   write(data: AppData): Promise<void> {
     if (this.#sessionOnly) return Promise.resolve();
     const snapshot = JSON.stringify({ ...data, threads: data.threads.filter(thread => !thread.temporary) });
-    const pending = this.#queue.then(() => this.#atomic('orbit-v1.json', snapshot));
+    // The app keeps the data in memory, so a failed save is retried with the next change.
+    const pending = this.#queue.then(() => this.#atomic('orbit-v1.json', snapshot))
+      .catch((error: unknown) => { throw new SaveError(error); });
     this.#queue = pending.catch(() => undefined);
     return pending;
   }

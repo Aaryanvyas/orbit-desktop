@@ -208,3 +208,41 @@ export function subagentErrorMessage(name: string, error: unknown): FriendlyErro
   if (message === raw) return { message: `${title} could not finish. ${raw.replace(/([^.?])$/, '$1.')}` };
   return { message, detail };
 }
+
+/**
+ * A calm message when Orbit cannot save chats and settings to disk. The changes are still in the open
+ * window, so it says so, and it never names a path.
+ */
+export function saveErrorMessage(error: unknown): string {
+  const code = codeOf(error) ?? textOf(error).match(/\b(E[A-Z]{3,})\b/)?.[1];
+  const keep = 'Keep Orbit open. It saves again with your next change.';
+  if (code === 'ENOSPC') return `Your latest changes weren't saved because the disk is full. Free up some space. ${keep}`;
+  if (code === 'EACCES' || code === 'EPERM' || code === 'EROFS') {
+    return `Your latest changes weren't saved because Orbit can't write to its data folder. Check its permissions. ${keep}`;
+  }
+  if (code === 'EBUSY' || code === 'ELOCKED') {
+    return `Your latest changes weren't saved because another app, such as a backup tool, is using Orbit's files. ${keep}`;
+  }
+  return `Your latest changes weren't saved. ${keep}`;
+}
+
+/** A calm message when something in Orbit's main process failed after it started. */
+export const mainProblemMessage = 'Orbit ran into a problem. If something looks wrong, reload the window. Your saved chats are not affected.';
+
+/** A calm message when the window's page crashed or stopped. */
+export function rendererGoneMessage(reason?: string): string {
+  if (reason === 'oom') return 'This window ran out of memory and stopped. Your chats are saved. Reload to keep working.';
+  return 'This window stopped working. Your chats are saved. Reload to keep working.';
+}
+
+/** A calm message when the window stopped responding. */
+export const rendererUnresponsiveMessage = "Orbit isn't responding right now. You can wait, or reload the window. Your chats are saved.";
+
+/**
+ * The renderer logs a screen that crashed with this text first, so the main process can count it in
+ * diagnostics without reading the rest of the message.
+ */
+export const screenErrorMarker = 'Orbit screen error';
+
+/** The calm headline shown in place of a screen that crashed. */
+export const screenErrorMessage = 'Something went wrong on this screen. Your chats are saved.';

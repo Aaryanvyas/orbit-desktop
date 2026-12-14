@@ -20,9 +20,10 @@ import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
 import { historyNotice } from '../history-notice';
-import { fileErrorMessage, friendlyError, networkErrorMessage, rewindErrorMessage } from '../friendly-error';
+import { fileErrorMessage, friendlyError, mainProblemMessage, networkErrorMessage, rendererGoneMessage, rendererUnresponsiveMessage,
+  rewindErrorMessage, screenErrorMarker } from '../friendly-error';
 import { whatsNewDecision } from '../whats-new';
-import { defaultData, maskKey, Storage, type HistoryStartup } from './storage';
+import { defaultData, maskKey, SaveError, Storage, type HistoryStartup } from './storage';
 import { chatFileName, chatMarkdown, chatJson } from '../chat-export';
 import { updateArtifactEdits } from '../artifact-edits';
 import { systemPrompt } from './system-prompt';
@@ -181,7 +182,13 @@ function matchingConnection(candidate: Connection) {
 }
 
 async function persist() {
-  if (!fixtureMode) await storage.write(state);
+  if (fixtureMode) return;
+  try { await storage.write(state); }
+  catch (error) {
+    // The IPC reply carries the SaveError's plain message to the window; the log keeps only the event.
+    diagnostics?.record('save-failed');
+    throw error;
+  }
 }
 
 async function taskWorkspace(thread: Thread) {
@@ -1680,10 +1687,18 @@ function makeWindow() {
       offscreen: fixtureMode, backgroundThrottling: !fixtureMode,
     },
   });
-  result.webContents.on('render-process-gone', () => {
+  result.webContents.on('render-process-gone', (_event, details) => {
     dictation.close();
     dictationSession = undefined;
     diagnostics?.record('renderer-exited');
+    if (details.reason !== 'clean-exit' && !closingUploads) offerReload(result, rendererGoneMessage(details.reason), 'Reload', 'Close');
+  });
+  result.webContents.on('console-message', details => {
+    if (details.level === 'error' && details.message.startsWith(screenErrorMarker)) diagnostics?.record('renderer-error');
+  });
+  result.on('unresponsive', () => {
+    diagnostics?.record('renderer-unresponsive');
+    offerReload(result, rendererUnresponsiveMessage, 'Reload', 'Wait');
   });
   result.on('close', () => { dictation.close(); dictationSession = undefined; });
   result.webContents.on('preload-error', () => diagnostics?.record('preload-failed'));
@@ -2186,8 +2201,33 @@ async function ready() {
   }
 }
 
-function mainFailure(event: DiagnosticEvent) {
-  diagnostics?.record(event);
+const shownProblems = new Map<string, number>();
+
+/** Shows a calm message with a reload offer instead of leaving a blank or frozen window. Each message shows at most once a minute. */
+function offerReload(target: BrowserWindow, message: string, reload: string | undefined, dismiss: string) {
+  if (fixtureMode || target.isDestroyed()) return;
+  const now = Date.now();
+  if (now - (shownProblems.get(message) ?? 0) < 60_000) return;
+  shownProblems.set(message, now);
+  const buttons = reload ? [reload, dismiss] : [dismiss];
+  void dialog.showMessageBox(target, { type: 'warning', title: 'Orbit', message, buttons, defaultId: dismiss === 'Wait' ? 1 : 0,
+    cancelId: buttons.length - 1, noLink: true })
+    .then(({ response }) => {
+      if (target.isDestroyed()) return;
+      if (reload && response === 0) target.webContents.reload();
+      else if (dismiss === 'Close') target.close();
+    }).catch(() => undefined);
+}
+
+function mainFailure(event: DiagnosticEvent, reason?: unknown) {
+  // persist() already counted a failed save.
+  if (!(reason instanceof SaveError)) diagnostics?.record(event);
+  // Once the window is up, a stray error should not close Orbit and lose what is on screen.
+  if (event !== 'startup-failed' && window && !window.isDestroyed() && !fixtureMode) {
+    if (reason instanceof SaveError) offerReload(window, reason.message, undefined, 'OK');
+    else offerReload(window, mainProblemMessage, 'Reload', 'Keep working');
+    return;
+  }
   if (fixtureMode) process.stderr.write('Orbit could not complete the screenshot fixture.\n');
   else process.stderr.write('Orbit could not start. Details are in ' + join(app.getPath('userData'), 'orbit.log') + '.\n');
   app.exit(1);
@@ -2197,8 +2237,8 @@ if (!fixtureMode && !app.requestSingleInstanceLock()) {
   process.stderr.write('Orbit is already open for this profile. Close that window, or start again with --user-data-dir=<an absolute folder> for a separate profile.\n');
   app.exit(1);
 } else {
-  process.on('uncaughtException', () => mainFailure('main-uncaught'));
-  process.on('unhandledRejection', () => mainFailure('main-rejected'));
+  process.on('uncaughtException', error => mainFailure('main-uncaught', error));
+  process.on('unhandledRejection', reason => mainFailure('main-rejected', reason));
   app.on('child-process-gone', () => diagnostics?.record('child-process-exited'));
   app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus(); });
   app.on('window-all-closed', () => { if (!fixtureMode) app.quit(); });
