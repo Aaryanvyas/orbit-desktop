@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { gitChanges, gitCommit, gitDiff, gitMessage, parseStatus } from '../src/main/git';
+import { gitChanges, gitCommit, gitDiff, gitMessage, gitReviewDiff, parseStatus, reviewLimit, reviewPrompt } from '../src/main/git';
 import { changesSummary, defaultChoice } from '../src/ui/changes-panel';
 
 let root: string;
@@ -117,4 +117,50 @@ it('explains git failures an owner can fix', () => {
   expect(gitMessage("fatal: Unable to create '.git/index.lock': File exists.")).toMatch(/Another Git program/);
   expect(gitMessage('husky - pre-commit hook exited with code 1 (error)')).toMatch(/hook in this repository stopped the commit/);
   expect(gitMessage('fatal: something odd')).toBe('Git could not finish. something odd');
+});
+
+describe('reviewing uncommitted changes', () => {
+  it('sends edits and new files as one diff and leaves out secrets, binaries and the rest of the repository', async () => {
+    await writeFile(join(folder, 'src', 'kept.ts'), 'export const kept = 2;\n');
+    await writeFile(join(folder, 'added.ts'), 'export const added = true;\n');
+    await writeFile(join(folder, '.env'), 'TOKEN=do-not-send\n');
+    await writeFile(join(folder, 'logo.bin'), Buffer.from([1, 0, 2]));
+    await writeFile(join(root, 'outside.txt'), 'changed outside\n');
+    await unlink(join(folder, 'old.txt'));
+    const diff = await gitReviewDiff(folder);
+    expect(diff.text).toContain('-export const kept = 1;');
+    expect(diff.text).toContain('+export const kept = 2;');
+    expect(diff.text).toContain('+++ b/added.ts');
+    expect(diff.text).toContain('+export const added = true;');
+    expect(diff.text).toContain('-old');
+    expect(diff.text).not.toContain('do-not-send');
+    expect(diff.text).not.toContain('outside');
+    expect(diff).toMatchObject({ files: 3, skipped: ['.env', 'logo.bin'], truncated: false });
+    const prompt = reviewPrompt(diff, 'error handling');
+    expect(prompt).toMatch(/^Focus on: error handling\n/);
+    expect(prompt).toContain('Left out (secrets, binary or conflicted): .env, logo.bin');
+  });
+
+  it('cuts very long diffs and keeps code fences from closing early', async () => {
+    await writeFile(join(folder, 'big.md'), '```\n' + 'x'.repeat(reviewLimit + 10) + '\n');
+    const diff = await gitReviewDiff(folder);
+    expect(diff.truncated).toBe(true);
+    expect(diff.text.length).toBe(reviewLimit);
+    const prompt = reviewPrompt(diff);
+    expect(prompt).toContain('cut short');
+    expect(prompt.match(/```/g)).toHaveLength(2);
+  });
+
+  it('reviews a repository with no commits yet', async () => {
+    const fresh = await mkdtemp(join(tmpdir(), 'orbit-fresh-'));
+    try {
+      execFileSync('git', ['init', '--quiet'], { cwd: fresh });
+      await writeFile(join(fresh, 'first.ts'), 'export {};\n');
+      expect((await gitReviewDiff(fresh)).text).toContain('+export {};');
+    } finally { await rm(fresh, { recursive: true, force: true }); }
+  });
+
+  it('returns an empty diff when nothing changed', async () => {
+    expect(await gitReviewDiff(folder)).toEqual({ text: '', files: 0, skipped: [], truncated: false });
+  });
 });

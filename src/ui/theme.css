@@ -1166,3 +1166,7 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .changes-note { padding:0 18px 12px; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
 .changes-error { margin:4px 18px 8px; }
 @media (forced-colors:active) { .changes-file { border-color:ButtonText; } }
+.changes-actions small { flex:1; min-width:140px; }
+.side-review { flex:1; min-height:0; overflow:auto; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
+.side-review h1, .side-review h2, .side-review h3 { font-size:14px; margin:14px 0 6px; }
+.side-review > :first-child { margin-top:0; }

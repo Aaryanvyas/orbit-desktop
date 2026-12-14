@@ -1,4 +1,4 @@
-import { builtInCommands, type SlashCommand } from '../composer';
+import { activeBuiltIns, type SlashCommand } from '../composer';
 import { Icon } from './visuals';
 
 export interface ComposerOption { key: string; label: string; detail?: string; note?: string; icon: 'bolt' | 'file' | 'folder' }
@@ -50,7 +50,7 @@ export function pathOptions(paths: readonly { path: string; kind: string }[]): C
 
 export function helpText(custom: readonly SlashCommand[], inTask: boolean) {
   const lines = ['# What you can type', '', '## Commands', ''];
-  for (const command of builtInCommands) if (inTask || !command.task) lines.push('/' + command.name + '  ' + command.description);
+  for (const command of activeBuiltIns(custom)) if (inTask || !command.task) lines.push('/' + command.name + '  ' + command.description);
   const commands = custom.filter(command => !command.skill);
   const skills = custom.filter(command => command.skill);
   const tag = (command: SlashCommand) => command.source === 'workspace' ? ' (project)' : ' (personal)';

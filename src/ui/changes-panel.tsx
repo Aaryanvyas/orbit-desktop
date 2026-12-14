@@ -23,7 +23,7 @@ export function changesSummary(changes: GitChanges | undefined): string {
  * Everything the task folder has not committed yet, with the same diff view as a proposed edit,
  * and a commit of the chosen files. Pushing stays the owner's step.
  */
-export function ChangesPanel({ threadId, refresh, busy }: { threadId: string; refresh: string; busy: boolean }) {
+export function ChangesPanel({ threadId, refresh, busy, onReview }: { threadId: string; refresh: string; busy: boolean; onReview?: () => void }) {
   const [changes, setChanges] = useState<GitChanges>();
   const [error, setError] = useState('');
   const [chosen, setChosen] = useState<Set<string>>(new Set());
@@ -111,6 +111,7 @@ export function ChangesPanel({ threadId, refresh, busy }: { threadId: string; re
             onKeyDown={event => { if (event.key === 'Enter' && event.ctrlKey && ready) { event.preventDefault(); void commit(); } }}/>
           <div className="changes-actions">
             <small>{chosen.size === 1 ? '1 file chosen' : chosen.size + ' files chosen'}{busy ? ' · Commit when the task finishes its step' : ''}</small>
+            {onReview && <button type="button" className="secondary" disabled={busy || committing} title="Ask the model to look for problems before you commit" onClick={onReview}>Review</button>}
             <button type="button" className="primary" disabled={!ready} onClick={() => void commit()}>{committing ? 'Committing…' : 'Commit'}</button>
           </div>
         </div>
