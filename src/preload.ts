@@ -74,6 +74,7 @@ const orbit: Orbit = {
   attachmentText: id => ipcRenderer.invoke('orbit:attachmentText', id),
   proposeImageSave: id => ipcRenderer.invoke('orbit:proposeImageSave', id),
   stop: id => ipcRenderer.invoke('orbit:stop', id),
+  resumeBudget: id => ipcRenderer.invoke('orbit:resumeBudget', id),
   editMessage: (thread, message, text) => ipcRenderer.invoke('orbit:editMessage', thread, message, text),
   compareMessage: (thread, original, model) => ipcRenderer.invoke('orbit:compareMessage', thread, original, model),
   keepComparedReply: (thread, original, chosen) => ipcRenderer.invoke('orbit:keepComparedReply', thread, original, chosen),

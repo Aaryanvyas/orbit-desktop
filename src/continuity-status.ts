@@ -38,6 +38,8 @@ export interface ReplyFacts {
   continuation?: number;
   /** The reply stopped because the step limit was reached. */
   pausedAtLimit?: boolean;
+  budgetReached?: boolean;
+  resumed?: boolean;
   /** The stored error text, shown as the detail when the reply failed. */
   error?: string;
   /** Seconds until Orbit retries a reply it restarted. */
@@ -55,9 +57,12 @@ export function replyWatch(facts: ReplyFacts): WatchView | undefined {
   const steps = facts.continuation ?? 0;
   if (facts.status === 'streaming') {
     if (!facts.enabled) return { label: 'Off', detail: 'Auto-continue is off. A silent reply will not restart.', tone: 'quiet' };
+    if (facts.retryInSeconds) return { label: 'Restarted', detail: 'Retrying in ' + facts.retryInSeconds + ' s.', tone: 'active' };
+    if (facts.resumed) return { label: 'Restarted', detail: 'Continuing your interrupted reply.', tone: 'active' };
     if (restarts > 0) return { label: 'Restarted', detail: `Silent for ${facts.stallSeconds} seconds, so Orbit restarted it.`, tone: 'active' };
     return { label: 'Watching', detail: `Orbit restarts this reply if it goes silent for ${facts.stallSeconds} seconds.`, tone: 'active' };
   }
+  if (facts.budgetReached) return { label: 'Needs you', detail: 'Time budget reached. Resume for another run.', tone: 'attention' };
   if (facts.status === 'error' && facts.error === restartNote(facts.stallSeconds)) {
     const wait = facts.retryInSeconds ? ` Retrying in ${facts.retryInSeconds} s.` : '';
     return { label: 'Restarted', detail: `Silent for ${facts.stallSeconds} seconds, so Orbit restarted it.${wait}`, tone: 'active' };
@@ -65,6 +70,7 @@ export function replyWatch(facts: ReplyFacts): WatchView | undefined {
   if (facts.status === 'error') return { label: 'Needs you', detail: facts.error ?? 'The reply stopped with an error. Send a message to try again.', tone: 'attention' };
   if (facts.status === 'cancelled') return { label: 'Paused', detail: 'You stopped this reply. Send a message to continue.', tone: 'quiet' };
   if (facts.pausedAtLimit) return { label: 'Needs you', detail: 'Paused after several steps. Send a message to continue.', tone: 'attention' };
+  if (facts.resumed) return { label: 'Done', detail: 'Finished the interrupted reply.', tone: 'quiet' };
   if (restarts > 0 || steps > 0) {
     const parts = [steps > 0 ? `${steps} automatic ${steps === 1 ? 'step' : 'steps'}` : '', restarts > 0 ? `${restarts} ${restarts === 1 ? 'restart' : 'restarts'}` : ''].filter(Boolean);
     return { label: 'Done', detail: `Finished after ${parts.join(' and ')}.`, tone: 'quiet' };

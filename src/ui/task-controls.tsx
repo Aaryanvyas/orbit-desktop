@@ -1,3 +1,4 @@
+import { TimeBudget } from './time-budget';
 import { useEffect, useState } from 'react';
 import type { Connection, Thread } from '../shared';
 import { efforts, modelKey, permissions, permissionFor, type Options, type ProjectControls, type Effort } from '../preferences';
@@ -60,6 +61,8 @@ export function TaskControls({ thread, connection, close, save, reads }: {
         set({ ...value, effort });
       }}><option value="">Model default</option>{efforts.map(level => <option value={level} key={level}>{level[0].toUpperCase() + level.slice(1)}</option>)}</select></label>}
     {model && <small>Current model · {model}</small>}
+    <TimeBudget minutes={value.budgetMinutes} change={budgetMinutes => set({ ...value, budgetMinutes })}/>
+    <small>Each run includes retries.{task ? ' The clock pauses for approvals.' : ''} Resume starts a fresh budget.</small>
     <label>Reply style<select value={value.output ?? ''} onChange={event => set({ ...value, output: event.target.value as Options['output'] })}>
       <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
     {task && <>

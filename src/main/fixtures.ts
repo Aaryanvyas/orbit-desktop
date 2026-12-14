@@ -10,7 +10,35 @@ export const captureScreens = ['empty', 'chat', 'attachments', 'drop-overlay', '
   'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu', 'fleet',
   'external', 'delegate', 'checkpoint', 'plan', 'controls', 'keys', 'mcp', 'new-task', 'phone', 'settings', 'continuity', 'continuity-small',
   'continuity-zoom', 'library', 'personas', 'backups', 'setup-lm'] as const;
-export type FixtureScreen = (typeof captureScreens)[number] | 'chat-zoom150';
+export const reviewScreens = [
+  'setup-model', 'setup-hosted', 'setup-test', 'setup-ready', 'setup-local-empty', 'whats-new', 'settings-connection', 'settings-personal', 'settings-memory', 'settings-archived',
+  'search', 'new-project', 'chat-actions', 'move-chat', 'rename-chat', 'delete-chat', 'share', 'reply-menu', 'edit-message', 'remember', 'mode-menu', 'add-menu',
+  'task-empty', 'file-preview', 'diff', 'command', 'blocked-command', 'confirm-risk', 'permissions', 'rules', 'chat-controls', 'fleet-turns', 'budget-paused', 'resumed',
+] as const;
+export type FixtureScreen = (typeof captureScreens)[number] | (typeof reviewScreens)[number] | 'chat-zoom150';
+
+/** Modal and scroll states use the real controls on the corresponding page. */
+export function captureRoute(screen: FixtureScreen) {
+  const routes: Partial<Record<FixtureScreen, FixtureScreen>> = {
+    'whats-new': 'settings',
+    'settings-connection': 'settings',
+    'settings-personal': 'settings',
+    'settings-memory': 'settings',
+    'settings-archived': 'settings',
+    'share': 'chat',
+    'reply-menu': 'chat',
+    'edit-message': 'chat',
+    'remember': 'chat',
+    'confirm-risk': 'command',
+    'permissions': 'controls',
+    'rules': 'controls',
+    'chat-controls': 'chat',
+    'fleet-turns': 'fleet',
+    'budget-paused': 'chat',
+    'resumed': 'chat',
+  };
+  return routes[screen] ?? screen;
+}
 export interface FixtureFiles { image: Attachment; pdf: Attachment; pngBytes: string; pdfBytes: string; docxBytes: string; scanBytes: string }
 
 export const fixtureFetch: typeof fetch = async (input, init) => {
@@ -193,9 +221,27 @@ export function fixtureData(theme: Theme, screen: FixtureScreen | 'a11y-review',
     steps: [{ id: 'run-fixture', name: 'run_command', status: 'pending', shell: true,
       params: { command: 'Remove-Item -Recurse build; npm test' },
       risks: ['Deletes files or folders'] }] }));
+  if (screen === 'task-empty') chats.unshift(thread('fixture-empty', 'New task', now, [], { mode: 'plan' }));
+  if (screen === 'file-preview') chats.unshift(thread('fixture-plan', 'Read the guide', now,
+    [question('read', 'What do I need to do first?')], { mode: 'plan', workspace: 'Observatory', workspaceId: 'fixture' }));
+  if (screen === 'command' || screen === 'blocked-command') {
+    const blocked = screen === 'blocked-command';
+    chats.unshift(thread('fixture-' + screen, 'Inspect the field guide', now,
+      [question('cmd-question', 'Check the length of the field guide.'), reply('cmd-reply', 'I can count the lines in the guide.')],
+      { mode: 'act', workspace: 'Observatory', workspaceId: 'fixture', steps: [{
+        id: 'preview-command', name: 'run_command', shell: true, params: { command: 'Get-Content field-guide.md | Measure-Object -Line' },
+        status: blocked ? 'blocked' : 'pending', output: blocked ? 'Blocked by your tool settings.' : undefined,
+        risks: ['This command starts a shell in your workspace.'],
+      }] }));
+  }
   if (screen === 'temporary') chats.unshift(thread('fixture-temp', 'New chat', now, [], { temporary: true }));
   if (screen === 'project') chats.unshift(thread('fixture-project-chat', 'Plan the first visit', now, [], { projectId: 'field-study' }));
+  if (screen === 'settings') chats.push(thread('fixture-archived', 'Spring tide calendar', now - 7 * day, [], { archived: true }));
   return { ...defaultData(), theme, firstRun: false, activeConnection: 'fixture-lm', personal: { name: '', about: '', reply: '' },
+    ...(screen === 'settings' && { useMemory: true, memory: [
+      { id: 'fixture-units', text: 'Use metric units in the field guide.', created: now - day },
+      { id: 'fixture-examples', text: 'Show code examples in Python.', created: now },
+    ] }),
     connections: [
       { id: 'fixture-lm', kind: 'lmstudio', name: 'LM Studio', url: 'http://127.0.0.1:1234/v1', model: 'Gemma 4', contextTokens: 10_000 },
       { id: 'fixture-ollama', kind: 'ollama', name: 'Ollama', url: 'http://127.0.0.1:11434/v1', model: 'Local Coder' },
@@ -230,7 +276,35 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
     }
     return data;
   }
-  if (screen.startsWith('continuity')) {
+  if (screen.startsWith('setup-')) {
+    await find('.provider-choice');
+    if (screen !== 'setup-lm') {
+      const provider = screen === 'setup-hosted' ? 'openai' : screen === 'setup-local-empty' ? 'ollama' : 'lmstudio';
+      (await find('[data-provider="' + provider + '"]')).click();
+      await find('.onboard-panel');
+      if (screen === 'setup-test' || screen === 'setup-ready') {
+        (await find('[data-next]:enabled')).click();
+        const test = await find('[data-test]');
+        if (screen === 'setup-ready') { test.click(); await find('.onboard-reply'); }
+      }
+    }
+  } else if (screen === 'whats-new') {
+    (await find('.whats-new-reopen')).click();
+    await find('.whats-new');
+  } else if (screen.startsWith('settings-') && screen !== 'settings-appearance') {
+    await find('.appearance');
+    const section = ['Model connection', 'Personal', 'Memory', 'Archived chats'][
+      ['settings-connection', 'settings-personal', 'settings-memory', 'settings-archived'].indexOf(screen)];
+    const heading = Array.from(document.querySelectorAll('.setting-card h2')).find(h => h.textContent === section);
+    if (!heading) throw new Error('No such section: ' + screen);
+    heading.closest('section')!.scrollIntoView({ block: 'start' });
+  } else if (screen === 'fleet-turns') {
+    await find('.fleet-toggle');
+    const toggle = Array.from(document.querySelectorAll<HTMLButtonElement>('.fleet-toggle')).find(b => !b.textContent?.includes('(0)'));
+    if (!toggle) throw new Error('No task history');
+    toggle.click();
+    (await find('.fleet-turns')).scrollIntoView({ block: 'center' });
+  } else if (screen.startsWith('continuity')) {
     const card = await find('.continuity');
     card.scrollIntoView({ block: 'center' });
     const select = await find<HTMLSelectElement>('.continuity select');
@@ -317,9 +391,14 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
     (await find('.work-step summary')).click();
   }
   if (screen === 'checkpoint') (await find('.tool-output summary')).click();
-  if (screen === 'controls') {
+  if (screen === 'controls' || screen === 'chat-controls' || screen === 'permissions' || screen === 'rules') {
     (await find('[aria-label="Task controls"]')).click();
     await find('.task-controls select');
+    if (screen === 'rules' || screen === 'permissions') {
+      const header = (await find('.task-controls')).querySelectorAll('h3')[screen === 'rules' ? 1 : 0];
+      if (!header) throw new Error('Missing task controls');
+      header.scrollIntoView({ block: 'start' });
+    }
   }
   if (screen === 'plan') await find('.plan-start');
   if (screen === 'plan-act' || screen === 'external') {
@@ -342,12 +421,76 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
     notice.querySelector('summary')?.click();
     notice.scrollIntoView({ block: 'start' });
   }
+  if (screen === 'search') {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, cancelable: true }));
+    await find('.palette');
+  }
+  if (['new-project', 'chat-actions', 'move-chat', 'rename-chat', 'delete-chat'].includes(screen)) {
+    document.querySelector<HTMLElement>('[aria-label="Show sidebar"]')?.click();
+    if (screen === 'new-project') {
+      (await find('button[aria-label="New project"]')).click();
+      await find('[role="dialog"][aria-label="New project"]');
+    } else {
+      (await find('[aria-label="Chat actions"]')).click();
+      const menu = await find('.thread-actions[open] .flyout');
+      if (screen !== 'chat-actions') {
+        const label = screen === 'move-chat' ? 'Move to project' : screen === 'rename-chat' ? 'Rename' : 'Delete';
+        const option = Array.from(menu.querySelectorAll('button')).find(b => b.textContent?.trim().startsWith(label));
+        if (!option) throw new Error('Missing chat action');
+        option.click();
+        await find(screen === 'move-chat' ? '.move-project-list' : '[role="dialog"]');
+      }
+    }
+  }
+  if (screen === 'confirm-risk') {
+    (await find('.approval-actions button.primary')).click();
+    (await find('.risk-confirm')).scrollIntoView({ block: 'center' });
+  }
+  if (screen === 'reply-menu' || screen === 'remember') {
+    const menu = await find('[aria-label="More reply actions"]');
+    menu.scrollIntoView({ block: 'center' });
+    menu.click();
+    if (screen === 'remember') {
+      (await find('.message-menu[open] button:last-child')).click();
+      await find('[aria-label="Memory"]');
+    }
+  }
+  if (screen === 'edit-message') {
+    (await find('[aria-label="Edit"]')).click();
+    (await find('[aria-label="Edit message"]')).scrollIntoView({ block: 'center' });
+  }
+  if (screen === 'share') (await find('summary[aria-label="Share"]')).click();
+  if (screen === 'mode-menu') (await find('summary[aria-label="Mode"]')).click();
+  if (screen === 'add-menu') (await find('button[aria-label="Add to message"]')).click();
+  if (screen === 'budget-paused' || screen === 'resumed') await find('.watch-status');
   if (screen === 'shortcuts') {
     window.dispatchEvent(new KeyboardEvent('keydown', { key: '/', ctrlKey: true, cancelable: true }));
     await find('.shortcuts-sheet');
   }
   await document.fonts.ready;
   await new Promise<void>(done => setTimeout(done, 720));
+  if (['new-project', 'rename-chat', 'delete-chat'].includes(screen)) {
+    const dialog = await find('[role="dialog"]');
+    const { left, top, right, bottom } = dialog.getBoundingClientRect();
+    if (document.querySelector('.sidebar-scrim') || !dialog.contains(document.elementFromPoint(left + 24, top + 24))
+        || right > innerWidth || bottom > innerHeight) throw new Error('A chat or project dialog is obscured.');
+  }
+  if (screen === 'chat-actions' || screen === 'move-chat') {
+    const menu = await find('.thread-actions[open] .flyout');
+    const { left, top, right, bottom } = menu.getBoundingClientRect();
+    if (left < 0 || top < 0 || right > innerWidth || bottom > innerHeight || menu.scrollWidth > menu.clientWidth + 1) {
+      throw new Error('Chat actions must stay inside the window.');
+    }
+  }
+  if (screen === 'add-menu' || screen === 'mode-menu') {
+    const menu = await find('.' + screen + ' .flyout');
+    const bounds = menu.getBoundingClientRect();
+    const items = [...menu.querySelectorAll('button')];
+    if (!items.length || bounds.left < 0 || bounds.top < 0 || bounds.right > innerWidth ||
+        bounds.bottom > innerHeight || items.some(item => item.scrollWidth > item.clientWidth + 1 || item.offsetHeight > 42)) {
+      throw new Error('Composer menu items must fit on screen in one line.');
+    }
+  }
   if (screen.startsWith('continuity')) {
     const card = await find('.continuity');
     card.scrollIntoView({ block: 'center', behavior: 'instant' });

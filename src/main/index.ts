@@ -1,3 +1,6 @@
+import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
+import { bookmark, budgetConnection, checkpointWriter, closingReply, continueReply, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
+import type { ReplyJournal } from '../shared';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
 import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
@@ -28,7 +31,7 @@ import { chatFileName, chatMarkdown, chatJson } from '../chat-export';
 import { updateArtifactEdits } from '../artifact-edits';
 import { systemPrompt } from './system-prompt';
 import { CanvasPreviews } from './canvas-preview';
-import { attachmentFixtures, captureScreens, fixtureData, fixtureFetch, prepareCapture, verifyComparison, type FixtureScreen } from './fixtures';
+import { attachmentFixtures, captureRoute, captureScreens, reviewScreens, fixtureData, fixtureFetch, prepareCapture, verifyComparison, type FixtureScreen } from './fixtures';
 import { addComparedReply, comparisonParent, keepComparedReply } from '../comparison';
 import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } from '../tree';
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
@@ -116,6 +119,8 @@ const dictation = new Dictation();
 let dictationSession: number | undefined;
 const streams = new Map<string, AbortController>();
 const commands = new Map<string, AbortController>();
+const retryWaits = new Set<AbortController>();
+const disabledRuns = new WeakSet<AbortController>();
 const sending = new Set<string>();
 const uploadJobs = new Set<Promise<unknown>>();
 const projectJobs = new Set<string>();
@@ -141,7 +146,26 @@ function taskChanged(thread: Thread) {
   try { phoneHost?.changed(thread); } catch { /* A phone update never stops the task. */ }
   if (phoneDriven.has(thread.id)) window?.webContents.send('orbit:thread', thread);
 }
+function publishThread(thread: Thread) {
+  if (window && !window.isDestroyed() && !closingUploads) window.webContents.send('orbit:thread', thread);
+}
+function replyBusy(thread: Thread) {
+  return streams.has(thread.id) || sending.has(thread.id) ||
+    (!!thread.resume && thread.messages.at(-1)?.status === 'streaming');
+}
 function stopTask(id: string) {
+  const thread = state.threads.find(item => item.id === id);
+  if (thread?.resume) {
+    const tail = thread.messages.at(-1);
+    if (!streams.has(id) && tail?.id === thread.resume.messageId) {
+      tail.status = 'cancelled';
+      delete tail.error;
+      delete tail.retryInSeconds;
+    }
+    delete thread.resume;
+    if (!streams.has(id)) publishThread(thread);
+    void persist().catch(() => undefined);
+  }
   streams.get(id)?.abort();
   commands.get(id)?.abort();
 }
@@ -214,7 +238,7 @@ function addComparison(thread: Thread, originalId: string, answer: Message) {
 }
 
 function canChangeChat(thread: Thread) {
-  if (thread.mode !== 'chat' || streams.has(thread.id) || sending.has(thread.id)) {
+  if (thread.mode !== 'chat' || replyBusy(thread)) {
     throw new Error('Finish the current reply before changing this chat.');
   }
 }
@@ -266,12 +290,13 @@ function appendToolResult(thread: Thread, step: ToolStep, result: string) {
     text: step.callId ? step.output : 'Orbit tool result (' + step.name + '):\n' + step.output, toolId: step.callId });
 }
 
-async function performTool(thread: Thread, step: ToolStep) {
+async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeof runBudget>) {
   if (step.name === 'delegate') {
     const { agent, connection, task } = consumeDelegation(step);
     const signal = commands.get(thread.id)?.signal;
     if (!signal || thread.mode === 'chat') throw new Error('Ask a sub-agent from a task.');
     const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    run.throwIfAborted();
     signal.throwIfAborted();
     return await runSubAgent(connection, key, agent, task, signal) || '(No answer)';
   }
@@ -286,6 +311,7 @@ async function performTool(thread: Thread, step: ToolStep) {
     return result.text || '(No output)';
   }
   const scope = await taskWorkspace(thread);
+  run.throwIfAborted();
   if (step.name === 'run_command' && step.shell) {
     const source = String(step.params.command);
     const review = reviewShellCommand(source, scope.directory);
@@ -325,7 +351,7 @@ async function performTool(thread: Thread, step: ToolStep) {
   throw new Error('This tool is unavailable here.');
 }
 
-async function completeTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string) {
+async function completeTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, run: ReturnType<typeof runBudget>) {
   if (step.status !== 'pending') throw new Error('This approval is no longer pending.');
   step.status = approved ? 'running' : 'rejected';
   if (!approved) {
@@ -343,15 +369,16 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
       throw new Error('Project hooks changed. Review the hooks and request the step again.');
     }
     commands.get(thread.id)?.signal.throwIfAborted();
-    const output = await performTool(thread, step);
+    run.throwIfAborted();
+    const output = await performTool(thread, step, run);
     step.status = step.commandState === 'stopped' ? 'interrupted' :
       step.commandState === 'failed' || step.commandState === 'timed-out' ? 'failed' : 'approved';
     appendToolResult(thread, step, output);
   } catch (error) {
-    if (commands.get(thread.id)?.signal.aborted) {
+    if (commands.get(thread.id)?.signal.aborted || run.signal.aborted) {
       step.status = 'interrupted';
       step.commandState = 'stopped';
-      appendToolResult(thread, step, 'The owner stopped this step.');
+      appendToolResult(thread, step, 'This step was interrupted. Check the result before trying it again.');
     } else {
       step.status = 'failed';
       appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'The workspace item could not be accessed.');
@@ -457,7 +484,8 @@ function notify(body: string) {
 
 export async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
   emit: (event: StreamEvent) => void = emitStream,
-  runtime = { stream: streamChat, save: persist, prompt: promptFor, data: state, controller: new AbortController() }) {
+  runtime = { stream: streamChat, save: persist, prompt: promptFor, data: state, controller: new AbortController() },
+  { resume, remainingDeadline }: { resume?: ReplyJournal; remainingDeadline?: number } = {}) {
   const started = Date.now();
   connection = selectedModel(thread, connection);
   let fallbackUsed = false;
@@ -469,10 +497,30 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
   const runReplies: TurnSummary[] = [];
   let pendingNudge: string | undefined;
   let continuations = 0;
-  let stalls = 0;
+  let stalls = resume?.retries ?? 0;
+  let retryNode = resume ? thread.messages.at(-1) : undefined;
+  let retryAt = resume?.retryAt;
+  const enabled = () => continuity.autoContinue && !disabledRuns.has(controller) &&
+    (runtime.data.continuity ?? defaultContinuity).autoContinue;
+  const canSave = () => thread.mode === 'chat' && !thread.temporary && !thread.archived && !branch?.comparison && !branch?.hint &&
+    thread.id !== quickActive && enabled() && thread.connectionId === connection.id && !controller.signal.aborted;
+  const limit = remainingDeadline ?? resume?.deadline ?? deadline(thread.options?.budgetMinutes, started);
+  // Retrying a silent connection must fit both the three attempts and the backoff waits.
+  const fallbackTimeout = Math.max(300_000, (stallRetries + 1) * (continuity.stallSeconds + 2) * 1000
+    + retryDelayMs(1) + retryDelayMs(2));
+  const parent = limit === undefined ? AbortSignal.any([controller.signal, AbortSignal.timeout(fallbackTimeout)]) : controller.signal;
+  const budget = runBudget(limit, () => commands.get(thread.id)?.abort(), parent);
+  const { signal } = budget;
+  const writer = checkpointWriter(runtime.save, () => !!thread.resume && !controller.signal.aborted);
+  if (!resume) delete thread.resume;
   let externalTools: QualifiedMcpTool[] = [];
   let subAgents: SubAgent[] = [];
   try {
+    if (budget.elapsed()) {
+      pauseForBudget(thread, connection);
+      await runtime.save();
+      return thread;
+    }
     const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
     // Only Act can request MCP tools. Each call uses the policy for this server configuration.
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
@@ -481,35 +529,65 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
       ...(subAgents.length ? [delegateTool(subAgents)] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
-    // Leave enough time for two retries at the longest silence threshold.
-    const budget = Math.max(300_000, (stallRetries + 1) * (continuity.stallSeconds + 2) * 1000);
-    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(budget)]);
-    for (let turn = 0; turn < 8 && !signal.aborted; turn++) {
+    for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
       if (!branch && thread.mode !== 'chat' && connection.contextTokens) {
         const estimate = estimateContext(await runtime.prompt(thread), contextTurns(thread.messages, activeSummary(thread.messages, thread.summary)));
+        if (budget.elapsed() || signal.aborted) break;
         if (shouldCompact(Math.max(estimate, thread.usedTokens ?? 0), connection.contextTokens)) {
           // A failed summary never stops the task; older tool output is still shortened as before.
-          try { await compactThread(thread, connection, key, signal); } catch { signal.throwIfAborted(); }
+          try { await compactThread(thread, connection, key, signal); } catch { if (signal.aborted) break; }
         }
       }
+      if (budget.elapsed() || signal.aborted) break;
       const answer: Message = { id: comparison?.candidateId ?? randomUUID(), role: 'assistant',
-        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined,
-        // A retry after a stall carries the restart count, so the chat shows Restarted and then Done.
-        restarts: stalls || undefined };
-      const assistant = comparison
+        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined };
+      const assistant = retryNode ?? (comparison
         ? addComparison(thread, comparison.originalId, answer)
-        : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null);
+        : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null));
+      const partial = retryNode?.text ?? '';
+      const resumed = Boolean(resume && retryNode);
+      if (retryNode) {
+        assistant.status = 'streaming';
+        delete assistant.error;
+        delete assistant.budgetReached;
+        delete assistant.budgetSource;
+        delete assistant.retryInSeconds;
+        if (resumed) assistant.resumed = true;
+        pendingNudge = partial ? continueReply : stalledNudge;
+        retryNode = undefined;
+      }
+      if (stalls) assistant.restarts = stalls;
+      if (canSave()) thread.resume = bookmark(thread, connection, assistant, stalls, resume?.launches ?? 0, limit, retryAt);
+      const publishWatch = () => emit({ threadId: thread.id, messageId: assistant.id,
+        watch: { restarts: stalls, resumed, retryAt } });
       const thinkingStart = performance.now();
       // A stall aborts only this attempt. The user's own stop still cancels the whole reply.
       const attempt = new AbortController();
       const abortAttempt = () => attempt.abort(signal.reason);
       signal.addEventListener('abort', abortAttempt, { once: true });
       const watch = new StallWatch(undefined, continuity.stallSeconds * 1000);
-      const stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
+      let stallTimer: ReturnType<typeof setInterval> | undefined;
+      let keepJournal = false;
       try {
+        publishWatch();
         await runtime.save();
-        signal.throwIfAborted();
+        budget.throwIfAborted();
+        if (retryAt) {
+          retryWaits.add(controller);
+          try {
+            if (enabled()) await pauseFor(Math.min(retryDelayMs(stalls), Math.max(0, retryAt - Date.now())), signal);
+          } finally { retryWaits.delete(controller); }
+          retryAt = undefined;
+          if (thread.resume) delete thread.resume.retryAt;
+          if (!enabled()) { assistant.status = 'cancelled'; break; }
+          publishWatch();
+        }
+        const checkDispatch = () => {
+          if (((resumed && resume?.launches) || stalls || pendingNudge) && !enabled()) controller.abort();
+          budget.throwIfAborted();
+        };
+        checkDispatch();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
         const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
@@ -519,16 +597,27 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         if (branch?.hint && branch.previous !== undefined) {
           turns.push({ id: '', role: 'assistant', text: branch.previous }, { id: '', role: 'user', text: branch.hint });
         }
+        if (partial) turns.push({ id: '', role: 'assistant', text: partial });
         if (pendingNudge) {
           turns.push({ id: '', role: 'user', text: pendingNudge });
           pendingNudge = undefined;
         }
-        const request = () => runtime.stream(connection, key, turns, attempt.signal, delta => {
-          watch.touch();
+        const append = joinContinuation(partial, delta => {
           if (!assistant.text && assistant.thinking) assistant.thinkingMs = performance.now() - thinkingStart;
           assistant.text += delta;
+          writer.changed();
           emit({ threadId: thread.id, messageId: assistant.id, delta });
+        });
+        checkDispatch();
+        watch.touch();
+        // A silent reply always ends; only the automatic retry depends on the continuity switch.
+        stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
+        const request = () => runtime.stream(connection, key, turns, attempt.signal, delta => {
+          if (budget.elapsed() || attempt.signal.aborted) return;
+          watch.touch();
+          append(delta);
         }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thinking => {
+          if (budget.elapsed() || attempt.signal.aborted) return;
           watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
@@ -536,18 +625,28 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         }, uploads, { change: waiting => {
           emit({ threadId: thread.id, messageId: assistant.id, waiting });
         } });
-        const result = await request().catch(error => {
+        const result = await request().catch(async error => {
+          checkDispatch();
           const fallback = thread.options?.fallback;
           if (!(error instanceof HttpStatusError) || error.status !== 429 || fallbackUsed || !fallback ||
             fallback === connection.model || assistant.text || assistant.thinking) throw error;
           fallbackUsed = true;
           connection = selectedModel({ ...thread, mode: 'act' }, { ...connection, model: fallback });
           assistant.model = fallback;
+          if (canSave()) {
+            thread.resume = bookmark(thread, connection, assistant, stalls, resume?.launches ?? 0, limit);
+            await runtime.save();
+          }
+          checkDispatch();
+          attempt.signal.throwIfAborted();
           watch.touch();
           return request();
         });
         clearInterval(stallTimer);
-        signal.throwIfAborted();
+        budget.throwIfAborted();
+        attempt.signal.throwIfAborted();
+        append('', true);
+        delete thread.resume;
         if (!assistant.text && !result.calls.length) throw new Error('The model returned an empty reply.');
         assistant.status = 'done';
         if (result.tokens != null && result.tokens >= 0) {
@@ -561,13 +660,13 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         const call = parseTool(assistant.text, result.calls, allowed);
         if (!call) {
           const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
-            allowed: turn < 7 && !signal.aborted && continuity.autoContinue });
+            allowed: turn < 7 && !signal.aborted && enabled() });
           if (decision.action === 'stop') {
-            if (thread.options?.trusted && thread.mode !== 'chat' && turn < 7 && continuity.autoContinue && continuations < continuationLimit) {
+            if (thread.options?.trusted && thread.mode !== 'chat' && turn < 7 && enabled() && continuations < continuationLimit) {
               const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
               if (next) { continuations++; pendingNudge = next; continue; }
             }
-            if (turn >= 7 && continuity.autoContinue && parseStatus(latest) === 'continue') {
+            if (turn >= 7 && enabled() && parseStatus(latest) === 'continue') {
               assistant.pausedAtLimit = true;
               appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
             }
@@ -589,12 +688,13 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           if (thread.options?.trusted) await runHooks(await taskWorkspace(thread), thread.options.trusted, 'PreToolUse',
             { tool: step.name, input: step.params }, signal);
         } catch (error) {
-          signal.throwIfAborted();
+          budget.throwIfAborted();
           (thread.steps ??= []).push(step);
           step.status = 'blocked';
           appendToolResult(thread, step, error instanceof Error ? error.message : 'Tool blocked.');
           break;
         }
+        budget.throwIfAborted();
         if (step.name === 'delegate') {
           // A read-only answer can still use provider credits. Respect Ask just as for other tools.
           (thread.steps ??= []).push(step);
@@ -647,7 +747,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'Orbit could not preview the requested file.');
           }
           if (step.status !== 'pending' || policy !== 'allow' || requiresReview(step.changes![0].path)) break;
-          await completeTool(thread, step, true, '');
+          await completeTool(thread, step, true, '', budget);
           continue;
         }
         if (step.name === 'run_command') {
@@ -668,53 +768,140 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           if (step.status !== 'pending') break;
         }
         if (policy !== 'allow') break;
-        await completeTool(thread, step, true, '');
+        await completeTool(thread, step, true, '', budget);
         if (turn === 7) {
           assistant.pausedAtLimit = true;
           appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused at the inspection limit. Send a message to continue.' });
         }
       } catch (error) {
         const stalled = watch.stalled && !controller.signal.aborted;
-        // With the switch off a silent reply ends with an error and is never restarted.
-        if (stalled && continuity.autoContinue && stalls < stallRetries && turn < 7 && !signal.aborted) {
-          // Keep the partial reply out of the next request and ask the model to pick up the next step.
-          stalls += 1;
+        if (budget.elapsed()) {
+          markBudgetReached(assistant, thread, connection);
+        } else if (controller.signal.reason === closingReply && thread.resume && enabled()) {
+          keepJournal = true;
+        } else if (enabled() && !comparison && stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
+          // With the switch off a silent reply ends with an error and is never restarted.
+          stalls++;
+          retryAt = Date.now() + retryDelayMs(stalls);
           assistant.restarts = stalls;
-          const delay = retryDelayMs(stalls);
-          assistant.retryInSeconds = Math.round(delay / 1000);
-          assistant.status = 'error';
-          assistant.error = restartNote(continuity.stallSeconds);
-          pendingNudge = stalledNudge;
-          await pauseFor(delay, signal);
-          if (signal.aborted) break;
+          assistant.retryInSeconds = Math.ceil((retryAt - Date.now()) / 1000);
+          if (thread.mode === 'chat' && !comparison) {
+            retryNode = assistant;
+            if (canSave()) {
+              thread.resume = bookmark(thread, connection, assistant, stalls, resume?.launches ?? 0, limit, retryAt);
+              keepJournal = true;
+            }
+          } else {
+            assistant.status = 'error';
+            assistant.error = restartNote(continuity.stallSeconds);
+            pendingNudge = stalledNudge;
+          }
+          publishWatch();
           continue;
-        }
-        assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
-        if (!controller.signal.aborted) {
-          assistant.error = stalled ? 'The model stopped responding. Try again.'
-            : error instanceof Error ? friendlyError(error, connection.name).message : 'Orbit could not finish the reply. Try again.';
+        } else {
+          assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
+          if (!controller.signal.aborted) {
+            assistant.error = stalled ? 'The model stopped responding. Try again.'
+              : error instanceof Error ? friendlyError(error, connection.name).message : 'Orbit could not finish the reply. Try again.';
+            if (stalled && enabled() && thread.resume && !resume?.launches && stalls === stallRetries) {
+              thread.resume.stalled = true;
+              assistant.error = 'The model stopped responding. Orbit will retry once when you reopen it.';
+              keepJournal = true;
+            }
+          }
         }
         break;
       } finally {
+        if (!keepJournal) delete thread.resume;
+        const pending = thread.steps?.find(step => step.status === 'pending');
+        if (pending && limit !== undefined) pending.budgetLeftMs = Math.max(0, limit - Date.now());
         clearInterval(stallTimer);
         signal.removeEventListener('abort', abortAttempt);
         emit({ threadId: thread.id, messageId: assistant.id, done: true });
         await runtime.save();
       }
     }
+    const last = thread.messages.at(-1);
+    if (budget.elapsed() && !branch?.comparison && !last?.budgetReached && !thread.finished &&
+        (last?.role !== 'assistant' || last.status === 'streaming' || pendingNudge) &&
+        !thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
+      pauseForBudget(thread, connection);
+      await runtime.save();
+    }
     if (thread.id !== quickActive && Date.now() - started >= 15000 && thread.messages.at(-1)?.status === 'done'
       && thread.messages.at(-1)?.role === 'assistant' && !thread.steps?.some(step => step.status === 'pending')) notify('Your reply is ready.');
-  } finally { streams.delete(thread.id); }
+  } finally {
+    writer.dispose();
+    budget.dispose();
+    streams.delete(thread.id);
+  }
   return thread;
+}
+
+function pauseForBudget(thread: Thread, connection?: Connection) {
+  const last = thread.messages.at(-1);
+  const message = last?.role === 'assistant' && (last.status === 'streaming' || last.id === thread.resume?.messageId)
+    ? last : appendTurn(thread, { id: randomUUID(), role: 'assistant', text: '', status: 'error' });
+  markBudgetReached(message, thread, connection);
+  delete thread.resume;
+}
+
+/** Recover at most two streams at once. No task tools, background commands or comparison branches. */
+async function recoverChats() {
+  const pending = state.threads.filter(thread => thread.resume);
+  const worker = async () => {
+    while (pending.length && !closingUploads) {
+      const thread = pending.shift()!;
+      if (!thread.resume || !state.threads.includes(thread) || streams.has(thread.id) || sending.has(thread.id)) continue;
+      const request = openedHistory?.sessionOnly || openedHistory?.problem ? undefined : recovery(state, thread, Date.now());
+      if (!request) {
+        discardBookmark(thread);
+        publishThread(thread);
+        await persist().catch(() => undefined);
+        continue;
+      }
+      let published = 0;
+      try {
+        await respond(thread, request.connection, undefined, event => {
+          // Initial, retry and final states are immediate. Coalesce token updates across IPC.
+          if (event.watch || event.done || Date.now() - published >= 120) {
+            published = Date.now();
+            publishThread(thread);
+          }
+        }, undefined, { resume: request.entry });
+      } catch {
+        const message = thread.messages.at(-1);
+        if (!closingUploads && message?.id === request.entry.messageId) {
+          message.status = 'error';
+          message.error = 'Orbit could not resume this reply. Check your connection and try again.';
+          delete thread.resume;
+          await persist().catch(() => undefined);
+        }
+      } finally { publishThread(thread); }
+    }
+  };
+  await Promise.all([worker(), worker()]);
 }
 
 /** The one approval gate. The desktop window and a paired phone both answer through it; the first answer wins. */
 async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean) {
   if (streams.has(thread.id)) throw new Error('Wait for the current response.');
   if (approved && step.risks?.length && !confirmRisk) throw new Error('Confirm the risky command before it runs.');
-  await completeTool(thread, step, approved, feedback);
+  const now = Date.now();
+  const limit = step.name === 'restore' ? undefined : approvalDeadline(thread.options?.budgetMinutes, step.budgetLeftMs, now);
+  const budget = runBudget(limit, () => commands.get(thread.id)?.abort());
   const connection = state.connections.find(item => item.id === thread.connectionId);
-  if (connection && step.name !== 'restore' && step.commandState !== 'stopped' && !thread.finished) return respond(thread, connection);
+  try {
+    await completeTool(thread, step, approved, feedback, budget);
+  } finally { budget.dispose(); }
+  if (budget.elapsed()) {
+    pauseForBudget(thread, connection && selectedModel(thread, connection));
+    await persist();
+    return thread;
+  }
+  if (connection && step.name !== 'restore' && step.commandState !== 'stopped' && !thread.finished) {
+    return respond(thread, connection, undefined, emitStream, undefined, { remainingDeadline: limit });
+  }
   return thread;
 }
 
@@ -949,6 +1136,7 @@ function handleIpc() {
     if (!model) throw new Error('Choose a model.');
     const thread = threadId === undefined ? undefined : findThread(threadId);
     if (thread?.mode === 'chat') {
+      canChangeChat(thread);
       thread.connectionId = connection.id;
       thread.model = model;
     } else {
@@ -986,6 +1174,7 @@ function handleIpc() {
   channel('updateChat', async (id, action, value) => {
     const thread = findThread(id);
     if (thread.temporary) throw new Error('This temporary chat will not be saved.');
+    if (action !== 'pin' && replyBusy(thread)) throw new Error('Stop the current reply before moving or archiving this chat.');
     if (action === 'pin' || action === 'archive') {
       if (typeof value !== 'boolean') throw new Error('Choose on or off.');
       if (action === 'pin') thread.pinned = value;
@@ -1128,6 +1317,27 @@ function handleIpc() {
     await persist();
   });
   channel('stop', id => stopTask(expectText(id, 128)));
+  channel('resumeBudget', async id => {
+    const thread = findThread(id);
+    const last = thread.messages.at(-1);
+    if (!last?.budgetReached || last.role !== 'assistant' || streams.has(thread.id) || sending.has(thread.id) ||
+        thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
+      throw new Error('This run is no longer paused.');
+    }
+    const saved = budgetConnection(state, thread);
+    if (!saved) throw new Error('The original connection or model changed. Send a new message to use the current one.');
+    if (thread.mode !== 'chat') {
+      await taskWorkspace(thread);
+      if (thread.messages.at(-1) !== last || replyBusy(thread) || !budgetConnection(state, thread)) throw new Error('This task changed.');
+      delete last.budgetReached;
+      delete last.budgetSource;
+      last.error = 'The previous run reached its time budget.';
+      appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'Continue from the last completed step.' });
+      return respond(thread, saved);
+    }
+    const fresh = bookmark(thread, saved, last, 0, 0, deadline(thread.options?.budgetMinutes, Date.now()));
+    return respond(thread, saved, undefined, emitStream, undefined, { resume: fresh });
+  });
   channel('editMessage', async (id, messageId, value) => {
     const thread = findThread(id);
     canChangeChat(thread);
@@ -1151,6 +1361,7 @@ function handleIpc() {
     if (style !== undefined && style !== 'shorter' && style !== 'longer') throw new Error('Choose a retry option.');
     const selected = model === undefined ? undefined : expectText(model, 256).trim();
     const connection = chatConnection(thread, selected);
+    thread.connectionId = connection.id;
     const hint = style === 'shorter' ? 'Rewrite your previous answer to be shorter.'
       : style === 'longer' ? 'Rewrite your previous answer to be longer and more detailed.' : undefined;
     thread.updated = Date.now();
@@ -1235,8 +1446,9 @@ function handleIpc() {
   });
   channel('preferences', async (id, value) => {
     const thread = findThread(id);
-    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+    if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish this step before changing task controls.');
+    readBudget((value as { budgetMinutes?: unknown } | undefined)?.budgetMinutes);
     const options = optionsFor(value);
     if (options.trusted && options.trusted !== (await hookFile(await taskWorkspace(thread))).digest)
       throw new Error('The hooks changed. Review them again.');
@@ -1266,7 +1478,7 @@ function handleIpc() {
   });
   channel('aside', async (id, input) => {
     const thread = findThread(id);
-    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending')) throw new Error('Finish the current step first.');
+    if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending')) throw new Error('Finish the current step first.');
     const question = expectText(input, 8000);
     const connection = selectedModel(thread, chatConnection(thread));
     const controller = new AbortController();
@@ -1284,14 +1496,14 @@ function handleIpc() {
     const thread = findThread(id);
     const command = expectText(input, 800).trim();
     if (thread.mode !== 'act') throw new Error('Start Act before requesting a command.');
-    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+    if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish the current step first.');
     const scope = await taskWorkspace(thread);
     const review = reviewShellCommand(command, scope.directory);
     if (review.blocked) throw new Error(review.blocked);
     if (permissionFor(thread.options, 'run_command') === 'deny') throw new Error('Commands are disabled for this task.');
     await runHooks(scope, thread.options?.trusted, 'PreToolUse', { tool: 'run_command', input: { command } });
-    if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
+    if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish the current step first.');
     (thread.steps ??= []).push({ id: randomUUID(), name: 'run_command', status: 'pending',
       params: { command }, shell: true, risks: review.risks, turn: currentTurn(thread.messages) });
@@ -1303,6 +1515,17 @@ function handleIpc() {
     const next = continuityOptions(value);
     if (!next) throw new Error('Choose on or off, and a stall limit from the list.');
     state.continuity = next;
+    if (!next.autoContinue) {
+      for (const controller of streams.values()) disabledRuns.add(controller);
+      for (const waiter of retryWaits) waiter.abort();
+      for (const thread of state.threads) {
+        if (streams.has(thread.id)) delete thread.resume;
+        else if (thread.resume) {
+          discardBookmark(thread);
+          publishThread(thread);
+        }
+      }
+    }
     await persist();
   });
   channel('approveReads', async value => {
@@ -1364,7 +1587,7 @@ function handleIpc() {
   });
   channel('remove', async id => {
     const thread = findThread(id);
-    if (sending.has(thread.id) || streams.has(thread.id) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Resolve the pending activity before deleting this chat.');
+    if (replyBusy(thread) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Resolve the pending activity before deleting this chat.');
     state.threads = state.threads.filter(item => item !== thread);
     await persist();
     await uploads.removeChat(allTurns(thread).flatMap(message => message.attachments ?? []));
@@ -1571,7 +1794,7 @@ function handleIpc() {
 
 async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
   const text = expectText(input, 64_000, true).trim();
-  if (sending.has(thread.id) || streams.has(thread.id)
+  if (replyBusy(thread)
       || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
     throw new Error('Resolve the pending step first.');
   }
@@ -1781,18 +2004,30 @@ async function zoomFixture() {
   app.quit();
 }
 
+const captureVariants = [
+  { theme: 'dark', name: 'night', zoom: 1 },
+  { theme: 'light', name: 'paper', zoom: 1 },
+  { theme: 'midnight', name: 'midnight', zoom: 1 },
+  { theme: 'dark', name: 'zoom', zoom: 1.5 },
+] as const;
+
+function variants() {
+  return process.argv.includes('--orbit-review') ? captureVariants : captureVariants.slice(0, 2);
+}
+
 async function captureQuick(destination: string) {
-  for (const theme of ['dark', 'light'] as const) {
+  for (const { theme, name, zoom } of variants()) {
     state = fixtureData(theme, 'empty');
     state.connections = state.connections.map(connection => connection.id === state.activeConnection
       ? { ...connection, name: 'Local model', model: 'Local model' } : connection);
-    nativeTheme.themeSource = theme;
+    nativeTheme.themeSource = theme === 'midnight' ? 'dark' : theme;
     window = makeWindow();
     try {
       await window.loadURL(origin + '/?fixture=empty');
       const panel = await quickWindow.show(origin, true);
       if (!panel) throw new Error('Quick ask did not open.');
       const contents = panel.webContents;
+      contents.setZoomFactor(zoom);
       const waitFor = async (expression: string) => {
         for (let attempt = 0; attempt < 180; attempt++) {
           if (await contents.executeJavaScript(expression)) return;
@@ -1814,7 +2049,7 @@ async function captureQuick(destination: string) {
       const [width, height] = panel.getContentSize();
       if (width !== 640 || height < 72 || height > 480) throw new Error('Quick ask window did not fit its content.');
       const image = await captureFixture(panel, width, height);
-      await writeFile(join(destination, 'quick-ask-' + (theme === 'dark' ? 'night' : 'paper') + '.png'), image);
+      await writeFile(join(destination, 'quick-ask-' + name + '.png'), image);
       await contents.executeJavaScript("Array.from(document.querySelectorAll('.quick-actions button')).find(button => button.textContent === 'Open in Orbit').click()");
       const attempts = 80;
       for (let attempt = 0; attempt < attempts; attempt++) {
@@ -1824,7 +2059,7 @@ async function captureQuick(destination: string) {
       }
     } finally { quickWindow.close(); window.destroy(); window = undefined; }
   }
-  process.stdout.write('Quick ask streamed, saved and opened a tool-free reply in both themes.\n');
+  process.stdout.write('Quick ask streamed, saved and opened a tool-free reply in all requested views.\n');
 }
 
 async function screenshots() {
@@ -2036,22 +2271,32 @@ async function screenshots() {
   await mkdir(destination, { recursive: true });
   const selection = process.argv.find(arg => arg.startsWith('--orbit-capture='))?.slice('--orbit-capture='.length);
   if (selection === 'quick-ask') { await captureQuick(destination); app.quit(); return; }
-  const available = [...captureScreens, 'chat-zoom150'] as const;
-  const screens: readonly FixtureScreen[] = selection ? available.filter(screen => screen === selection) : available;
+  const available = [...captureScreens, 'chat-zoom150', ...reviewScreens] as const;
+  const screens: readonly FixtureScreen[] = selection === 'extended' ? reviewScreens :
+    selection ? available.filter(screen => selection.split(',').includes(screen)) :
+      process.argv.includes('--orbit-review') ? available : [...captureScreens, 'chat-zoom150'];
   if (!screens.length) throw new Error('Unknown screenshot screen.');
   const files = await attachmentFixtures(uploads);
   try {
-    for (const theme of ['dark', 'light'] as const) {
+    for (const { theme, name: variant, zoom } of variants()) {
       for (const screen of screens) {
-        if (screen === 'chat-zoom150' && theme !== 'dark') continue;
-        state = fixtureData(theme, screen, files);
-        nativeTheme.themeSource = theme;
+        if (screen === 'chat-zoom150' && variant !== 'night') continue;
+        const route = captureRoute(screen);
+        state = fixtureData(theme, route, files);
+        state.zoom = screen === 'continuity-zoom' ? 2 : screen === 'chat-zoom150' ? 1.5 : zoom;
+        if (screen === 'budget-paused' || screen === 'resumed') {
+          const reply = state.threads[0].messages.at(-1)!;
+          if (screen === 'resumed') reply.resumed = true;
+          else markBudgetReached(reply, state.threads[0], state.connections[0]);
+        }
+        nativeTheme.themeSource = theme === 'midnight' ? 'dark' : theme;
         window = makeWindow();
         try {
-          await window.loadURL(origin + '/?fixture=' + screen);
+          await window.loadURL(origin + '/?fixture=' + route);
           const small = screen === 'continuity-small' || screen === 'continuity-zoom';
-          if (small) window.setContentSize(800, 600);
-          window.webContents.setZoomFactor(screen === 'continuity-zoom' ? 2 : screen === 'chat-zoom150' ? 1.5 : 1);
+          // Offscreen windows can inherit a virtual display's 1024 x 768 fallback on Windows.
+          window.setContentSize(small ? 800 : 1280, small ? 600 : 800);
+          window.webContents.setZoomFactor(state.zoom);
           await prepareCapture(window.webContents, screen, files);
           if (small) {
             await settleFixture(window.webContents);
@@ -2059,8 +2304,8 @@ async function screenshots() {
             await settleFixture(window.webContents);
           }
           const image = small ? await captureFixture(window, 800, 600) : await captureFixture(window);
-          if (screen === 'compare') await verifyComparison(window.webContents, files);
-          const name = screen + '-' + (theme === 'dark' ? 'night' : 'paper') + '.png';
+          if (screen === 'compare' && zoom === 1) await verifyComparison(window.webContents, files);
+          const name = screen + '-' + variant + '.png';
           await writeFile(join(destination, name), image);
           process.stdout.write(name + '\n');
         } catch (error) {
@@ -2077,6 +2322,7 @@ async function screenshots() {
   } finally {
     await uploads.removeChat([files.image, files.pdf]);
   }
+  if (!selection && process.argv.includes('--orbit-review')) await captureQuick(destination);
   app.quit();
 }
 
@@ -2198,6 +2444,7 @@ async function ready() {
     syncTitle();
     await window.loadURL(origin + '/');
     if (state.zoom && zoomLevels.includes(state.zoom)) window.webContents.setZoomFactor(state.zoom);
+    void recoverChats().catch(() => undefined);
   }
 }
 
@@ -2253,8 +2500,8 @@ if (!fixtureMode && !app.requestSingleInstanceLock()) {
     event.preventDefault();
     closingUploads = true;
     canvasPreviews.clear();
-    for (const stream of streams.values()) stream.abort();
-    void Promise.allSettled([...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
+    for (const stream of streams.values()) stream.abort(closingReply);
+    void Promise.allSettled([openedHistory && persist(), ...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
       .catch(() => undefined).finally(() => app.quit());
   });
   void app.whenReady().then(ready).catch(error => {

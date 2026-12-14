@@ -1,3 +1,4 @@
+import { validBudget } from './time-budget';
 import type { Connection, Thread } from './shared';
 
 export const permissions = ['ask', 'allow', 'deny'] as const;
@@ -5,6 +6,7 @@ export type Permission = typeof permissions[number];
 export const efforts = ['low', 'medium', 'high'] as const;
 export type Effort = typeof efforts[number];
 export interface Options {
+  budgetMinutes?: number;
   plan?: string;
   fallback?: string;
   effort?: Record<string, Effort>;
@@ -32,7 +34,8 @@ export function optionsFor(input: unknown): Options {
   const model = (name?: string) => typeof name === 'string' && name.length <= 200 ? name.trim() || undefined : undefined;
   const map = <T extends string>(dict: Record<string,T> | undefined, values: readonly T[]) =>
     Object.fromEntries(Object.entries(dict ?? {}).filter(([key, value]) => key.length <= 512 && values.includes(value)).slice(0, 256));
-  return { plan: model(raw.plan), fallback: model(raw.fallback),
+  return { ...(validBudget(raw.budgetMinutes) ? { budgetMinutes: raw.budgetMinutes } : {}),
+    plan: model(raw.plan), fallback: model(raw.fallback),
     output: raw.output === 'concise' || raw.output === 'detailed' ? raw.output : undefined,
     disabled: Array.isArray(raw.disabled) ? raw.disabled.filter(id => typeof id === 'string' && id.length <= 128).slice(0, 100) : [],
     trusted: typeof raw.trusted === 'string' && /^[a-f0-9]{64}$/.test(raw.trusted) ? raw.trusted : undefined,
@@ -48,6 +51,7 @@ export function permissionFor(options: Options | undefined, tool: string, reads 
 export function forkChat(thread: Thread, id: string, now: number): Thread {
   if (thread.temporary || thread.mode !== 'chat') throw new Error('Choose a saved chat to fork.');
   const copy = structuredClone(thread);
+  delete copy.resume;
   return { ...copy, id, title: ('Fork of ' + thread.title).slice(0, 100), updated: now, archived: false, pinned: false };
 }
 
