@@ -46,6 +46,7 @@ export class SaveError extends Error {
   }
 }
 
+const historyName = 'orbit-v1.json';
 const credentialPrefix = 'orbit-credential-v1:';
 
 function credentialName(id: string) {
@@ -75,7 +76,7 @@ export class Storage {
 
   async loadProfile(): Promise<HistoryStartup> {
     if (this.#sessionOnly) return this.inMemory();
-    const path = join(this.#dir, 'orbit-v1.json');
+    const path = join(this.#dir, historyName);
     let bytes: Buffer | undefined;
     for (let attempt = 0; attempt < 3; attempt++) {
       try { bytes = await this.files.read(path); break; }
@@ -122,7 +123,7 @@ export class Storage {
     if (this.#sessionOnly) return Promise.resolve();
     const snapshot = JSON.stringify({ ...data, threads: data.threads.filter(thread => !thread.temporary) });
     // The app keeps the data in memory, so a failed save is retried with the next change.
-    const pending = this.#queue.then(() => this.#atomic('orbit-v1.json', snapshot))
+    const pending = this.#queue.then(() => this.#atomic(historyName, snapshot))
       .catch((error: unknown) => { throw new SaveError(error); });
     this.#queue = pending.catch(() => undefined);
     return pending;
@@ -168,7 +169,16 @@ export class Storage {
     const temp = destination + '.' + randomUUID() + '.tmp';
     try {
       await writeFile(temp, contents, { flag: 'wx' });
-      await rename(temp, destination);
+      // On Windows a reader can briefly prevent replacing the history file. Keep the old
+      // snapshot intact and retry only the rename, in the original save queue.
+      if (name !== historyName) return await rename(temp, destination);
+      for (let attempt = 0; ; attempt++) {
+        try { await this.files.rename(temp, destination); break; }
+        catch (error) {
+          if (attempt >= 4 || !['EPERM', 'EACCES', 'EBUSY'].includes(errorCode(error) ?? '')) throw error;
+          await this.files.pause(25 * 2 ** attempt);
+        }
+      }
     } finally {
       await rm(temp, { force: true });
     }

@@ -5,6 +5,7 @@ import { respond } from '../src/main/index';
 import { budgetConnection, closingReply, continueReply, recovery } from '../src/main/reply-journal';
 import { decodeHistory } from '../src/main/history-codec';
 import { stalledNudge } from '../src/main/continuity';
+import { SaveError } from '../src/main/storage';
 import type { Thread, Connection } from '../src/shared';
 
 vi.mock('electron', () => ({
@@ -221,6 +222,18 @@ it('does not make a provider request if preparation or a previous approval consu
     expect(thread.messages.at(-1)).toMatchObject({ status: 'error', budgetReached: true, text: '' });
     expect(thread.resume).toBeUndefined();
   }
+});
+
+it('reports a failed history save as a save problem before dispatching a reply', async () => {
+  const thread: Thread = { id: 'test', title: 'Test', updated: 0, mode: 'chat', messages: [{ id: 'm', role: 'user', text: 'Hello' }] };
+  const failed = new SaveError({ code: 'EPERM' });
+  const save = vi.fn(async () => {}).mockRejectedValueOnce(failed);
+  const stream = vi.fn(silent);
+  await respond(thread, connection, undefined, () => {}, {
+    data: defaultData(), controller: new AbortController(), stream, save, prompt: async () => '',
+  });
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', error: failed.message });
+  expect(stream).not.toHaveBeenCalled();
 });
 
 it('does not use the fallback model after a late rate-limit response', async () => {

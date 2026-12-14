@@ -808,6 +808,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
           if (!controller.signal.aborted) {
             assistant.error = stalled ? 'The model stopped responding. Try again.'
+              : error instanceof SaveError ? error.message
               : error instanceof Error ? friendlyError(error, connection.name).message : 'Orbit could not finish the reply. Try again.';
             if (stalled && enabled() && thread.resume && !resume?.launches && stalls === stallRetries) {
               thread.resume.stalled = true;
