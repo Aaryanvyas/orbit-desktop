@@ -2,7 +2,7 @@ import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
-import { fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
+import { budgetRemainingMs, fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
 import { Icon } from './visuals';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
@@ -29,6 +29,18 @@ function formatWait(ms: number) {
   const seconds = Math.max(1, Math.ceil(ms / 1000));
   if (seconds < 90) return `${seconds} s`;
   return `${Math.ceil(seconds / 60)} min`;
+}
+
+/** Remaining time budget for the task row, such as "1 h 20 min left". Empty when the task has no budget. */
+export function formatBudget(task: Pick<FleetTask, 'budgetMs' | 'budgetUsedMs'>): string {
+  const left = budgetRemainingMs(task);
+  if (left === undefined) return '';
+  if (left <= 0) return 'Time budget used';
+  const minutes = Math.ceil(left / 60_000);
+  if (minutes < 60) return `${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min left` : `${hours} h left`;
 }
 
 function excerpt(text: string, limit = 360) {
@@ -61,6 +73,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [model, setModel] = useState('');
   const [taskProvider, setTaskProvider] = useState<ProviderKind | 'any'>('any');
   const [maxTurns, setMaxTurns] = useState(40);
+  const [budgetHours, setBudgetHours] = useState('');
   const [open, setOpen] = useState<string>();
   const [now, setNow] = useState(Date.now());
   const [folder, setFolder] = useState('');
@@ -183,6 +196,10 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <label>Turn limit
           <input type="number" min={1} max={fleetLimits.maxTurns} value={maxTurns} onChange={event => setMaxTurns(Number(event.target.value))}/>
         </label>
+        <label>Time budget in hours (optional)
+          <input type="number" min={fleetLimits.minBudgetHours} max={fleetLimits.maxBudgetHours} step={0.1} value={budgetHours}
+            placeholder="No limit" onChange={event => setBudgetHours(event.target.value)}/>
+        </label>
         <div className="fleet-wide fleet-folder">
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
           <span className="fleet-folder-row">
@@ -209,9 +226,10 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <div className="fleet-actions">
           <button disabled={busy || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
             title, goal, model, provider: taskProvider, maxTurns,
+            ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
             ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined } : {}),
           }), () => {
-            setGoal(''); setTitle(''); setAutoAccepted(false); setSection('tasks');
+            setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection('tasks');
           })}>Start task</button>
         </div>
       </div>
@@ -256,7 +274,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
             <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
-            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} turns · {task.model}</small>
+            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} turns{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
