@@ -31,6 +31,17 @@ const block = (name: string, args: Record<string, unknown>) => '```orbit-tool\n'
 const step = (task: FleetTask, text: string) => runStep({ task, text, userData, signal: new AbortController().signal });
 
 describe('fleet steps', () => {
+  it('uses the workspace root when a provider sends an empty optional folder', async () => {
+    const task = taskFor('review');
+    const list = await runStep({ task, text: '', userData, signal: new AbortController().signal,
+      calls: [{ id: 'list', name: 'list_files', arguments: '{"path":""}' }] });
+    expect(list.toolResult).toContain('a.txt');
+    const search = await step(task, block('search_files', { path: '', pattern: 'alpha' }));
+    expect(search.toolResult).toContain('a.txt');
+    const read = await step(task, block('read_file', { path: '' }));
+    expect(read.toolResult).toMatch(/Invalid workspace path/);
+  });
+
   it('reads a file in the workspace right away', async () => {
     const outcome = await step(taskFor('review'), block('read_file', { path: 'a.txt' }));
     expect(outcome.toolResult).toContain('alpha');

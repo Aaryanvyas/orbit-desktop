@@ -89,7 +89,8 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
   if (Object.keys(args).some(key => !Object.hasOwn(fields, key))) throw new Error('The tool call included an unknown argument.');
   for (const [key, spec] of Object.entries(fields)) {
     const value = args[key];
-    if (spec.optional && !Object.hasOwn(args, key)) continue;
+    // Some providers send an empty folder for a root listing or search. Required file paths stay explicit.
+    if (spec.optional && (!Object.hasOwn(args, key) || (key === 'path' && value === ''))) continue;
     if (spec.type === 'string' && typeof value === 'string' && value.length <= spec.maxLength!) params[key] = value;
     else if (spec.type === 'number' && typeof value === 'number' && Number.isSafeInteger(value) && value > 0 && value <= spec.maximum!) params[key] = value;
     else throw new Error('Invalid tool argument ' + key + '.');
