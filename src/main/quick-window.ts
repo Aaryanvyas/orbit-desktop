@@ -50,7 +50,10 @@ export class QuickWindow {
 
   resize(height: number) {
     this.height = Math.max(72, Math.min(480, Math.round(height)));
-    if (this.window && this.display) this.window.setBounds(quickBounds(this.display.bounds, this.display.workArea, this.height));
+    if (this.window && this.display) {
+      const scaled = this.height * this.window.webContents.getZoomFactor();
+      this.window.setBounds(quickBounds(this.display.bounds, this.display.workArea, scaled));
+    }
   }
 
   hide() { this.window?.hide(); this.visibility.hide(); }
