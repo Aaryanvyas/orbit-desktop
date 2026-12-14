@@ -1170,3 +1170,6 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .side-review { flex:1; min-height:0; overflow:auto; font-size:13px; line-height:1.55; overflow-wrap:anywhere; }
 .side-review h1, .side-review h2, .side-review h3 { font-size:14px; margin:14px 0 6px; }
 .side-review > :first-child { margin-top:0; }
+.fleet-copy { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px; margin:4px 0; }
+.fleet-copy .fleet-folder-note { flex:1 1 320px; margin:0; }
+.fleet-copy-warning { font-size:0.85rem; color:var(--negative); }

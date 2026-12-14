@@ -54,6 +54,15 @@ export interface FleetApproval {
   requestedAt: number;
 }
 
+/** A task's own checkout: a git worktree on its own branch, made from the owner's folder. */
+export interface FleetWorktree {
+  /** The checkout's folder, inside Orbit's data folder. */
+  root: string;
+  branch: string;
+  /** The owner's folder the copy was made from. */
+  source: string;
+}
+
 export interface FleetTask {
   id: string;
   title: string;
@@ -63,6 +72,8 @@ export interface FleetTask {
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
   workspaceId?: string;
+  /** Set when the task works in a separate copy instead of the owner's folder. */
+  worktree?: FleetWorktree;
   autonomy: FleetAutonomy;
   question?: string;
   approval?: FleetApproval;

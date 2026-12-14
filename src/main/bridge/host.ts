@@ -204,7 +204,7 @@ export class PhoneHost implements DeskHost {
 
   stop(id: string) { this.deps.stop(this.visible(id)); }
 
-  private sharedFleetTasks() { return this.fleet().tasks().filter(task => !task.workspace || this.deps.allows(task.workspace)); }
+  private sharedFleetTasks() { return this.fleet().tasks().filter(task => !task.workspace || this.deps.allows(task.worktree?.source ?? task.workspace)); }
 
   fleetTasks(): FleetTaskView[] { return this.sharedFleetTasks().slice(0, 50).map(fleetView); }
 

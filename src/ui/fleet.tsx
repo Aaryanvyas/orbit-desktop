@@ -99,6 +99,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [folder, setFolder] = useState('');
   const [autonomy, setAutonomy] = useState<'review' | 'auto'>('review');
   const [autoAccepted, setAutoAccepted] = useState(false);
+  const [separate, setSeparate] = useState(false);
+  const [discarding, setDiscarding] = useState<string>();
   const [mcp, setMcp] = useState<McpStatus>();
   const [checking, setChecking] = useState<string>();
   const [loadError, setLoadError] = useState('');
@@ -236,6 +238,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
             {folder && <button className="secondary" disabled={busy} onClick={() => { setFolder(''); setAutoAccepted(false); }}>Clear</button>}
           </span>
         </div>
+        {folder && <label className="fleet-wide fleet-choice fleet-separate"><input type="checkbox" checked={separate} onChange={event => setSeparate(event.target.checked)}/>
+          <span><strong>Work in a separate copy</strong> <small>Fleet works on a new Git branch in its own checkout, so tasks running side by side never edit the same files. The copy starts from the last commit; uncommitted changes in this folder are not included.</small></span></label>}
         {folder && <fieldset className="fleet-wide fleet-autonomy">
           <legend>When Fleet wants to change files or run a command</legend>
           <label className="fleet-choice"><input type="radio" name="autonomy" checked={autonomy === 'review'} onChange={() => setAutonomy('review')}/>
@@ -245,7 +249,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           {autonomy === 'auto' && <div className="fleet-warning" role="alert">
             <p>Automatic mode can overwrite files in the folder and run commands there while you are away. A model can be wrong or follow instructions hidden in the files it reads. Keep backups or use version control, and stop the task if it goes wrong.</p>
             <label className="fleet-choice"><input type="checkbox" checked={autoAccepted} onChange={event => setAutoAccepted(event.target.checked)}/>
-              <span>I understand Fleet will change files in this folder without asking.</span></label>
+              <span>{separate ? 'I understand Fleet will change files in its copy of this folder without asking.' : 'I understand Fleet will change files in this folder without asking.'}</span></label>
           </div>}
         </fieldset>}
         <label className="fleet-wide">Goal
@@ -255,7 +259,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
             title, goal, model, provider: taskProvider, maxTurns,
             ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
-            ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined } : {}),
+            ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
           }), () => {
             setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection('tasks');
           })}>Start task</button>
@@ -313,7 +317,20 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
             <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
-        {task.workspace && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
+        {task.workspace && !task.worktree && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
+        {task.worktree && <div className="fleet-copy">
+          <p className="fleet-folder-note">Separate copy of <code title={task.worktree.source}>{task.worktree.source}</code> on branch <code>{task.worktree.branch}</code>. {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>
+          {task.status !== 'running' && task.status !== 'queued' && task.status !== 'waiting-key' && <span className="fleet-row-actions">
+            {discarding === task.id ? <>
+              <span className="fleet-copy-warning" role="alert">Discard the copy and branch {task.worktree.branch}? Its work is deleted.</span>
+              <button className="primary destructive" disabled={busy} onClick={() => void run(() => window.orbit.fleetFinishCopy(task.id, 'discard'), () => setDiscarding(undefined))}>Discard</button>
+              <button className="secondary" disabled={busy} onClick={() => setDiscarding(undefined)}>Cancel</button>
+            </> : <>
+              <button className="secondary" disabled={busy} title="Commit what is left to the branch and remove the copy" onClick={() => void run(() => window.orbit.fleetFinishCopy(task.id, 'keep'))}>Keep as branch</button>
+              <button className="secondary" disabled={busy} onClick={() => setDiscarding(task.id)}>Discard copy</button>
+            </>}
+          </span>}
+        </div>}
         {task.question && <form className="fleet-approval" onSubmit={event => {
           event.preventDefault();
           void run(() => window.orbit.fleetAnswer(task.id, answers[task.id]), () => setAnswers(old => ({ ...old, [task.id]: '' })));

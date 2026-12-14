@@ -1723,6 +1723,7 @@ function handleIpc() {
     return selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
   });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
+  channel('fleetFinishCopy', (id, mode) => requireFleet().finishCopy(id, mode));
   channel('fleetConcurrency', value => requireFleet().setConcurrency(value));
   channel('mcpStatus', () => fixtureMode ? { servers: [{ name: 'Field guide', command: 'guide', tools: ['lookup', 'tides'] }], problems: [] } : requireMcp().status());
   channel('mcpCheck', (name, revision) => requireMcp().check(expectText(name, 40), expectText(revision, 64)));
