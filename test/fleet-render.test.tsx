@@ -298,8 +298,10 @@ describe('fleet MCP servers', () => {
       { name: 'b', revision: 'r2', ...http, signIn: 'signed-in', tools: ['search'] },
     ] }) });
     expect(html).toContain('<span class="fleet-pill disabled">Sign-in needed</span>');
-    expect(html).toContain('<button aria-label="Sign in to a">Sign in</button>');
+    expect(html).toContain('<button class="primary" aria-label="Sign in to a">Sign in</button>');
     expect(html).toContain('<button class="secondary" aria-label="Sign out of b">Sign out</button>');
+    expect(html).toContain('a asks you to sign in. Choose Sign in, then approve Orbit in your browser.');
+    expect(html).not.toContain('role="alert" title');
     const waiting = render({ section: 'mcp', signingIn: 'a', mcp: status({ servers: [{ name: 'a', revision: 'r1', ...http, signIn: 'needed' }] }) });
     expect(waiting).toContain('<button class="secondary" aria-label="Cancel sign-in to a">Cancel sign-in</button>');
     expect(waiting).toContain('Finish signing in to a in your browser.');

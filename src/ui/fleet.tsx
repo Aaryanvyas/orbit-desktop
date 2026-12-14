@@ -325,7 +325,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
             {signingIn === server.name
               ? <button className="secondary" aria-label={'Cancel sign-in to ' + server.name} onClick={() => { void window.orbit.mcpCancelSignIn(server.name); }}>Cancel sign-in</button>
               : server.signIn === 'needed'
-                ? <button aria-label={'Sign in to ' + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
+                ? <button className="primary" aria-label={'Sign in to ' + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
                   setSigningIn(server.name);
                   void window.orbit.mcpSignIn(server.name, server.revision)
                     .then(result => { if (!result.ok) setNotice(result.error); })
@@ -338,7 +338,9 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
                 }}>Sign out</button>}
           </span>
           {signingIn === server.name && <p className="fleet-note fleet-mcp-error" role="status">Finish signing in to {server.name} in your browser. Orbit checks the server when you come back.</p>}
-          {server.error && <ErrorNote error={server.error} name={server.name} className="error fleet-mcp-error"/>}
+          {server.signIn === 'needed' && !server.tools && signingIn !== server.name
+            ? <p className="fleet-note fleet-mcp-error">{server.name} asks you to sign in. Choose Sign in, then approve Orbit in your browser.</p>
+            : server.error && <ErrorNote error={server.error} name={server.name} className="error fleet-mcp-error"/>}
           {server.tools?.map(tool => {
             const key = externalKey(server.name, tool, server.config);
             return <label className="fleet-key-usage tool-rule" key={key}>{tool}
