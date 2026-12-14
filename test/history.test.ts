@@ -92,6 +92,34 @@ it('keeps the bytes before allowing a clean atomic save, leaving prior copies al
   expect((await new Storage(directory).loadProfile()).problem).toBeUndefined();
 });
 
+it('retries a busy history replacement without losing the old snapshot or reordering saves', async () => {
+  const directory = await profile();
+  const path = join(directory, oldName);
+  await writeFile(path, 'original');
+  const move = vi.fn(rename).mockRejectedValueOnce({ code: 'EPERM' }).mockRejectedValueOnce({ code: 'EBUSY' });
+  const pause = vi.fn(async () => { expect(await readFile(path, 'utf8')).toBe('original'); });
+  const storage = new Storage(directory, { read: readFile, writeExclusive: vi.fn(), rename: move, pause });
+  await Promise.all([storage.write(defaultData()), storage.write({ ...defaultData(), theme: 'midnight' })]);
+  expect(move).toHaveBeenCalledTimes(4);
+  expect(pause).toHaveBeenCalledTimes(2);
+  expect((await storage.load()).theme).toBe('midnight');
+  expect(await readdir(directory)).toEqual([oldName]);
+});
+
+it.each([['EACCES', 4], ['ENOSPC', 0]] as const)('bounds retries and cleans up after %s', async (code, waits) => {
+  const directory = await profile();
+  const path = join(directory, oldName);
+  await writeFile(path, 'original');
+  const move = vi.fn().mockRejectedValue({ code });
+  const pause = vi.fn(async () => undefined);
+  const storage = new Storage(directory, { read: readFile, writeExclusive: vi.fn(), rename: move, pause });
+  await expect(storage.write(defaultData())).rejects.toMatchObject({ name: 'SaveError', cause: { code } });
+  expect(pause).toHaveBeenCalledTimes(waits);
+  expect(move).toHaveBeenCalledTimes(waits + 1);
+  expect(await readFile(path, 'utf8')).toBe('original');
+  expect(await readdir(directory)).toEqual([oldName]);
+});
+
 it('renames the original after a copy failure', async () => {
   const directory = await profile();
   const path = join(directory, oldName);
