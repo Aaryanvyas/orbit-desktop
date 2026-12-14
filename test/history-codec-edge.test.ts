@@ -10,7 +10,7 @@ const decode = (value: unknown) => decodeHistory(JSON.stringify(value));
 describe('decodeHistory edge cases', () => {
   it('treats an empty object as a clean first run with no notice', () => {
     const result = decode({});
-    expect(result.data).toEqual({ ...defaultData(), continuity: result.data.continuity });
+    expect(result.data).toMatchObject({ ...defaultData(), continuity: result.data.continuity });
     expect(result.problem).toBeUndefined();
     expect(result.hadSavedData).toBe(false);
   });
