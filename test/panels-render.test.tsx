@@ -4,7 +4,7 @@ import type { Connection, Persona } from '../src/shared';
 import type { SlashCommand } from '../src/composer';
 import { RiskList, SummaryNotice, TodoPanel } from '../src/ui/agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, optionId, pathOptions } from '../src/ui/composer-menu';
-import { EmptyChat } from '../src/ui/empty-chat';
+import { EmptyChat, EmptyTask } from '../src/ui/empty-chat';
 import { ModelMenu } from '../src/ui/model-menu';
 import { Palette, paletteOptionId } from '../src/ui/palette';
 import { Syntax } from '../src/ui/syntax';
@@ -68,6 +68,18 @@ describe('SummaryNotice', () => {
   it('leaves the count out when it is unknown or zero', () => {
     expect(renderToStaticMarkup(<SummaryNotice text="x"/>)).toContain('<span class="summary-title">Earlier work summarized</span>');
     expect(renderToStaticMarkup(<SummaryNotice text="x" replaced={0}/>)).toContain('<span class="summary-title">Earlier work summarized</span>');
+  });
+});
+
+describe('EmptyTask', () => {
+  it('asks for a folder only until one is selected', () => {
+    const empty = renderToStaticMarkup(<EmptyTask hasWorkspace={false} openFolder={noop}/>);
+    expect(empty).toContain('Open a folder to start a task');
+    expect(empty).toContain('Open folder</button>');
+    const ready = renderToStaticMarkup(<EmptyTask hasWorkspace openFolder={noop}/>);
+    expect(ready).toContain('Describe the task');
+    expect(ready).not.toContain('Open a folder');
+    expect(ready).not.toContain('<button');
   });
 });
 

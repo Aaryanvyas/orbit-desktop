@@ -15,6 +15,19 @@ const defaults: { icon: IconName; title: string; hint: string; prompt: string; a
   { icon: 'task', title: 'Make a plan', hint: 'A trip, a study week, or a project', prompt: 'Make a plan for ' },
 ];
 
+export function EmptyTask({ hasWorkspace, openFolder }: { hasWorkspace: boolean; openFolder: () => void }) {
+  return <div className="welcome task-welcome">
+    {hasWorkspace ? <>
+      <h1>What should Orbit do in this folder?</h1>
+      <p>Describe the task below. Type @ to include a file or folder.</p>
+    </> : <>
+      <h1>Open a folder to start a task</h1>
+      <p>Give Orbit a project folder so it can help you plan the work.</p>
+      <button className="primary" onClick={openFolder}><Icon name="folder" size={16}/> Open folder</button>
+    </>}
+  </div>;
+}
+
 export function EmptyChat({ persona, name, projectName, setPrompt, attach }: {
   persona?: Persona; name?: string; projectName?: string; setPrompt: (text: string) => void; attach?: () => void;
 }) {
