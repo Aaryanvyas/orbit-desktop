@@ -108,6 +108,12 @@ describe('TaskControls', () => {
     expect(html).not.toContain('Tool permissions');
     expect(html).toContain('Reasoning effort');
     expect(html).toContain('Current model · local-model');
+    expect(html).toContain('Search the web<input type="checkbox" disabled=""');
+    expect(html).toContain('Local and custom servers do not search the web.');
+    const router = { ...local, kind: 'openrouter', model: 'a/b' } as Connection;
+    const on = renderToStaticMarkup(<TaskControls thread={thread('chat', { options: { webSearch: true } })} connection={router} close={nothing} save={nothing} reads={false}/>);
+    expect(on).toContain('Search the web<input type="checkbox" aria-describedby="web-search-note" checked=""');
+    expect(on).toContain('The provider runs the search and may charge for it.');
   });
 
   it('shows every tool permission for a task and reflects saved choices', () => {

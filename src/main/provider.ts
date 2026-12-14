@@ -1,7 +1,7 @@
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
 import { statusMessage } from '../friendly-error';
-import { presets, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
+import { presets, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 type Packet = { choices?: { finish_reason?: unknown; delta?: {
@@ -9,7 +9,8 @@ type Packet = { choices?: { finish_reason?: unknown; delta?: {
   reasoning_content?: unknown;
   reasoning?: unknown;
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
-} }[]; usage?: { total_tokens?: number }; error?: unknown };
+  annotations?: unknown;
+}; message?: { annotations?: unknown } }[]; usage?: { total_tokens?: number }; error?: unknown };
 
 export function providerUrl(kind: ProviderKind, input: string): string {
   const parsed = new URL(kind === 'custom' ? input : presets[kind].url);
@@ -153,6 +154,17 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
   let tokens: number | undefined;
   let finished = false;
   let terminalPacket = false;
+  const sources = new Map<string, string>();
+  const cite = (annotations: unknown) => {
+    if (!Array.isArray(annotations)) return;
+    for (const item of annotations.slice(0, 50)) {
+      const citation = item && typeof item === 'object' ? (item as { type?: unknown; url_citation?: { url?: unknown; title?: unknown } }) : undefined;
+      if (citation?.type !== 'url_citation') continue;
+      const { url, title } = citation.url_citation ?? {};
+      if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url) || sources.has(url) || sources.size >= 20) continue;
+      sources.set(url, typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
+    }
+  };
   const split = new ThinkingSplitter();
   const emit = (chunk: ReplyChunk) => {
     content += chunk.answer;
@@ -172,6 +184,8 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     const choice = data.choices?.[0];
     if (typeof choice?.finish_reason === 'string' && choice.finish_reason) terminalPacket = true;
     const delta = choice?.delta;
+    cite(delta?.annotations);
+    cite(choice?.message?.annotations);
     const reasoning = typeof delta?.reasoning_content === 'string' ? delta.reasoning_content
       : typeof delta?.reasoning === 'string' ? delta.reasoning : '';
     emit(split.push(typeof delta?.content === 'string' ? delta.content : '', reasoning));
@@ -206,7 +220,28 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     emit(split.finish());
   }
   if (requireEnd && !finished && !terminalPacket) throw new Error('The stream ended before the model finished.');
+  if (sources.size) {
+    const list = sourceList(sources);
+    content += list;
+    onDelta(list);
+  }
   return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens };
+}
+
+/** The web pages a searched reply cited, as a Markdown list after the reply. */
+export function sourceList(sources: Map<string, string>) {
+  const lines = [...sources].map(([url, title]) => {
+    const label = (title || new URL(url).hostname).replace(/[[\]]/g, '');
+    return '- [' + label + '](<' + url.replace(/[<>\s]/g, encodeURIComponent) + '>)';
+  });
+  return '\n\n**Sources**\n\n' + lines.join('\n');
+}
+
+/** Request fields that ask the provider to search the web. Empty when web search is off or unavailable. */
+export function webSearchFields(connection: Connection) {
+  if (!connection.webSearch || webSearchProblem(connection.kind, connection.model)) return {};
+  if (connection.kind === 'openrouter') return { plugins: [{ id: 'web', max_results: 5 }] };
+  return { web_search_options: {} };
 }
 
 export function reasoning(connection: Connection) {
@@ -251,11 +286,13 @@ export async function streamChat(connection: Connection, key: string | undefined
       emit?.(text);
     };
   }
+  const search = webSearchFields(connection);
   try {
     const response = await request(connection, 'chat/completions', key, signal, {
-      model: connection.model, stream: true, ...reasoning(connection),
+      model: connection.model, stream: true, ...reasoning(connection), ...search,
       messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
-      ...(tools?.length ? { tools } : {}),
+      // OpenAI search models take no function tools, so a searched reply goes without them.
+      ...(tools?.length && !('web_search_options' in search) ? { tools } : {}),
     });
     if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
       await response.body?.cancel().catch(() => undefined);

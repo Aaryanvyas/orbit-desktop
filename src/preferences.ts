@@ -14,6 +14,8 @@ export interface Options {
   disabled?: string[];
   trusted?: string;
   output?: 'concise' | 'detailed';
+  /** The provider searches the web for replies in this chat, when it can. */
+  webSearch?: boolean;
 }
 export interface ProjectControls {
   rules: { id: string; name: string; paths: string[] }[];
@@ -25,7 +27,7 @@ export const modelKey = (id: string, model: string) => JSON.stringify([id, model
 export const externalKey = (server: string, name: string, config?: string) => JSON.stringify([server, name, config]);
 export function selectedModel(thread: Thread, current: Connection) {
   const model = thread.mode === 'plan' && thread.options?.plan || current.model;
-  return { ...current, model, effort: thread.options?.effort?.[modelKey(current.id, model)] };
+  return { ...current, model, effort: thread.options?.effort?.[modelKey(current.id, model)], ...(thread.options?.webSearch ? { webSearch: true } : {}) };
 }
 
 export function optionsFor(input: unknown): Options {
@@ -37,6 +39,7 @@ export function optionsFor(input: unknown): Options {
   return { ...(validBudget(raw.budgetMinutes) ? { budgetMinutes: raw.budgetMinutes } : {}),
     plan: model(raw.plan), fallback: model(raw.fallback),
     output: raw.output === 'concise' || raw.output === 'detailed' ? raw.output : undefined,
+    ...(raw.webSearch === true ? { webSearch: true } : {}),
     disabled: Array.isArray(raw.disabled) ? raw.disabled.filter(id => typeof id === 'string' && id.length <= 128).slice(0, 100) : [],
     trusted: typeof raw.trusted === 'string' && /^[a-f0-9]{64}$/.test(raw.trusted) ? raw.trusted : undefined,
     effort: map(raw.effort, efforts), policy: map(raw.policy, permissions) };
