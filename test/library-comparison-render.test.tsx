@@ -15,7 +15,7 @@ function library(data: AppData, initial?: 'prompts' | 'persona' | 'backups') {
 describe('Library', () => {
   it('shows an empty prompt list with sharing and saving switched off', () => {
     const html = library(defaultData());
-    expect(html).toContain('Your saved prompts will appear here.');
+    expect(html).toContain('No saved prompts yet.');
     expect(html).toMatch(/disabled=""[^>]*>Copy prompt pack/);
     expect(html).toMatch(/disabled=""[^>]*>Save prompt/);
     expect(html).toContain('aria-pressed="true">Saved prompts');
@@ -27,7 +27,7 @@ describe('Library', () => {
     const html = library(data);
     expect(count(html, 'class="saved-item"')).toBe(2);
     expect(html).toContain('<strong>Review</strong><small>Check &lt;this&gt; &amp; that</small>');
-    expect(html).not.toContain('Your saved prompts will appear here.');
+    expect(html).not.toContain('No saved prompts yet.');
     expect(html).not.toMatch(/disabled=""[^>]*>Copy prompt pack/);
   });
 
