@@ -37,7 +37,7 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
   }
   return <section className="settings scroll"><div className="page-inner">
     <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import Android chats.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
-    <div className="segment library-tabs" aria-label="Library section">{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
+    <div className="segment library-tabs" role="group" aria-label="Library section">{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
     {status && <p className={error ? 'error' : 'page-notice'} role="status">{status}</p>}
     {tab === 'prompts' && <>
       <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Saved prompts</h2><p>Use a prompt to put it in the composer.</p></div></div>

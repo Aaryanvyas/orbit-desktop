@@ -981,7 +981,7 @@ function App() {
       if (setup || opening || loadError) return;
       const modal = [...document.querySelectorAll<HTMLElement>('[aria-modal="true"]')].at(-1);
       if (modal && event.key === 'Tab') {
-        const items = Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), [tabindex="0"]'));
+        const items = Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]'));
         if (!items.length) return;
         const first = items[0], last = items[items.length - 1];
         if (!modal.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
@@ -1381,10 +1381,10 @@ function App() {
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}
                 empty={token.kind === 'command' ? 'No command starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
                 choose={chooseMenu} hover={setMenuIndex}/>}
-              {promptMenu && <div className="prompt-popover flyout" aria-label="Saved prompts">{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
+              {promptMenu && <div className="prompt-popover flyout" role="group" aria-label="Saved prompts">{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
               {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={key => void uploadDraft.remove(key)}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
-              {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
+              {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} aria-label={'Remove ' + file} title={'Remove ' + file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
               {voice.recording ? <VoiceDraft recording={voice.recording}/> : <textarea ref={compose} value={draft} onChange={event => { setDraft(event.target.value); setCursor(event.target.selectionStart); setMenuClosed(undefined); voice.clearError(); }} onKeyDown={composerKey}
                 onSelect={event => setCursor(event.currentTarget.selectionStart)} aria-autocomplete="list"
                 aria-controls={token ? composerMenuId : undefined} aria-activedescendant={token && menuOptions.length ? optionId(menuSelected) : undefined} placeholder={thread?.temporary ? 'Message Orbit (temporary)' : inTask ? 'Describe the work. Type / for commands or @ for files' : project ? 'Message Orbit in ' + project.name : 'Message Orbit'}

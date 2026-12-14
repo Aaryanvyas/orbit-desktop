@@ -124,7 +124,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
       {previewId && <iframe title="Canvas preview" sandbox="allow-scripts" src={'orbit-preview://' + previewId + '/'}/>}
     </div> : item.kind === 'document'
       ? <div className="canvas-document markdown scroll"><RenderMessage text={source}/></div>
-      : <div className="canvas-source scroll" tabIndex={0} aria-label="Code">
+      : <div className="canvas-source scroll" tabIndex={0} role="region" aria-label="Code">
         <pre className="canvas-numbers" aria-hidden="true">{source.split('\n').map((_line, index) => index + 1).join('\n')}</pre>
         <pre><code><Syntax code={source} language={item.language}/></code></pre>
       </div>}
