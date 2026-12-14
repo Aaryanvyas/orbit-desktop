@@ -61,6 +61,19 @@ export interface Connection {
   keyMask?: string;
   toolProtocol?: 'native' | 'text';
   contextTokens?: number;
+  /** Ask the provider to search the web for this reply. Set per chat, never saved on the connection. */
+  webSearch?: boolean;
+}
+
+/**
+ * Why web search cannot run with this provider and model, or undefined when it can. Orbit never
+ * searches itself: the provider runs the search through its own chat endpoint.
+ */
+export function webSearchProblem(kind: ProviderKind, model: string): string | undefined {
+  if (kind === 'openrouter') return undefined;
+  if (kind === 'openai') return /search/i.test(model) ? undefined : 'Choose an OpenAI search model, such as one whose name ends in -search-preview or -search-api.';
+  if (kind === 'anthropic' || kind === 'google') return presets[kind].label + ' does not offer web search through the endpoint Orbit uses. Use OpenRouter or an OpenAI search model.';
+  return 'Local and custom servers do not search the web.';
 }
 
 export function requiresProviderKey(kind: ProviderKind) {

@@ -1,6 +1,6 @@
 import { TimeBudget } from './time-budget';
 import { useEffect, useState } from 'react';
-import type { Connection, Thread } from '../shared';
+import { webSearchProblem, type Connection, type Thread } from '../shared';
 import { efforts, modelKey, permissions, permissionFor, type Options, type ProjectControls, type Effort } from '../preferences';
 import { ErrorNote } from './error-note';
 
@@ -33,6 +33,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
   const task = thread.mode !== 'chat';
   const model = thread.mode === 'plan' && value.plan?.trim() || thread.model || connection?.model || '';
   const key = modelKey(connection?.id ?? '', model);
+  const searchProblem = connection ? webSearchProblem(connection.kind, model) : 'Connect a model first.';
   useEffect(() => {
     void window.orbit.controls(thread.id).then(result => {
       if (!result.ok) { setError(result.error); return; }
@@ -63,6 +64,9 @@ export function TaskControls({ thread, connection, close, save, reads }: {
     {model && <small>Current model · {model}</small>}
     <TimeBudget minutes={value.budgetMinutes} change={budgetMinutes => set({ ...value, budgetMinutes })}/>
     <small>Each run includes retries.{task ? ' The clock pauses for approvals.' : ''} Resume starts a fresh budget.</small>
+    <label>Search the web<input type="checkbox" checked={Boolean(value.webSearch)} disabled={Boolean(searchProblem) && !value.webSearch}
+      aria-describedby="web-search-note" onChange={event => set({ ...value, webSearch: event.target.checked || undefined })}/></label>
+    <small id="web-search-note">{searchProblem ? searchProblem : 'The provider runs the search and may charge for it. Replies list the pages they cite.'}</small>
     <label>Reply style<select value={value.output ?? ''} onChange={event => set({ ...value, output: event.target.value as Options['output'] })}>
       <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
     {task && <>
