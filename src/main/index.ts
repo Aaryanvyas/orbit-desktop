@@ -485,7 +485,9 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         }
       }
       const answer: Message = { id: comparison?.candidateId ?? randomUUID(), role: 'assistant',
-        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined };
+        text: '', status: 'streaming', model: connection.model, continuation: pendingNudge && continuations ? continuations : undefined,
+        // A retry after a stall carries the restart count, so the chat shows Restarted and then Done.
+        restarts: stalls || undefined };
       const assistant = comparison
         ? addComparison(thread, comparison.originalId, answer)
         : appendTurn(thread, answer, turn === 0 && branch ? branch.parentId : thread.messages.at(-1)?.id ?? null);
@@ -664,7 +666,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         }
       } catch (error) {
         const stalled = watch.stalled && !controller.signal.aborted;
-        if (stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
+        // With the switch off a silent reply ends with an error and is never restarted.
+        if (stalled && continuity.autoContinue && stalls < stallRetries && turn < 7 && !signal.aborted) {
           // Keep the partial reply out of the next request and ask the model to pick up the next step.
           stalls += 1;
           assistant.restarts = stalls;
