@@ -22,6 +22,7 @@ The original is `orcaonmars/task-continuity-agent`, a Windows app that keeps a t
 
 ## Next steps
 
-1. End-to-end test of a stalled reply in the main process (the restart path is covered by status tests, not yet by a full run).
-2. Decide whether a time budget belongs in Orbit or stays a step limit.
-3. Resume journal for chat runs, if the owner wants runs to continue after a restart.
+1. Decide whether a time budget belongs in Orbit or stays a step limit.
+2. Resume journal for chat runs, if the owner wants runs to continue after a restart.
+
+Done: `test/continuity-e2e.test.ts` runs a full chat reply through the main process with a silent fake provider and fake timers. It checks that a silent reply restarts at most twice, that the status moves Watching, Restarted, then Done or Needs you, and that a silent reply is not restarted when the switch is off. Two bugs were fixed along the way: a reply restarted even with the switch off, and the retried reply did not keep its restart count, so it never showed Restarted or Done.
