@@ -6,6 +6,7 @@ import { fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type 
 import { Icon } from './visuals';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
+import { ErrorNote } from './error-note';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
 
@@ -72,6 +73,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   async function refreshMcp() {
     const result = await window.orbit.mcpStatus();
     if (result.ok) setMcp(result.value);
+    else setNotice(result.error);
   }
 
   function apply<T>(result: Result<T>, done?: (value: T) => void) {
@@ -105,7 +107,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <div><h1>Task fleet</h1><p>Track progress, review requests and manage connections.</p></div>
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
-    {notice && <p className="error" role="status">{notice}</p>}
+    {notice && <ErrorNote error={notice}/>}
 
     <div className="fleet-summary" role="group" aria-label="Fleet totals">
       <Stat label="Running" value={totals ? `${totals.running} of ${snapshot?.concurrency ?? 0}` : '…'}/>
@@ -145,6 +147,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           })}>Add keys</button>
         </div>
       </div>
+      {keys.length === 0 && <p className="fleet-note">No keys yet. Paste one or more keys above, then choose Add keys.</p>}
       {keys.length > 0 && <ul className="fleet-keys" aria-label="Saved keys">
         {keys.map(key => <li key={key.id}>
           <span className="fleet-key-name"><strong>{key.label}</strong><small>{presets[key.provider].label} · {key.mask}</small></span>
@@ -220,6 +223,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
         <p>Check starts the configured program. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
+      {!mcp && !notice && <p className="fleet-note" role="status">Loading MCP servers</p>}
       {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
       {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
@@ -283,7 +287,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           </span>
         </div>}
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}
-        {task.error && <p className="error">{task.error}</p>}
+        {task.error && <ErrorNote error={task.error}/>}
         {task.checkpoint && <p className="fleet-checkpoint"><strong>Checkpoint</strong> {excerpt(task.checkpoint, 260)}</p>}
         <button className="fleet-toggle" aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
           {open === task.id ? 'Hide turns' : `Show turns (${task.turns.length})`}

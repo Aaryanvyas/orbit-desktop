@@ -20,6 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
 import { historyNotice } from '../history-notice';
+import { friendlyError, networkErrorMessage } from '../friendly-error';
 import { whatsNewDecision } from '../whats-new';
 import { defaultData, maskKey, Storage, type HistoryStartup } from './storage';
 import { chatFileName, chatMarkdown, chatJson } from '../chat-export';
@@ -679,7 +680,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         assistant.status = controller.signal.aborted ? 'cancelled' : 'error';
         if (!controller.signal.aborted) {
           assistant.error = stalled ? 'The model stopped responding. Try again.'
-            : error instanceof Error ? error.message : 'Orbit could not finish the reply. Try again.';
+            : error instanceof Error ? friendlyError(error, connection.name).message : 'Orbit could not finish the reply. Try again.';
         }
         break;
       } finally {
@@ -810,7 +811,8 @@ function channel(channelName: string, handle: (...args: unknown[]) => unknown, u
     }
     try { return { ok: true, value: await handle(...args) }; }
     catch (error) {
-      return { ok: false, error: error instanceof Error && !('code' in error) ? error.message : 'Orbit could not complete this operation.' };
+      if (error instanceof Error && !('code' in error)) return { ok: false, error: error.message };
+      return { ok: false, error: networkErrorMessage(error) ?? 'Orbit could not complete this operation. Try again.' };
     }
   });
 }

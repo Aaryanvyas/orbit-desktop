@@ -4,6 +4,7 @@ import { fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, typ
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
+import { friendlyError } from '../../friendly-error';
 
 export interface TurnRequest {
   task: FleetTask;
@@ -548,7 +549,7 @@ export class Fleet {
       ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#clock())
       : { kind: 'failed' };
     this.#pool.settle(lease, outcome);
-    const message = error instanceof Error ? error.message : 'The request failed.';
+    const message = error instanceof Error ? friendlyError(error).message : 'The request failed. Try again.';
 
     if (outcome.kind === 'rate-limited') {
       task.status = 'queued';

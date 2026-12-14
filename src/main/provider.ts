@@ -1,5 +1,6 @@
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
+import { statusMessage } from '../friendly-error';
 import { presets, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
@@ -38,9 +39,7 @@ export class HttpStatusError extends Error {
 }
 
 export function providerError(name: string, status?: number, detail = ''): string {
-  if (status === 401 || status === 403) return `${name} didn't accept the API key. Check it in Settings.`;
-  if (status === 404) return `Couldn't find the model server at that address. Check the address and model in Settings.`;
-  if (status === 429) return `${name} says you've hit a limit. Wait a minute, then try again.`;
+  if (status === 401 || status === 403 || status === 404 || status === 429) return statusMessage(status, name);
   if (/\b(?:imag(?:e|es)|vision|multimodal)\b/i.test(detail)
       && /not support|only supports text|not capable|unavailable|does not accept|cannot (?:read|process)/i.test(detail)) {
     return "This model can't read images. Pick a vision model, or remove the image.";
@@ -49,7 +48,7 @@ export function providerError(name: string, status?: number, detail = ''): strin
     return `${name} is running, but no model is loaded. Load one, then try again.`;
   }
   if (status === undefined) return `Can't reach ${name}. Make sure it's running, then try again.`;
-  return status >= 500 ? `${name} is unavailable. Try again later.` : `${name} rejected the request. Check the model in Settings.`;
+  return statusMessage(status, name);
 }
 
 async function errorDetail(response: Response) {
@@ -82,7 +81,10 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
-    if (signal.aborted) throw new Error(signal.reason?.name === 'TimeoutError' ? 'The server took too long to respond.' : 'Stopped.');
+    if (signal.aborted) {
+      if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
+      throw new Error((connection?.name ?? 'The server') + ' took too long to respond. Try again in a moment.');
+    }
     if (connection) throw new Error(providerError(connection.name));
     if (error instanceof Error && (error.cause as { code?: string } | undefined)?.code === 'ECONNREFUSED') {
       throw new Error('Nothing is listening at ' + new URL(url).origin + '. Is your model server running?');
@@ -262,7 +264,10 @@ export async function streamChat(connection: Connection, key: string | undefined
     try {
       return await consumeStream(response.body, progress(onDelta), progress(onThinking), true);
     } catch {
-      if (signal.aborted) throw new Error(signal.reason?.name === 'TimeoutError' ? 'The server took too long to respond.' : 'Stopped.');
+      if (signal.aborted) {
+        if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
+        throw new Error(connection.name + ' took too long to respond. Try again in a moment.');
+      }
       throw new Error(hadOutput ? 'The reply stopped early.' : "The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
   } finally { clearWait(); }

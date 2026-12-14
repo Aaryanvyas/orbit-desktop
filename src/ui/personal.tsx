@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import type { AppData, MemoryItem, PersonalSettings, Thread } from '../shared';
 import { Icon } from './visuals';
+import { ErrorNote } from './error-note';
 
 interface SettingsProps { data: AppData; update: (next: AppData) => void }
 
@@ -46,7 +47,8 @@ export function Memory({ data, update }: SettingsProps) {
       <button type="button" className="icon-plain danger-text" aria-label="Delete memory" title="Delete memory"
         onClick={() => void remove(item)}><Icon name="close" size={16}/></button>
     </div>)}</div>
-    {error && <p className="error" role="status">{error}</p>}
+    {!data.memory?.length && <p className="muted">Nothing saved yet. Choose Remember this on a message to add it here.</p>}
+    {error && <ErrorNote error={error}/>}
   </section>;
 }
 
