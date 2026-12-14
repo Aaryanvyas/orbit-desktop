@@ -108,7 +108,7 @@ Options: `--provider`, `--folder`, `--auto` (apply changes in the folder without
 
 ## Review and import
 
-- `/review [focus]` in a Plan or Act task, or **Review** in the Changes panel, asks the model for a findings-first review of the folder's uncommitted changes. Files that may hold secrets are never sent.
+- `/review [focus]` in a Plan or Act task, or **Review** in the Changes panel, asks the model for a findings-first review of the folder's uncommitted changes. When nothing is uncommitted, it reviews the commits your branch adds to its base branch (the remote's default branch, or `main` or `master`) instead, and the title names both branches. Files that may hold secrets are never sent.
 - **Search the web** in Chat or Task controls lets OpenRouter, or an OpenAI search model, search for replies in that chat. Cited pages are listed under each reply.
 - Library > Chat backups > **Choose a session** imports a Claude Code or Codex `.jsonl` session as a chat to continue with any model.
 

@@ -187,6 +187,56 @@ export async function gitReviewDiff(directory: string, git = gitIn(directory)): 
   return { text: joined, files: changes.files.length - skipped.length, skipped: skipped.sort(), truncated };
 }
 
+export interface BranchReviewDiff extends ReviewDiff { branch: string; base: string; commits: number }
+
+/** The branch Orbit reviews against: the remote's default branch, or a usual name for one. */
+async function reviewBase(git: Run, current: string): Promise<string | undefined> {
+  const candidates: string[] = [];
+  try { candidates.push((await git(['symbolic-ref', '--quiet', '--short', 'refs/remotes/origin/HEAD'])).trim()); } catch { /* no remote default */ }
+  candidates.push('main', 'master', 'origin/main', 'origin/master');
+  for (const candidate of candidates) {
+    if (!candidate || candidate === current || !/^[\w./-]{1,200}$/.test(candidate) || candidate.startsWith('-')) continue;
+    try {
+      await git(['rev-parse', '--verify', '--quiet', candidate + '^{commit}']);
+      return candidate;
+    } catch { /* try the next name */ }
+  }
+  return undefined;
+}
+
+/**
+ * The commits on the current branch that its base branch does not have, as one diff, limited to
+ * this folder. Undefined when the branch has nothing of its own. Files that may hold secrets are left out.
+ */
+export async function gitBranchReviewDiff(directory: string, git = gitIn(directory)): Promise<BranchReviewDiff | undefined> {
+  let branch: string;
+  try { branch = (await git(['rev-parse', '--abbrev-ref', 'HEAD'])).trim(); } catch { return undefined; }
+  const base = await reviewBase(git, branch);
+  if (!base) return undefined;
+  let fork: string;
+  let head: string;
+  try {
+    fork = (await git(['merge-base', 'HEAD', base])).trim();
+    head = (await git(['rev-parse', 'HEAD'])).trim();
+  } catch { return undefined; }
+  if (!/^[0-9a-f]{40,64}$/.test(fork) || fork === head) return undefined;
+  const commits = Number((await git(['rev-list', '--count', fork + '..HEAD'])).trim()) || 0;
+  const names = (await git(['diff', '--relative', '--name-only', '-z', '--no-renames', fork, 'HEAD'])).split('\0').filter(Boolean);
+  const skipped = names.filter(path => path.split('/').some(isSecret)).sort();
+  const text = names.length === skipped.length ? '' : await git(['diff', '--relative', '--no-ext-diff', '--no-textconv', '--find-renames', fork, 'HEAD', '--',
+    '.', ...skipped.map(path => ':(exclude,literal)' + path)]);
+  const truncated = text.length > reviewLimit;
+  return {
+    text: truncated ? text.slice(0, reviewLimit) : text,
+    files: names.length - skipped.length,
+    skipped,
+    truncated,
+    branch: branch === 'HEAD' ? 'this commit' : branch,
+    base,
+    commits,
+  };
+}
+
 export const reviewInstructions = [
   'You are reviewing uncommitted changes in a project before they are committed.',
   'Lead with findings, most serious first. For each one give the file and line, what is wrong, a concrete case where it fails, and the fix.',
@@ -194,6 +244,9 @@ export const reviewInstructions = [
   'If you find nothing that needs fixing, say so in one sentence. Then add at most three short notes on risk or follow-up.',
   'Use Markdown with a short heading per finding. Do not use tools.',
 ].join(' ');
+
+/** The same review, for the commits on a branch instead of uncommitted work. */
+export const branchReviewInstructions = reviewInstructions.replace('uncommitted changes in a project before they are committed', 'the commits on a branch before it is merged');
 
 /** The message a review sends: the diff, and what was left out. */
 export function reviewPrompt(diff: ReviewDiff, focus = '') {

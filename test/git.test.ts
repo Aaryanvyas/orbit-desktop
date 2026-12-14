@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { gitChanges, gitCommit, gitDiff, gitMessage, gitReviewDiff, parseStatus, reviewLimit, reviewPrompt } from '../src/main/git';
+import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitMessage, gitReviewDiff, branchReviewInstructions, reviewInstructions, parseStatus, reviewLimit, reviewPrompt } from '../src/main/git';
 import { changesSummary, defaultChoice } from '../src/ui/changes-panel';
 
 let root: string;
@@ -162,5 +162,36 @@ describe('reviewing uncommitted changes', () => {
 
   it('returns an empty diff when nothing changed', async () => {
     expect(await gitReviewDiff(folder)).toEqual({ text: '', files: 0, skipped: [], truncated: false });
+  });
+});
+
+describe('reviewing a branch', () => {
+  it('reviews the commits a branch adds to main, inside this folder only, without secrets', async () => {
+    git('switch', '--quiet', '-c', 'feature/retries');
+    await writeFile(join(folder, 'src', 'kept.ts'), 'export const kept = 3;\n');
+    await writeFile(join(folder, '.env'), 'TOKEN=do-not-send\n');
+    await writeFile(join(root, 'outside.txt'), 'changed outside\n');
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'Change kept');
+    await writeFile(join(folder, 'retry.ts'), 'export const retries = 3;\n');
+    git('add', '-A');
+    git('commit', '--quiet', '-m', 'Add retries');
+    const diff = await gitBranchReviewDiff(folder);
+    expect(diff).toMatchObject({ branch: 'feature/retries', base: 'main', commits: 2, files: 2, skipped: ['.env'], truncated: false });
+    expect(diff!.text).toContain('+export const kept = 3;');
+    expect(diff!.text).toContain('+++ b/retry.ts');
+    expect(diff!.text).not.toContain('do-not-send');
+    expect(diff!.text).not.toContain('outside');
+  });
+
+  it('has nothing to review on main itself or on a branch with no commits of its own', async () => {
+    expect(await gitBranchReviewDiff(folder)).toBeUndefined();
+    git('switch', '--quiet', '-c', 'empty');
+    expect(await gitBranchReviewDiff(folder)).toBeUndefined();
+  });
+
+  it('asks for a merge review instead of a pre-commit review', () => {
+    expect(branchReviewInstructions).toContain('the commits on a branch before it is merged');
+    expect(branchReviewInstructions).not.toBe(reviewInstructions);
   });
 });
