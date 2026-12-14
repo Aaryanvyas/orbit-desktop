@@ -1,0 +1,121 @@
+import { useEffect, useId, useRef, useState } from 'react';
+import type { GitChange, GitChanges, WorkspaceChange } from '../shared';
+import { ChangePreview } from './diff';
+import { ErrorNote } from './error-note';
+
+const stateLabels: Record<GitChange['state'], string> = {
+  added: 'New', untracked: 'New', modified: 'Edited', deleted: 'Removed', renamed: 'Renamed', conflicted: 'Conflict',
+};
+
+/** Files a commit starts with: everything except likely secrets and unresolved conflicts. */
+export function defaultChoice(files: readonly GitChange[]): Set<string> {
+  return new Set(files.filter(file => !file.secret && file.state !== 'conflicted').map(file => file.path));
+}
+
+export function changesSummary(changes: GitChanges | undefined): string {
+  if (!changes?.repository) return '';
+  const count = changes.files.length;
+  const files = count === 1 ? '1 file' : (changes.truncated ? 'More than ' : '') + count + ' files';
+  return (count ? files + ' changed' : 'No uncommitted changes') + (changes.branch ? ' on ' + changes.branch : '');
+}
+
+/**
+ * Everything the task folder has not committed yet, with the same diff view as a proposed edit,
+ * and a commit of the chosen files. Pushing stays the owner's step.
+ */
+export function ChangesPanel({ threadId, refresh, busy }: { threadId: string; refresh: string; busy: boolean }) {
+  const [changes, setChanges] = useState<GitChanges>();
+  const [error, setError] = useState('');
+  const [chosen, setChosen] = useState<Set<string>>(new Set());
+  const [shown, setShown] = useState<{ path: string; change?: WorkspaceChange; error?: string }>();
+  const [message, setMessage] = useState('');
+  const [committing, setCommitting] = useState(false);
+  const [note, setNote] = useState('');
+  const messageId = useId();
+  const seen = useRef(new Set<string>());
+
+  async function load(keepNote = false) {
+    const reply = await window.orbit.gitChanges(threadId);
+    if (!reply.ok) { setError(reply.error); return; }
+    setError('');
+    if (!keepNote) setNote('');
+    const known = seen.current;
+    seen.current = new Set(reply.value.files.map(file => file.path));
+    setChanges(reply.value);
+    setChosen(current => {
+      const next = new Set([...current].filter(path => seen.current.has(path)));
+      // Newly changed files join the commit unless they look like secrets or conflicts.
+      for (const path of defaultChoice(reply.value.files)) if (!known.has(path)) next.add(path);
+      return next;
+    });
+    setShown(current => current && reply.value.files.some(file => file.path === current.path) ? current : undefined);
+  }
+
+  useEffect(() => {
+    seen.current = new Set();
+    setChanges(undefined); setChosen(new Set()); setShown(undefined); setMessage(''); setNote('');
+  }, [threadId]);
+  useEffect(() => { void load(true); }, [threadId, refresh]);
+
+  async function show(path: string) {
+    if (shown?.path === path) { setShown(undefined); return; }
+    setShown({ path });
+    const reply = await window.orbit.gitDiff(threadId, path);
+    setShown(current => current?.path !== path ? current : reply.ok ? { path, change: reply.value } : { path, error: reply.error });
+  }
+
+  async function commit() {
+    setCommitting(true);
+    const reply = await window.orbit.gitCommit(threadId, message, [...chosen]);
+    setCommitting(false);
+    if (!reply.ok) { setNote(''); setError(reply.error); return; }
+    setMessage('');
+    await load();
+    setNote(`Committed ${reply.value.hash}: ${reply.value.subject}`);
+  }
+
+  if (!changes?.repository && !error) return null;
+  const files = changes?.files ?? [];
+  const ready = chosen.size > 0 && Boolean(message.trim()) && !busy && !committing;
+  return <section className="work-activity changes-panel" aria-label="Changes">
+    <details onToggle={event => { if (event.currentTarget.open) void load(true); }}>
+      <summary>
+        <span className="work-activity-heading">Changes</span>
+        <span className="work-activity-count">{changesSummary(changes)}</span>
+        {files.some(file => file.state === 'conflicted') && <span className="work-activity-alert">Conflicts to resolve</span>}
+      </summary>
+      {error && <ErrorNote error={error} className="error changes-error"/>}
+      {files.length ? <>
+        <ul className="changes-list">
+          {files.map(file => <li key={file.path} className="changes-file">
+            <input type="checkbox" checked={chosen.has(file.path)} disabled={file.state === 'conflicted'}
+              aria-label={'Include ' + file.path + ' in the commit'}
+              onChange={event => setChosen(current => {
+                const next = new Set(current);
+                if (event.target.checked) next.add(file.path); else next.delete(file.path);
+                return next;
+              })}/>
+            <button type="button" className="changes-name" aria-expanded={shown?.path === file.path}
+              disabled={file.secret} title={file.secret ? 'Orbit does not show files that may hold secrets.' : file.from ? 'Renamed from ' + file.from : undefined}
+              onClick={() => void show(file.path)}>{file.path}</button>
+            <span className={'changes-state ' + file.state}>{file.secret ? 'May hold a secret' : stateLabels[file.state]}</span>
+          </li>)}
+        </ul>
+        {shown && <div className="changes-diff">
+          {shown.change ? <ChangePreview changes={[shown.change]}/> : shown.error ? <ErrorNote error={shown.error}/> : <p className="muted" role="status">Loading the diff…</p>}
+        </div>}
+        <div className="changes-commit">
+          <label htmlFor={messageId}>Commit message</label>
+          <textarea id={messageId} rows={2} maxLength={5000} value={message} placeholder="Describe what changed and why"
+            onChange={event => setMessage(event.target.value)}
+            onKeyDown={event => { if (event.key === 'Enter' && event.ctrlKey && ready) { event.preventDefault(); void commit(); } }}/>
+          <div className="changes-actions">
+            <small>{chosen.size === 1 ? '1 file chosen' : chosen.size + ' files chosen'}{busy ? ' · Commit when the task finishes its step' : ''}</small>
+            <button type="button" className="primary" disabled={!ready} onClick={() => void commit()}>{committing ? 'Committing…' : 'Commit'}</button>
+          </div>
+        </div>
+      </> : changes?.repository && <p className="work-empty-activity">Nothing to commit. Changes the task makes in this folder appear here.</p>}
+      {note && <p className="changes-note" role="status">{note}</p>}
+    </details>
+  </section>;
+}

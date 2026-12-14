@@ -37,6 +37,7 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
+import { gitChanges, gitCommit, gitDiff } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
@@ -1317,6 +1318,19 @@ function handleIpc() {
     await persist();
   });
   channel('stop', id => stopTask(expectText(id, 128)));
+  // Uncommitted work in a task folder. Reading never runs repository code; Commit runs its hooks.
+  channel('gitChanges', async id => gitChanges((await taskWorkspace(findThread(id))).directory));
+  channel('gitDiff', async (id, path) => {
+    if (typeof path !== 'string') throw new Error('Choose a file.');
+    return gitDiff((await taskWorkspace(findThread(id))).directory, path);
+  });
+  channel('gitCommit', async (id, message, paths) => {
+    const thread = findThread(id);
+    if (streams.has(thread.id) || thread.steps?.some(step => step.status === 'running')) {
+      throw new Error('Wait for the task to finish its current step, then commit.');
+    }
+    return gitCommit((await taskWorkspace(thread)).directory, message, paths);
+  });
   channel('resumeBudget', async id => {
     const thread = findThread(id);
     const last = thread.messages.at(-1);

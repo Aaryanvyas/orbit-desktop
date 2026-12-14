@@ -294,7 +294,8 @@ details.thought-line { display:block; }
 .form-actions { display:flex; justify-content:space-between; gap:8px; padding-top:15px; }
 .primary,.secondary { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:34px; border:1px solid var(--line); padding:6px 11px; border-radius:8px; color:var(--text); font-size:12px; font-weight:600; }
 .primary { border-color:var(--accent); background:var(--accent-fill); color:var(--on-accent); }
-.primary:hover { outline:1px solid var(--accent); }
+.primary:hover:not(:disabled) { outline:1px solid var(--accent); }
+.primary:disabled { opacity:.5; }
 .overlay { position:fixed; inset:0; display:grid; place-items:start center; padding:70px 20px 20px; background:var(--scrim); z-index:30; }
 .modal { width:min(560px,100%); border:1px solid var(--line); background:var(--surface); border-radius:12px; padding:18px; }
 .modal h2 { font-size:19px; margin-bottom:10px; }
@@ -1143,3 +1144,25 @@ button.context-ring { padding:0; width:24px; height:24px; }
   .task-controls label { max-width:100%; }
   .task-controls input:not([type=checkbox]), .task-controls select { max-width:100%; }
 }
+
+/* Changes: uncommitted work in a task folder, with a commit of the chosen files. */
+.changes-list { list-style:none; margin:0; padding:0 18px 4px; }
+.changes-file { display:flex; align-items:center; gap:10px; min-height:36px; border-top:1px solid var(--line); }
+.changes-file:first-child { border-top:0; }
+.changes-file input { flex:none; margin:0; }
+.changes-name { flex:1; min-width:0; padding:6px 0; border:0; background:none; color:inherit; font:13px/1.4 var(--code-font);
+  text-align:start; overflow-wrap:anywhere; cursor:pointer; }
+.changes-name:hover:not(:disabled), .changes-name[aria-expanded=true] { color:var(--accent); }
+.changes-name:disabled { cursor:default; color:var(--muted); }
+.changes-state { flex:none; color:var(--muted); font-size:12px; }
+.changes-state.conflicted { color:var(--accent); }
+.changes-diff { padding:4px 18px 8px; }
+.changes-commit { display:grid; gap:6px; padding:8px 18px 12px; }
+.changes-commit label { font-size:12px; color:var(--muted); }
+.changes-commit textarea { display:block; width:100%; min-height:52px; max-height:30vh; resize:vertical; padding:8px;
+  border-radius:6px; border:1px solid var(--line); background:var(--bg); color:var(--text); font:inherit; }
+.changes-actions { display:flex; align-items:center; justify-content:space-between; gap:12px; flex-wrap:wrap; }
+.changes-actions small { color:var(--muted); }
+.changes-note { padding:0 18px 12px; font-size:13px; color:var(--muted); overflow-wrap:anywhere; }
+.changes-error { margin:4px 18px 8px; }
+@media (forced-colors:active) { .changes-file { border-color:ButtonText; } }
