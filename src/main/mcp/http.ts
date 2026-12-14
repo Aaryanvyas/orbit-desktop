@@ -1,4 +1,5 @@
 import { mcpErrorMessage, type McpFailure } from '../../friendly-error';
+import { resourceMetadataHint } from './oauth';
 import { McpClient, McpSession, type McpHttpServerConfig, type McpServerConfig } from './client';
 
 /**
@@ -16,6 +17,8 @@ const closeTimeoutMs = 3_000;
 export interface McpHttpClientOptions {
   timeoutMs?: number;
   fetch?: typeof fetch;
+  /** An OAuth access token from Orbit's sign-in, sent as a bearer token. */
+  token?: string;
 }
 
 /** An error whose message is already fit to show the owner. */
@@ -26,7 +29,9 @@ export class McpHttpClient extends McpSession {
   readonly #timeoutMs: number;
   readonly #fetch: typeof fetch;
   readonly #controllers = new Set<AbortController>();
+  readonly #token?: string;
   #session?: string;
+  #signIn?: { hint?: string };
   #protocol?: string;
   #nextId = 1;
   #started = false;
@@ -37,6 +42,12 @@ export class McpHttpClient extends McpSession {
     this.#config = config;
     this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#fetch = options.fetch ?? fetch;
+    this.#token = options.token;
+  }
+
+  /** Set when the server asked for an OAuth sign-in. The hint is its resource metadata address, if it gave one. */
+  get signIn() {
+    return this.#signIn;
   }
 
   get name() {
@@ -82,6 +93,7 @@ export class McpHttpClient extends McpSession {
   #headers(): Record<string, string> {
     return {
       ...this.#config.headers,
+      ...(this.#token ? { authorization: 'Bearer ' + this.#token } : {}),
       'content-type': 'application/json',
       accept: 'application/json, text/event-stream',
       ...(this.#session ? { 'mcp-session-id': this.#session } : {}),
@@ -107,6 +119,12 @@ export class McpHttpClient extends McpSession {
       });
       if (!response.ok) {
         await response.body?.cancel().catch(() => undefined);
+        const challenge = response.headers.get('www-authenticate');
+        if (response.status === 401 && !Object.keys(this.#config.headers).some(key => key.toLowerCase() === 'authorization')
+          && challenge !== null && /^\s*bearer\b/i.test(challenge)) {
+          this.#signIn = { hint: resourceMetadataHint(challenge) };
+          throw new Reported(mcpErrorMessage(name, this.#token ? 'http-signed-out' : 'http-sign-in'));
+        }
         throw new Reported(mcpErrorMessage(name, httpFailure(response.status, Boolean(this.#session))));
       }
       if (message.method === 'initialize') {
@@ -244,6 +262,6 @@ async function readText(response: Response, name: string): Promise<string> {
 }
 
 /** Start a client for any configured server, choosing the transport from its settings. */
-export function createMcpClient(config: McpServerConfig, timeoutMs: number): McpSession {
-  return config.type === 'http' ? new McpHttpClient(config, { timeoutMs }) : new McpClient(config, { timeoutMs });
+export function createMcpClient(config: McpServerConfig, timeoutMs: number, token?: string): McpSession {
+  return config.type === 'http' ? new McpHttpClient(config, { timeoutMs, token }) : new McpClient(config, { timeoutMs });
 }

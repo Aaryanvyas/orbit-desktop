@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto';
 import { describeMcpServer, loadMcpConfig, type McpServerConfig, type McpSession, type McpTool, type McpToolResult } from './client';
 import { createMcpClient } from './http';
 import type { McpToolDescriptor } from './names';
+import type { McpOAuth } from './oauth';
 
 const fingerprint = (config: McpServerConfig) => createHash('sha256').update(JSON.stringify(config)).digest('hex');
 
@@ -16,6 +17,8 @@ export interface McpServerStatus {
   /** Tool names from the last check, or undefined if the server has not been checked. */
   tools?: string[];
   error?: string;
+  /** For an HTTP server that uses OAuth: whether it asked for a sign-in, or Orbit holds one. */
+  signIn?: 'needed' | 'signed-in';
 }
 
 export interface McpStatus {
@@ -43,12 +46,59 @@ export class McpRegistry {
   readonly #active = new Set<McpSession>();
   #disposed = false;
   readonly #checks = new Map<string, { config: string; tools?: string[]; error?: string }>();
+  /** Servers whose last check asked for a sign-in, with the metadata hint they gave. */
+  readonly #wantsSignIn = new Map<string, { config: string; hint?: string }>();
+  readonly #auth?: McpOAuth;
   readonly #descriptors = new Map<string, McpTool[]>();
-  readonly #start: (config: McpServerConfig, timeoutMs: number) => McpSession;
+  readonly #start: (config: McpServerConfig, timeoutMs: number, token?: string) => McpSession;
 
-  constructor(directory: string, start: (config: McpServerConfig, timeoutMs: number) => McpSession = createMcpClient) {
+  constructor(directory: string, start: (config: McpServerConfig, timeoutMs: number, token?: string) => McpSession = createMcpClient, auth?: McpOAuth) {
     this.#directory = directory;
     this.#start = start;
+    this.#auth = auth;
+  }
+
+  async #token(config: McpServerConfig) {
+    return config.type === 'http' && this.#auth ? this.#auth.token(config) : undefined;
+  }
+
+  async #signInState(config: McpServerConfig): Promise<Pick<McpServerStatus, 'signIn'>> {
+    if (config.type !== 'http' || !this.#auth) return {};
+    if (await this.#auth.signedIn(config)) return { signIn: 'signed-in' };
+    return this.#wantsSignIn.get(config.name)?.config === fingerprint(config) ? { signIn: 'needed' } : {};
+  }
+
+  async #find(name: string, revision?: string) {
+    const { servers } = await loadMcpConfig(this.#directory);
+    const config = servers.find(server => server.name === name);
+    if (!config) throw new Error('That MCP server is not in the settings file.');
+    if (this.#disposed || (revision !== undefined && revision !== fingerprint(config))) {
+      throw new Error('The MCP settings changed. Reopen Fleet to review the command.');
+    }
+    return config;
+  }
+
+  /** Sign in to an HTTP server through the browser, then check it again. */
+  async signIn(name: string, revision: string): Promise<McpServerStatus> {
+    const config = await this.#find(name, revision);
+    if (config.type !== 'http' || !this.#auth) throw new Error('Only HTTP servers can be signed in to.');
+    await this.#auth.signIn(config, this.#wantsSignIn.get(name)?.hint);
+    this.#wantsSignIn.delete(name);
+    return this.check(name, revision);
+  }
+
+  async cancelSignIn(name: string) {
+    const config = await this.#find(name);
+    if (config.type === 'http') this.#auth?.cancel(config);
+  }
+
+  async signOut(name: string): Promise<McpServerStatus> {
+    const config = await this.#find(name);
+    if (config.type !== 'http' || !this.#auth) throw new Error('Only HTTP servers can be signed in to.');
+    await this.#auth.signOut(config);
+    this.#checks.delete(name);
+    this.#descriptors.delete(name);
+    return { ...summary(config), ...await this.#signInState(config) };
   }
 
   dispose() {
@@ -61,22 +111,17 @@ export class McpRegistry {
     const { servers, problems } = await loadMcpConfig(this.#directory);
     return {
       problems,
-      servers: servers.map(server => {
+      servers: await Promise.all(servers.map(async server => {
         const checked = this.#checks.get(server.name);
-        return { ...summary(server), ...(checked?.config === fingerprint(server) ? checked : {}) };
-      }),
+        return { ...summary(server), ...(checked?.config === fingerprint(server) ? checked : {}), ...await this.#signInState(server) };
+      })),
     };
   }
 
   /** Start one configured server, list its tools, and stop it. The result is kept for the status view and for chat. */
   async check(name: string, revision?: string): Promise<McpServerStatus> {
-    const { servers } = await loadMcpConfig(this.#directory);
-    const config = servers.find(server => server.name === name);
-    if (!config) throw new Error('That MCP server is not in the settings file.');
-    if (this.#disposed || (revision !== undefined && revision !== fingerprint(config))) {
-      throw new Error('The MCP settings changed. Reopen Fleet to review the command.');
-    }
-    const client = this.#start(config, checkTimeoutMs);
+    const config = await this.#find(name, revision);
+    const client = this.#start(config, checkTimeoutMs, await this.#token(config));
     this.#active.add(client);
     const timeout = setTimeout(() => client.close(), checkTimeoutMs);
     try {
@@ -84,15 +129,18 @@ export class McpRegistry {
       const tools = await client.listTools();
       this.#descriptors.set(name, tools);
       this.#checks.set(name, { config: fingerprint(config), tools: tools.map(tool => tool.name) });
+      this.#wantsSignIn.delete(name);
     } catch (error) {
       this.#descriptors.delete(name);
+      const asked = (client as { signIn?: { hint?: string } }).signIn;
+      if (asked) this.#wantsSignIn.set(name, { config: fingerprint(config), hint: asked.hint });
       this.#checks.set(name, { config: fingerprint(config), error: error instanceof Error ? error.message.slice(0, 300) : 'The check failed.' });
     } finally {
       this.#active.delete(client);
       clearTimeout(timeout);
       client.close();
     }
-    return { ...summary(config), ...this.#checks.get(name) };
+    return { ...summary(config), ...this.#checks.get(name), ...await this.#signInState(config) };
   }
 
   /** Listing tools must never start an executable. Only explicitly checked servers participate. */
@@ -121,7 +169,7 @@ export class McpRegistry {
       throw new Error('Check this server in Fleet before using its tools.');
     }
     signal?.throwIfAborted();
-    const client = this.#start(config, callTimeoutMs);
+    const client = this.#start(config, callTimeoutMs, await this.#token(config));
     this.#active.add(client);
     const abort = () => client.close();
     signal?.addEventListener('abort', abort, { once: true });

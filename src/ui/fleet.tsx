@@ -116,6 +116,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [day, setDay] = useState(1);
   const [mcp, setMcp] = useState<McpStatus>();
   const [checking, setChecking] = useState<string>();
+  const [signingIn, setSigningIn] = useState<string>();
   const [loadError, setLoadError] = useState('');
 
   async function refreshMcp() {
@@ -313,16 +314,33 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
         {mcp.servers.map(server => <li key={server.name}>
           <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.transport === 'http' ? 'HTTP · ' : 'Local · '}{server.command}</small></span>
-          <span className={'fleet-pill ' + (server.error ? 'disabled' : server.tools ? 'ready' : '')}>{server.error ? 'Failed' : server.tools ? `${server.tools.length} tools` : 'Not checked'}</span>
+          <span className={'fleet-pill ' + (server.error ? 'disabled' : server.tools ? 'ready' : '')}>{server.signIn === 'needed' && !server.tools ? 'Sign-in needed' : server.error ? 'Failed' : server.tools ? `${server.tools.length} tools` : 'Not checked'}</span>
           <span className="fleet-row-actions">
-            <button className="secondary" aria-label={(checking === server.name ? 'Checking ' : 'Check ') + server.name} disabled={busy || checking !== undefined} onClick={() => {
+            <button className="secondary" aria-label={(checking === server.name ? 'Checking ' : 'Check ') + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
               setChecking(server.name);
               void window.orbit.mcpCheck(server.name, server.revision)
                 .then(result => { if (!result.ok) setNotice(result.error); })
                 .finally(() => { setChecking(undefined); void refreshMcp(); });
             }}>{checking === server.name ? 'Checking' : 'Check'}</button>
+            {signingIn === server.name
+              ? <button className="secondary" aria-label={'Cancel sign-in to ' + server.name} onClick={() => { void window.orbit.mcpCancelSignIn(server.name); }}>Cancel sign-in</button>
+              : server.signIn === 'needed'
+                ? <button className="primary" aria-label={'Sign in to ' + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
+                  setSigningIn(server.name);
+                  void window.orbit.mcpSignIn(server.name, server.revision)
+                    .then(result => { if (!result.ok) setNotice(result.error); })
+                    .finally(() => { setSigningIn(undefined); void refreshMcp(); });
+                }}>Sign in</button>
+                : server.signIn === 'signed-in' && <button className="secondary" aria-label={'Sign out of ' + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
+                  void window.orbit.mcpSignOut(server.name)
+                    .then(result => { if (!result.ok) setNotice(result.error); })
+                    .finally(() => { void refreshMcp(); });
+                }}>Sign out</button>}
           </span>
-          {server.error && <ErrorNote error={server.error} name={server.name} className="error fleet-mcp-error"/>}
+          {signingIn === server.name && <p className="fleet-note fleet-mcp-error" role="status">Finish signing in to {server.name} in your browser. Orbit checks the server when you come back.</p>}
+          {server.signIn === 'needed' && !server.tools && signingIn !== server.name
+            ? <p className="fleet-note fleet-mcp-error">{server.name} asks you to sign in. Choose Sign in, then approve Orbit in your browser.</p>
+            : server.error && <ErrorNote error={server.error} name={server.name} className="error fleet-mcp-error"/>}
           {server.tools?.map(tool => {
             const key = externalKey(server.name, tool, server.config);
             return <label className="fleet-key-usage tool-rule" key={key}>{tool}

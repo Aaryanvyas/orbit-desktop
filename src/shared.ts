@@ -397,6 +397,10 @@ export interface Orbit {
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;
   mcpCheck(name: string, revision: string): Promise<Reply<McpServerStatus>>;
+  /** Sign in to an HTTP MCP server in the browser, then check it. */
+  mcpSignIn(name: string, revision: string): Promise<Reply<McpServerStatus>>;
+  mcpCancelSignIn(name: string): Promise<Reply<void>>;
+  mcpSignOut(name: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
   phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;

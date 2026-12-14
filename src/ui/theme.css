@@ -1076,6 +1076,10 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet .fleet-task-title strong { font-weight:580; font-size:15px; }
 .fleet .fleet-task-title small { line-height:1.6; }
 .fleet .fleet-mcp .fleet-row-actions { grid-column:4; }
+@media (min-width:721px) {
+  .fleet .fleet-mcp .fleet-keys li { grid-template-columns:minmax(0,1fr) auto auto; }
+  .fleet .fleet-mcp .fleet-row-actions { grid-column:3; }
+}
 .fleet-key-name small { overflow-wrap:anywhere; }
 @media (max-width:720px) {
   .fleet .fleet-keys li { grid-template-columns:1fr auto; }
