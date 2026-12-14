@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { rememberOpener } from './focus-return';
 import { accentNames, defaultContinuity, presets, requiresProviderKey, readingFontNames, stallChoices, themeNames, zoomLevels, type Accent, type AppData,
   type Connection, type ReadingFont, type Theme, type Thread, type Zoom } from '../shared';
 import { ArchivedChats, Memory, Personal } from './personal';
@@ -117,9 +118,15 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     if (result.ok) update({ ...data, zoom: value });
     else { setBad(true); setNotice(result.error); }
   }
-  return <section className="settings scroll">
+  const heading = useRef<HTMLHeadingElement>(null);
+  useEffect(() => {
+    const restore = rememberOpener();
+    heading.current?.focus();
+    return restore;
+  }, []);
+  return <section className="settings scroll" aria-labelledby="settings-heading">
     <div className="page-inner">
-      <div className="page-heading"><div><h1>Settings</h1><p>Manage your model connections and Orbit’s appearance.</p></div>
+      <div className="page-heading"><div><h1 id="settings-heading" tabIndex={-1} ref={heading}>Settings</h1><p>Manage your model connections and Orbit’s appearance.</p></div>
         <button className="icon-plain" aria-label="Close settings" title="Close settings" onClick={close}><Icon name="close"/></button>
       </div>
       <section className="setting-card general-settings">

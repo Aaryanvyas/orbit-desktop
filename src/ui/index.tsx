@@ -46,6 +46,7 @@ import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
 import { fontVariables } from '../preferences';
 import { moveFocus, nextIndex } from './keyboard';
+import { takeRestoredFocus } from './focus-return';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
 import './theme.css';
 
@@ -1075,6 +1076,8 @@ function App() {
         // The search effect will focus the result once its older page renders.
         return;
       }
+      // A closed screen already put focus back on the control that opened it.
+      if (takeRestoredFocus()) return;
       compose.current?.focus();
     });
     wasLayered.current = layered;
@@ -1117,6 +1120,10 @@ function App() {
       event.preventDefault();
       document.getElementById('orbit-main')?.focus();
     }}>Skip to workspace</a>
+    {view === 'thread' && !voice.recording && <a className="skip-workspace" href="#message-box" onClick={event => {
+      event.preventDefault();
+      compose.current?.focus();
+    }}>Skip to message box</a>}
     <input ref={fileInput} type="file" accept={uploadAccept} hidden multiple onChange={event => {
       const files = Array.from(event.target.files ?? []);
       event.currentTarget.value = '';
@@ -1277,6 +1284,7 @@ function App() {
               <p>Give Orbit a project folder so it can help you plan the work.</p>
               {!thread?.workspace && <button className="primary" onClick={() => void chooseWorkspace()}><Icon name="folder" size={16}/> Open folder</button>}
             </div> : <div className="messages">
+              <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'
                 ? <SummaryNotice key={message.id} text={message.text} replaced={thread?.summary?.text === message.text ? thread.summary.replaced : undefined}/>
@@ -1413,7 +1421,7 @@ function App() {
               {voice.recording ? <VoiceDraft recording={voice.recording}/> : <textarea ref={compose} value={draft} onChange={event => { setDraft(event.target.value); setCursor(event.target.selectionStart); setMenuClosed(undefined); voice.clearError(); }} onKeyDown={composerKey}
                 onSelect={event => setCursor(event.currentTarget.selectionStart)} aria-autocomplete="list"
                 aria-controls={token ? composerMenuId : undefined} aria-activedescendant={token && menuOptions.length ? optionId(menuSelected) : undefined} placeholder={thread?.temporary ? 'Message Orbit (temporary)' : inTask ? 'Describe the work. Type / for commands or @ for files' : project ? 'Message Orbit in ' + project.name : 'Message Orbit'}
-                aria-label="Message Orbit" rows={1} maxLength={64000}/>}
+                id="message-box" aria-label="Message Orbit" rows={1} maxLength={64000}/>}
               {voice.recording ? <VoiceToolbar recording={voice.recording} stop={voice.stop}/> : <div className="composer-actions">
                 <div className="composer-tools">
                   <div className="add-menu" onKeyDown={event => {

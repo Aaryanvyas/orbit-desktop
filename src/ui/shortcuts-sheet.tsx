@@ -1,13 +1,14 @@
 import { useEffect, useRef } from 'react';
+import { rememberOpener } from './focus-return';
 import { shortcutRows } from './shortcuts';
 import { Icon } from './visuals';
 
 export default function ShortcutsSheet({ close }: { close: () => void }) {
   const exit = useRef<HTMLButtonElement>(null);
   useEffect(() => {
-    const previous = document.activeElement as HTMLElement | null;
+    const restore = rememberOpener();
     exit.current?.focus();
-    return () => { if (previous?.isConnected) previous.focus(); };
+    return restore;
   }, []);
   return <div className="overlay"><section className="modal shortcuts-sheet" role="dialog" aria-modal="true" aria-label="Keyboard shortcuts">
     <header><h2>Keyboard shortcuts</h2><button className="icon-plain" type="button" ref={exit}
