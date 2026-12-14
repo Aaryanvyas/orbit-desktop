@@ -164,6 +164,12 @@ describe('settings preferences', () => {
     expect(tick(render({ ...defaultData(), approveReads: true }))).toBe(' checked=""');
     expect(tick(render({ ...defaultData(), approveReads: false }))).toBeUndefined();
   });
+
+  it('keeps spell-check off until it is turned on', () => {
+    const tick = (html: string) => /<input type="checkbox"( checked="")?\/> Check spelling as I type/.exec(html)?.[0];
+    expect(tick(render(defaultData()))).toBe('<input type="checkbox"/> Check spelling as I type');
+    expect(tick(render({ ...defaultData(), spellcheck: true }))).toContain('checked=""');
+  });
 });
 
 describe('personal, memory and archived chats', () => {

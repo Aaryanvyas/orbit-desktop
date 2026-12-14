@@ -1573,6 +1573,12 @@ function handleIpc() {
     }
     await persist();
   });
+  channel('spellcheck', async value => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    state.spellcheck = value;
+    session.defaultSession.setSpellCheckerEnabled(value);
+    await persist();
+  });
   channel('approveReads', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.approveReads = value;
@@ -1921,6 +1927,7 @@ function serveAssets() {
   browserSession.setPermissionRequestHandler((_contents, _permission, callback) => callback(false));
   browserSession.setPermissionCheckHandler(() => false);
   browserSession.on('will-download', event => event.preventDefault());
+  browserSession.setSpellCheckerEnabled(false);
   browserSession.webRequest.onBeforeRequest((details, callback) => {
     const allowed = details.resourceType === 'subFrame' ? canvasPreviews.has(details.url)
       : details.url.startsWith(origin + '/') || Boolean(attachmentImageUrl(details.url));
@@ -1973,9 +1980,20 @@ function makeWindow() {
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'index.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
-      spellcheck: false, navigateOnDragDrop: false, devTools: !app.isPackaged,
+      spellcheck: true, navigateOnDragDrop: false, devTools: !app.isPackaged,
       offscreen: fixtureMode, backgroundThrottling: !fixtureMode,
     },
+  });
+  result.webContents.on('context-menu', (_event, params) => {
+    // The only menu Orbit adds: spelling suggestions for a misspelled word in a text box.
+    if (!params.isEditable || !params.misspelledWord || !state?.spellcheck) return;
+    const word = params.misspelledWord;
+    Menu.buildFromTemplate([
+      ...params.dictionarySuggestions.slice(0, 6).map(suggestion => ({ label: suggestion, click: () => result.webContents.replaceMisspelling(suggestion) })),
+      ...(params.dictionarySuggestions.length ? [] : [{ label: 'No suggestions', enabled: false }]),
+      { type: 'separator' as const },
+      { label: 'Add to dictionary', click: () => { result.webContents.session.addWordToSpellCheckerDictionary(word); } },
+    ]).popup({ window: result });
   });
   result.webContents.on('render-process-gone', (_event, details) => {
     dictation.close();
@@ -2469,6 +2487,7 @@ async function ready() {
   }, uploadTemp);
   openedHistory = !fixtureMode || historyFixture || upgradeFixture ? await storage.loadProfile() : undefined;
   state = openedHistory?.data ?? defaultData();
+  session.defaultSession.setSpellCheckerEnabled(Boolean(state.spellcheck));
   await applyWhatsNewDecision().catch(() => undefined);
   for (const thread of state.threads) uploads.register(allTurns(thread).flatMap(message => message.attachments ?? []));
   for (const project of state.projects ?? []) uploads.register(project.files);

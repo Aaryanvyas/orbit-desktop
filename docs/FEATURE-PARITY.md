@@ -23,7 +23,7 @@ The order weighs how often people need the feature, how much it changes a coding
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
 10. **MCP OAuth.** Done. Remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
 
-Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab completion of slash command arguments (Claude Code), and an OS-level sandbox (Codex, Claude Code).
+Smaller gaps: Vim keys in the composer (Codex), Tab completion of slash command arguments (Claude Code), and an OS-level sandbox (Codex, Claude Code).
 
 ## Chat and agent loop
 
@@ -174,4 +174,5 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Phone companion | ChatGPT app | mobile app | no | done | Encrypted pairing, approvals and fleet control from the Orbit Android app. |
 | Model provider freedom | OpenAI | Anthropic and its clouds | many | done | Any OpenAI-compatible endpoint, plus OpenAI, Anthropic, OpenRouter and Gemini, with no Orbit account. |
 | Vim keys in the composer | yes | yes | no | gap | Small. |
+| Spell-check in the composer | yes | no | no | done | **Check spelling as I type** in Settings > Appearance, off by default. Uses the Windows spell checker on this computer; right-click an underlined word for suggestions or to add it to the dictionary. |
 | Tab completion of slash command arguments | no | yes | no | gap | Small. |

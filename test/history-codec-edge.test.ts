@@ -131,11 +131,12 @@ describe('decodeHistory edge cases', () => {
   });
 
   it('resets non-boolean flags to their defaults', () => {
-    const result = decode({ firstRun: 'no', sidebarCollapsed: 1, useMemory: null, approveReads: 'yes' });
+    const result = decode({ firstRun: 'no', sidebarCollapsed: 1, useMemory: null, approveReads: 'yes', spellcheck: 'on' });
     expect(result.data.firstRun).toBe(true);
     expect(result.data.sidebarCollapsed).toBe(false);
     expect(result.data.useMemory).toBe(false);
     expect(result.data.approveReads).toBe(false);
+    expect(result.data.spellcheck).toBe(false);
     expect(result.problem?.settingsReset).toBe(true);
   });
 

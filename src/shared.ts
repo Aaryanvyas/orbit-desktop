@@ -255,6 +255,8 @@ export interface AppData {
   activePersona?: string;
   firstRun: boolean;
   approveReads?: boolean;
+  /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
+  spellcheck?: boolean;
   continuity?: ContinuitySettings;
   externalPolicy?: import('./preferences').Options['policy'];
   memory?: MemoryItem[];
@@ -363,6 +365,7 @@ export interface Orbit {
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
+  spellcheck(value: boolean): Promise<Reply<void>>;
   controls(id: string): Promise<Reply<import('./preferences').ProjectControls>>;
   preferences(id: string, value: import('./preferences').Options): Promise<Reply<Thread>>;
   externalPolicy(key: string, permission: import('./preferences').Permission): Promise<Reply<void>>;
