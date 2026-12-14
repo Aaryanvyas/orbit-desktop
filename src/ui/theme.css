@@ -457,6 +457,7 @@ button, summary { transition: background-color 120ms var(--easing), color 120ms 
   text-align:left; padding:0 8px; min-width:0; color:var(--text); }
 .sidebar-row { width:100%; }
 .sidebar-row svg { color:var(--muted); flex:none; }
+.sidebar-empty { margin:4px 10px 8px; font-size:12px; line-height:1.4; }
 .sidebar-row span { flex:1; }
 .sidebar-row kbd { opacity:0; border:0; color:var(--faint); }
 .sidebar-row:hover kbd,.sidebar-row:focus-visible kbd { opacity:1; }

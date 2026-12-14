@@ -1,6 +1,7 @@
 import { useRef, useState } from 'react';
 import { accentNames, projectColors, uploadAccept, type Attachment, type Project, type ProjectColor, type Thread } from '../shared';
 import { AttachmentList, prepareUpload } from './uploads';
+import { ErrorNote } from './error-note';
 import { Icon } from './visuals';
 
 export const projectHint = "How should Orbit work in this project? For example: \"I'm writing my thesis on coral reefs. Keep answers short and cite sources.\"";
@@ -72,13 +73,14 @@ export function ProjectPage({ project, chats, update, openChat, openFile, delete
         if (files.length) void add(files);
       }}/>
       <AttachmentList rows={project.files.map(file => ({ key: file.id, name: file.name, file }))} remove={id => void remove(id)} open={openFile}/>
+      {!project.files.length && !busy && <p className="muted">No files yet. Choose Add files to give this project's chats the same reference material.</p>}
       {busy && <p className="muted" role="status">Working with project files</p>}
-      {error && <p className="error" role="status">{error}</p>}
+      {error && <ErrorNote error={error}/>}
     </section>
     <section className="setting-card">
       <div className="project-section"><h2>Chats</h2></div>
       {chats.map(chat => <button type="button" className="sidebar-row" key={chat.id} onClick={() => openChat(chat.id)}>{chat.title}</button>)}
-      {!chats.length && <p className="muted">No chats in this project.</p>}
+      {!chats.length && <p className="muted">No chats in this project yet. Choose Move to project in a chat's actions menu to add one.</p>}
     </section>
   </section>;
 }

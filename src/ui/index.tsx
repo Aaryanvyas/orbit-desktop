@@ -20,6 +20,8 @@ import { defaultContinuity } from '../shared';
 import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
+import { ErrorNote } from './error-note';
+import { friendlyError } from '../friendly-error';
 
 /** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
 function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
@@ -1125,7 +1127,9 @@ function App() {
             {data.projects?.map(item => <button className={'sidebar-row project-row' + (project?.id === item.id ? ' active' : '')}
               type="button" key={item.id} title={item.name} onClick={() => showProject(item)}>
               <i className="project-color" data-swatch={item.color}/><span>{item.name}</span></button>)}
+            {!data.projects?.length && <p className="muted sidebar-empty">No projects yet. Choose the + button to group related chats.</p>}
           </section>
+          {!groups.length && <p className="muted sidebar-empty">No chats yet. Choose New chat to start one.</p>}
           {groups.map(group => <section key={group.label}>
             <h2>{group.label}</h2>{group.chats.map(item => <div key={item.id} className={'chat-history-row' + (item.id === active && view === 'thread' ? ' active' : '')}>
               <button className="chat-history-title" title={item.title} onClick={() => changeThread(item.id)}>{item.title}</button>
@@ -1307,7 +1311,8 @@ function App() {
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}/></div>}
                       {message.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
                       {message.status === 'error' && <div className="reply-error" role="status">
-                        <span>{message.error ?? (message.text ? '' : 'Orbit could not finish the reply. Try again.')}</span>
+                        {message.error ? <span title={friendlyError(message.error).detail}>{friendlyError(message.error).message}</span>
+                          : <span>{message.text ? '' : 'Orbit could not finish the reply. Try again.'}</span>}
                         <button className="secondary" disabled={Boolean(pending || approval)}
                           onClick={() => retryMessage(message)}>Try again</button>
                       </div>}
@@ -1371,7 +1376,7 @@ function App() {
           <div className="composer-zone"><div className="composer-wrap">
             {showJumpToLatest && <button type="button" className="jump-latest" aria-label="Jump to latest message"
               title="Jump to latest message" onClick={jumpToLatest}><Icon name="down" size={16}/>Latest</button>}
-            {status && <p className="error" role="status">{status}</p>}
+            {status && <ErrorNote error={status}/>}
             {voice.error && <VoiceNotice error={voice.error}/>}
             <div className="queued-list scroll" aria-live="polite">{queue.filter(item => item.id === active).map((item, index) => <div className="queued-note" key={index}>
               <span>Queued · {item.value}</span><button className="secondary" onClick={() => {

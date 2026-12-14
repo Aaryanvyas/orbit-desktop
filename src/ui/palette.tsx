@@ -39,6 +39,6 @@ export function Palette({ actions, chats, openChat, close }: {
     <div className="palette-list scroll">{list.map((action, index) => <button key={action.id ?? action.label} className={index === current ? 'current' : ''} onMouseEnter={() => select(index)} onClick={() => run(action)}>
       <Icon name={action.icon} size={17}/><span>{action.label}{action.snippet && <small>{action.snippet.before}
         <mark>{action.snippet.match}</mark>{action.snippet.after}</small>}</span>{action.keys && <kbd>{action.keys}</kbd>}</button>)}
-      {!list.length && <p className="muted">No chats match "{query}".</p>}</div>
+      {!list.length && <p className="muted">No chats or actions match "{query}". Try fewer or different words.</p>}</div>
   </section></div>;
 }
