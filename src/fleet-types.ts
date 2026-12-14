@@ -200,6 +200,18 @@ export function budgetRemainingMs(task: Pick<FleetTask, 'budgetMs' | 'budgetUsed
   return Math.max(0, task.budgetMs - (task.budgetUsedMs ?? 0));
 }
 
+/** The time left in a task's budget, in words. Empty when the task has no budget. */
+export function formatBudget(task: Pick<FleetTask, 'budgetMs' | 'budgetUsedMs'>): string {
+  const left = budgetRemainingMs(task);
+  if (left === undefined) return '';
+  if (left <= 0) return 'Time budget used';
+  const minutes = Math.ceil(left / 60_000);
+  if (minutes < 60) return `${minutes} min left`;
+  const hours = Math.floor(minutes / 60);
+  const rest = minutes % 60;
+  return rest ? `${hours} h ${rest} min left` : `${hours} h left`;
+}
+
 /** Turn an hours value into a budget in milliseconds, clamped to the allowed range. Undefined means no budget. */
 export function budgetFromHours(hours: unknown): number | undefined {
   if (hours === undefined || hours === null || hours === '') return undefined;

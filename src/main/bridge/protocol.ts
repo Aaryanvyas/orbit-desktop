@@ -38,6 +38,8 @@ export interface FleetTaskView {
   turns: number;
   maxTurns: number;
   updated: number;
+  /** The time left in the task's budget, in words, such as "2 h 10 min left". Absent when it has none. */
+  budget?: string;
 }
 export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
 export type FleetAction = 'pause' | 'resume' | 'stop';
