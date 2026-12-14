@@ -380,11 +380,11 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
             <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
-            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} turns{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
+            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} {task.maxTurns === 1 ? 'turn' : 'turns'}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
-            {!task.question && !task.approval && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
+            {!task.question && !task.approval && task.turns.length < fleetLimits.maxTurns && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
             {task.status !== 'done' && task.status !== 'stopped' && <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'stop'))}>Stop</button>}
             <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>

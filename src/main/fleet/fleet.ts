@@ -207,6 +207,8 @@ export class Fleet {
     // Each Resume grants a fresh time budget.
     if (task.budgetMs) task.budgetUsedMs = 0;
     this.#budgetMarks.delete(id);
+    // Older saved tasks can still carry the initial instruction after a completed turn.
+    if (task.pendingNudge === nudges.start && task.turns.at(-1)?.status === 'done') task.pendingNudge = nudges.next;
     task.pendingNudge ||= task.turns.length ? nudges.next : nudges.start;
     this.#save(task);
     this.#notify();
@@ -429,6 +431,7 @@ export class Fleet {
       task.status = 'needs-attention';
       task.health = 'healthy';
       task.healthNote = 'Waiting for your approval.';
+      task.error = undefined;
       task.pendingNudge = '';
       return;
     }
@@ -569,11 +572,14 @@ export class Fleet {
       try { this.#onFinished?.(); } catch (error) { this.#onError(error); }
       return;
     }
+    // Decide the next instruction before pausing. A tool result can still replace it in #applyOutcome.
+    task.pendingNudge = nudgeFor(assessment.health, status !== undefined);
     if (task.turns.length >= task.maxTurns) {
       task.status = 'needs-attention';
       task.health = 'healthy';
       task.healthNote = '';
-      task.error = `Reached the limit of ${task.maxTurns} turns. Resume to continue with more.`;
+      task.error = task.turns.length >= fleetLimits.maxTurns ? 'This task reached the maximum number of turns.'
+        : `Reached the limit of ${task.maxTurns} ${task.maxTurns === 1 ? 'turn' : 'turns'}. Resume to continue.`;
       return;
     }
     if (assessment.health === 'looping' || assessment.health === 'drifting') {
@@ -588,14 +594,12 @@ export class Fleet {
       task.status = 'queued';
       task.health = assessment.health;
       task.healthNote = assessment.note;
-      task.pendingNudge = nudgeFor(assessment.health, status !== undefined);
       return;
     }
     task.interventions = 0;
     task.status = 'queued';
     task.health = 'healthy';
     task.healthNote = '';
-    task.pendingNudge = nudgeFor('healthy', status !== undefined);
   }
 
   #handleFailure(task: FleetTask, lease: Lease, nudge: string, keyLabel: string, controller: AbortController, error: unknown) {

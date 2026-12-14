@@ -224,6 +224,32 @@ describe('fleet scheduler', () => {
     expect(after.status).toBe('queued');
   });
 
+  it.each([false, true])('resumes after one turn with the next instruction and the saved checkpoint (legacy %s)', async legacy => {
+    const env = setup();
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm', maxTurns: 1 });
+    env.respondWith(async () => ({ text: 'CHECKPOINT: First step complete.\nSTATUS: CONTINUE', tokens: 4 }));
+    await settle(env.fleet);
+    expect(task.status).toBe('needs-attention');
+    expect(task.pendingNudge).toMatch(/^Continue with the next/);
+    expect(task.error).toContain('1 turn.');
+    if (legacy) task.pendingNudge = task.turns[0].nudge;
+    env.fleet.resume(task.id);
+    env.respondWith(async () => ({ text: 'STATUS: DONE', tokens: 4 }));
+    await settle(env.fleet);
+    expect(env.requests[1].history.at(-1)?.text).toMatch(/^Continue with the next/);
+    expect(env.requests[1].system).toContain('First step complete.');
+    expect(task.status).toBe('done');
+  });
+
+  it('preserves a fresh tool result instead of resending the prior instruction at a turn limit', async () => {
+    const env = setup();
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm', maxTurns: 1 });
+    env.respondWith(async () => ({ text: 'Read notes', tokens: 4, toolResult: 'Latest notes' }));
+    await settle(env.fleet);
+    env.fleet.resume(task.id);
+    expect(task.pendingNudge).toContain('Latest notes');
+  });
+
   it('stops at the turn limit and can be resumed with more turns', async () => {
     const env = setup();
     env.respondWith(() => Promise.resolve({ text: `${longReply(1)}\nSTATUS: CONTINUE`, tokens: 5 }));
