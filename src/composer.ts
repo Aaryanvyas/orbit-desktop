@@ -32,7 +32,7 @@ export const builtInCommands: readonly SlashCommand[] = [
   { name: 'init', description: 'Draft an ORBIT.md with notes about this project', source: 'built-in', task: true },
   { name: 'new', description: 'Start a new chat or task of the same kind', source: 'built-in' },
   { name: 'plan', description: 'Start a new Plan task in a folder', source: 'built-in' },
-  { name: 'model', description: 'Choose the model for this chat', source: 'built-in' },
+  { name: 'model', description: 'Choose the model for this chat. Add part of a name to search', source: 'built-in' },
   { name: 'files', description: 'Browse the files in this task\'s folder', source: 'built-in', task: true },
   { name: 'review', description: 'Review uncommitted changes, or this branch\'s commits', source: 'built-in', task: true, yields: true },
   { name: 'prompts', description: 'Open your saved prompts', source: 'built-in' },

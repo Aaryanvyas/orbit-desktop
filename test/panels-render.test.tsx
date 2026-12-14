@@ -185,6 +185,13 @@ describe('ModelMenu', () => {
     expect(fallback).toContain('<span>big-model</span>');
   });
 
+  it('starts the search with the text typed after /model', () => {
+    const html = renderToStaticMarkup(<ModelMenu connections={[local]} selected={local} open toggle={noop} choose={noop} settings={noop} query="small"/>);
+    expect(html).toContain('placeholder="Search available models" autofocus="" value="small"');
+    const plain = renderToStaticMarkup(<ModelMenu connections={[local]} selected={local} open toggle={noop} choose={noop} settings={noop}/>);
+    expect(plain).toContain('placeholder="Search available models" value=""');
+  });
+
   it('shows one loading group per connection and marks the current one', () => {
     const html = renderToStaticMarkup(<ModelMenu connections={[local, cloud]} selected={cloud} open toggle={noop} choose={noop} settings={noop}/>);
     expect(html).toContain('aria-expanded="true"');

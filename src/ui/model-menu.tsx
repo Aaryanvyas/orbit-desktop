@@ -11,11 +11,13 @@ interface Props {
   toggle: () => void;
   choose: (id: string, model: string) => void;
   settings: () => void;
+  /** Text to search for when the menu opens, as typed after /model. */
+  query?: string;
 }
 
 type Models = { status: 'loading' | 'error' } | { status: 'ready'; names: string[] };
 
-export function ModelMenu({ connections, selected, model, open, toggle, choose, settings }: Props) {
+export function ModelMenu({ connections, selected, model, open, toggle, choose, settings, query }: Props) {
   const chip = useRef<HTMLButtonElement>(null);
   return <div className="model-menu" onKeyDown={event => {
     if (!open) return;
@@ -31,13 +33,13 @@ export function ModelMenu({ connections, selected, model, open, toggle, choose, 
     <button ref={chip} type="button" className="model-chip" aria-haspopup="true" aria-expanded={open} onClick={toggle}>
       <span>{model ?? selected?.model ?? 'Choose a model'}</span><Icon name="down" size={16}/>
     </button>
-    {open && <ModelGroups connections={connections} selected={selected} model={model} choose={choose} settings={settings}/>}
+    {open && <ModelGroups connections={connections} selected={selected} model={model} choose={choose} settings={settings} query={query}/>}
   </div>;
 }
 
-function ModelGroups({ connections, selected, model, choose, settings }: Omit<Props, 'open' | 'toggle'>) {
+function ModelGroups({ connections, selected, model, choose, settings, query: initialQuery = '' }: Omit<Props, 'open' | 'toggle'>) {
   const [available, setAvailable] = useState<Record<string, Models>>({});
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
   async function load(item: Connection, isCurrent: () => boolean = () => true) {
     setAvailable(previous => ({ ...previous, [item.id]: { status: 'loading' } }));
     try {
@@ -61,7 +63,7 @@ function ModelGroups({ connections, selected, model, choose, settings }: Omit<Pr
   const filter = query.trim().toLocaleLowerCase();
   return <div className="flyout model-groups" role="group" aria-label="Models" onKeyDown={event => moveFocus(event)}>
     {connections.length > 0 && <label className="model-search"><Icon name="search" size={16}/>
-      <input aria-label="Search models" placeholder="Search available models" value={query} onChange={event => setQuery(event.target.value)}/>
+      <input aria-label="Search models" placeholder="Search available models" value={query} autoFocus={Boolean(initialQuery)} onChange={event => setQuery(event.target.value)}/>
     </label>}
     <div className="model-results scroll">
       {connections.map(item => {
