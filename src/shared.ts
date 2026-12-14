@@ -266,6 +266,8 @@ export interface AppData {
   approveReads?: boolean;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
   spellcheck?: boolean;
+  /** Vim-style Normal and Insert modes in the message box. */
+  vimKeys?: boolean;
   continuity?: ContinuitySettings;
   externalPolicy?: import('./preferences').Options['policy'];
   memory?: MemoryItem[];
@@ -375,6 +377,7 @@ export interface Orbit {
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
+  vimKeys(value: boolean): Promise<Reply<void>>;
   /** Save the follow-ups waiting in a chat, oldest first. */
   setQueued(threadId: string, values: string[]): Promise<Reply<void>>;
   controls(id: string): Promise<Reply<import('./preferences').ProjectControls>>;

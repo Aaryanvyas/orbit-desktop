@@ -1581,6 +1581,11 @@ function handleIpc() {
     if (list.length) thread.queued = list; else delete thread.queued;
     await persist();
   });
+  channel('vimKeys', async value => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    state.vimKeys = value;
+    await persist();
+  });
   channel('spellcheck', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.spellcheck = value;

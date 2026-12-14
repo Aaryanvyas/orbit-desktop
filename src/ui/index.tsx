@@ -1,4 +1,3 @@
-import { TaskControls } from './task-controls';
 import { WhatsNew } from './whats-new';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -51,6 +50,7 @@ import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasIte
 import { ChangePreview } from './diff';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
+import { vimKey, vimStart, type VimState } from './vim';
 import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
 import { Library, Phone, phoneDot } from './library';
 import { Palette, type PaletteAction } from './palette';
@@ -67,6 +67,7 @@ const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
+const TaskControls = lazy(() => import('./task-controls').then(({ TaskControls }) => ({ default: TaskControls })));
 const Fleet = lazy(() => import('./fleet').then(({ Fleet }) => ({ default: Fleet })));
 
 const blankData: AppData = { theme: 'dark', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
@@ -157,6 +158,7 @@ function App() {
   const [controlsOpen, setControlsOpen] = useState(false);
   const [queue, setQueue] = useState<{ id: string; value: string }[]>([]);
   const queueRetries = useRef(0);
+  const [vim, setVim] = useState<VimState>(vimStart);
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const compose = useRef<HTMLTextAreaElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
@@ -592,6 +594,16 @@ function App() {
         if (event.key === 'Tab') return;
       }
       if (event.key === 'Escape') { event.preventDefault(); setMenuClosed(token.kind + ':' + token.start + ':' + draft.slice(0, token.start)); return; }
+    }
+    if (data.vimKeys && !event.nativeEvent.isComposing && !(event.key === 'Enter' && event.shiftKey)) {
+      const result = vimKey(vim, event.key, { text: draft, cursor: event.currentTarget.selectionStart },
+        event.ctrlKey || event.altKey || event.metaKey);
+      if (result.state.mode !== vim.mode || result.state.pending !== vim.pending) setVim(result.state);
+      if (result.edit) {
+        if (result.edit.text !== draft) setDraft(result.edit.text);
+        placeCursor(result.edit.cursor);
+      }
+      if (result.handled) { event.preventDefault(); return; }
     }
     if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void submit(); }
   }
@@ -1594,7 +1606,7 @@ function App() {
                   {visiblePending || recovering ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(recovering ? thread!.id : pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
                 </div>
               </div>}
-            </form><div className="composer-caption">{visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
+            </form><div className="composer-caption">{data.vimKeys && vim.mode === 'normal' ? 'Normal mode. Press i to type.' : visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
           </div></div>
           {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <>{preview.rich ? <div className="markdown side-review scroll"><RenderMessage text={preview.text}/></div> : <pre className="scroll">{preview.text}</pre>}{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
           {canvas && versions.length > 0 && <Suspense fallback={null}><Canvas key={canvas.key} versions={versions} selected={canvasIndex}
@@ -1636,8 +1648,8 @@ function App() {
       </div>
     </form></div>}
     {paletteOpen && <Palette actions={actions} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>}
-    {controlsOpen && thread && <TaskControls key={thread.id} thread={thread} reads={!!data.approveReads} connection={connection}
-      save={record} close={() => { setControlsOpen(false); focusComposer(); }}/>}
+    {controlsOpen && thread && <Suspense fallback={null}><TaskControls key={thread.id} thread={thread} reads={!!data.approveReads} connection={connection}
+      save={record} close={() => { setControlsOpen(false); focusComposer(); }}/></Suspense>}
     {shortcutsOpen && <Suspense fallback={null}><ShortcutsSheet close={() => setShortcutsOpen(false)}/></Suspense>}
     {toast && <div className="toast" role="status">{toast.text}
       {toast.action && <button type="button" onClick={() => { toast.action?.(); setToast(undefined); }}>Undo</button>}</div>}
