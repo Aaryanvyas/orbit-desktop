@@ -1,6 +1,6 @@
 import { phoneText, PhoneStream } from './privacy';
 import { basename } from 'node:path';
-import type { FleetTask } from '../../fleet-types';
+import { formatBudget, type FleetTask } from '../../fleet-types';
 import { createTwoFilesPatch, formatPatch } from 'diff';
 import { numberedPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
 import { ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
@@ -133,6 +133,7 @@ export function fleetView(task: FleetTask): FleetTaskView {
     id: task.id, title: phoneText(task.title).slice(0, 120), goal: phoneText(task.goal).slice(0, 500), provider: task.provider, model: task.model,
     status: task.status, health: task.health, healthNote: task.healthNote.slice(0, 200), turns: task.turns.length, maxTurns: task.maxTurns,
     updated: task.turns.at(-1)?.at ?? task.createdAt,
+    ...(formatBudget(task) ? { budget: formatBudget(task) } : {}),
   };
 }
 

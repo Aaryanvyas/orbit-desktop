@@ -39,6 +39,8 @@ describe('fleet views for the phone', () => {
   it('shows only the fields a phone needs', () => {
     expect(Object.keys(fleetView(task())).sort()).toEqual(['goal', 'health', 'healthNote', 'id', 'maxTurns', 'model', 'provider', 'status', 'title', 'turns', 'updated'].sort());
     expect(fleetView(task())).toMatchObject({ id: 'task-1', turns: 1, updated: 500 });
+    expect(fleetView(task({ budgetMs: 7_800_000, budgetUsedMs: 600_000 })).budget).toBe('2 h left');
+    expect(fleetView(task({ budgetMs: 60_000, budgetUsedMs: 60_000 })).budget).toBe('Time budget used');
   });
 
   it('cannot list or control tasks in unshared folders', () => {

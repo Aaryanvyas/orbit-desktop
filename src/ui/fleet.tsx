@@ -2,7 +2,8 @@ import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
-import { budgetRemainingMs, dayNames, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
+export { formatBudget } from '../fleet-types';
+import { dayNames, formatBudget, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
 import { Icon } from './visuals';
 import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
@@ -40,17 +41,6 @@ function formatWait(ms: number) {
 }
 
 /** Remaining time budget for the task row, such as "1 h 20 min left". Empty when the task has no budget. */
-export function formatBudget(task: Pick<FleetTask, 'budgetMs' | 'budgetUsedMs'>): string {
-  const left = budgetRemainingMs(task);
-  if (left === undefined) return '';
-  if (left <= 0) return 'Time budget used';
-  const minutes = Math.ceil(left / 60_000);
-  if (minutes < 60) return `${minutes} min left`;
-  const hours = Math.floor(minutes / 60);
-  const rest = minutes % 60;
-  return rest ? `${hours} h ${rest} min left` : `${hours} h left`;
-}
-
 /** A calm message when the time budget field holds a value Fleet cannot use. Empty means no limit. */
 export function budgetProblem(value: string): string | undefined {
   const text = value.trim();
