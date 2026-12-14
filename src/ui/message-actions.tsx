@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useRef, useState } from 'react';
 import type { Connection } from '../shared';
 import { replyModels } from '../comparison';
+import { rewindSummary, type RewindScope } from '../rewind';
 import { Icon } from './visuals';
 
 export function BranchArrows({ siblings, id, onMove, disabled }: {
@@ -83,6 +84,42 @@ export function RetryMenu({ connection, model, retry, compare, disabled }: {
       </Fragment>)}
       <button type="button" onClick={() => run('shorter')}>Shorter</button>
       <button type="button" onClick={() => run('longer')}>Longer</button>
+    </div>
+  </details>;
+}
+
+const rewindChoices: { scope: RewindScope; label: string }[] = [
+  { scope: 'chat', label: 'Chat only' },
+  { scope: 'files', label: 'Files only' },
+  { scope: 'both', label: 'Chat and files' },
+];
+
+/** "Rewind to here" on a user message: pick chat, files or both, then confirm. */
+export function RewindMenu({ messages, checkpoints, blocked, rewind }: {
+  messages: number; checkpoints: number; blocked?: string; rewind: (scope: RewindScope) => void;
+}) {
+  const menu = useRef<HTMLDetailsElement>(null);
+  const [choice, setChoice] = useState<RewindScope>();
+  function close() {
+    if (menu.current) menu.current.open = false;
+    setChoice(undefined);
+  }
+  return <details ref={menu} className="message-menu" onToggle={event => { if (!event.currentTarget.open) setChoice(undefined); }}>
+    <summary className="icon-plain" aria-label="Rewind to here" title={blocked ?? 'Rewind to here'}
+      aria-disabled={Boolean(blocked)} onClick={event => { if (blocked) event.preventDefault(); }}>
+      <Icon name="rewind" size={17}/>
+    </summary>
+    <div className="flyout">
+      {choice ? <div className="rewind-confirm" role="group" aria-label="Confirm rewind">
+        <p>{rewindSummary(choice, messages, checkpoints)}</p>
+        <div>
+          <button type="button" className="secondary" onClick={close}>Cancel</button>
+          <button type="button" className="primary" autoFocus disabled={Boolean(blocked)} onClick={() => { close(); rewind(choice); }}>Rewind</button>
+        </div>
+      </div> : rewindChoices.map(item => <button type="button" key={item.scope}
+        disabled={Boolean(blocked) || (item.scope !== 'chat' && !checkpoints)}
+        title={item.scope !== 'chat' && !checkpoints ? 'No files were changed after this message' : undefined}
+        onClick={() => setChoice(item.scope)}>{item.label}</button>)}
     </div>
   </details>;
 }

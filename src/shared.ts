@@ -27,6 +27,8 @@ export interface ToolStep {
   output?: string;
   changes?: WorkspaceChange[];
   checkpoint?: boolean;
+  /** The user message whose reply produced this step. Rewind uses it to find later checkpoints. */
+  turn?: string;
   commandState?: 'completed' | 'stopped' | 'timed-out' | 'failed';
   /** A general PowerShell command (not one of the confined inspection verbs). */
   shell?: boolean;
@@ -312,6 +314,7 @@ export interface Orbit {
   continuity(value: ContinuitySettings): Promise<Reply<void>>;
   startAct(id: string): Promise<Reply<Thread>>;
   restore(id: string, step: string): Promise<Reply<Thread>>;
+  rewind(id: string, message: string, scope: import('./rewind').RewindScope): Promise<Reply<{ thread: Thread; text?: string }>>;
   rename(id: string, title: string): Promise<Reply<Thread>>;
   remove(id: string): Promise<Reply<void>>;
   savePrompt(prompt: Prompt): Promise<Reply<AppData>>;

@@ -36,7 +36,7 @@ it.each(['{"threads": [', 'not json {', '[]', '42', 'null', '{"threads":{}}', '{
 it.each([{ messages: null }, { messages: [{ role: 'user', text: 'No id' }] }, { steps: 'not a list' },
   { steps: [{ id: 's', name: 'run_command', status: 'blocked', params: { command: { unexpected: true } } }] },
   { temporary: 'yes' },
-  { nodes: { a: { ...chat.messages[0], parentId: null } }, children: { '': ['a'] }, active: {} },
+  { nodes: { a: { ...chat.messages[0], parentId: null } }, children: { '': ['a'] }, active: { '': 'missing' } },
   { nodes: {}, children: { '': ['missing'] }, active: {} }, { messages: [{ id: 'a', role: 'user', text: 'Bad attachment', attachments: [null] }] }])(
   'leaves out only the malformed chat %#', bad => {
     const result = decodeHistory(JSON.stringify({ threads: [chat, { ...chat, id: 'bad', ...bad }] }));

@@ -47,8 +47,8 @@ function validTree(value: RecordValue) {
   if (!object(nodes) || !object(children) || !object(active)) return false;
   const indexed = new Set<string>();
   for (const [parent, branch] of Object.entries(children)) {
-    if ((!Object.hasOwn(nodes, parent) && parent !== '') || !Array.isArray(branch)
-      || (branch.length > 0 && !Object.hasOwn(active, parent))) return false;
+    // A parent with no active child is where a chat was rewound; the path ends there.
+    if ((!Object.hasOwn(nodes, parent) && parent !== '') || !Array.isArray(branch)) return false;
     for (const child of branch) {
       if (!id(child) || indexed.has(child) || !Object.hasOwn(nodes, child)) return false;
       const node = nodes[child];
@@ -74,7 +74,7 @@ function validTree(value: RecordValue) {
 function validStep(value: unknown) {
   return object(value) && id(value.id) && typeof value.name === 'string' && typeof value.status === 'string'
     && object(value.params) && Object.values(value.params).every(param => typeof param === 'string' || number(param))
-    && optionalText(value, ['callId', 'output'])
+    && optionalText(value, ['callId', 'output', 'turn'])
     && (value.changes === undefined || (Array.isArray(value.changes) && value.changes.every(change =>
       object(change) && typeof change.path === 'string'
       && (change.before === null || typeof change.before === 'string') && (change.after === null || typeof change.after === 'string'))));

@@ -14,7 +14,7 @@ import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswerLimit,
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
 import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from './d2-fixture';
-import type { StreamEvent } from '../shared';
+import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
@@ -30,6 +30,7 @@ import { CanvasPreviews } from './canvas-preview';
 import { attachmentFixtures, captureScreens, fixtureData, fixtureFetch, prepareCapture, verifyComparison, type FixtureScreen } from './fixtures';
 import { addComparedReply, comparisonParent, keepComparedReply } from '../comparison';
 import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } from '../tree';
+import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget } from './attachment-turns';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
@@ -569,7 +570,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           continue;
         }
         if (call.callId) assistant.toolCalls = result.calls;
-        const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending' };
+        const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending', turn: currentTurn(thread.messages) };
         const mcpTool = externalByName.get(step.name);
         if (mcpTool) step.params = { server: mcpTool.server, config: mcpTool.config ?? '', tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
         const policy = mcpTool
@@ -1284,7 +1285,7 @@ function handleIpc() {
     if (streams.has(thread.id) || sending.has(thread.id) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish the current step first.');
     (thread.steps ??= []).push({ id: randomUUID(), name: 'run_command', status: 'pending',
-      params: { command }, shell: true, risks: review.risks });
+      params: { command }, shell: true, risks: review.risks, turn: currentTurn(thread.messages) });
     await persist();
     return thread;
   });
@@ -1311,9 +1312,39 @@ function handleIpc() {
     const changes = await prepareRestore(scope, app.getPath('userData'), thread.id, steps.slice(start).filter(step => step.checkpoint).map(step => step.id));
     if (!changes.length) throw new Error('The workspace already matches that checkpoint.');
     if (steps.some(step => ['pending', 'running'].includes(step.status)) || streams.has(thread.id)) throw new Error('The task changed. Reopen the restore review.');
-    steps.push({ id: randomUUID(), name: 'restore', params: {}, status: 'pending', changes });
+    steps.push({ id: randomUUID(), name: 'restore', params: {}, status: 'pending', changes, turn: currentTurn(thread.messages) });
     await persist();
     return thread;
+  });
+  channel('rewind', async (id, messageId, value) => {
+    const thread = findThread(id);
+    if (!isRewindScope(value)) throw new Error('Choose chat, files, or both.');
+    const blocked = () => rewindBlocked({ streaming: streams.has(thread.id) || sending.has(thread.id), steps: thread.steps });
+    const reason = blocked();
+    if (reason) throw new Error(reason);
+    const message = chatMessage(thread, messageId, 'user');
+    let changes: WorkspaceChange[] = [];
+    if (value !== 'chat') {
+      const checkpoints = rewindCheckpoints(treeOf(thread), thread.steps ?? [], message.id);
+      if (!checkpoints.length) throw new Error('No files were changed after this message.');
+      if (thread.mode !== 'act') throw new Error('Files can be restored in Act only.');
+      const scope = await taskWorkspace(thread);
+      changes = await prepareRestore(scope, app.getPath('userData'), thread.id, [...checkpoints].reverse());
+      if (!changes.length && value === 'files') throw new Error('The workspace already matches that point.');
+      const late = blocked();
+      if (late) throw new Error(late);
+    }
+    let text: string | undefined;
+    if (value !== 'files') {
+      const result = rewindChat(treeOf(thread), message.id);
+      applyTree(thread, result.tree);
+      text = result.text;
+      thread.usedTokens = [...thread.messages].reverse().find(turn => turn.usedTokens !== undefined)?.usedTokens;
+    }
+    if (changes.length) (thread.steps ??= []).push({ id: randomUUID(), name: 'restore', params: {}, status: 'pending', changes, turn: currentTurn(thread.messages) });
+    thread.updated = Date.now();
+    await persist();
+    return { thread, text };
   });
   channel('rename', async (id, value) => {
     const thread = findThread(id);

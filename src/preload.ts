@@ -100,6 +100,7 @@ const orbit: Orbit = {
   continuity: value => ipcRenderer.invoke('orbit:continuity', value),
   startAct: id => ipcRenderer.invoke('orbit:startAct', id),
   restore: (id, step) => ipcRenderer.invoke('orbit:restore', id, step),
+  rewind: (id, message, scope) => ipcRenderer.invoke('orbit:rewind', id, message, scope),
   rename: (id, title) => ipcRenderer.invoke('orbit:rename', id, title),
   remove: id => ipcRenderer.invoke('orbit:remove', id),
   savePrompt: prompt => ipcRenderer.invoke('orbit:savePrompt', prompt),
