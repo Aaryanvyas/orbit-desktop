@@ -1,0 +1,208 @@
+import { renderToStaticMarkup } from 'react-dom/server';
+import { describe, expect, it } from 'vitest';
+import type { Connection, Thread } from '../src/shared';
+import { ChangePreview } from '../src/ui/diff';
+import { BranchArrows, CopyMessage, RetryMenu } from '../src/ui/message-actions';
+import ShortcutsSheet from '../src/ui/shortcuts-sheet';
+import { shortcutRows } from '../src/ui/shortcuts';
+import { TaskControls } from '../src/ui/task-controls';
+import { ContextRing, contextLabel, contextPercent, StepStatus } from '../src/ui/utility-panels';
+import { Icon, iconName, Mark, OrbitIndicator, RenderMessage, ThoughtLine } from '../src/ui/visuals';
+
+const count = (html: string, needle: string) => html.split(needle).length - 1;
+const nothing = () => {};
+
+describe('ChangePreview', () => {
+  it('labels a new file and shows every added line with numbers', () => {
+    const html = renderToStaticMarkup(<ChangePreview changes={[{ path: 'src/new.ts', before: null, after: 'one\ntwo\n' }]}/>);
+    expect(html).toContain('<strong>src/new.ts</strong><span>New file</span>');
+    expect(html).toContain('(file does not exist)');
+    expect(count(html, 'aria-label="added line"')).toBe(4);
+    expect(count(html, 'aria-label="removed line"')).toBe(0);
+  });
+
+  it('labels a removed file and an edit separately', () => {
+    const html = renderToStaticMarkup(<ChangePreview changes={[
+      { path: 'gone.txt', before: 'bye', after: null },
+      { path: 'edit.txt', before: 'a\nb\nc', after: 'a\nB\nc' },
+    ]}/>);
+    expect(html).toContain('<strong>gone.txt</strong><span>Remove file</span>');
+    expect(html).toContain('<strong>edit.txt</strong><span>Edit</span>');
+    // Inline and side by side: one removal per view for the deleted file and the edit.
+    expect(count(html, 'aria-label="removed line"')).toBe(4);
+    expect(count(html, 'aria-label="added line"')).toBe(2);
+    expect(html).toContain('>B<');
+  });
+
+  it('treats Windows line endings like plain ones', () => {
+    const html = renderToStaticMarkup(<ChangePreview changes={[{ path: 'crlf.txt', before: 'x\r\ny\r\n', after: 'x\r\nz\r\n' }]}/>);
+    expect(html).not.toContain('\r');
+    expect(html).toContain('>z<');
+    expect(count(html, 'aria-label="added line"')).toBe(2);
+  });
+
+  it('shows an empty marker for an emptied file and escapes markup in content', () => {
+    const html = renderToStaticMarkup(<ChangePreview changes={[{ path: 'a.html', before: '<b>x</b>', after: '' }]}/>);
+    expect(html).toContain('(empty file)');
+    expect(html).toContain('&lt;b&gt;x&lt;/b&gt;');
+    expect(html).not.toContain('<b>x</b>');
+  });
+
+  it('renders nothing but the list for no changes', () => {
+    expect(renderToStaticMarkup(<ChangePreview changes={[]}/>)).toBe('<div class="diff-list"></div>');
+  });
+});
+
+describe('ShortcutsSheet', () => {
+  it('lists every shortcut once with its keys', () => {
+    const html = renderToStaticMarkup(<ShortcutsSheet close={nothing}/>);
+    expect(html).toContain('aria-label="Keyboard shortcuts"');
+    expect(count(html, '<kbd>')).toBe(shortcutRows.length);
+    for (const [keys, label] of shortcutRows) expect(html).toContain('<dt>' + label + '</dt><dd><kbd>' + keys + '</kbd></dd>');
+  });
+});
+
+describe('message actions', () => {
+  it('hides branch arrows for a single version', () => {
+    expect(renderToStaticMarkup(<BranchArrows siblings={['a']} id="a" onMove={nothing} disabled={false}/>)).toBe('');
+  });
+
+  it('disables the previous arrow on the first version and the next arrow on the last', () => {
+    const first = renderToStaticMarkup(<BranchArrows siblings={['a', 'b', 'c']} id="a" onMove={nothing} disabled={false}/>);
+    expect(first).toContain('Version 1 of 3');
+    expect(first).toMatch(/aria-label="Previous version"[^>]*disabled/);
+    expect(first).not.toMatch(/aria-label="Next version"[^>]*disabled/);
+    const last = renderToStaticMarkup(<BranchArrows siblings={['a', 'b', 'c']} id="c" onMove={nothing} disabled={false}/>);
+    expect(last).toContain('<span>3 / 3</span>');
+    expect(last).toMatch(/aria-label="Next version"[^>]*disabled/);
+    const busy = renderToStaticMarkup(<BranchArrows siblings={['a', 'b', 'c']} id="b" onMove={nothing} disabled/>);
+    expect(count(busy, 'disabled=""')).toBe(2);
+  });
+
+  it('starts the copy button in its plain state', () => {
+    const html = renderToStaticMarkup(<CopyMessage text="secret-free text"/>);
+    expect(html).toContain('aria-label="Copy"');
+    expect(html).not.toContain('secret-free text');
+  });
+
+  it('offers retry choices and disables model choices without a connection', () => {
+    const html = renderToStaticMarkup(<RetryMenu retry={nothing} compare={nothing} disabled={false}/>);
+    for (const label of ['Try again', 'Try with another model', 'Compare with another model', 'Shorter', 'Longer']) expect(html).toContain(label);
+    expect(count(html, 'disabled=""')).toBe(2);
+    const connection = { id: 'c', kind: 'lmstudio', name: 'Local', url: 'http://127.0.0.1:1234', model: 'm' } as Connection;
+    const ready = renderToStaticMarkup(<RetryMenu connection={connection} retry={nothing} compare={nothing} disabled={false}/>);
+    expect(count(ready, 'disabled=""')).toBe(0);
+    expect(ready).not.toContain('Loading models');
+  });
+});
+
+describe('TaskControls', () => {
+  const thread = (mode: Thread['mode'], extra: Partial<Thread> = {}): Thread =>
+    ({ id: 't', title: 'T', mode, updated: 1, messages: [], ...extra });
+  const local = { id: 'c', kind: 'lmstudio', name: 'Local', url: 'http://127.0.0.1:1234', model: 'local-model' } as Connection;
+
+  it('keeps plain chat to model and reply settings', () => {
+    const html = renderToStaticMarkup(<TaskControls thread={thread('chat')} connection={local} close={nothing} save={nothing} reads={false}/>);
+    expect(html).toContain('<h2>Chat controls</h2>');
+    expect(html).not.toContain('Planning model');
+    expect(html).not.toContain('Tool permissions');
+    expect(html).toContain('Reasoning effort');
+    expect(html).toContain('Current model · local-model');
+  });
+
+  it('shows every tool permission for a task and reflects saved choices', () => {
+    const options = { policy: { run_command: 'deny' as const }, plan: 'planner' };
+    const html = renderToStaticMarkup(<TaskControls thread={thread('plan', { options })} connection={local}
+      close={nothing} save={nothing} reads/>);
+    expect(html).toContain('<h2>Task controls</h2>');
+    for (const label of ['List files', 'Read files', 'Search files', 'Edit files', 'Write files', 'Run read-only inspections', 'Ask a sub-agent']) {
+      expect(html).toContain(label);
+    }
+    expect(count(html, '<option value="deny" selected="">')).toBe(1);
+    // Reads are allowed automatically, as is the sub-agent.
+    expect(count(html, '<option value="allow" selected="">')).toBe(4);
+    expect(html).toContain('Current model · planner');
+  });
+
+  it('leaves out reasoning effort for Anthropic connections and without a model', () => {
+    const anthropic = { ...local, kind: 'anthropic' } as Connection;
+    expect(renderToStaticMarkup(<TaskControls thread={thread('chat')} connection={anthropic} close={nothing} save={nothing} reads={false}/>))
+      .not.toContain('Reasoning effort');
+    const html = renderToStaticMarkup(<TaskControls thread={thread('chat')} close={nothing} save={nothing} reads={false}/>);
+    expect(html).not.toContain('Reasoning effort');
+    expect(html).not.toContain('Current model');
+  });
+});
+
+describe('utility panels', () => {
+  it.each([[undefined, 100], [50, 100], [10, 0], [Number.NaN, 100], [10, Infinity]])('hides the meter for %s of %s', (used, limit) => {
+    expect(contextPercent(used, limit)).toBeUndefined();
+    expect(renderToStaticMarkup(<ContextRing used={used} limit={limit}/>)).toBe('');
+  });
+
+  it('starts at 51 percent and never passes 100', () => {
+    expect(contextPercent(50.1, 100)).toBe(51);
+    expect(contextPercent(250, 100)).toBe(100);
+  });
+
+  it('turns the meter into a summarize button when it can summarize', () => {
+    const button = renderToStaticMarkup(<ContextRing used={90_000} limit={100_000} onSummarize={nothing}/>);
+    expect(button).toContain('<button');
+    expect(button).toContain('About 90,000 of 100,000 tokens used (90%). Orbit summarizes older work at 80%.');
+    expect(button).toContain('var(--warning, var(--accent))');
+    const plain = renderToStaticMarkup(<ContextRing used={60_000} limit={100_000}/>);
+    expect(plain).toContain('role="img"');
+    expect(plain).toContain('Older messages may be left out.');
+    expect(plain).toContain('stroke-dasharray="60 100"');
+    expect(contextLabel(1234.6, 5000, 60, false)).toBe('About 1,235 of 5,000 tokens used (60%). Older messages may be left out.');
+  });
+
+  it.each([['approved', 'step-dot positive'], ['failed', 'step-dot negative'], ['interrupted', 'step-dot negative'],
+    ['pending', 'step-dot'], [undefined, 'step-dot']] as const)('colors a %s step', (state, className) => {
+    expect(renderToStaticMarkup(<StepStatus state={state}/>)).toBe('<span class="' + className + '" aria-hidden="true"></span>');
+  });
+
+  it('shows the thinking indicator for a running step', () => {
+    expect(renderToStaticMarkup(<StepStatus state="running"/>)).toContain('aria-label="Thinking"');
+  });
+});
+
+describe('visuals', () => {
+  it('falls back to the bulb icon for unknown or inherited names', () => {
+    expect(iconName('copy')).toBe('copy');
+    expect(iconName('toString')).toBe('bulb');
+    expect(iconName('')).toBe('bulb');
+    expect(renderToStaticMarkup(<Icon name="close" size={12}/>)).toContain('width="12"');
+  });
+
+  it('animates the mark only while orbiting and names the indicator state', () => {
+    expect(renderToStaticMarkup(<Mark/>)).not.toContain('orbit-dot');
+    expect(renderToStaticMarkup(<Mark orbiting/>)).toContain('class="orbit-dot"');
+    expect(renderToStaticMarkup(<OrbitIndicator writing/>)).toContain('aria-label="Orbit is writing"');
+  });
+
+  it('describes how long the model thought', () => {
+    expect(renderToStaticMarkup(<ThoughtLine/>)).toBe('');
+    expect(renderToStaticMarkup(<ThoughtLine running/>)).toContain('Thinking');
+    expect(renderToStaticMarkup(<ThoughtLine text="hmm" milliseconds={1999}/>)).toContain('Thought for a moment');
+    expect(renderToStaticMarkup(<ThoughtLine text="hmm" milliseconds={12_400}/>)).toContain('Thought for 12 seconds');
+  });
+
+  it('renders Markdown without raw HTML, live links or remote images', () => {
+    const html = renderToStaticMarkup(<RenderMessage text={'Hello **bold** <script>bad()</script> [site](https://example.com) ![chart](https://example.com/a.png)'}/>);
+    expect(html).toContain('<strong>bold</strong>');
+    expect(html).not.toContain('<script');
+    expect(html).not.toContain('href=');
+    expect(html).not.toContain('<img');
+    expect(html).toContain('<span class="text-link">site</span>');
+    expect(html).toContain('<span class="muted">chart</span>');
+  });
+
+  it('wraps tables with a CSV copy action and code blocks with their language', () => {
+    const html = renderToStaticMarkup(<RenderMessage text={'| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nprint(1)\n```'} save={nothing}/>);
+    expect(html).toContain('Copy as CSV');
+    expect(html).toContain('<span>python</span>');
+    expect(html).toContain('>Save</button>');
+    expect(html).not.toContain('>Canvas</button>');
+  });
+});
