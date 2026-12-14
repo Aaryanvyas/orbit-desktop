@@ -32,13 +32,14 @@ const server = createServer(async (req, res) => {
   counts.set(name, count);
   console.log('Loopback stream', name, count);
   const prefix = 'A clear night';
-  if (count > 1 && messages.at(-2)?.content !== prefix) {
+  if (count > 1 && name !== 'follow' && messages.at(-2)?.content !== prefix) {
     res.writeHead(400).end();
     return;
   }
   res.writeHead(200, { 'Content-Type': 'text/event-stream', 'Cache-Control': 'no-cache' });
   const send = content => res.write('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\n');
-  if (count === 1 || name.startsWith('queued-')) { send(prefix); return; } // Leave the socket open until Orbit cancels it.
+  if (name === 'follow') { send('Noted.'); res.end('data: [DONE]\n\n'); return; } // The queued follow-up answers at once.
+  if (count === 1) { send(prefix); return; } // Leave the socket open until Orbit cancels it.
   setTimeout(() => {
     send('A clear');
     send(' night is ideal for stargazing.');
@@ -107,10 +108,23 @@ try {
     assert.notEqual(thread.messages[index + 2]?.role, 'assistant');
   }
   assert.equal(counts.size, 6);
-  // Known skip: recovery of queued follow-ups (four chats whose replies stay open) is not driven yet.
-  // The app queues follow-ups per chat, so this needs its own driver. See HANDOFF.md.
+  // A follow-up queued with Tab during a reply survives a crash: the reply resumes, then the follow-up sends once.
+  await stage('queued', true, { ...saved, connections: config.connections, activeConnection: 'local' });
+  const queued = JSON.parse(await readFile(file, 'utf8'));
+  const waiting = queued.threads.find(item => item.messages.some(m => m.text === 'Scenario queued'));
+  assert.ok(waiting?.resume, 'The queued chat kept its resume bookmark');
+  assert.deepEqual(waiting.queued, ['Scenario follow'], 'The follow-up was saved before the crash');
+  await stage('queued-verify', true, queued);
+  const recovered = JSON.parse(await readFile(file, 'utf8')).threads.find(item => item.id === waiting.id);
+  const texts = recovered.messages.map(m => m.role + ':' + m.text);
+  const at = texts.indexOf('user:Scenario queued');
+  assert.deepEqual(texts.slice(at, at + 4),
+    ['user:Scenario queued', 'assistant:A clear night is ideal for stargazing.', 'user:Scenario follow', 'assistant:Noted.']);
+  assert.ok(!recovered.queued && !recovered.resume, 'Nothing is left waiting');
+  assert.equal(counts.get('queued'), 2);
+  assert.equal(counts.get('follow'), 1, 'The follow-up was sent exactly once');
   assert.equal(unexpected, 0, 'The original model and endpoint are the only permitted destinations.');
-  console.log('Continuity passed across eight launches, six status labels and two refusals. Queued-reply recovery is a known skip.');
+  console.log('Continuity passed across ten launches, six status labels, two refusals and a queued follow-up after a crash.');
 } finally {
   server.closeAllConnections();
   server.close();

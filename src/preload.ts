@@ -97,6 +97,7 @@ const orbit: Orbit = {
   decideTool: (thread, id, approved, feedback, confirmRisk) => ipcRenderer.invoke('orbit:decideTool', thread, id, approved, feedback, confirmRisk),
   approveReads: value => ipcRenderer.invoke('orbit:approveReads', value),
   spellcheck: value => ipcRenderer.invoke('orbit:spellcheck', value),
+  setQueued: (id, values) => ipcRenderer.invoke('orbit:setQueued', id, values),
   controls: id => ipcRenderer.invoke('orbit:controls', id),
   preferences: (id, value) => ipcRenderer.invoke('orbit:preferences', id, value),
   externalPolicy: (key, permission) => ipcRenderer.invoke('orbit:externalPolicy', key, permission),

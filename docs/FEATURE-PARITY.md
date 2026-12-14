@@ -146,10 +146,10 @@ Smaller gaps: Vim keys in the composer (Codex) and an OS-level sandbox (Codex, C
 | One switch for automatic recovery | Task Continuity | done | Settings > Keep work going. Off means a silent reply ends with **Needs you** and nothing restarts. |
 | Plain status per reply and task | Task Continuity | done | Watching, Restarted, Done, Needs you, Paused and Off, read by screen readers. |
 | Retries with growing waits | Task Continuity | done for fleet and chat | 30 s, then 60 s. A chat retry continues the same reply in place instead of leaving an error behind. |
-| Resume a chat reply after a close or crash | Task Continuity | done | The unfinished reply is saved with the answer in one write and continues on the next launch, on the same connection only. A changed endpoint or the switch turned off refuses it. Tested in a real Electron app across eight launches (`npm run test:continuity`). |
+| Resume a chat reply after a close or crash | Task Continuity | done | The unfinished reply is saved with the answer in one write and continues on the next launch, on the same connection only. A changed endpoint or the switch turned off refuses it. Tested in a real Electron app across ten launches (`npm run test:continuity`). |
 | Resume fleet tasks after a restart | Task Continuity | done | A running task continues from its checkpoint. Queued tasks wait for the owner. |
 | Per-task time budgets | Task Continuity | done | Hours from 0.1 to 72 for chats, agent tasks and fleet tasks. Time at an approval does not count. Resume starts a fresh budget. |
-| Recover queued follow-ups after a crash | Task Continuity | partial | Queued messages are saved, but the Electron test does not drive this path yet. |
+| Recover queued follow-ups after a crash | Task Continuity | done | Follow-ups queued with Tab are saved with the chat (up to 10). After a close or crash the reply resumes, then the follow-ups send in order. Each leaves the saved queue in the same write that adds it to the chat, so none is sent twice. Driven in the Electron test across a crash. |
 
 ## Phone and fleet
 

@@ -87,6 +87,20 @@ async function check(win) {
     await status('Needs you');
     await run("[...document.querySelectorAll('.reply-error button')].find(b => b.textContent === 'Resume').click()");
     await status('Done');
+  } else if (stage === 'queued') {
+    await send('queued');
+    await status('Watching');
+    await run(`document.querySelector('textarea[aria-label="Message Orbit"]').focus()`);
+    await contents.insertText('Scenario follow');
+    contents.sendInputEvent({ type: 'keyDown', keyCode: 'Tab' });
+    contents.sendInputEvent({ type: 'keyUp', keyCode: 'Tab' });
+    await until("document.body.innerText.includes('Queued · Scenario follow')", 'the queued note');
+    await wait(async () => (await saved()).threads.some(thread => thread.resume && thread.queued?.[0] === 'Scenario follow'
+      && thread.messages.at(-1)?.text === 'A clear night'), 'saved queue and checkpoint');
+    return app.exit(0);
+  } else if (stage === 'queued-verify') {
+    await wait(async () => (await saved()).threads.some(thread => !thread.resume && !thread.queued
+      && thread.messages.at(-1)?.text === 'Noted.' && thread.messages.at(-1)?.status === 'done'), 'resumed reply and sent follow-up', 72_000);
   } else if (stage === 'changed' || stage === 'disabled') {
     // The saved reply must not resume: its endpoint changed, or auto-continue is off. No request may reach the provider.
     await until(`!!document.querySelector('.chat-history-title[title="Scenario close"]')`, 'the close chat');
