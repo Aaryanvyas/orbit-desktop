@@ -1,0 +1,62 @@
+import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
+import path from 'node:path';
+import { commandNamePattern, parseSkillFile, skillLimits, type SlashCommand } from '../composer';
+import type { Workspace } from './workspace';
+
+/**
+ * Skills are folders that hold a SKILL.md file. Orbit only reads the Markdown and only uses a skill
+ * when the owner chooses it in the composer. Other files in the folder are never read or run.
+ */
+export const workspaceSkillFolder = '.orbit/skills';
+export const skillFile = 'SKILL.md';
+
+const inside = (root: string, location: string) => {
+  const relative = path.relative(root, location);
+  return Boolean(relative) && !relative.startsWith('..') && !path.isAbsolute(relative);
+};
+
+/** Personal skills live in the `skills` folder inside Orbit's data folder. Links, junctions and large files are skipped. */
+export async function personalSkills(dataFolder: string): Promise<SlashCommand[]> {
+  const folder = path.join(dataFolder, 'skills');
+  let root: string;
+  let names: string[];
+  try {
+    const stat = await lstat(folder);
+    if (!stat.isDirectory() || stat.isSymbolicLink()) return [];
+    root = await realpath(folder);
+    names = (await readdir(folder, { withFileTypes: true }))
+      .filter(entry => entry.isDirectory() && commandNamePattern.test(entry.name.toLowerCase()))
+      .map(entry => entry.name).slice(0, skillLimits.folders);
+  } catch { return []; }
+  const found: SlashCommand[] = [];
+  for (const name of names) {
+    try {
+      const directory = path.join(folder, name);
+      const stat = await lstat(directory);
+      if (!stat.isDirectory() || stat.isSymbolicLink() || !inside(root, await realpath(directory))) continue;
+      const location = path.join(directory, skillFile);
+      const file = await lstat(location);
+      if (!file.isFile() || file.isSymbolicLink() || file.size > skillLimits.bytes || !inside(root, await realpath(location))) continue;
+      const skill = parseSkillFile(name, 'personal', await readFile(location, 'utf8'));
+      if (skill) found.push(skill);
+    } catch { /* A missing or unreadable SKILL.md leaves the skill out. */ }
+  }
+  return found;
+}
+
+/** Project skills are read through the workspace, which blocks links, parent traversal and secret files. */
+export async function workspaceSkills(scope: Workspace): Promise<SlashCommand[]> {
+  let entries: { path: string; kind: string }[];
+  try { entries = await scope.list(workspaceSkillFolder, skillLimits.folders); }
+  catch { return []; }
+  const found: SlashCommand[] = [];
+  for (const entry of entries) {
+    const name = path.posix.basename(entry.path);
+    if (entry.kind !== 'folder' || !commandNamePattern.test(name.toLowerCase())) continue;
+    try {
+      const skill = parseSkillFile(name, 'workspace', await scope.text(workspaceSkillFolder + '/' + name + '/' + skillFile, skillLimits.bytes));
+      if (skill) found.push(skill);
+    } catch { /* Missing, oversized, binary or blocked files are left out. */ }
+  }
+  return found;
+}

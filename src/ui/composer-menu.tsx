@@ -26,9 +26,14 @@ export function ComposerMenu({ label, options, selected, empty, choose, hover }:
 
 const sourceNote: Record<SlashCommand['source'], string | undefined> = { 'built-in': undefined, workspace: 'Project', personal: 'Personal' };
 
+export function commandNote(command: SlashCommand) {
+  const note = sourceNote[command.source];
+  return command.skill && note ? note + ' skill' : note;
+}
+
 export function commandOptions(commands: readonly SlashCommand[]): ComposerOption[] {
-  return commands.map(command => ({ key: command.source + ':' + command.name, label: '/' + command.name,
-    detail: command.description, note: sourceNote[command.source], icon: 'bolt' }));
+  return commands.map(command => ({ key: command.source + ':' + (command.skill ? 'skill:' : '') + command.name, label: '/' + command.name,
+    detail: command.description, note: commandNote(command), icon: 'bolt' }));
 }
 
 export function pathOptions(paths: readonly { path: string; kind: string }[]): ComposerOption[] {
@@ -43,9 +48,16 @@ export function pathOptions(paths: readonly { path: string; kind: string }[]): C
 export function helpText(custom: readonly SlashCommand[], inTask: boolean) {
   const lines = ['# What you can type', '', '## Commands', ''];
   for (const command of builtInCommands) if (inTask || !command.task) lines.push('/' + command.name + '  ' + command.description);
-  if (custom.length) {
+  const commands = custom.filter(command => !command.skill);
+  const skills = custom.filter(command => command.skill);
+  const tag = (command: SlashCommand) => command.source === 'workspace' ? ' (project)' : ' (personal)';
+  if (commands.length) {
     lines.push('', '## Your commands', '');
-    for (const command of custom) lines.push('/' + command.name + '  ' + command.description + (command.source === 'workspace' ? ' (project)' : ' (personal)'));
+    for (const command of commands) lines.push('/' + command.name + '  ' + command.description + tag(command));
+  }
+  if (skills.length) {
+    lines.push('', '## Your skills', '');
+    for (const skill of skills) lines.push('/' + skill.name + '  ' + skill.description + tag(skill));
   }
   lines.push('', '## Mentions', '',
     inTask ? 'Type @ and a file or folder name to attach it from the task folder. Files are sent as text and folders as a list of their contents.'
@@ -53,6 +65,9 @@ export function helpText(custom: readonly SlashCommand[], inTask: boolean) {
     '', '## Making your own commands', '',
     'Save a Markdown file in .orbit/commands in a project, or in the commands folder inside Orbit\'s data folder. The file name is the command name.',
     'An optional first line "description: ..." sets the text shown in the menu. Write $ARGUMENTS where the words after the command should go.',
+    '', '## Skills', '',
+    'A skill is a folder with a SKILL.md file in .orbit/skills in a project, or in the skills folder inside Orbit\'s data folder.',
+    'Front matter "name" and "description" set the menu entry. Orbit uses a skill only when you choose it, for that one message, and never runs files in the folder.',
     '', '## Notes for Orbit', '',
     'Orbit reads ORBIT.md (or AGENTS.md) at the top of the task folder before each reply, plus a personal ORBIT.md in Orbit\'s data folder. Use /init to draft one.');
   return lines.join('\n');

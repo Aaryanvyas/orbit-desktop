@@ -3,7 +3,8 @@ import { matchesGlob } from 'node:path';
 import { homedir } from 'node:os';
 import { lstat, readFile, readdir } from 'node:fs/promises';
 import path from 'node:path';
-import { commandLimits, mergeCommands, parseCommandFile, type SlashCommand } from '../composer';
+import { commandLimits, mergeCommands, mergeSkills, parseCommandFile, type SlashCommand } from '../composer';
+import { personalSkills, workspaceSkills } from './skills';
 import type { Workspace } from './workspace';
 
 export const workspaceCommandFolder = '.orbit/commands';
@@ -47,8 +48,10 @@ export async function workspaceCommands(scope: Workspace): Promise<SlashCommand[
   return found;
 }
 
+/** Custom commands and skills for the composer menu. Project files are only read for a task with a folder. */
 export async function customCommands(dataFolder: string, scope?: Workspace) {
-  return mergeCommands(await personalCommands(dataFolder), scope ? await workspaceCommands(scope) : []);
+  const commands = mergeCommands(await personalCommands(dataFolder), scope ? await workspaceCommands(scope) : []);
+  return mergeSkills(commands, await personalSkills(dataFolder), scope ? await workspaceSkills(scope) : []);
 }
 
 export const projectNoteFiles = ['ORBIT.md', 'AGENTS.md', 'CLAUDE.md', '.clinerules'] as const;
