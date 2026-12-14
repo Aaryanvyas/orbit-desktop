@@ -1,4 +1,4 @@
-import { forkChat, externalKey, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
+import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
 import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
@@ -915,6 +915,11 @@ function handleIpc() {
     if (typeof value !== 'string' || !Object.hasOwn(readingFontNames, value)) throw new Error('Unknown reading font.');
     state.readingFont = value as ReadingFont;
     await persist();
+  });
+  channel('fonts', async value => {
+    state.fonts = fontsFor(value);
+    await persist();
+    return state.fonts;
   });
   channel('sidebarWidth', async width => {
     if (typeof width !== 'number' || !Number.isInteger(width) || width < 220 || width > 420) throw new Error('Choose a sidebar width between 220 and 420 pixels.');

@@ -40,6 +40,7 @@ const orbit: Orbit = {
   setTheme: theme => ipcRenderer.invoke('orbit:theme', theme),
   setAccent: accent => ipcRenderer.invoke('orbit:accent', accent),
   setReadingFont: font => ipcRenderer.invoke('orbit:readingFont', font),
+  setFonts: fonts => ipcRenderer.invoke('orbit:fonts', fonts),
   setSidebarCollapsed: collapsed => ipcRenderer.invoke('orbit:sidebarCollapsed', collapsed),
   setSidebarWidth: width => ipcRenderer.invoke('orbit:sidebarWidth', width),
   setModel: (id, model, threadId) => ipcRenderer.invoke('orbit:setModel', id, model, threadId),

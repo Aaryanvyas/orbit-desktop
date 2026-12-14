@@ -41,6 +41,7 @@ import { Fleet } from './fleet';
 import { Palette, type PaletteAction } from './palette';
 import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
+import { fontVariables } from '../preferences';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
 import './theme.css';
 
@@ -325,7 +326,10 @@ function App() {
     root.dataset.theme = data.theme;
     root.dataset.accent = data.accent ?? 'sun';
     root.dataset.readingFont = data.readingFont ?? 'sans';
-  }, [data.theme, data.accent, data.readingFont]);
+    for (const [name, value] of Object.entries(fontVariables(data.fonts))) {
+      if (value) root.style.setProperty(name, value); else root.style.removeProperty(name);
+    }
+  }, [data.theme, data.accent, data.readingFont, data.fonts]);
   useEffect(() => {
     if (log.current && log.current.scrollHeight - log.current.scrollTop - log.current.clientHeight < 160) {
       log.current.scrollTop = log.current.scrollHeight;

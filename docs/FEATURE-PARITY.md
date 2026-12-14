@@ -82,7 +82,7 @@ This table lists the features and customization options in three tools, and wher
 | --- | --- | --- | --- | --- | --- |
 | Settings screen | `/config` | `/config` | settings panel | done | |
 | Themes | `/theme`, custom themes | `/theme` | theme | done | Dark, light and midnight. |
-| Accent colors and fonts | yes | yes | yes | partial | Accent and reading font exist. Custom fonts are not built. |
+| Accent colors and fonts | yes | yes | yes | done | Accent, reading font, interface font, code font and code size in Settings > Appearance. Any installed font can be named; names are checked before they reach CSS. |
 | Output style | no | `outputStyle` | no | done | Default, concise or detailed replies per conversation. |
 | Status line | `/statusline` | `/statusline` | no | skipped | The desktop window has its own status display. |
 | Notifications when a reply finishes | yes | yes | yes | done | Unfocused windows get a notification for replies of at least 15 seconds and for completed fleet tasks. |
