@@ -1,4 +1,4 @@
-import { lazy, memo, Suspense, useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { toCsv } from './csv';
@@ -46,7 +46,7 @@ export function OrbitIndicator({ writing = false, size = 22 }: { writing?: boole
   </span>;
 }
 
-function CopyButton({ read, label }: { read: () => string; label: string }) {
+function CopyButton({ read, label, name }: { read: () => string; label: string; name?: string }) {
   const [copied, setCopied] = useState(false);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -56,10 +56,14 @@ function CopyButton({ read, label }: { read: () => string; label: string }) {
     clearTimeout(timer.current);
     timer.current = setTimeout(() => setCopied(false), 1500);
   }
-  return <button className="text-action" aria-label={copied ? 'Copied' : label} type="button" onClick={() => void copy()}>
-    {copied ? <Icon name="check" size={16}/> : <Icon name="copy" size={16}/>}
-    {copied ? 'Copied' : label}
-  </button>;
+  // The accessible name says what is copied and stays put; the hidden status announces "Copied".
+  return <>
+    <button className="text-action" aria-label={name ?? label} type="button" onClick={() => void copy()}>
+      {copied ? <Icon name="check" size={16}/> : <Icon name="copy" size={16}/>}
+      <span aria-hidden="true">{copied ? 'Copied' : label}</span>
+    </button>
+    <span className="visually-hidden" role="status" aria-live="polite">{copied ? 'Copied' : ''}</span>
+  </>;
 }
 
 function TableBlock({ children }: { children: ReactNode }) {
@@ -75,7 +79,7 @@ function CodeBlock({ code, language, save, canvas }: {
 }) {
   const [wrap, setWrap] = useState(false);
   return <div className="code-block"><div className="code-head"><span>{language}</span><div>
-    <CopyButton label="Copy" read={() => code}/>
+    <CopyButton label="Copy" name={language && language !== 'text' ? 'Copy ' + language + ' code' : 'Copy code'} read={() => code}/>
     {save && <button className="text-action" type="button" onClick={() => save(code)}>Save</button>}
     {canvas && <button className="text-action" type="button" onClick={canvas}>Canvas</button>}
     <details>
@@ -87,6 +91,14 @@ function CodeBlock({ code, language, save, canvas }: {
       }}>{wrap ? 'Turn off line wrap' : 'Wrap lines'}</button></div>
     </details>
   </div></div><pre tabIndex={0} role="region" aria-label={language ? language + ' code' : 'Code'} className={wrap ? 'wrap-code' : ''}><code><Syntax code={code} language={language}/></code></pre></div>;
+}
+
+/** Name an image without alt text after its file, so it is never announced as a bare "Image". */
+export function imageName(src?: string): string {
+  if (!src) return '';
+  const path = src.split(/[?#]/)[0].replace(/\/+$/, '');
+  const name = path.slice(path.lastIndexOf('/') + 1);
+  try { return decodeURIComponent(name); } catch { return name; }
 }
 
 type MessageProps = { text: string; save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
@@ -107,7 +119,7 @@ function MessageMarkdown({ text, save, canvas, math }: MessageProps & { math?: M
   return <Markdown skipHtml remarkPlugins={[remarkGfm, ...(math?.remarkPlugins ?? [])]}
     rehypePlugins={math?.rehypePlugins} components={{
     a: ({ children }) => <span className="text-link">{children}</span>,
-    img: ({ alt }) => <span className="muted">{alt || 'Image'}</span>,
+    img: ({ alt, src }) => <span className="muted">{alt || imageName(src) || 'Image'}</span>,
     table: ({ children }) => <TableBlock>{children}</TableBlock>,
     pre: ({ node, children }) => {
       const child = node?.children[0];
@@ -123,13 +135,21 @@ function MessageMarkdown({ text, save, canvas, math }: MessageProps & { math?: M
   }}>{text}</Markdown>;
 }
 
+const thoughtToggle = {
+  display: 'flex', gap: 6, alignItems: 'center', minHeight: 32, maxWidth: '100%', padding: 0,
+  border: 0, background: 'none', color: 'inherit', font: 'inherit', cursor: 'pointer', textAlign: 'start',
+} as const;
+
 export function ThoughtLine({ text, milliseconds, running }: { text?: string; milliseconds?: number; running?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const panel = useId();
   if (running) return <div className="thought-line"><Mark size={14} orbiting/>Thinking</div>;
   if (!text) return null;
   const seconds = Math.round((milliseconds ?? 0) / 1000);
-  return <details className="thought-line">
-    <summary><Mark size={14}/>{(milliseconds ?? 0) < 2000 ? 'Thought for a moment' : 'Thought for ' + seconds + ' seconds'}
-      <Icon name="down" size={14}/></summary>
-    <div className="thought-text scroll">{text}</div>
-  </details>;
+  return <div className="thought-line" style={{ display: 'block' }}>
+    <button type="button" style={thoughtToggle} aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}>
+      <Mark size={14}/>{(milliseconds ?? 0) < 2000 ? 'Thought for a moment' : 'Thought for ' + seconds + ' seconds'}
+      <Icon name="down" size={14}/></button>
+    <div id={panel} className="thought-text scroll" hidden={!open}>{text}</div>
+  </div>;
 }

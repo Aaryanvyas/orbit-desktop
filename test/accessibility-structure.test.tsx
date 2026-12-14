@@ -91,7 +91,7 @@ describe('app shell landmarks', () => {
   });
 
   it('gives a chat with messages a hidden h1', () => {
-    expect(app).toMatch(/<div className="messages">\s*<h1 className="visually-hidden">/);
+    expect(app).toMatch(/<div className="messages"[^>]*>\s*<h1 className="visually-hidden">/);
   });
 });
 
