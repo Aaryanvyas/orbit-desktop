@@ -329,6 +329,8 @@ export async function streamChat(connection: Connection, key: string | undefined
         fetch, connection, nativeSearchHeaders(native, key))
       : await request(connection, 'chat/completions', key, signal, {
         model: connection.model, stream: true, ...reasoning(connection), ...search,
+        // Fleet can reach the same LM Studio endpoint through a custom connection.
+        ...(providerUrl(connection.kind, connection.url) === presets.lmstudio.url ? { stream_options: { include_usage: true } } : {}),
         messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
         // OpenAI search models take no function tools, so a searched reply goes without them.
         ...(tools?.length && !('web_search_options' in search) ? { tools } : {}),
