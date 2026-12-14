@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
+import { ErrorNote } from './error-note';
 
 export function Library({ data, update, close, usePrompt, initial = 'prompts' }: {
   data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void;
@@ -38,11 +39,11 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
   return <section className="settings scroll"><div className="page-inner">
     <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import Android chats.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
     <div className="segment library-tabs" role="group" aria-label="Library section">{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
-    {status && <p className={error ? 'error' : 'page-notice'} role="status">{status}</p>}
+    {status && (error ? <ErrorNote error={status}/> : <p className="page-notice" role="status">{status}</p>)}
     {tab === 'prompts' && <>
       <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Saved prompts</h2><p>Use a prompt to put it in the composer.</p></div></div>
         <div className="saved-list">{data.prompts.map(prompt => <button key={prompt.text} className="saved-item" onClick={() => usePrompt(prompt.text)}><span><strong>{prompt.title}</strong><small>{prompt.text}</small></span><Icon name="send" size={16}/></button>)}
-          {!data.prompts.length && <p className="muted">Your saved prompts will appear here.</p>}</div>
+          {!data.prompts.length && <p className="muted">No saved prompts yet. Write one and choose Save prompt, or import a prompt pack.</p>}</div>
         <form className="prompt-editor" onSubmit={event => {
           event.preventDefault();
           void window.orbit.savePrompt({ title, text: body }).then(result => {
@@ -60,7 +61,7 @@ export function Library({ data, update, close, usePrompt, initial = 'prompts' }:
       {data.personas.map(persona => <div className="persona-item" key={persona.name}><span><strong>{persona.name}</strong><small>{persona.tagline || 'Imported Orbit persona'}</small></span><button className="secondary" onClick={() => void copy('persona', persona.name)}>Copy code</button><button className="primary" aria-pressed={persona.name === data.activePersona} onClick={() => {
         void window.orbit.persona(persona.name === data.activePersona ? undefined : persona.name).then(result => result.ok ? update(result.value) : note(result.error, true));
       }}>{persona.name === data.activePersona ? 'In use' : 'Use in new chats'}</button></div>)}
-      {!data.personas.length && <p className="muted">Import a persona code from Orbit on Android.</p>}
+      {!data.personas.length && <p className="muted">No personas yet. Copy a persona code from Orbit on Android and import it below.</p>}
     </div></section>}
     {tab !== 'backups' ? <section className="setting-card"><form className="prompt-editor" onSubmit={event => { event.preventDefault(); void fromCode(); }}>
       <label>{tab === 'prompts' ? 'Import an Orbit prompt pack' : 'Import an Orbit persona'}<textarea value={code} onChange={event => setCode(event.target.value)} placeholder={tab === 'prompts' ? 'orbit-prompts:v1:…' : 'orbit-persona:v1:…'} rows={2} maxLength={124000}/></label>
@@ -80,14 +81,27 @@ export function phoneDot(status?: PhoneStatus): PhoneHealth {
   return { status: status?.listening ? 'running' : 'unreachable' };
 }
 
+export const pairingExpiredNote = 'That pairing code expired. Choose Show pairing code to get a new one.';
+
+/** True once a pairing code that was on screen has run out without a phone using it. */
+export function pairingExpired(showing: boolean, shownUntil: number | undefined, now: number) {
+  return !showing && shownUntil !== undefined && shownUntil <= now;
+}
+
 /** Pair Orbit Android with this PC, choose the folders it may work in, and revoke phones. */
 export function Phone({ close, onHealth }: { close: () => void; onHealth?: (value: PhoneHealth) => void }) {
   const [status, setStatus] = useState<PhoneStatus>();
   const [notice, setNotice] = useState('');
   const [busy, setBusy] = useState(false);
   const [now, setNow] = useState(Date.now());
+  const [shownUntil, setShownUntil] = useState<number>();
   function show(result: { ok: true; value: PhoneStatus } | { ok: false; error: string }) {
-    if (result.ok) { setStatus(result.value); onHealth?.(phoneDot(result.value)); setNotice(result.value.error ?? ''); }
+    if (result.ok) {
+      setStatus(result.value); onHealth?.(phoneDot(result.value)); setNotice(result.value.error ?? '');
+      const offer = result.value.offer;
+      // Remember when the last code ran out, so an expired code is explained instead of silently vanishing.
+      setShownUntil(previous => offer ? offer.expires : previous !== undefined && previous <= Date.now() ? previous : undefined);
+    }
     else setNotice(result.error);
   }
   async function act(work: () => Promise<{ ok: true; value: PhoneStatus } | { ok: false; error: string }>) {
@@ -102,9 +116,10 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
   }, []);
   const offer = status?.offer && status.offer.expires > now ? status.offer : undefined;
   const left = offer ? Math.max(0, Math.round((offer.expires - now) / 1000)) : 0;
+  const expired = pairingExpired(Boolean(offer), shownUntil, now);
   return <section className="settings scroll"><div className="page-inner">
     <div className="page-heading"><div><h1>Phone</h1><p>Start tasks, follow them and approve each change from Orbit on your Android phone.</p></div><button className="icon-plain" aria-label="Close phone" title="Close phone" onClick={close}><Icon name="close"/></button></div>
-    {notice && <p className="error" role="status">{notice}</p>}
+    {notice && <ErrorNote error={notice}/>}
     {status && !status.available ? null : <>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="phone"/></span><div><h2>Phone access</h2>
@@ -122,7 +137,7 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Folders your phone can use</h2><p>Phone coding tasks stay in shared folders. Task controls determine which tools require approval.</p></div></div>
       {status?.folders?.length ? <ul className="phone-list">{status.folders.map(folder => <li key={folder.id}><span><strong>{folder.name}</strong><span className="muted">{folder.path}</span></span>
         <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneRemoveFolder(folder.id))}>Remove</button></li>)}</ul>
-        : <p className="muted">No folders yet.</p>}
+        : <p className="muted">No folders yet. Choose Add a folder to let your phone work in one.</p>}
       <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
     <section className="setting-card">
@@ -135,7 +150,10 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
           {!status.hosts?.length && <p className="error">This PC has no local network address. Connect to Wi-Fi or Ethernet first.</p>}
           <div className="form-actions"><button className="secondary" onClick={() => void window.orbit.copy(offer.qr)}><Icon name="copy"/> Copy as text</button>
             <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneCancelPair())}>Cancel</button></div></div>
-      </div> : <button className="primary" disabled={busy || !status?.listening} onClick={() => void act(() => window.orbit.phonePair())}>Show pairing code</button>}
+      </div> : <>
+        {expired && <p className="muted" role="status">{pairingExpiredNote}</p>}
+        {status && !status.enabled && <p className="muted">Turn on Let paired phones connect to show a pairing code.</p>}
+        <button className="primary" disabled={busy || !status?.listening} onClick={() => void act(() => window.orbit.phonePair())}>Show pairing code</button></>}
       {!status?.listening && <p className="muted">Turn on phone access first.</p>}
     </section>
     <section className="setting-card">

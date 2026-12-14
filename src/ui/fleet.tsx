@@ -256,6 +256,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
                 .finally(() => { setChecking(undefined); void refreshMcp(); });
             }}>{checking === server.name ? 'Checking' : 'Check'}</button>
           </span>
+          {server.error && <ErrorNote error={server.error} name={server.name} className="error fleet-mcp-error"/>}
           {server.tools?.map(tool => {
             const key = externalKey(server.name, tool, server.config);
             return <label className="fleet-key-usage tool-rule" key={key}>{tool}

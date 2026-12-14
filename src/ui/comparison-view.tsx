@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import type { Message } from '../shared';
 import { Icon, OrbitIndicator, RenderMessage, ThoughtLine } from './visuals';
 import type { CanvasItem } from './canvas-content';
+import { ErrorNote } from './error-note';
 
 type Card = { model: string; reply?: Message; streaming?: boolean; waiting?: boolean; error?: string };
 type Actions = { keep: () => void; busy: boolean; save: (text: string) => void; canvas: (item: CanvasItem) => void };
@@ -26,7 +27,9 @@ function ReplyCard({ model, reply, streaming, waiting, error, keep, busy, save, 
       {reply?.text && <div className="markdown"><RenderMessage text={reply.text} save={streaming ? undefined : save}
         canvas={streaming ? undefined : canvas}/></div>}
       {reply?.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
-      {failure && <div className="reply-error" role="status">{failure}</div>}
+      {failure && <ErrorNote error={failure} name={model} className="reply-error"/>}
+      {!failure && !streaming && !waiting && !reply?.text && reply?.status !== 'cancelled'
+        && <p className="muted">No reply to compare yet.</p>}
     </div>
   </article>;
 }

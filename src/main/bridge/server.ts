@@ -1,4 +1,5 @@
 import { phoneJson } from './privacy';
+import { portErrorMessage } from '../../friendly-error';
 import { createServer, type Server, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -216,7 +217,7 @@ export class DeskBridge {
       this.log({ event: 'listening' });
     } catch (error) {
       this.#server = undefined;
-      this.#error = (error as NodeJS.ErrnoException).code === 'EADDRINUSE' ? 'Port ' + this.#config.port + ' is in use. Choose another port.' : 'Orbit could not open the phone port.';
+      this.#error = portErrorMessage(error, this.#config.port);
       this.changed();
       throw new Error(this.#error);
     }

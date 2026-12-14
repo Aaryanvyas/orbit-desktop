@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { fileExtension, imageExtensions, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
   type Attachment, type Reply } from '../shared';
 import { Icon, Mark, OrbitIndicator } from './visuals';
+import { pickedFileMessage } from '../friendly-error';
 
 const imageTypes = new Set<string>(imageExtensions);
 
@@ -75,7 +76,7 @@ export function useUploads() {
       update(row.key, { file: result.value, source: undefined, stage: undefined, error: undefined });
     } catch (error) {
       if (values.current.some(item => item.key === row.key))
-        update(row.key, { error: error instanceof Error ? error.message : unreadableFile(file.name), stage: undefined });
+        update(row.key, { error: pickedFileMessage(error, file.name) ?? (error instanceof Error ? error.message : unreadableFile(file.name)), stage: undefined });
     }
   }
   async function add(files: readonly File[], threadId?: string) {
