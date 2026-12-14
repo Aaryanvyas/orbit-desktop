@@ -57,7 +57,7 @@ export function ProjectPage({ project, chats, update, openChat, openFile, delete
   return <section className="project-page">
     <div className="page-heading"><div><h1>{project.name}</h1><p>Chats here use this project's instructions and files.</p></div></div>
     <form className="setting-card project-instructions" onSubmit={event => { event.preventDefault(); void save(); }}>
-      <label>Name<input value={name} maxLength={100} onChange={event => setName(event.target.value)}/></label>
+      <label>Name<input value={name} aria-required="true" maxLength={100} onChange={event => setName(event.target.value)}/></label>
       <ProjectColors value={color} change={setColor}/>
       <label>Instructions<textarea value={instructions} placeholder={projectHint}
         rows={2} maxLength={12000} onChange={event => setInstructions(event.target.value)}/></label>

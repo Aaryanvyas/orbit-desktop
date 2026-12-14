@@ -45,6 +45,7 @@ import { Palette, type PaletteAction } from './palette';
 import { Onboarding } from './onboarding';
 import { shortcut } from './shortcuts';
 import { fontVariables } from '../preferences';
+import { moveFocus, nextIndex } from './keyboard';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
 import './theme.css';
 
@@ -504,8 +505,8 @@ function App() {
     }
     if (token && !event.nativeEvent.isComposing) {
       const count = menuOptions.length;
-      if (event.key === 'ArrowDown' && count) { event.preventDefault(); setMenuIndex((menuSelected + 1) % count); return; }
-      if (event.key === 'ArrowUp' && count) { event.preventDefault(); setMenuIndex((menuSelected - 1 + count) % count); return; }
+      const next = event.key === 'ArrowDown' || event.key === 'ArrowUp' ? nextIndex(event.key, menuSelected, count) : undefined;
+      if (next !== undefined) { event.preventDefault(); setMenuIndex(next); return; }
       if ((event.key === 'Enter' && !event.shiftKey) || event.key === 'Tab') {
         if (count) { event.preventDefault(); chooseMenu(menuSelected); return; }
         if (event.key === 'Tab') return;
@@ -1402,7 +1403,10 @@ function App() {
               {token && <ComposerMenu label={token.kind === 'command' ? 'Commands' : 'Files and folders'} options={menuOptions} selected={menuSelected}
                 empty={token.kind === 'command' ? 'No command starts with /' + token.query + '. Press Enter to send it as text.' : mentionFiles ? 'No matching file or folder in this task.' : 'Reading the folder'}
                 choose={chooseMenu} hover={setMenuIndex}/>}
-              {promptMenu && <div className="prompt-popover flyout" role="group" aria-label="Saved prompts">{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
+              {promptMenu && <div className="prompt-popover flyout" role="group" aria-label="Saved prompts" onKeyDown={event => {
+                if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPromptMenu(false); compose.current?.focus(); return; }
+                moveFocus(event);
+              }}>{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
               {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={key => void uploadDraft.remove(key)}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
               {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} aria-label={'Remove ' + file} title={'Remove ' + file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
@@ -1412,7 +1416,15 @@ function App() {
                 aria-label="Message Orbit" rows={1} maxLength={64000}/>}
               {voice.recording ? <VoiceToolbar recording={voice.recording} stop={voice.stop}/> : <div className="composer-actions">
                 <div className="composer-tools">
-                  <div className="add-menu">
+                  <div className="add-menu" onKeyDown={event => {
+                    if (!addOpen) return;
+                    if (event.key === 'Escape') {
+                      event.preventDefault(); event.stopPropagation(); setAddOpen(false);
+                      event.currentTarget.querySelector<HTMLButtonElement>('.add-button')?.focus();
+                      return;
+                    }
+                    moveFocus(event);
+                  }}>
                     <button type="button" className="add-button icon-plain" aria-label="Add to message" title="Add to message"
                       aria-expanded={addOpen} onClick={() => setAddOpen(value => !value)}><Icon name="plus" size={18}/></button>
                     {addOpen && <div className="flyout composer-menu">
@@ -1423,7 +1435,15 @@ function App() {
                       <button type="button" onClick={() => { setAddOpen(false); setView('library'); }}>Use a prompt</button>
                     </div>}
                   </div>
-                  <details className="mode-menu">
+                  <details className="mode-menu" onKeyDown={event => {
+                    if (!event.currentTarget.open) return;
+                    if (event.key === 'Escape') {
+                      event.preventDefault(); event.stopPropagation(); event.currentTarget.open = false;
+                      event.currentTarget.querySelector('summary')?.focus();
+                      return;
+                    }
+                    moveFocus(event);
+                  }}>
                     <summary className={mode !== 'chat' ? 'active' : ''} aria-label="Mode">{mode === 'chat' ? 'Chat' : mode === 'plan' ? 'Plan' : 'Act'}<Icon name="down" size={14}/></summary>
                     <div className="flyout composer-menu">
                       {(['chat', 'plan', 'act'] as const).map(next => <button type="button" key={next}

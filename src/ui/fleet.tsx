@@ -4,6 +4,7 @@ import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
 import { budgetRemainingMs, fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
 import { Icon } from './visuals';
+import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 import { ErrorNote } from './error-note';
@@ -131,7 +132,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <Stat label="Rate limits" value={compact.format(totals?.rateLimits ?? 0)}/>
     </div>
 
-    <nav className="fleet-nav" aria-label="Fleet sections">
+    <nav className="fleet-nav" aria-label="Fleet sections" onKeyDown={event => moveFocus(event, 'horizontal')}>
       {Object.entries({ tasks: 'Tasks', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
@@ -188,7 +189,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
         </label>
         <label>Model
-          <input value={model} placeholder="Model name, as your provider lists it" onChange={event => setModel(event.target.value)}/>
+          <input value={model} aria-required="true" placeholder="Model name, as your provider lists it" onChange={event => setModel(event.target.value)}/>
         </label>
         <label>Provider
           <select value={taskProvider} onChange={event => setTaskProvider(event.target.value as ProviderKind | 'any')}>
@@ -224,7 +225,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           </div>}
         </fieldset>}
         <label className="fleet-wide">Goal
-          <textarea rows={5} value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
+          <textarea rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
           <button disabled={busy || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
