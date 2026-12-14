@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
-import { fleetLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree } from '../../fleet-types';
+import { fleetLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
 import type { PoolRecord } from './keys';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
@@ -67,6 +67,19 @@ export class FleetStore {
 
   async savePool(pool: PoolFile): Promise<void> {
     await this.#atomic(this.#dir, 'pool.json', JSON.stringify(pool, null, 2));
+  }
+
+  async loadSchedules(): Promise<FleetSchedule[]> {
+    try {
+      const value = JSON.parse(await readFile(join(this.#dir, 'schedules.json'), 'utf8')) as unknown;
+      return Array.isArray(value) ? value.map(sanitizeSchedule).filter((item): item is FleetSchedule => Boolean(item)).slice(0, 50) : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async saveSchedules(schedules: FleetSchedule[]): Promise<void> {
+    await this.#atomic(this.#dir, 'schedules.json', JSON.stringify(schedules, null, 2));
   }
 
   async #atomic(directory: string, name: string, contents: string) {
@@ -195,4 +208,47 @@ function worktreeOf(value: unknown): FleetWorktree | undefined {
   if (typeof root !== 'string' || !root || root.length > 1024 || typeof source !== 'string' || !source || source.length > 1024) return undefined;
   if (typeof branch !== 'string' || !/^orbit\/[a-z0-9-]{1,60}$/.test(branch)) return undefined;
   return { root, branch, source };
+}
+
+const runResults: FleetScheduleRun['result'][] = ['started', 'skipped', 'failed'];
+
+/** Reads a saved schedule, dropping anything malformed. */
+export function sanitizeSchedule(value: unknown): FleetSchedule | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const item = value as Partial<FleetSchedule>;
+  if (typeof item.id !== 'string' || !idPattern.test(item.id)) return undefined;
+  if (!scheduleRepeats.includes(item.repeat as FleetSchedule['repeat'])) return undefined;
+  if (typeof item.time !== 'string' || !/^([01]\d|2[0-3]):[0-5]\d$/.test(item.time)) return undefined;
+  const task = item.task;
+  if (!task || typeof task !== 'object' || typeof task.goal !== 'string' || !task.goal.trim() || typeof task.model !== 'string' || !task.model.trim()) return undefined;
+  if (!providerValues.includes(task.provider)) return undefined;
+  const day = Number.isInteger(item.day) && (item.day as number) >= 0 && (item.day as number) <= 6 ? item.day as number : 1;
+  const workspace = typeof task.workspace === 'string' && task.workspace ? text(task.workspace, 1024) : undefined;
+  return {
+    id: item.id,
+    title: text(item.title, 120, 'Untitled schedule'),
+    repeat: item.repeat as FleetSchedule['repeat'],
+    time: item.time,
+    ...(item.repeat === 'weekly' ? { day } : {}),
+    enabled: item.enabled !== false,
+    task: {
+      ...(typeof task.title === 'string' && task.title ? { title: text(task.title, 120) } : {}),
+      goal: text(task.goal, 8000),
+      provider: task.provider,
+      model: text(task.model, 256),
+      ...(Number.isSafeInteger(task.maxTurns) ? { maxTurns: task.maxTurns } : {}),
+      ...(typeof task.budgetHours === 'number' && Number.isFinite(task.budgetHours) && task.budgetHours > 0 ? { budgetHours: task.budgetHours } : {}),
+      ...(workspace ? { workspace } : {}),
+      ...(workspace && task.autonomy === 'auto' && task.confirmedWorkspace === workspace ? { autonomy: 'auto' as const, confirmedWorkspace: workspace } : {}),
+      ...(workspace && task.separate === true ? { separate: true } : {}),
+    },
+    nextRun: count(item.nextRun),
+    runs: Array.isArray(item.runs) ? item.runs.flatMap(run => {
+      if (!run || typeof run !== 'object' || !runResults.includes(run.result)) return [];
+      return [{ at: count(run.at), result: run.result,
+        ...(typeof run.taskId === 'string' && idPattern.test(run.taskId) ? { taskId: run.taskId } : {}),
+        ...(typeof run.note === 'string' && run.note ? { note: text(run.note, 300) } : {}) }];
+    }).slice(-20) : [],
+    createdAt: count(item.createdAt),
+  };
 }

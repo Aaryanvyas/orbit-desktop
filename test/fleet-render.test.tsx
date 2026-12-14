@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpStatus } from '../src/main/mcp/registry';
 import { externalKey, type Permission } from '../src/preferences';
-import type { FleetKey, FleetSnapshot, FleetTask } from '../src/fleet-types';
+import type { FleetKey, FleetSchedule, FleetSnapshot, FleetTask } from '../src/fleet-types';
 import { Fleet, formatBudget } from '../src/ui/fleet';
 
 // The fleet loads its data in effects, which never run in a server render. To show real data, each
@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'mcp', 'checking', 'loadError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'loadError'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -333,5 +333,47 @@ describe('fleet new task', () => {
     const confirming = article(render({ snapshot: snapshot({ tasks: [task('a', 'done', { workspace: 'C:\\data\\worktrees\\abc', worktree })] }), discarding: 'a' }), 'Task a');
     expect(confirming).toContain('role="alert">Discard the copy and branch orbit/tidy-abc123? Its work is deleted.</span>');
     expect(confirming).toContain('class="primary destructive"');
+  });
+});
+
+describe('fleet schedules', () => {
+  const now = new Date(2026, 11, 14, 8, 0).getTime();
+  const schedule = (extra: Partial<FleetSchedule> = {}): FleetSchedule => ({
+    id: 's1', title: 'Morning check', repeat: 'daily', time: '09:00', enabled: true,
+    task: { goal: 'Check', provider: 'any', model: 'model-x', budgetHours: 0.5, workspace: 'C:\\work', separate: true },
+    nextRun: new Date(2026, 11, 14, 9, 0).getTime(), runs: [], createdAt: 0, ...extra,
+  });
+
+  it('explains an empty list', () => {
+    expect(render({ section: 'schedules', snapshot: snapshot() })).toContain('No schedules yet. Choose New task, pick how often it repeats, then choose Save schedule.');
+  });
+
+  it('shows the repeat, next run, last run and history', () => {
+    const html = render({ section: 'schedules', now, snapshot: snapshot({ schedules: [schedule({ runs: [
+      { at: now - 86_400_000, result: 'started', taskId: 't1' },
+      { at: now - 3_600_000, result: 'skipped', note: 'The previous run was still working.' },
+    ] })] }) });
+    expect(html).toContain('Every day at 09:00 · Next run Mon 09:00');
+    expect(html).toContain('model-x · 0.5 h budget per run · Separate copy of C:\\work');
+    expect(html).toContain('class="fleet-run skipped">Last run Mon 07:00: Skipped. The previous run was still working.</p>');
+    expect(html).toContain('<summary>Run history (2)</summary>');
+    expect(html).toContain('>Run now</button>');
+    expect(html).toContain('>Turn off</button>');
+    const off = render({ section: 'schedules', now, snapshot: snapshot({ schedules: [schedule({ enabled: false })] }) });
+    expect(off).toContain('Every day at 09:00 · Off');
+    expect(off).toContain('No runs yet.');
+    expect(off).toContain('>Turn on</button>');
+  });
+
+  it('turns the start button into Save schedule and shows the time fields', () => {
+    const once = render({ section: 'create', goal: 'g', model: 'm' });
+    expect(once).toContain('<button>Start task</button>');
+    expect(once).not.toContain('type="time"');
+    const weekly = render({ section: 'create', goal: 'g', model: 'm', repeat: 'weekly', time: '17:30', day: 5 });
+    expect(weekly).toContain('<button>Save schedule</button>');
+    expect(weekly).toContain('<option value="5" selected="">Friday</option>');
+    expect(weekly).toContain('type="time" required="" value="17:30"');
+    expect(weekly).toContain('Schedules run while Orbit is open.');
+    expect(render({ section: 'create', goal: 'g', model: 'm', repeat: 'hourly' })).toContain('Minute past the hour');
   });
 });

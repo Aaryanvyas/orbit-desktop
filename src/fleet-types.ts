@@ -100,6 +100,56 @@ export interface FleetTask {
   retryAt?: number;
 }
 
+export const scheduleRepeats = ['hourly', 'daily', 'weekdays', 'weekly'] as const;
+export type ScheduleRepeat = (typeof scheduleRepeats)[number];
+
+/** One time a schedule came due. */
+export interface FleetScheduleRun {
+  at: number;
+  result: 'started' | 'skipped' | 'failed';
+  taskId?: string;
+  note?: string;
+}
+
+/** A task that starts again and again while Orbit is open. Each run is an ordinary fleet task. */
+export interface FleetSchedule {
+  id: string;
+  title: string;
+  repeat: ScheduleRepeat;
+  /** Local time of day, HH:MM. Hourly schedules use only the minutes. */
+  time: string;
+  /** Day of the week for weekly schedules, 0 for Sunday. */
+  day?: number;
+  enabled: boolean;
+  /** The task each run starts. */
+  task: {
+    title?: string;
+    goal: string;
+    provider: ProviderKind | 'any';
+    model: string;
+    maxTurns?: number;
+    budgetHours?: number;
+    workspace?: string;
+    autonomy?: FleetAutonomy;
+    /** Set when the owner confirmed automatic changes for this folder when saving the schedule. */
+    confirmedWorkspace?: string;
+    separate?: boolean;
+  };
+  nextRun: number;
+  runs: FleetScheduleRun[];
+  createdAt: number;
+}
+
+export const dayNames = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
+
+/** "Every day at 09:00", "Every hour at :15" and so on. */
+export function describeRepeat(schedule: Pick<FleetSchedule, 'repeat' | 'time' | 'day'>): string {
+  if (schedule.repeat === 'hourly') return 'Every hour at :' + schedule.time.slice(3);
+  if (schedule.repeat === 'daily') return 'Every day at ' + schedule.time;
+  if (schedule.repeat === 'weekdays') return 'Weekdays at ' + schedule.time;
+  return 'Every ' + dayNames[schedule.day ?? 1] + ' at ' + schedule.time;
+}
+
 export interface FleetTotals {
   keys: number;
   ready: number;
@@ -117,6 +167,7 @@ export interface FleetSnapshot {
   keys: FleetKey[];
   tasks: FleetTask[];
   totals: FleetTotals;
+  schedules?: FleetSchedule[];
 }
 
 export const fleetLimits = {

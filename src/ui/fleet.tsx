@@ -2,7 +2,7 @@ import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { presets } from '../shared';
-import { budgetRemainingMs, fleetLimits, type FleetHealth, type FleetKey, type FleetSnapshot, type FleetTask } from '../fleet-types';
+import { budgetRemainingMs, dayNames, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
 import { Icon } from './visuals';
 import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
@@ -62,6 +62,16 @@ export function budgetProblem(value: string): string | undefined {
   return undefined;
 }
 
+/** "Mon 09:00" for a run within the week, with the date for anything further out. */
+export function formatRunTime(at: number, now: number): string {
+  const date = new Date(at);
+  const clock = date.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+  if (Math.abs(at - now) < 6 * 86_400_000) return date.toLocaleDateString('en-GB', { weekday: 'short' }) + ' ' + clock;
+  return date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ' ' + clock;
+}
+
+const runLabels: Record<FleetSchedule['runs'][number]['result'], string> = { started: 'Started', skipped: 'Skipped', failed: 'Could not start' };
+
 function excerpt(text: string, limit = 360) {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > limit ? `${clean.slice(0, limit).trimEnd()}…` : clean;
@@ -101,6 +111,9 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [autoAccepted, setAutoAccepted] = useState(false);
   const [separate, setSeparate] = useState(false);
   const [discarding, setDiscarding] = useState<string>();
+  const [repeat, setRepeat] = useState<ScheduleRepeat | 'once'>('once');
+  const [time, setTime] = useState('09:00');
+  const [day, setDay] = useState(1);
   const [mcp, setMcp] = useState<McpStatus>();
   const [checking, setChecking] = useState<string>();
   const [loadError, setLoadError] = useState('');
@@ -135,6 +148,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
 
   const keys = snapshot?.keys ?? [];
   const tasks = snapshot?.tasks ?? [];
+  const schedules = snapshot?.schedules ?? [];
   const totals = snapshot?.totals;
   const providerChoices = [...new Set(keys.map(key => key.provider))];
 
@@ -156,7 +170,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     </div>
 
     <nav className="fleet-nav" aria-label="Fleet sections" onKeyDown={event => moveFocus(event, 'horizontal')}>
-      {Object.entries({ tasks: 'Tasks', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
+      {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
     {section === 'keys' && <section className="setting-card">
@@ -252,17 +266,40 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
               <span>{separate ? 'I understand Fleet will change files in its copy of this folder without asking.' : 'I understand Fleet will change files in this folder without asking.'}</span></label>
           </div>}
         </fieldset>}
+        <div className="fleet-wide fleet-repeat">
+          <label>Repeat
+            <select value={repeat} onChange={event => setRepeat(event.target.value as ScheduleRepeat | 'once')}>
+              <option value="once">Run once, now</option>
+              <option value="hourly">Every hour</option>
+              <option value="daily">Every day</option>
+              <option value="weekdays">Every weekday</option>
+              <option value="weekly">Every week</option>
+            </select>
+          </label>
+          {repeat === 'weekly' && <label>Day
+            <select value={day} onChange={event => setDay(Number(event.target.value))}>
+              {dayNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
+            </select>
+          </label>}
+          {repeat !== 'once' && <label>{repeat === 'hourly' ? 'Minute past the hour' : 'Time'}
+            <input type="time" value={time} required onChange={event => setTime(event.target.value)}/>
+          </label>}
+          {repeat !== 'once' && <p className="hint fleet-wide">Schedules run while Orbit is open. A run missed while it was closed starts when Orbit opens, if it was due in the last 24 hours. A run is skipped while the previous one is unfinished.</p>}
+        </div>
         <label className="fleet-wide">Goal
           <textarea rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
-          <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => void run(() => window.orbit.fleetCreateTask({
-            title, goal, model, provider: taskProvider, maxTurns,
-            ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
-            ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
-          }), () => {
-            setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection('tasks');
-          })}>Start task</button>
+          <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
+            const input = {
+              title, goal, model, provider: taskProvider, maxTurns,
+              ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
+              ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
+            };
+            const done = () => { setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
+            if (repeat === 'once') void run(() => window.orbit.fleetCreateTask(input), done);
+            else void run(() => window.orbit.fleetCreateSchedule({ ...input, repeat, time, ...(repeat === 'weekly' ? { day } : {}) }), done);
+          }}>{repeat === 'once' ? 'Start task' : 'Save schedule'}</button>
         </div>
       </div>
     </section>}
@@ -299,6 +336,33 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           })}
         </li>)}
       </ul>}
+    </section>}
+
+    {section === 'schedules' && <section className="fleet-tasks fleet-schedules" aria-label="Schedules">
+      <div className="section-label"><div><h2>Schedules</h2><p>Each run starts an ordinary fleet task with the same goal, model and folder. Schedules run while Orbit is open.</p></div></div>
+      {!snapshot && !loadError && <p className="fleet-note" role="status">Loading schedules...</p>}
+      {snapshot && !schedules.length && <p className="fleet-note">No schedules yet. Choose New task, pick how often it repeats, then choose Save schedule.</p>}
+      {schedules.map(schedule => {
+        const last = schedule.runs.at(-1);
+        return <article key={schedule.id} className={'fleet-task ' + (schedule.enabled ? 'idle' : 'done')}>
+          <header>
+            <div className="fleet-task-title"><strong>{schedule.title}</strong>
+              <small>{describeRepeat(schedule)} · {schedule.enabled ? 'Next run ' + formatRunTime(schedule.nextRun, now) : 'Off'}</small>
+              <small>{schedule.task.model}{schedule.task.budgetHours ? ` · ${schedule.task.budgetHours} h budget per run` : ''}{schedule.task.workspace ? (schedule.task.separate ? ' · Separate copy of ' : ' · ') + schedule.task.workspace : ''}</small>
+            </div>
+            <span className="fleet-row-actions">
+              <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetScheduleControl(schedule.id, 'run'))}>Run now</button>
+              <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetScheduleControl(schedule.id, schedule.enabled ? 'disable' : 'enable'))}>{schedule.enabled ? 'Turn off' : 'Turn on'}</button>
+              <button className="secondary" disabled={busy} title="Tasks this schedule started stay in Tasks" onClick={() => void run(() => window.orbit.fleetScheduleControl(schedule.id, 'remove'))}>Remove</button>
+            </span>
+          </header>
+          {last ? <p className={'fleet-run ' + last.result}>Last run {formatRunTime(last.at, now)}: {runLabels[last.result]}{last.note ? '. ' + last.note : '.'}</p>
+            : <p className="fleet-run">No runs yet.</p>}
+          {schedule.runs.length > 1 && <details className="fleet-runs"><summary>Run history ({schedule.runs.length})</summary>
+            <ol>{[...schedule.runs].reverse().map(item => <li key={item.at + item.result}>{formatRunTime(item.at, now)} · {runLabels[item.result]}{item.note ? ' · ' + item.note : ''}</li>)}</ol>
+          </details>}
+        </article>;
+      })}
     </section>}
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
