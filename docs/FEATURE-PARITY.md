@@ -94,7 +94,7 @@ This table lists the features and customization options in three tools, and wher
 | Feature | Codex | Claude Code | Cline | Orbit | Notes |
 | --- | --- | --- | --- | --- | --- |
 | Lifecycle hooks | `hooks` (inline) | 34 events | `.cline/hooks` | done | Trusted PreToolUse and Stop commands with JSON input, timeouts and configuration change detection. |
-| Skills (folders with SKILL.md) | yes | yes | yes | skipped | Automatic skill discovery would need its own trust and loading rules. Custom commands cover explicit prompts. |
+| Skills (folders with SKILL.md) | yes | yes | yes | partial | Explicit skills only: `.orbit/skills/<name>/SKILL.md` in a task folder and a personal `skills` folder. Chosen from the `/` menu for one message. No automatic loading and no bundled scripts are run. |
 | Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | skipped | Saved prompts can describe a sequence. A resumable workflow runner needs separate persistence and permission controls. |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |

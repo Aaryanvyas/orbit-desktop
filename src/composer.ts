@@ -10,6 +10,8 @@ export interface SlashCommand {
   /** Built-in commands that only make sense in a task with a folder. */
   task?: boolean;
   hint?: string;
+  /** Set for a skill folder. Skills are only used when chosen; Orbit never loads them on its own. */
+  skill?: boolean;
 }
 
 export const commandLimits = { files: 60, bytes: 16_000, description: 120 } as const;
@@ -98,6 +100,53 @@ export function mergeCommands(personal: readonly SlashCommand[], workspace: read
   const merged = new Map<string, SlashCommand>();
   for (const command of [...personal, ...workspace]) if (!builtIn.has(command.name)) merged.set(command.name, command);
   return [...merged.values()].sort((a, b) => a.name.localeCompare(b.name));
+}
+
+export const skillLimits = { folders: 40, bytes: 32_000, description: 200 } as const;
+
+/** Reads `key: value` pairs from simple YAML front matter, including quoted values and `>` or `|` blocks. */
+export function frontMatter(header: string) {
+  const values: Record<string, string> = {};
+  const lines = header.split('\n');
+  for (let index = 0; index < lines.length; index++) {
+    const match = /^([A-Za-z][\w-]*):[ \t]*(.*)$/.exec(lines[index]);
+    if (!match) continue;
+    let value = match[2].trim();
+    if (/^[>|][+-]?$/.test(value)) {
+      const block: string[] = [];
+      while (index + 1 < lines.length && (/^[ \t]/.test(lines[index + 1]) || !lines[index + 1].trim())) block.push(lines[++index].trim());
+      value = block.filter(Boolean).join(value.startsWith('>') ? ' ' : '\n');
+    } else value = value.replace(/^(["'])(.*)\1$/, '$2');
+    values[match[1].toLowerCase()] = value;
+  }
+  return values;
+}
+
+/**
+ * Reads a SKILL.md file. The folder name is the command name unless the front matter gives a valid `name`.
+ * The body becomes instructions for the one turn where the skill is chosen.
+ */
+export function parseSkillFile(folderName: string, source: Exclude<CommandSource, 'built-in'>, text: string): SlashCommand | undefined {
+  if (text.length > skillLimits.bytes) return undefined;
+  let body = text.replace(/\r\n/g, '\n').trimStart();
+  const front = /^---\n([\s\S]*?)\n---(?:\n|$)/.exec(body);
+  const fields = front ? frontMatter(front[1]) : {};
+  if (front) body = body.slice(front[0].length);
+  body = body.trim();
+  const declared = fields.name?.trim().toLowerCase();
+  const name = declared && commandNamePattern.test(declared) ? declared : folderName.toLowerCase();
+  if (!body || !commandNamePattern.test(name)) return undefined;
+  const description = (fields.description?.trim() || body.split('\n')[0]).replace(/\s+/g, ' ').slice(0, skillLimits.description);
+  return { name, source, skill: true, description,
+    body: 'Use the "' + name + '" skill for this request. Follow its instructions:\n\n' + body };
+}
+
+/** Adds skills to the custom commands. A command or built-in with the same name keeps it; project skills win over personal ones. */
+export function mergeSkills(commands: readonly SlashCommand[], personal: readonly SlashCommand[], workspace: readonly SlashCommand[]) {
+  const taken = new Set([...builtInCommands, ...commands].map(command => command.name));
+  const skills = new Map<string, SlashCommand>();
+  for (const skill of [...personal, ...workspace]) if (!taken.has(skill.name)) skills.set(skill.name, skill);
+  return [...commands, ...skills.values()].sort((a, b) => a.name.localeCompare(b.name));
 }
 
 /** Orders file paths for the @ picker: name starts with the query, then path contains it, then letters in order. */
