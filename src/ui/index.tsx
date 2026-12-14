@@ -10,7 +10,8 @@ import { EmptyChat } from './empty-chat';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { DraftCache, draftSlot } from './draft-cache';
-import { AttachmentList, DropOverlay, ImageViewer, SentAttachments, useUploads } from './uploads';
+import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttachments, useUploads } from './uploads';
+import { copyWith } from './copy-status';
 import { BranchArrows, CopyMessage, RetryMenu, RewindMenu } from './message-actions';
 import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } from '../rewind';
 import { ComparisonView } from './comparison-view';
@@ -22,7 +23,7 @@ import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
 import { ErrorNote } from './error-note';
-import { friendlyError } from '../friendly-error';
+import { copyFailedMessage, friendlyError } from '../friendly-error';
 
 /** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
 function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
@@ -813,8 +814,8 @@ function App() {
     return true;
   }
   async function copyCanvas(text: string) {
-    const result = await window.orbit.copy(text);
-    if (result.ok) setToast({ text: 'Copied' }); else setStatus(result.error);
+    if (await copyWith(window.orbit.copy, text) === 'done') setToast({ text: 'Copied' });
+    else setStatus(copyFailedMessage);
   }
   async function showUpload(file: Attachment) {
     if (file.kind === 'image') { setViewImage(file); return; }
@@ -847,6 +848,8 @@ function App() {
       dragDepth.current = 0;
       setDropping(false);
       const files = Array.from(event.dataTransfer?.files ?? []);
+      // Folders must be found while the drop event lasts; their size alone can look like a file's.
+      markDroppedFolders(event.dataTransfer?.items, files);
       void addUploads(files);
     };
     const paste = (event: ClipboardEvent) => {

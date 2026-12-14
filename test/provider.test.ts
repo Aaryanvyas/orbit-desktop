@@ -141,7 +141,7 @@ it('explains a wrong endpoint and a closed loopback listener', async () => {
   await new Promise<void>(resolve => { server!.close(() => resolve()); server!.closeAllConnections(); });
   server = undefined;
   await expect(streamChat(connection, undefined, [], AbortSignal.timeout(1000), () => {}))
-    .rejects.toThrow("Can't reach Mock. Make sure it's running, then try again.");
+    .rejects.toThrow('Nothing answered at Mock. If it runs on this PC, start it, then try again.');
 });
 
 it('handles hosted-style unauthorized replies through a loopback test double', async () => {
@@ -179,7 +179,7 @@ it.each(['eof', 'disconnect', 'broken'])('keeps the visible words on %s and repo
   });
   const words: string[] = [];
   await expect(streamChat(connection, undefined, [], AbortSignal.timeout(2000), word => { words.push(word); sever?.(); }))
-    .rejects.toThrow('The reply stopped early.');
+    .rejects.toThrow('The reply was cut off before it finished. Choose Try again for a full reply.');
   expect(words.join('')).toBe('First words');
 });
 

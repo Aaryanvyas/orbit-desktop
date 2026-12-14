@@ -19,8 +19,66 @@ const networkCodes: Record<string, (name: string, title: string) => string> = {
   EAI_AGAIN: name => `Orbit couldn't reach ${name}. Check your connection and try again.`,
   ENETUNREACH: name => `Orbit couldn't reach ${name}. Check your connection and try again.`,
   EHOSTUNREACH: name => `Orbit couldn't reach ${name}. Check your connection and try again.`,
-  CERT_HAS_EXPIRED: name => `Orbit couldn't make a secure connection to ${name}. Check the address in ${connectionSettings}.`,
+  CERT_HAS_EXPIRED: name => `Orbit couldn't make a secure connection to ${name} because its certificate has expired. Check the address in ${connectionSettings}.`,
 };
+
+const certificateCodes = new Set(['UNABLE_TO_VERIFY_LEAF_SIGNATURE', 'SELF_SIGNED_CERT_IN_CHAIN', 'DEPTH_ZERO_SELF_SIGNED_CERT',
+  'UNABLE_TO_GET_ISSUER_CERT', 'UNABLE_TO_GET_ISSUER_CERT_LOCALLY', 'CERT_NOT_YET_VALID', 'CERT_UNTRUSTED', 'CERT_REJECTED',
+  'CERT_SIGNATURE_FAILURE', 'ERR_TLS_CERT_ALTNAME_INVALID', 'ERR_SSL_WRONG_VERSION_NUMBER', 'EPROTO']);
+
+/** Chromium's net error names, as Electron's net module reports them, mapped to Node's codes. */
+const chromiumCodes: Record<string, string> = {
+  CONNECTION_REFUSED: 'ECONNREFUSED', CONNECTION_RESET: 'ECONNRESET', CONNECTION_CLOSED: 'ECONNRESET',
+  NAME_NOT_RESOLVED: 'ENOTFOUND', NAME_RESOLUTION_FAILED: 'ENOTFOUND', INTERNET_DISCONNECTED: 'ENETUNREACH',
+  ADDRESS_UNREACHABLE: 'EHOSTUNREACH', CONNECTION_TIMED_OUT: 'ETIMEDOUT', TIMED_OUT: 'ETIMEDOUT',
+  CERT_DATE_INVALID: 'CERT_HAS_EXPIRED', CERT_AUTHORITY_INVALID: 'CERT_UNTRUSTED', CERT_COMMON_NAME_INVALID: 'CERT_UNTRUSTED',
+};
+
+/** The low-level code behind a failed request, read from the error, its causes or a net:: name in its text. */
+function reachCode(error: unknown): string | undefined {
+  const code = codeOf(error);
+  if (code) return code;
+  for (let current = error, depth = 0; current && depth < 4; depth += 1) {
+    const net = textOf(current).match(/\bnet::ERR_([A-Z_]+)/)?.[1];
+    if (net) return chromiumCodes[net] ?? 'ERR_' + net;
+    const named = textOf(current).match(/\b(ECONN[A-Z]+|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|EHOSTUNREACH|ENETUNREACH|CERT_[A-Z_]+|UNABLE_TO_[A-Z_]+|[A-Z_]*SELF_SIGNED[A-Z_]*)\b/)?.[1];
+    if (named) return named;
+    current = current && typeof current === 'object' ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return undefined;
+}
+
+function proxyFailure(error: unknown, code: string | undefined): boolean {
+  if (code && /PROXY|TUNNEL/.test(code)) return true;
+  for (let current = error, depth = 0; current && depth < 4; depth += 1) {
+    if (/\bproxy\b|\b407\b|\btunnel(?:ing)?\b/i.test(textOf(current))) return true;
+    const status = current && typeof current === 'object' ? (current as { statusCode?: unknown }).statusCode : undefined;
+    if (status === 407) return true;
+    current = current && typeof current === 'object' ? (current as { cause?: unknown }).cause : undefined;
+  }
+  return false;
+}
+
+/**
+ * A specific message for a request that never got an answer: a proxy, a certificate, a refused
+ * connection, a name that didn't resolve, a timeout or a dropped connection. Undefined when the
+ * error says nothing about why, so the caller can fall back to its general line.
+ */
+export function reachErrorMessage(error: unknown, name = 'the model server'): string | undefined {
+  const title = name.charAt(0).toUpperCase() + name.slice(1);
+  const code = reachCode(error);
+  if (proxyFailure(error, code)) {
+    return `A proxy on your network blocked the connection to ${name}. Check your proxy settings, then try again.`;
+  }
+  if (code && (certificateCodes.has(code) || /^(?:ERR_)?CERT_|SELF_SIGNED|^UNABLE_TO_VERIFY|^ERR_SSL|^ERR_TLS/.test(code))
+    && code !== 'CERT_HAS_EXPIRED') {
+    return `Orbit couldn't make a secure connection to ${name} because its certificate isn't trusted. Check the address in ${connectionSettings}, and if your network inspects traffic, its certificate.`;
+  }
+  return code ? networkCodes[code]?.(name, title) : undefined;
+}
+
+/** A calm line for a reply whose connection ended before it finished. The words that arrived stay above it. */
+export const replyCutOffMessage = 'The reply was cut off before it finished. Choose Try again for a full reply.';
 
 const fileCodes: Record<string, (thing: string, title: string) => string> = {
   ENOENT: thing => `Orbit can't find ${thing}. It may have been moved, renamed or deleted. Choose it again.`,
@@ -150,6 +208,8 @@ export function friendlyError(error: unknown, name = 'the model server'): Friend
   const code = codeOf(error) ?? raw.match(/\b(E[A-Z]{3,}|UND_ERR_[A-Z_]+|CERT_HAS_EXPIRED)\b/)?.[1];
   const byCode = code ? networkCodes[code] : undefined;
   if (byCode) return { message: byCode(name, title), detail };
+  const reach = typeof error === 'object' && error !== null && reachCode(error) ? reachErrorMessage(error, name) : undefined;
+  if (reach) return { message: reach, detail };
   const byFile = code ? fileCodes[code] : undefined;
   if (byFile) return { message: byFile('the file', 'The file'), detail };
   if (code === 'EADDRINUSE') return { message: 'Another app is using the port Orbit needs. Close that app, then try again.', detail };
@@ -272,7 +332,7 @@ export function connectionTestMessage(error: unknown, provider: string, model = 
   if (status === 401 || status === 403 || /\b(?:API key|unauthori[sz]ed|invalid[_ ]api[_ ]key)\b/i.test(raw)) {
     return `${provider} turned down the API key. Check the API key field, then test again.`;
   }
-  if (status === 404 || code === 'ENOTFOUND' || /couldn't find the model server|did not return an OpenAI-compatible model list/i.test(raw)) {
+  if (status === 404 || code === 'ENOTFOUND' || /couldn't find the model server|^Orbit couldn't find |did not return an OpenAI-compatible model list/i.test(raw)) {
     return `${provider} didn't answer at that address. ${local ? `${address} the default port` : 'Check the Base URL field'}, then test again.`;
   }
   if (code === 'ETIMEDOUT' || /UND_ERR_.*TIMEOUT/.test(code) || /\btook too long\b|\btimed? ?out\b|\bTimeoutError\b/i.test(raw)) {

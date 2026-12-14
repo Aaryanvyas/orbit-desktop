@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
 import { historyNotice } from '../history-notice';
-import { fileErrorMessage, friendlyError, mainProblemMessage, networkErrorMessage, rendererGoneMessage, rendererUnresponsiveMessage,
+import { fileErrorMessage, friendlyError, mainProblemMessage, reachErrorMessage, rendererGoneMessage, rendererUnresponsiveMessage,
   rewindErrorMessage, screenErrorMarker } from '../friendly-error';
 import { whatsNewDecision } from '../whats-new';
 import { defaultData, maskKey, SaveError, Storage, type HistoryStartup } from './storage';
@@ -824,7 +824,7 @@ function channel(channelName: string, handle: (...args: unknown[]) => unknown, u
     try { return { ok: true, value: await handle(...args) }; }
     catch (error) {
       if (error instanceof Error && !('code' in error)) return { ok: false, error: error.message };
-      return { ok: false, error: networkErrorMessage(error) ?? fileErrorMessage(error) ?? 'Orbit could not complete this operation. Try again.' };
+      return { ok: false, error: reachErrorMessage(error) ?? fileErrorMessage(error) ?? 'Orbit could not complete this operation. Try again.' };
     }
   });
 }
