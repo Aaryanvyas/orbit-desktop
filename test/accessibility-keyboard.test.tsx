@@ -116,7 +116,7 @@ describe('error and status announcements', () => {
     expect(source('projects.tsx')).toContain('<ErrorNote error={error}/>');
     expect(source('library.tsx')).toContain('<ErrorNote error={status}/>');
     expect(source('error-note.tsx')).toContain('role="alert"');
-    expect(source('quick-panel.tsx')).toMatch(/className="reply-error" role="alert"/);
+    expect(source('quick-panel.tsx')).toContain('<ErrorNote error={error || reply?.error || \'\'} name={info.model} className="reply-error"/>');
   });
 
   it('keeps the streaming quick reply polite and quiet until it is done', () => {

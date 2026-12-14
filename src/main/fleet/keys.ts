@@ -3,10 +3,16 @@ import type { ProviderKind } from '../../shared';
 import { fleetLimits, type FleetKey, type FleetKeyState } from '../../fleet-types';
 
 /** What happened when a key was used. The pool uses it to schedule the next request. */
+/** Why Orbit turned a key off, written for the Keys list. */
+export const keyNotes = {
+  rejected: 'The provider rejected this key. Check it, then choose Turn on.',
+  noCredit: 'This key is out of credit. Add credit with the provider, then choose Turn on.',
+};
+
 export type KeyOutcome =
   | { kind: 'ok'; tokens: number }
   | { kind: 'rate-limited'; retryAfterMs?: number }
-  | { kind: 'rejected' }
+  | { kind: 'rejected'; credit?: boolean }
   | { kind: 'failed' }
   | { kind: 'released' };
 
@@ -20,6 +26,7 @@ const maxRetryAfterMs = 60 * 60_000;
 export function classifyStatus(status: number | undefined, retryAfter?: string | null, now = Date.now()): KeyOutcome {
   if (status === 429) return { kind: 'rate-limited', retryAfterMs: retryAfterMs(retryAfter ?? undefined, now) };
   if (status === 401 || status === 403) return { kind: 'rejected' };
+  if (status === 402) return { kind: 'rejected', credit: true };
   return { kind: 'failed' };
 }
 
@@ -214,7 +221,7 @@ export class KeyPool {
       }
       case 'rejected':
         record.enabled = false;
-        record.disabledReason = 'The provider rejected this key. Check it, then enable it again.';
+        record.disabledReason = outcome.credit ? keyNotes.noCredit : keyNotes.rejected;
         record.cooldownUntil = undefined;
         break;
       case 'failed':

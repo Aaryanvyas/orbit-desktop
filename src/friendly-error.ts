@@ -92,6 +92,7 @@ export function mcpErrorMessage(server: string, failure: McpFailure): string {
 /** A friendly sentence for an HTTP status from a model provider. */
 export function statusMessage(status: number, name = 'The model server'): string {
   if (status === 401 || status === 403) return `${name} turned down the API key. Check it in ${connectionSettings}.`;
+  if (status === 402) return `${name} says this key is out of credit. Add credit with the provider or use another key.`;
   if (status === 404) return `Couldn't find the model server at that address. Check the address and model in ${connectionSettings}.`;
   if (status === 408 || status === 504) return `${name} took too long to respond. Try again in a moment.`;
   if (status === 429) return `${name} says you've hit a limit. Wait a minute, then try again.`;
@@ -150,10 +151,38 @@ export function friendlyError(error: unknown, name = 'the model server'): Friend
   if (/^(?:fetch failed|failed to fetch|network ?error|load failed|socket hang up)\.?$/i.test(raw)) {
     return { message: `Orbit couldn't reach ${name}. Check your connection and try again.`, detail };
   }
+  if (/\b(?:insufficient_quota|quota exceeded|exceeded your current quota|credit balance is too low|out of credits?|payment required)\b/i.test(raw)) {
+    return { message: statusMessage(402, title), detail };
+  }
+  if (/\b(?:rate[ _-]?limit(?:ed)?|too many requests)\b/i.test(raw)) return { message: statusMessage(429, title), detail };
   const httpStatus = raw.match(/\b(?:status|HTTP)\s*:?\s*(4\d\d|5\d\d)\b/i)?.[1];
   if (httpStatus) return { message: statusMessage(Number(httpStatus), title), detail };
   if (!raw || /^\s*at\s|\n\s+at\s/.test(raw) || raw.length > 400) {
     return { message: 'Something went wrong. Try again, and if it keeps happening, check the details.', detail };
   }
   return { message: raw };
+}
+
+export type HookFailure = 'timeout' | 'exit' | 'missing' | 'output';
+
+/** A calm message for a project hook that failed, saying the step was stopped and where to look. */
+export function hookErrorMessage(failure: HookFailure, timeoutMs?: number): string {
+  switch (failure) {
+    case 'timeout': {
+      const seconds = timeoutMs ? Math.max(1, Math.round(timeoutMs / 1000)) : undefined;
+      return `A project hook took longer than ${seconds ? `${seconds} s` : 'its timeout'}, so Orbit stopped this step. Raise the timeout in Task controls or make the hook faster.`;
+    }
+    case 'exit': return 'A project hook failed, so Orbit stopped this step. Check its command in Task controls, then try again.';
+    case 'missing': return 'A project hook could not start because its program was not found. Check its command in Task controls.';
+    case 'output': return 'A project hook sent a reply Orbit could not read. It must print JSON or nothing. Check its command in Task controls.';
+  }
+}
+
+/** A calm message for a sub-agent that could not finish, naming it and saying what to do next. */
+export function subagentErrorMessage(name: string, error: unknown): FriendlyError {
+  const { message, detail } = friendlyError(error, name);
+  const raw = textOf(error).trim();
+  const title = name.charAt(0).toUpperCase() + name.slice(1);
+  if (message === raw) return { message: `${title} could not finish. ${raw.replace(/([^.?])$/, '$1.')}` };
+  return { message, detail };
 }

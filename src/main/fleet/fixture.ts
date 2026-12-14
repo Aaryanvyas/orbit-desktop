@@ -7,7 +7,7 @@ export function fleetFixture(now: number): { keys: PoolRecord[]; tasks: FleetTas
     { id: 'fx-key-1', provider: 'openai', label: 'OpenAI 1', mask: '••••7Q2x', fingerprint: 'fx1', enabled: true, requests: 46, tokens: 182_400, rateLimits: 0, failures: 0, lastUsed: now - 40_000 },
     { id: 'fx-key-2', provider: 'openai', label: 'OpenAI 2', mask: '••••Lm9a', fingerprint: 'fx2', enabled: true, requests: 39, tokens: 150_900, rateLimits: 2, failures: 0, lastUsed: now - 90_000, cooldownUntil: now + 42_000 },
     { id: 'fx-key-3', provider: 'openrouter', label: 'OpenRouter 1', mask: '••••pW04', fingerprint: 'fx3', enabled: true, requests: 12, tokens: 61_200, rateLimits: 0, failures: 0, lastUsed: now - 10_000 },
-    { id: 'fx-key-4', provider: 'anthropic', label: 'Anthropic 1', mask: '••••c8Kd', fingerprint: 'fx4', enabled: false, disabledReason: 'The provider rejected this key. Check it, then enable it again.', requests: 0, tokens: 0, rateLimits: 0, failures: 0 },
+    { id: 'fx-key-4', provider: 'anthropic', label: 'Anthropic 1', mask: '••••c8Kd', fingerprint: 'fx4', enabled: false, disabledReason: 'The provider rejected this key. Check it, then choose Turn on.', requests: 0, tokens: 0, rateLimits: 0, failures: 0 },
   ];
   const base = {
     provider: 'openai' as const, model: 'gpt-5-mini', maxTurns: 40, healthNote: '', interventions: 0, stalls: 0, consecutiveErrors: 0,
