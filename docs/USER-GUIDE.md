@@ -66,6 +66,8 @@ Use Ctrl+K for the palette, Ctrl+N for chat, Ctrl+Shift+N for a task, and Ctrl+L
 
 To underline misspelled words as you type, turn on **Check spelling as I type** in Settings > Appearance. It uses the Windows spell checker on this computer. Right-click an underlined word for suggestions, or to add it to the dictionary.
 
+If you prefer Vim, turn on **Vim keys in the message box** in the same place. Escape switches to Normal mode, where keys such as h, j, k, l, w, b, x, dd, dw and cw move and edit, and the caption says **Normal mode**. Press i, a, A or o to type again. Enter still sends, and the next message starts in Insert mode.
+
 The Library accepts Orbit Android prompts, personas, and chat backups.
 
 ## Use Orbit from your phone
