@@ -490,7 +490,7 @@ button, summary { transition: background-color 120ms var(--easing), color 120ms 
 .model-chip span { min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .model-chip svg { flex:none; color:var(--muted); }
 .model-chip:hover,.model-chip[aria-expanded=true] { background:var(--surface-2); }
-.flyout { position:absolute; top:100%; right:0; border:1px solid var(--line); width:232px; padding:6px;
+.flyout { position:absolute; top:100%; right:0; border:1px solid var(--line); width:232px; max-width:calc(100vw - 16px); padding:6px;
   background:var(--surface); border-radius:14px; z-index:15; box-shadow:var(--menu-shadow);
   animation:menu-in 180ms var(--easing); }
 @keyframes menu-in { from { opacity:0; transform:translateY(-4px); } to { opacity:1; transform:translateY(0); } }
@@ -553,6 +553,9 @@ button, summary { transition: background-color 120ms var(--easing), color 120ms 
     background:Highlight; color:HighlightText; border:1px solid Highlight; forced-color-adjust:none;
   }
   .primary:disabled,.send-button:disabled { background:Canvas; color:GrayText; border-color:GrayText; opacity:1; }
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="color"]), select, textarea,
+  .composer, .secondary, .danger, .destructive, .skip-workspace { border:1px solid ButtonText; }
+  .composer textarea { border:0; }
   .diff-row.added,.diff-row.removed { border-inline-start:2px solid Highlight; }
   button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible,
   a:focus-visible, [tabindex]:focus-visible, .approval-actions button:focus {
@@ -1009,7 +1012,7 @@ button.context-ring { padding:0; width:24px; height:24px; }
   padding:7px 10px; max-width:100%; min-width:0; width:auto;
 }
 .task-controls input[type=checkbox] { width:16px; height:16px; accent-color:var(--accent-fill); }
-.task-controls input:not([type=checkbox]) { width:210px; }
+.task-controls input:not([type=checkbox]) { width:210px; max-width:100%; }
 .task-controls .primary { margin-top:6px; }
 .continuation { display:block; color:var(--accent); margin-bottom:6px; }
 .watch-status { display:flex; align-items:baseline; gap:8px; flex-wrap:wrap; margin:0 0 8px; color:var(--muted); line-height:1.5; font-size:13px; }
