@@ -224,16 +224,20 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           {zoomLevels.map(value => <button key={value} onClick={() => void zoom(value)} aria-pressed={(data.zoom ?? 1) === value}
             className={(data.zoom ?? 1) === value ? 'selected' : ''}>{value * 100}%</button>)}
         </div></div>
-        <label className="checkbox"><input type="checkbox" checked={Boolean(data.spellcheck)} onChange={event => {
-          const value = event.target.checked;
-          void window.orbit.spellcheck(value).then(result => result.ok ? update({ ...data, spellcheck: value }) : setNotice(result.error));
-        }}/> Check spelling as I type</label>
-        <p className="muted font-note">Uses the Windows spell checker on this computer. Right-click an underlined word for suggestions.</p>
-        <label className="checkbox"><input type="checkbox" checked={Boolean(data.vimKeys)} onChange={event => {
-          const value = event.target.checked;
-          void window.orbit.vimKeys(value).then(result => result.ok ? update({ ...data, vimKeys: value }) : setNotice(result.error));
-        }}/> Vim keys in the message box</label>
-        <p className="muted font-note">Escape switches to Normal mode for moving and editing with keys such as h, j, k, l, w, b, x and dd. Press i to type again.</p>
+        <div className="settings-toggle">
+          <label className="checkbox"><input type="checkbox" checked={Boolean(data.spellcheck)} onChange={event => {
+            const value = event.target.checked;
+            void window.orbit.spellcheck(value).then(result => result.ok ? update({ ...data, spellcheck: value }) : setNotice(result.error));
+          }}/> Check spelling as I type</label>
+          <p className="muted font-note">Uses the Windows spell checker on this computer. Right-click an underlined word for suggestions.</p>
+        </div>
+        <div className="settings-toggle">
+          <label className="checkbox"><input type="checkbox" checked={Boolean(data.vimKeys)} onChange={event => {
+            const value = event.target.checked;
+            void window.orbit.vimKeys(value).then(result => result.ok ? update({ ...data, vimKeys: value }) : setNotice(result.error));
+          }}/> Vim keys in the message box</label>
+          <p className="muted font-note">Escape switches to Normal mode for moving and editing with keys such as h, j, k, l, w, b, x and dd. Press i to type again.</p>
+        </div>
       </section>
       <Personal data={data} update={update}/>
       <Memory data={data} update={update}/>
