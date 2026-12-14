@@ -151,7 +151,7 @@ export class FleetService {
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
-    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown }): Promise<FleetTask> {
+    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown }): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
     const provider = input.provider === 'any' ? 'any' : input.provider;
     if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
@@ -171,6 +171,7 @@ export class FleetService {
       ...(workspace ? { workspace: workspace.directory, workspaceId: workspace.id } : {}),
       ...(typeof input.title === 'string' ? { title: input.title } : {}),
       ...(typeof input.maxTurns === 'number' ? { maxTurns: input.maxTurns } : {}),
+      ...(typeof input.budgetHours === 'number' ? { budgetHours: input.budgetHours } : {}),
     };
     return this.#fleet.create(create);
   }

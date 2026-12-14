@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import type { ProviderKind } from '../../shared';
-import { fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn } from '../../fleet-types';
+import { budgetFromHours, budgetUsedNote, fleetLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
@@ -58,7 +58,12 @@ export interface CreateTaskInput {
   workspace?: string;
   workspaceId?: string;
   autonomy?: FleetAutonomy;
+  /** Optional time budget in hours (0.1 to 72). Absent or zero means no budget. */
+  budgetHours?: number;
 }
+
+/** A tick that arrives much later than expected (for example after sleep) counts at most this much budget time. */
+const maxBudgetStepMs = 60_000;
 
 /** What one turn produced beyond its text: a tool result to show the model, or a step that needs the owner. */
 export interface TurnOutcome {
@@ -93,6 +98,8 @@ export class Fleet {
   readonly #controllers = new Map<string, AbortController>();
   readonly #flights = new Map<string, Promise<void>>();
   readonly #listeners = new Set<() => void>();
+  /** When each budgeted, active task was last charged. Kept in memory only. */
+  readonly #budgetMarks = new Map<string, number>();
   #concurrency: number;
   #timer?: ReturnType<typeof setInterval>;
 
@@ -136,6 +143,7 @@ export class Fleet {
     if (goal.length > fleetLimits.maxGoalLength) throw new Error(`The goal is longer than ${fleetLimits.maxGoalLength} characters.`);
     const now = this.#clock();
     const maxTurns = Math.min(Math.max(Math.floor(input.maxTurns ?? fleetLimits.defaultTurns), 1), fleetLimits.maxTurns);
+    const budgetMs = budgetFromHours(input.budgetHours);
     const task: FleetTask = {
       id: randomUUID(),
       title: (input.title ?? '').trim().slice(0, fleetLimits.maxTitleLength) || goal.split('\n')[0].slice(0, 60),
@@ -145,6 +153,7 @@ export class Fleet {
       ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
       autonomy: input.autonomy ?? 'review',
       maxTurns,
+      ...(budgetMs ? { budgetMs, budgetUsedMs: 0 } : {}),
       status: 'queued',
       health: 'healthy',
       healthNote: '',
@@ -190,6 +199,9 @@ export class Fleet {
     task.interventions = 0;
     task.stalls = 0;
     task.consecutiveErrors = 0;
+    // Each Resume grants a fresh time budget.
+    if (task.budgetMs) task.budgetUsedMs = 0;
+    this.#budgetMarks.delete(id);
     task.pendingNudge ||= task.turns.length ? nudges.next : nudges.start;
     this.#save(task);
     this.#notify();
@@ -240,6 +252,7 @@ export class Fleet {
   /** One scheduling pass: monitor running tasks, then start as many queued tasks as keys allow. */
   tick() {
     const now = this.#clock();
+    this.#chargeBudgets(now);
     for (const [id, controller] of this.#controllers) {
       const task = this.#tasks.get(id);
       if (!task || controller.signal.aborted) continue;
@@ -300,6 +313,29 @@ export class Fleet {
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /** Charge active time to each budgeted task, and pause any task whose budget is used up. */
+  #chargeBudgets(now: number) {
+    for (const task of this.#tasks.values()) {
+      const active = task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key';
+      if (!task.budgetMs || !active) {
+        this.#budgetMarks.delete(task.id);
+        continue;
+      }
+      const mark = this.#budgetMarks.get(task.id);
+      this.#budgetMarks.set(task.id, now);
+      if (mark !== undefined) task.budgetUsedMs = (task.budgetUsedMs ?? 0) + Math.min(Math.max(now - mark, 0), maxBudgetStepMs);
+      if ((task.budgetUsedMs ?? 0) < task.budgetMs) continue;
+      task.budgetUsedMs = task.budgetMs;
+      task.status = 'paused';
+      task.health = 'healthy';
+      task.healthNote = budgetUsedNote;
+      task.retryAt = undefined;
+      this.#budgetMarks.delete(task.id);
+      this.#controllers.get(task.id)?.abort(new PauseError('budget'));
+      this.#save(task);
+    }
   }
 
   #markWaiting(task: FleetTask, now: number) {

@@ -67,6 +67,10 @@ export interface FleetTask {
   question?: string;
   approval?: FleetApproval;
   maxTurns: number;
+  /** Optional time budget in milliseconds. Absent means no limit. */
+  budgetMs?: number;
+  /** Active time used from the current budget. Reset to zero on Resume. */
+  budgetUsedMs?: number;
   status: FleetTaskStatus;
   health: FleetHealth;
   healthNote: string;
@@ -114,4 +118,24 @@ export const fleetLimits = {
   maxGoalLength: 8000,
   maxTitleLength: 120,
   maxKeyLength: 512,
+  minBudgetHours: 0.1,
+  maxBudgetHours: 72,
 } as const;
+
+/** The plain note shown when a task pauses because its time budget ran out. */
+export const budgetUsedNote = 'Time budget used.';
+
+/** Milliseconds left in a task's time budget, or undefined when it has none. */
+export function budgetRemainingMs(task: Pick<FleetTask, 'budgetMs' | 'budgetUsedMs'>): number | undefined {
+  if (!task.budgetMs) return undefined;
+  return Math.max(0, task.budgetMs - (task.budgetUsedMs ?? 0));
+}
+
+/** Turn an hours value into a budget in milliseconds, clamped to the allowed range. Undefined means no budget. */
+export function budgetFromHours(hours: unknown): number | undefined {
+  if (hours === undefined || hours === null || hours === '') return undefined;
+  if (typeof hours !== 'number' || !Number.isFinite(hours)) throw new Error('Enter the time budget in hours.');
+  if (hours <= 0) return undefined;
+  const clamped = Math.min(Math.max(hours, fleetLimits.minBudgetHours), fleetLimits.maxBudgetHours);
+  return Math.round(clamped * 3_600_000);
+}
