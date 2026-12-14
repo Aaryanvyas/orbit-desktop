@@ -65,3 +65,20 @@ it('hides with Escape and discards the hidden draft after five minutes', async (
     expect(send).toHaveBeenCalledWith('orbit:quickReset');
   } finally { quick.close(); vi.useRealTimers(); }
 });
+
+it('sizes a zoomed draft once, including after reopening and resetting zoom', async () => {
+  const quick = new QuickWindow();
+  try {
+    const window = (await quick.show('orbit://app', false))!;
+    const zoom = vi.spyOn(window.webContents, 'getZoomFactor').mockReturnValue(1.5);
+    const bounds = vi.spyOn(window, 'setBounds');
+    quick.resize(180);
+    expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ height: 270 }));
+    quick.hide();
+    await quick.show('orbit://app', false);
+    expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ height: 270 }));
+    zoom.mockReturnValue(1);
+    await quick.show('orbit://app', false);
+    expect(bounds).toHaveBeenLastCalledWith(expect.objectContaining({ height: 180 }));
+  } finally { quick.close(); }
+});

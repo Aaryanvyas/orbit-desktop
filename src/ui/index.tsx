@@ -26,11 +26,22 @@ import { ErrorNote } from './error-note';
 import { friendlyError } from '../friendly-error';
 
 /** A plain status line for one reply: Watching, Restarted, Needs you, Paused or Done. */
-function ReplyWatch({ message, settings }: { message: Message; settings: ContinuitySettings }) {
+function ReplyWatch({ message, settings, retryAt }: { message: Partial<Message>; settings: ContinuitySettings; retryAt?: number }) {
+  const [now, setNow] = useState(Date.now);
+  useEffect(() => {
+    if (!retryAt) return;
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [retryAt]);
   const watch = replyWatch({ enabled: settings.autoContinue, status: message.status, restarts: message.restarts,
-    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit, error: message.error, retryInSeconds: message.retryInSeconds, stallSeconds: settings.stallSeconds });
+    continuation: message.continuation, pausedAtLimit: message.pausedAtLimit,
+    // Plain words for provider and network failures; messages Orbit wrote itself pass through unchanged.
+    error: message.error && friendlyError(message.error).message,
+    resumed: message.resumed, budgetReached: message.budgetReached,
+    retryInSeconds: retryAt ? Math.max(1, Math.ceil((retryAt - now) / 1000)) : message.retryInSeconds, stallSeconds: settings.stallSeconds });
   if (!watch) return null;
-  return <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={watch.detail}><b>{watch.label}</b><span>{watch.detail}</span></small>;
+  return <small className={'watch-status ' + watch.tone} data-watch={watch.label}><b role="status">{watch.label}</b><span>{watch.detail}</span></small>;
 }
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
@@ -80,7 +91,7 @@ function App() {
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const sidebarResize = useRef<{ x: number; width: number }>();
   const liveSidebarWidth = useRef<number>();
-  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 800px)').matches);
+  const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 900px)').matches);
   const [active, setActive] = useState<string>();
   const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'keys' || fixture === 'new-task' || fixture === 'mcp' ? 'fleet' : fixture?.startsWith('continuity') || fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
   const [draft, setDraft] = useState('');
@@ -90,7 +101,9 @@ function App() {
   const [phoneHealth, setPhoneHealth] = useState<PhoneHealth>();
   const [modelOpen, setModelOpen] = useState(false);
   const [status, setStatus] = useState('');
-  const [pending, setPending] = useState<string>();
+  const [pendingAction, setPending] = useState<string>();
+  const [watch, setWatch] = useState<StreamEvent['watch']>();
+  useEffect(() => { if (!pendingAction) setWatch(undefined); }, [pendingAction]);
   const [waitingForModel, setWaitingForModel] = useState(false);
   const [streamText, setStreamText] = useState('');
   const [streamThinking, setStreamThinking] = useState('');
@@ -122,6 +135,7 @@ function App() {
   const [newProjectName, setNewProjectName] = useState('');
   const [newProjectColor, setNewProjectColor] = useState<ProjectColor>('stone');
   const [moveChat, setMoveChat] = useState<string>();
+  const [chatMenu, setChatMenu] = useState<HTMLDetailsElement>();
   const [toast, setToast] = useState<{ text: string; action?: () => void }>();
   const [canvas, setCanvas] = useState<CanvasItem>();
   const canvasDrafts = useRef(new Map<string, string>()); // session-only until Save; never persisted by autosave
@@ -147,6 +161,8 @@ function App() {
   const log = useRef<HTMLDivElement>(null);
   const stream = useRef({ frame: 0, text: '', thinking: '', threadId: '' });
   const thread = data.threads.find(item => item.id === active);
+  const recovering = thread?.mode === 'chat' && thread.messages.at(-1)?.status === 'streaming';
+  const pending = pendingAction ?? (recovering ? active : undefined);
   const connection = data.connections.find(item => item.id === (thread?.model ? thread.connectionId : data.activeConnection));
   const managed = data.threads.find(item => item.id === managedId);
   const project = data.projects?.find(item => item.id === (thread ? thread.projectId : openProjectId));
@@ -184,6 +200,38 @@ function App() {
   }, [searchTarget, active, view, historyStart, paintedMessages.length]);
   useEffect(() => { setShowJumpToLatest(false); }, [active, view]);
   const sidebarHidden = narrow ? !narrowSidebar : Boolean(data.sidebarCollapsed || (canvas && compact));
+  useLayoutEffect(() => {
+    setNarrowSidebar(false);
+  }, [active, projectDialog, taskDialog, paletteOpen, shortcutsOpen]);
+  useLayoutEffect(() => {
+    if (!chatMenu) return;
+    const menu = chatMenu.querySelector<HTMLElement>('.flyout');
+    const anchor = chatMenu.querySelector('summary');
+    if (sidebarHidden || !menu || !anchor || !chatMenu.isConnected) {
+      setChatMenu(undefined);
+      return;
+    }
+    // The menu is fixed to escape the scrolling history. Refit it when the project list expands.
+    const fit = () => {
+      const bottom = innerHeight - menu.offsetHeight - 12;
+      menu.style.top = Math.max(12, Math.min(bottom, anchor.getBoundingClientRect().bottom)) + 'px';
+    };
+    const dismiss = (event: Event) => {
+      if (!chatMenu.contains(event.target as Node)) chatMenu.open = false;
+    };
+    const observer = new ResizeObserver(fit);
+    observer.observe(menu);
+    fit();
+    window.addEventListener('resize', fit);
+    document.addEventListener('pointerdown', dismiss);
+    document.addEventListener('focusin', dismiss);
+    return () => {
+      observer.disconnect();
+      window.removeEventListener('resize', fit);
+      document.removeEventListener('pointerdown', dismiss);
+      document.removeEventListener('focusin', dismiss);
+    };
+  }, [chatMenu, sidebarHidden]);
   const saveReplyCode = useCallback((text: string) => void saveCode(text), []);
   const showReplyCanvas = useCallback((item: CanvasItem) => openCanvas(item), []);
   const following = useChatFollow(log, active, view, visibleMessages.length > 0 || pending === active && !!pending);
@@ -214,7 +262,7 @@ function App() {
     historyAnchor.current = undefined;
   }, [historyStart, active]);
   useEffect(() => {
-    const width = matchMedia('(max-width: 800px)');
+    const width = matchMedia('(max-width: 900px)');
     const changed = () => { setNarrow(width.matches); setNarrowSidebar(false); };
     width.addEventListener('change', changed);
     changed();
@@ -231,9 +279,17 @@ function App() {
     return () => width.removeEventListener('change', changed);
   }, []);
   useEffect(() => { if (view !== 'thread') setCanvas(undefined); }, [view]);
-  const visiblePending = Boolean(pending && pending === active);
+  const visiblePending = Boolean(pendingAction && pendingAction === active);
   const mode = thread?.mode ?? 'chat';
   const approval = thread?.steps?.find(step => step.status === 'pending');
+  useLayoutEffect(() => {
+    if (!approval || visiblePending || view !== 'thread' || opening || searchTarget || showJumpToLatest) return;
+    const review = log.current?.querySelector<HTMLElement>('[aria-label="Review decision"]')?.closest('.approval');
+    // Reveal the proposal without focusing or activating any decision. Long reviews start at the top.
+    if (review && log.current) review.scrollIntoView({
+      block: review.clientHeight > log.current.clientHeight ? 'start' : 'nearest', behavior: 'instant',
+    });
+  }, [active, approval?.id, visiblePending, view, opening]);
   const voice = useVoiceInput(!opening && !setup && !loadError && view === 'thread', active ?? '', draft, setDraft,
     () => requestAnimationFrame(() => {
       const input = compose.current;
@@ -278,6 +334,8 @@ function App() {
       setOpening(false);
       if (!result.ok) { setLoadError(result.error); return; }
       setData(result.value);
+      const resumed = result.value.threads.find(item => item.resume);
+      if (resumed) setActive(resumed.id);
       setWhatsNewAvailable(result.value.whatsNew.available);
       setUpgradedCleanly(!result.value.historyNotice);
       if (result.value.whatsNew.show) setWhatsNew('update');
@@ -313,6 +371,7 @@ function App() {
     });
     const unsubscribe = window.orbit.onStream((event: StreamEvent) => {
       if (stream.current.threadId !== event.threadId) return;
+      if (event.watch) setWatch(event.watch);
       if (event.waiting !== undefined || event.done) setWaitingForModel(event.waiting === true);
       stream.current.text += event.delta ?? '';
       stream.current.thinking += event.thinking ?? '';
@@ -605,6 +664,10 @@ function App() {
     setSearchTarget(undefined);
     if (reading) { window.speechSynthesis.cancel(); setReading(undefined); }
   }
+  function navigate(next: typeof view) {
+    setNarrowSidebar(false);
+    setView(next);
+  }
   function toggleTemporary() {
     if (thread?.temporary) {
       for (const key of canvasDrafts.current.keys()) if (key.startsWith(thread.id + ':')) canvasDrafts.current.delete(key);
@@ -614,6 +677,7 @@ function App() {
     } else void newThread('chat', false, { temporary: true });
   }
   function showProject(value: Project) {
+    setNarrowSidebar(false);
     uploadDraft.clear(true);
     switchDraft(undefined, value.id);
     setActive(undefined); setOpenProjectId(value.id); setView('thread');
@@ -667,14 +731,14 @@ function App() {
     if (result.ok) { record(result.value); setEditingMessage(undefined); }
     else setStatus(result.error);
   }
-  async function streamBranch(message: Message, call: () => Promise<Reply<Thread>>, sent = '') {
+  async function streamBranch(message: Message, call: () => Promise<Reply<Thread>>, sent = '', partial = '') {
     if (!thread || pending || approval || keeping) return;
     setComparison(undefined);
     const index = thread.messages.findIndex(turn => turn.id === message.id);
     if (index < 0) return;
-    stream.current = { frame: 0, text: '', thinking: '', threadId: thread.id };
+    stream.current = { frame: 0, text: partial, thinking: '', threadId: thread.id };
     setBranchPreview({ threadId: thread.id, index });
-    setOutgoing(sent); setOutgoingFiles([]); setStreamText(''); setStreamThinking(''); setStatus(''); setPending(thread.id);
+    setOutgoing(sent); setOutgoingFiles([]); setStreamText(partial); setStreamThinking(''); setStatus(''); setPending(thread.id);
     try {
       const result = await call();
       if (result.ok) { record(result.value); setEditingMessage(undefined); }
@@ -979,7 +1043,7 @@ function App() {
     if (result.ok) setData(previous => ({ ...previous, theme: light ? 'dark' : 'light' }));
     else setStatus(result.error);
   }
-  function focusComposer() { setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }
+  function focusComposer() { navigate('thread'); requestAnimationFrame(() => compose.current?.focus()); }
   function openChatDialog(kind: 'rename' | 'delete', item: Thread) {
     setManagedId(item.id);
     setTitleDraft(item.title);
@@ -1021,12 +1085,16 @@ function App() {
         else if (memoryDraft !== undefined) setMemoryDraft(undefined);
         else if (editingMessage) setEditingMessage(undefined);
         else if (viewImage) setViewImage(undefined);
+        else if (chatMenu?.open) {
+          chatMenu.open = false;
+          chatMenu.querySelector('summary')?.focus();
+        }
+        else if (narrow && narrowSidebar) setNarrowSidebar(false);
         else if (voice.recording) voice.stop(true);
         else if (openComparison) closeComparison();
         else if (pending && document.activeElement === compose.current) void window.orbit.stop(pending);
         else if (canvas) setCanvas(undefined);
         else if (view !== 'thread') setView('thread');
-        else if (narrow && narrowSidebar) setNarrowSidebar(false);
         else if (diffOpen || files || preview) { setDiffOpen(false); setFiles(undefined); setPreview(undefined); }
         else if (promptMenu || modelOpen || addOpen) { setPromptMenu(false); setModelOpen(false); setAddOpen(false); }
         else {
@@ -1046,7 +1114,7 @@ function App() {
       else if (!modal && action === 'attach') pickFiles();
       else if (!modal && action === 'temporary') toggleTemporary();
       else if (!modal && action === 'canvas') toggleCanvas();
-      else if (!modal && action === 'settings') setView('settings');
+      else if (!modal && action === 'settings') navigate('settings');
       else if (!modal && action === 'shortcuts') setShortcutsOpen(true);
       else if (!modal && (action === 'copy-reply' || action === 'copy-code')) {
         const replies = [...visibleMessages].reverse().filter(message => message.role === 'assistant' && message.text);
@@ -1132,6 +1200,8 @@ function App() {
       void addUploads(files);
     }}/>
     <div className="workspace">
+      {narrow && narrowSidebar && <button type="button" className="sidebar-scrim" aria-label="Close navigation"
+        onClick={() => setNarrowSidebar(false)}/>}
       {!sidebarHidden && <aside className="sidebar"
         style={{ '--sidebar-sized': (sidebarWidth ?? data.sidebarWidth ?? SIDEBAR_DEFAULT) + 'px' } as CSSProperties}>
         <div className="sidebar-brand"><div className="title-brand"><Mark/><strong>Orbit</strong></div>
@@ -1140,7 +1210,7 @@ function App() {
         <div className="sidebar-top">
           <button className="sidebar-row" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/><span>New chat</span><kbd>Ctrl N</kbd></button>
           <button className="sidebar-row" onClick={() => setPaletteOpen(true)}><Icon name="search" size={18}/><span>Search</span><kbd>Ctrl K</kbd></button>
-          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} aria-current={view === 'library' ? 'page' : undefined} onClick={() => setView('library')}><Icon name="book" size={18}/><span>Library</span></button>
+          <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Icon name="book" size={18}/><span>Library</span></button>
         </div>
         <nav className="history scroll" aria-label="Chats">
           <section><div className="projects-label"><h2>Projects</h2>
@@ -1156,7 +1226,11 @@ function App() {
           {groups.map(group => <section key={group.label}>
             <h2>{group.label}</h2>{group.chats.map(item => <div key={item.id} className={'chat-history-row' + (item.id === active && view === 'thread' ? ' active' : '')}>
               <button className="chat-history-title" title={item.title} aria-current={item.id === active && view === 'thread' ? 'page' : undefined} onClick={() => changeThread(item.id)}>{item.title}</button>
-              <details className="thread-actions"><summary aria-label="Chat actions" title="Chat actions"><Icon name="more" size={16}/></summary>
+              <details className="thread-actions" name="chat-actions" onToggle={event => {
+                const target = event.currentTarget;
+                setChatMenu(previous => target.open ? target : previous === target ? undefined : previous);
+                if (!target.open) setMoveChat(previous => previous === item.id ? undefined : previous);
+              }}><summary aria-label="Chat actions" title="Chat actions"><Icon name="more" size={16}/></summary>
                 <div className="flyout">
                   <button type="button" onClick={event => {
                     event.currentTarget.closest('details')!.open = false; void changeChatFlags(item, 'pin', !item.pinned);
@@ -1182,11 +1256,11 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
-          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => setView('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
-          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} aria-current={view === 'phone' ? 'page' : undefined} onClick={() => setView('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => navigate('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
+          <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} aria-current={view === 'phone' ? 'page' : undefined} onClick={() => navigate('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
-            <button className="icon-plain" aria-label="Settings" title="Settings" onClick={() => setView('settings')}><Icon name="gear" size={18}/></button>
+            <button className="icon-plain" aria-label="Settings" title="Settings" onClick={() => navigate('settings')}><Icon name="gear" size={18}/></button>
           </div>
         </div>
         {!narrow && <div className="sidebar-resizer" role="separator" aria-label="Resize navigation"
@@ -1249,7 +1323,9 @@ function App() {
           </div>}
         </header>
         {view === 'settings' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading settings…</div></section>}>
-          <Settings data={data} voiceMissing={voice.count === 0} update={setData} close={() => setView('thread')} runSetup={() => setSetup(true)}
+            <Settings data={data} voiceMissing={voice.count === 0}
+              update={next => setData(current => ({ ...next, threads: current.threads }))}
+              close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
           view === 'library' ? <Library data={data} update={setData} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
@@ -1268,7 +1344,7 @@ function App() {
             </div>
           </div>}
           {thread && thread.mode !== 'chat' && <TodoPanel todos={thread.todos}/>}
-          {thread && thread.mode !== 'chat' && <WorkActivity steps={thread.steps ?? []}/>}
+          {thread && thread.mode !== 'chat' && !!thread.steps?.length && <WorkActivity steps={thread.steps}/>}
           <div className="thread scroll" ref={log} onScroll={event => {
             const element = event.currentTarget;
             setShowJumpToLatest(!following.current && shouldShowJumpToLatest(element, Boolean(visibleMessages.length || visiblePending)));
@@ -1326,7 +1402,7 @@ function App() {
                       : openComparison.error ? undefined : { id: '', role: 'assistant', text: '', status: 'cancelled' }) }}
                   keep={choice => void keepComparison(choice)} keeping={keeping} close={closeComparison}
                   stop={() => void window.orbit.stop(openComparison.threadId)} save={text => void saveCode(text)} canvas={openCanvas}/>
-                : message.text || message.thinking || message.status === 'cancelled' || message.status === 'error'
+                : message.text || message.thinking || message.status === 'cancelled' || message.status === 'error' || message.status === 'streaming'
                   ? <div key={message.id} data-message-id={message.id} tabIndex={-1} className={'assistant-row' + (message.id === lastReply ? ' last-reply' : '')}
                       title={message.model} role="article" aria-label={message.model ?? thread?.model ?? connection?.model ?? 'Orbit'}>
                     <span className="assistant-marker"><Mark/>
@@ -1334,15 +1410,16 @@ function App() {
                         {message.model ?? thread?.model ?? connection?.model}
                       </small>}
                     </span><div className="answer">
-                      <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}/>
+                      <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}
+                        retryAt={thread?.resume?.messageId === message.id ? thread.resume.retryAt : undefined}/>
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}/></div>}
-                      {message.status === 'cancelled' && <p className="stopped-reply">Stopped</p>}
-                      {message.status === 'error' && <div className="reply-error" role="status">
-                        {message.error ? <span title={friendlyError(message.error).detail}>{friendlyError(message.error).message}</span>
-                          : <span>{message.text ? '' : 'Orbit could not finish the reply. Try again.'}</span>}
-                        <button className="secondary" disabled={Boolean(pending || approval)}
-                          onClick={() => retryMessage(message)}>Try again</button>
+                      {message.status === 'error' && <div className="reply-error">
+                        {message.budgetReached && thread?.messages.at(-1)?.id === message.id
+                          ? <button className="secondary" disabled={Boolean(pending || approval)}
+                              onClick={() => void streamBranch(message, () => window.orbit.resumeBudget(thread.id), '', message.text)}>Resume</button>
+                          : <button className="secondary" disabled={Boolean(pending || approval)}
+                              onClick={() => retryMessage(message)}>Try again</button>}
                       </div>}
                       <div className="message-actions">
                         {activeTree && <BranchArrows siblings={siblingsOf(activeTree, message.id)} id={message.id}
@@ -1387,7 +1464,8 @@ function App() {
                 aria-label={thread?.model ?? connection?.model ?? 'Orbit'}>
                 <span className="assistant-marker"><OrbitIndicator writing={Boolean(streamText)}/></span>
                 <div className="answer">
-                  {!streamText && <ThoughtLine running/>}
+                  {watch && <ReplyWatch message={{ status: 'streaming', ...watch }} settings={data.continuity ?? defaultContinuity} retryAt={watch.retryAt}/>}
+                  {!streamText && !watch?.retryAt && <ThoughtLine running/>}
                   {waitingForModel && <p className="muted" role="status">Still waiting for the model.</p>}
                   {streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText} streaming/></div></>}
                   <div className="message-actions" aria-hidden="true"/>
@@ -1440,7 +1518,7 @@ function App() {
                   }}>
                     <button type="button" className="add-button icon-plain" aria-label="Add to message" title="Add to message"
                       aria-expanded={addOpen} onClick={() => setAddOpen(value => !value)}><Icon name="plus" size={18}/></button>
-                    {addOpen && <div className="flyout composer-menu">
+                    {addOpen && <div className="flyout">
                       <button type="button" onClick={pickFiles}>Add photos and files</button>
                       {mode !== 'chat' && <button type="button" disabled={!thread?.workspace} onClick={() => {
                         setAddOpen(false); void showFiles();
@@ -1458,7 +1536,7 @@ function App() {
                     moveFocus(event);
                   }}>
                     <summary className={mode !== 'chat' ? 'active' : ''} aria-label="Mode">{mode === 'chat' ? 'Chat' : mode === 'plan' ? 'Plan' : 'Act'}<Icon name="down" size={14}/></summary>
-                    <div className="flyout composer-menu">
+                    <div className="flyout">
                       {(['chat', 'plan', 'act'] as const).map(next => <button type="button" key={next}
                         disabled={next !== mode && next === 'act' && !planReady} onClick={event => {
                           const menu = event.currentTarget.closest('details');
@@ -1475,7 +1553,7 @@ function App() {
                   {voiceEnabled(voice.count) && <button type="button" className="icon-plain" aria-label="Voice typing"
                     title="Voice typing (Ctrl+Shift+Space)" disabled={Boolean(pending || approval)}
                     onClick={() => { setAddOpen(false); setPromptMenu(false); void voice.toggle(); }}><Icon name="microphone" size={18}/></button>}
-                  {visiblePending ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
+                  {visiblePending || recovering ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(recovering ? thread!.id : pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
                 </div>
               </div>}
             </form><div className="composer-caption">{visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>

@@ -185,7 +185,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
       </section>
       <section className="setting-card continuity">
-        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keep work going</h2><p>Orbit watches each chat and task. It restarts a reply that goes silent and carries on with unfinished steps. Turn it off and Orbit only sends what you ask.</p></div></div>
+        <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keep work going</h2><p>Retry silent replies and continue interrupted chats when Orbit opens. Each retry sends a request to the same provider and may use credits.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
           void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));

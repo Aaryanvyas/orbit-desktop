@@ -1,0 +1,112 @@
+// Electron-only test driver. Load the production main bundle without replacing its timers, storage or IPC.
+const { app } = require('electron');
+const { resolve, dirname, basename, join } = require('node:path');
+const { readFile, writeFile, mkdir } = require('node:fs/promises');
+const assert = require('node:assert/strict');
+const root = resolve('.cache');
+const profile = app.commandLine.getSwitchValue('user-data-dir');
+const stage = app.commandLine.getSwitchValue('stage');
+assert.ok(dirname(profile) === root && basename(profile).startsWith('continuity-test-'));
+app.disableHardwareAcceleration();
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.once('browser-window-created', (_event, win) => {
+  win.webContents.setBackgroundThrottling(false);
+  win.setFocusable(false);
+  win.setSkipTaskbar(true);
+  win.setOpacity(0);
+  win.webContents.once('did-finish-load', () => check(win).catch(error => {
+    console.error(stage, error.message);
+    app.exit(1);
+  }));
+});
+require('../dist/main/index.cjs');
+
+async function check(win) {
+  const contents = win.webContents;
+  const run = js => contents.executeJavaScript(js);
+  const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
+  const wait = async (condition, label, duration = 15_000) => {
+    const end = Date.now() + duration;
+    while (Date.now() < end) {
+      if (await condition()) return;
+      await delay(100);
+    }
+    const current = await saved();
+    console.log('Checkpoint lengths', current.threads.map(t => t.messages.map(m => m.text.length)));
+    console.log('Paint', await run("[document.visibilityState, document.querySelectorAll('.answer').length, document.querySelector('textarea')?.value.length]"));
+    throw new Error('Missing ' + label + '. Last status was ' + await run("[...document.querySelectorAll('[data-watch]')].at(-1)?.dataset.watch"));
+  };
+  const until = (js, label, duration) => wait(() => run(js), label, duration);
+  const status = async name => {
+    await until("[...document.querySelectorAll('[data-watch]')].at(-1)?.dataset.watch === " + JSON.stringify(name), name, 72_000);
+    console.log(stage + ' / ' + name);
+    if (process.env.ORBIT_TEST_CAPTURE === '1') {
+      const folder = join(root, 'qa-screenshots');
+      await mkdir(folder, { recursive: true });
+      const frame = await Promise.race([contents.capturePage(), delay(3500)]);
+      if (!frame || frame.isEmpty()) throw new Error('The status frame did not paint.');
+      await writeFile(join(folder, 'watch-' + stage + '-' + name.toLowerCase().replace(' ', '-') + '-midnight.png'), frame.toPNG());
+    }
+  };
+  const click = selector => run('document.querySelector(' + JSON.stringify(selector) + ').click()');
+  const send = async name => {
+    await run(`document.querySelector('textarea[aria-label="Message Orbit"]').focus()`);
+    await contents.insertText('Scenario ' + name);
+    await until(`!!document.querySelector('button[aria-label="Send message"]:enabled')`, 'Send');
+    // A click can land while the composer is still settling. Click again only while the text is still unsent.
+    for (let attempt = 0; attempt < 5; attempt++) {
+      await click('button[aria-label="Send message"]');
+      await delay(700);
+      if (!(await run(`document.querySelector('textarea[aria-label="Message Orbit"]')?.value.includes(${JSON.stringify('Scenario ' + name)})`))) break;
+    }
+    // While streaming, the preview holds back an unfinished last word, so "A clear night" shows as "A clear".
+    await until(`[...document.querySelectorAll('.answer')].at(-1)?.textContent.includes('A clear')`, 'first delta');
+  };
+  const saved = async () => JSON.parse(await readFile(join(profile, 'orbit-v1.json'), 'utf8'));
+  await until(`!!document.querySelector('textarea[aria-label="Message Orbit"]')`, 'composer');
+  if (stage === 'stall') {
+    await send('stall');
+    await status('Watching');
+    await status('Restarted');
+    await status('Done');
+    await send('stop');
+    await status('Watching');
+    await click('button[aria-label="Stop"]');
+    await status('Paused');
+  } else if (stage === 'off') {
+    await send('off');
+    await status('Off');
+    await click('button[aria-label="Stop"]');
+    await status('Paused');
+  } else if (stage === 'budget') {
+    await until(`!!document.querySelector('.chat-history-title[title="One minute"]')`, 'the budget chat');
+    await click('.chat-history-title[title="One minute"]');
+    await delay(250);
+    await send('budget');
+    await status('Watching');
+    await status('Needs you');
+    await run("[...document.querySelectorAll('.reply-error button')].find(b => b.textContent === 'Resume').click()");
+    await status('Done');
+  } else if (stage === 'changed' || stage === 'disabled') {
+    // The saved reply must not resume: its endpoint changed, or auto-continue is off. No request may reach the provider.
+    await until(`!!document.querySelector('.chat-history-title[title="Scenario close"]')`, 'the close chat');
+    await click('.chat-history-title[title="Scenario close"]');
+    await delay(250);
+    await status('Needs you');
+  } else {
+    if (stage === 'crash' || stage === 'verify') {
+      await status('Done');
+      await until("document.body.innerText.includes('A clear night is ideal for stargazing.')", 'one recovered answer');
+      // The text can show before the final save. Wait for the file to record the finished reply before closing.
+      await wait(async () => (await saved()).threads.every(thread => !thread.resume && thread.messages.at(-1)?.status !== 'streaming'), 'settled save');
+    }
+    if (stage !== 'verify') {
+      await send(stage);
+      await status('Watching');
+      await wait(async () => (await saved()).threads.some(thread => thread.resume &&
+        thread.messages.at(-1)?.text === 'A clear night'), 'atomic checkpoint');
+      if (stage === 'crash') return app.exit(0);
+    }
+  }
+  win.close();
+}

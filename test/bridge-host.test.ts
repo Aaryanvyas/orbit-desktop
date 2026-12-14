@@ -1,6 +1,7 @@
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { createTwoFilesPatch } from 'diff';
 import { afterEach, describe, expect, it } from 'vitest';
 import { applyChanges, previewWrite } from '../src/main/journal';
 import { Workspace } from '../src/main/workspace';
@@ -113,6 +114,26 @@ describe('task views', () => {
   it('shortens very large diffs for the phone', () => {
     const view = stepView({ id: 's', name: 'write_file', params: {}, status: 'pending', changes: [{ path: 'big.txt', before: '', after: 'x\n'.repeat(50_000) }] });
     expect(view.diff!.length).toBe(60_000);
+    expect(view.diffTruncated).toBe(true);
+  });
+
+  it('keeps the unified diff format for whole-file additions and deletions', () => {
+    const path = 'café.txt';
+    for (const text of ['', '\n', 'one\ntwo', 'one\r\n\r\ntwo\r\n', 'a\n\n']) {
+      for (const [before, after] of [[null, text], [text, null], ['', text], [text, '']]) {
+        const view = stepView({ id: 's', name: 'write_file', params: {}, status: 'pending', changes: [{ path, before, after }] });
+        expect(view.diff).toBe(createTwoFilesPatch(before === null ? '/dev/null' : 'a/' + path,
+          after === null ? '/dev/null' : 'b/' + path, before ?? '', after ?? ''));
+        expect(view.diffTruncated).toBeUndefined();
+      }
+    }
+  });
+
+  it('redacts a large deletion before shortening the phone preview', () => {
+    const before = 'password=' + 'q'.repeat(80_000) + '\n';
+    const view = stepView({ id: 's', name: 'write_file', params: {}, status: 'pending', changes: [{ path: 'old.txt', before, after: null }] });
+    expect(view.diff).toContain('-password=[hidden]');
+    expect(view.diff).not.toContain('qqq');
     expect(view.diffTruncated).toBe(true);
   });
 });

@@ -35,3 +35,5 @@ jobs:
         run: npm test -- --testTimeout=60000
       - name: Build
         run: npm run build
+      - name: Test chat recovery in Electron
+        run: npm run test:continuity

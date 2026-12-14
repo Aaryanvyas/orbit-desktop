@@ -2,6 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { defaultData } from '../src/main/history-codec';
 import { HttpStatusError, type streamChat } from '../src/main/provider';
 import { respond } from '../src/main/index';
+import { budgetConnection, closingReply, continueReply, recovery } from '../src/main/reply-journal';
+import { decodeHistory } from '../src/main/history-codec';
 import { stalledNudge } from '../src/main/continuity';
 import type { Thread, Connection } from '../src/shared';
 
@@ -16,13 +18,16 @@ const silent: typeof streamChat = async (_connection, _key, _messages, signal, _
   wait?.change(true);
   return new Promise((_, reject) => signal.addEventListener('abort', () => reject(new Error('Stopped'))));
 };
-function begin(stream: typeof streamChat, options?: Thread['options'], stallSeconds: 30 | 300 = 30) {
+function begin(stream: typeof streamChat, options?: Thread['options'], stallSeconds: 30 | 300 = 30, autoContinue = true) {
   const thread: Thread = { id: 'test', title: 'Test', updated: 0, mode: 'chat', options, messages: [{ id: 'm', role: 'user', text: 'Hello' }] };
   const data = defaultData();
-  data.continuity = { stallSeconds, autoContinue: true };
+  thread.connectionId = connection.id;
+  data.connections = [connection];
+  data.threads = [thread];
+  data.continuity = { stallSeconds, autoContinue };
   const controller = new AbortController();
   const result = respond(thread, connection, undefined, () => {}, { data, controller, stream, save: async () => {}, prompt: async () => '' });
-  return { result, controller };
+  return { result, controller, data, thread };
 }
 
 afterEach(() => vi.useRealTimers());
@@ -36,7 +41,9 @@ it('retries twice with a nudge, even while the wait indicator is active', async 
   const thread = await result;
   expect(mock).toHaveBeenCalledTimes(3);
   expect(mock.mock.calls[1][2].at(-1)?.text).toBe(stalledNudge);
-  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', error: 'The model stopped responding. Try again.' });
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', error: expect.stringContaining('reopen') });
+  expect(thread.resume).toMatchObject({ retries: 2, stalled: true });
+  expect(thread.messages).toHaveLength(2);
 });
 
 it('still allows two retries at the five-minute stall setting', async () => {
@@ -76,4 +83,157 @@ it('labels continuations separately from the text', async () => {
     return { content, calls: [], tokens: 4 };
   });
   expect((await result).messages.at(-1)).toMatchObject({ text: 'Done', continuation: 1 });
+});
+
+it('continues a stalled partial in place, without duplicating a replayed prefix', async () => {
+  vi.useFakeTimers();
+  let count = 0;
+  const { result } = begin(async (...args) => {
+    if (++count === 1) {
+      args[4]('A clear');
+      return silent(...args);
+    }
+    expect(args[2].slice(-2)).toMatchObject([{ role: 'assistant', text: 'A clear' }, { role: 'user', text: continueReply }]);
+    args[4]('A cle');
+    args[4]('ar night');
+    return { content: 'A clear night', calls: [], tokens: 3 };
+  });
+  await vi.advanceTimersByTimeAsync(65_000);
+  const thread = await result;
+  expect(thread.messages).toHaveLength(2);
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'done', text: 'A clear night', restarts: 1 });
+  expect(thread.resume).toBeUndefined();
+});
+
+it('resumes saved text after shutdown and ignores late provider chunks', async () => {
+  vi.useFakeTimers();
+  const { result, controller, data } = begin(async (...args) => {
+    args[4]('Clouds');
+    args[3].addEventListener('abort', () => args[4](' lost'));
+    return silent(...args);
+  }, { budgetMinutes: 2 });
+  await vi.advanceTimersByTimeAsync(2200);
+  controller.abort(closingReply);
+  const saved = await result;
+  expect(saved.resume?.messageId).toEqual(saved.messages.at(-1)?.id);
+  const restored = decodeHistory(JSON.stringify(data)).data;
+  const thread = restored.threads[0];
+  const request = recovery(restored, thread, Date.now())!;
+  expect(request).toBeDefined();
+  const stream: typeof streamChat = async (_model, _key, history, _signal, delta) => {
+    expect(history.at(-2)?.text).toBe('Clouds');
+    delta(' cleared.');
+    return { content: ' cleared.', calls: [], tokens: 3 };
+  };
+  const finished = await respond(thread, request.connection, undefined, () => {}, {
+    data: restored, stream, save: async () => {}, prompt: async () => '', controller: new AbortController(),
+  }, { resume: request.entry });
+  expect(finished.messages).toHaveLength(2);
+  expect(finished.messages.at(-1)).toMatchObject({ text: 'Clouds cleared.', id: saved.resume?.messageId, resumed: true });
+  expect(finished.resume).toBeUndefined();
+});
+
+it('does not restart when disabled before the stall or during its delay', async () => {
+  vi.useFakeTimers();
+  const mock = vi.fn(silent);
+  const off = begin(mock, undefined, 30, false);
+  await vi.advanceTimersByTimeAsync(65_000);
+  await off.result;
+  // With the switch off a silent reply still ends, asking for the person, and nothing is kept for a restart.
+  expect(off.thread.resume).toBeUndefined();
+  expect(off.thread.messages.at(-1)).toMatchObject({ status: 'error', error: 'The model stopped responding. Try again.' });
+  const pending = begin(mock);
+  await vi.advanceTimersByTimeAsync(33_000);
+  expect(pending.thread.resume?.retryAt).toBeGreaterThan(Date.now());
+  pending.data.continuity = { autoContinue: false, stallSeconds: 30 };
+  await vi.advanceTimersByTimeAsync(30_000);
+  expect((await pending.result).resume).toBeUndefined();
+  expect(pending.thread.messages.at(-1)?.status).toBe('cancelled');
+  expect(mock).toHaveBeenCalledTimes(2);
+});
+
+it('a budget can expire in the retry delay without starting another request', async () => {
+  vi.useFakeTimers();
+  const stream = vi.fn(silent);
+  const { result } = begin(stream, { budgetMinutes: 1 });
+  await vi.advanceTimersByTimeAsync(65_000);
+  const thread = await result;
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', budgetReached: true });
+  expect(thread.resume).toBeUndefined();
+  expect(stream).toHaveBeenCalledTimes(1);
+});
+
+it('a stop while waiting revokes the restart journal', async () => {
+  vi.useFakeTimers();
+  const stream = vi.fn(silent);
+  const { result, thread, controller } = begin(stream);
+  await vi.advanceTimersByTimeAsync(35_000);
+  expect(thread.resume?.retryAt).toBeGreaterThan(Date.now());
+  controller.abort();
+  expect((await result).resume).toBeUndefined();
+  expect(thread.messages.at(-1)?.status).toBe('cancelled');
+  expect(stream).toHaveBeenCalledTimes(1);
+});
+
+it('drops late chunks and late results when the wall clock advances before timers run', async () => {
+  vi.useFakeTimers();
+  const { result, data } = begin(async (_model, _key, _turns, _signal, delta) => {
+    delta('Saved');
+    vi.setSystemTime(Date.now() + 60_001);
+    delta(' too late');
+    return { content: 'Saved too late', calls: [], tokens: 7 };
+  }, { budgetMinutes: 1 });
+  const thread = await result;
+  expect(thread.messages).toHaveLength(2);
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', text: 'Saved', budgetReached: true });
+  expect(thread.resume).toBeUndefined();
+  expect(budgetConnection(data, thread)).toMatchObject(connection);
+});
+
+it('does not make a provider request if preparation or a previous approval consumed the budget', async () => {
+  vi.useFakeTimers();
+  for (const spent of [true, false]) {
+    const thread: Thread = { id: 'late', title: 'Late', updated: 0, mode: 'chat', connectionId: connection.id,
+      messages: [{ id: 'm', role: 'user', text: 'Hello' }], options: { budgetMinutes: 1 } };
+    const stream = vi.fn(silent);
+    const prompt = vi.fn(async () => { vi.setSystemTime(Date.now() + 60_001); return ''; });
+    await respond(thread, connection, undefined, () => {}, {
+      controller: new AbortController(), data: defaultData(), stream, save: async () => {}, prompt,
+    }, { remainingDeadline: spent ? Date.now() : undefined });
+    expect(prompt).toHaveBeenCalledTimes(spent ? 0 : 1);
+    expect(stream).not.toHaveBeenCalled();
+    expect(thread.messages).toHaveLength(2);
+    expect(thread.messages.at(-1)).toMatchObject({ status: 'error', budgetReached: true, text: '' });
+    expect(thread.resume).toBeUndefined();
+  }
+});
+
+it('does not use the fallback model after a late rate-limit response', async () => {
+  vi.useFakeTimers();
+  const stream = vi.fn(async () => {
+    vi.setSystemTime(Date.now() + 61_000);
+    throw new HttpStatusError('Busy', 429);
+  });
+  const { result } = begin(stream, { budgetMinutes: 1, fallback: 'backup' });
+  expect((await result).messages.at(-1)).toMatchObject({ status: 'error', model: 'main', budgetReached: true });
+  expect(stream).toHaveBeenCalledTimes(1);
+});
+
+it('does not dispatch an automatic recovery after continuity is switched off during prompt construction', async () => {
+  vi.useFakeTimers();
+  const pending = begin(silent);
+  await vi.advanceTimersByTimeAsync(10);
+  pending.controller.abort(closingReply);
+  await pending.result;
+  const restored = decodeHistory(JSON.stringify(pending.data)).data;
+  const thread = restored.threads[0];
+  const request = recovery(restored, thread, Date.now())!;
+  const stream = vi.fn(silent);
+  await respond(thread, request.connection, undefined, () => {}, {
+    controller: new AbortController(), data: restored, stream, save: async () => {},
+    prompt: async () => { restored.continuity = { autoContinue: false, stallSeconds: 30 }; return ''; },
+  }, { resume: request.entry });
+  expect(thread.resume).toBeUndefined();
+  expect(thread.messages.at(-1)?.status).toBe('cancelled');
+  expect(stream).not.toHaveBeenCalled();
 });

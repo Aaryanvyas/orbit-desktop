@@ -2,7 +2,8 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { defaultData } from '../src/main/history-codec';
 import type { streamChat } from '../src/main/provider';
 import { respond } from '../src/main/index';
-import { stalledNudge, stallRetries } from '../src/main/continuity';
+import { stallRetries } from '../src/main/continuity';
+import { continueReply } from '../src/main/reply-journal';
 import { replyWatch, restartNote, type WatchLabel } from '../src/continuity-status';
 import type { Connection, Thread } from '../src/shared';
 
@@ -63,15 +64,20 @@ it('restarts a silent reply once, then finishes: Watching, Restarted, Done', asy
   await vi.advanceTimersByTimeAsync((stallSeconds - 1) * 1000);
   expect(stream).toHaveBeenCalledTimes(1);
   expect(labels).toEqual(['Watching']);
-  // Past the limit the attempt is aborted and marked as restarted, with the first retry wait.
+  // Past the limit the attempt is aborted and the same reply waits for its first retry, keeping its text.
   await vi.advanceTimersByTimeAsync(3000);
   sample();
-  expect(thread.messages.at(-1)).toMatchObject({ status: 'error', error: restartNote(stallSeconds), restarts: 1, retryInSeconds: 30 });
+  expect(thread.messages).toHaveLength(2);
+  expect(thread.messages.at(-1)).toMatchObject({ status: 'streaming', text: 'Partial', restarts: 1 });
+  expect(thread.messages.at(-1)?.error).toBeUndefined();
   await vi.advanceTimersByTimeAsync(30_000);
   await result;
   expect(stream).toHaveBeenCalledTimes(2);
-  expect(stream.mock.calls[1][2].at(-1)?.text).toBe(stalledNudge);
-  expect(thread.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'done', text: 'All set.', restarts: 1 });
+  // The retry asks the model to continue the unfinished answer in place.
+  expect(stream.mock.calls[1][2].at(-1)?.text).toBe(continueReply);
+  expect(thread.messages).toHaveLength(2);
+  expect(thread.messages.at(-1)).toMatchObject({ role: 'assistant', status: 'done', restarts: 1 });
+  expect(thread.messages.at(-1)?.text).toContain('All set.');
   sample();
   expect(labels).toEqual(['Watching', 'Restarted', 'Done']);
 });
@@ -85,7 +91,9 @@ it('restarts at most twice, then asks for the person: Watching, Restarted, Needs
   await result;
   sample();
   expect(stream).toHaveBeenCalledTimes(stallRetries + 1);
-  expect(thread.messages.filter(message => message.error === restartNote(stallSeconds))).toHaveLength(stallRetries);
+  // Every retry continues the same reply instead of leaving an error bubble behind.
+  expect(thread.messages).toHaveLength(2);
+  expect(thread.messages.some(message => message.error === restartNote(stallSeconds))).toBe(false);
   expect(thread.messages.at(-1)).toMatchObject({ status: 'error', error: 'The model stopped responding. Try again.', restarts: stallRetries });
   expect(labels).toEqual(['Watching', 'Restarted', 'Needs you']);
 });

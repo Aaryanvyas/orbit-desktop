@@ -1,3 +1,4 @@
+import { readBookmark } from './reply-journal';
 import { fontsFor, optionsFor } from '../preferences';
 import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
@@ -112,9 +113,12 @@ function recoverThread(value: unknown): Thread {
     }
   }
   Object.assign(thread, tree);
+  const entry = readBookmark(thread);
+  if (entry) thread.resume = entry;
+  else delete thread.resume;
   for (const turn of allTurns(thread)) {
     if (!message(turn)) throw new Error('Invalid saved message.');
-    if (turn.status === 'streaming') turn.status = 'cancelled';
+    if (turn.status === 'streaming' && turn.id !== entry?.messageId) turn.status = 'cancelled';
   }
   return thread;
 }

@@ -1,8 +1,8 @@
 import { phoneText, PhoneStream } from './privacy';
 import { basename } from 'node:path';
 import type { FleetTask } from '../../fleet-types';
-import { createTwoFilesPatch } from 'diff';
-import { numberedPlan, type StreamEvent, type Thread, type ToolStep } from '../../shared';
+import { createTwoFilesPatch, formatPatch } from 'diff';
+import { numberedPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
 import { ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 
@@ -53,6 +53,27 @@ export function summary(thread: Thread, busy: boolean): TaskSummary {
 }
 
 const diffLimit = 60_000;
+
+function phonePatch({ path, before, after }: WorkspaceChange) {
+  const oldFileName = before === null ? '/dev/null' : 'a/' + path;
+  const newFileName = after === null ? '/dev/null' : 'b/' + path;
+  if (before && after) {
+    return createTwoFilesPatch(oldFileName, newFileName, before, after, undefined, undefined,
+      { context: 3, timeout: 100, maxEditLength: 4000 });
+  }
+  // A pure addition or deletion needs no edit search. Format its single hunk directly so a busy
+  // machine cannot time out and send an empty preview. Redact the full patch before cutting it.
+  const text = before || after || '';
+  const lines = text.split('\n');
+  if (lines.at(-1) === '') lines.pop();
+  const count = lines.length;
+  const marked = lines.map(line => (before ? '-' : '+') + line);
+  if (text && !text.endsWith('\n')) marked.push('\\ No newline at end of file');
+  return formatPatch({ oldFileName, newFileName, oldHeader: undefined, newHeader: undefined, hunks: count ? [{
+    oldStart: 1, newStart: 1, oldLines: before ? count : 0, newLines: after ? count : 0, lines: marked,
+  }] : [] });
+}
+
 function visibleReview(view: StepView) {
   if (view.diffTruncated || !['run_command', 'write_file', 'edit_file'].includes(view.kind)) return false;
   if (view.kind === 'run_command' ? !view.command?.trim() || view.command.length > 16000 : !view.diff?.trim()) return false;
@@ -68,9 +89,7 @@ export function stepView(step: ToolStep): StepView {
   if (step.changes?.length) {
     diff = '';
     for (const change of step.changes) {
-      const patch = createTwoFilesPatch(change.before === null ? '/dev/null' : 'a/' + change.path,
-        change.after === null ? '/dev/null' : 'b/' + change.path, change.before ?? '', change.after ?? '',
-        undefined, undefined, { context: 3, timeout: 100, maxEditLength: !change.before || !change.after ? 300_000 : 4000 });
+      const patch = phonePatch(change);
       if (!patch) { truncated = true; break; }
       diff += (diff ? '\n' : '') + patch;
       if (diff.length > diffLimit) { truncated = true; break; }

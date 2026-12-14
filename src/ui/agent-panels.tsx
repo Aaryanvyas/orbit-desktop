@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import type { Todo } from '../todos';
 import { todoProgress } from '../todos';
 import { Icon, RenderMessage } from './visuals';
@@ -13,12 +14,20 @@ export function RiskList({ risks }: { risks?: readonly string[] }) {
 const stateLabel: Record<Todo['state'], string> = { pending: 'Not started', active: 'In progress', done: 'Done' };
 
 export function TodoPanel({ todos }: { todos?: readonly Todo[] }) {
+  const [expanded, setExpanded] = useState(() => typeof matchMedia !== 'function' || !matchMedia('(max-height: 620px)').matches);
+  useEffect(() => {
+    const query = matchMedia('(max-height: 620px)');
+    const fit = () => setExpanded(!query.matches);
+    query.addEventListener('change', fit);
+    return () => query.removeEventListener('change', fit);
+  }, []);
   if (!todos?.length) return null;
   const progress = todoProgress(todos);
   const percent = Math.round((progress.done / progress.total) * 100);
   return <section className="todo-panel" aria-label="Task checklist">
-    <details open>
+    <details open={expanded} onToggle={event => setExpanded(event.currentTarget.open)}>
       <summary>
+        <Icon name="down" size={15}/>
         <span className="todo-heading">Checklist</span>
         <span className="todo-count">{progress.done} of {progress.total} done</span>
         {progress.active && <span className="todo-current" title={progress.active}>{progress.active}</span>}

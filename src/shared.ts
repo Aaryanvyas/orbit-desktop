@@ -29,6 +29,8 @@ export interface ToolStep {
   checkpoint?: boolean;
   /** The user message whose reply produced this step. Rewind uses it to find later checkpoints. */
   turn?: string;
+  /** An approval suspends the clock. Its answer spends the remaining time. */
+  budgetLeftMs?: number;
   commandState?: 'completed' | 'stopped' | 'timed-out' | 'failed';
   /** A general PowerShell command (not one of the confined inspection verbs). */
   shell?: boolean;
@@ -128,6 +130,10 @@ export interface Message {
   retryInSeconds?: number;
   /** The step limit paused this reply, so the owner must send a message to continue. */
   pausedAtLimit?: boolean;
+  budgetReached?: boolean;
+  /** Pin a manual continuation to the provider and model that produced the partial reply. */
+  budgetSource?: string;
+  resumed?: boolean;
   usedTokens?: number;
   error?: string;
   status?: 'streaming' | 'done' | 'cancelled' | 'error';
@@ -143,7 +149,19 @@ export interface ChatTree {
   children: Record<string, string[]>;
   active: Record<string, string>;
 }
+/** Metadata only. The active conversation node holds the partial text. */
+export interface ReplyJournal {
+  messageId: string;
+  source: string;
+  launches: number;
+  retries: number;
+  retryAt?: number;
+  deadline?: number;
+  stalled?: boolean;
+}
+
 export interface Thread extends Partial<ChatTree> {
+  resume?: ReplyJournal;
   options?: import('./preferences').Options;
   id: string;
   title: string;
@@ -234,6 +252,7 @@ export interface StreamEvent {
   thinking?: string;
   done?: boolean;
   waiting?: boolean;
+  watch?: { restarts: number; resumed?: boolean; retryAt?: number };
 }
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 export interface Orbit {
@@ -292,6 +311,7 @@ export interface Orbit {
   attachmentText(id: string): Promise<Reply<string>>;
   proposeImageSave(id: string): Promise<Reply<{ id: string; path: string } | undefined>>;
   stop(threadId: string): Promise<Reply<void>>;
+  resumeBudget(threadId: string): Promise<Reply<Thread>>;
   editMessage(threadId: string, messageId: string, text: string): Promise<Reply<Thread>>;
   compareMessage(threadId: string, originalId: string, model: string): Promise<Reply<{ thread: Thread; candidateId?: string }>>;
   keepComparedReply(threadId: string, originalId: string, chosenId: string): Promise<Reply<Thread>>;
