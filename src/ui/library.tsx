@@ -147,12 +147,12 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
         <p role="status">{!status ? 'Checking…' : status.listening ? 'On. Phones on this network can reach this PC on port ' + status.port + '.' : 'Off. Nothing on this PC listens for phones.'}</p></div></div>
       <label className="checkbox"><input type="checkbox" role="switch" checked={Boolean(status?.enabled)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ enabled: event.target.checked }))}/> Let paired phones connect</label>
-      <label className="checkbox"><input type="checkbox" checked={Boolean(status?.fleetAccess)} disabled={busy || !status}
+      <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.fleetAccess)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ fleetAccess: event.target.checked }))}/> Allow fleet access</label>
-      <p className="muted">Paired phones can control text tasks and tasks in shared folders. New text tasks use your provider balance. Fleet approvals stay on this PC.</p>
-      <label className="checkbox"><input type="checkbox" checked={Boolean(status?.tailnet)} disabled={busy || !status}
+      <p className="muted font-note">Paired phones can control text tasks and tasks in shared folders. New text tasks use your provider balance. Fleet approvals stay on this PC.</p></div>
+      <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.tailnet)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ tailnet: event.target.checked }))}/> Also accept phones on my Tailscale network</label>
-      <p className="muted">Off by default. With it on, phones signed in to your own Tailscale account can reach this PC away from home. Orbit never accepts connections from the open internet.</p>
+      <p className="muted font-note">Off by default. With it on, phones signed in to your own Tailscale account can reach this PC away from home. Orbit never accepts connections from the open internet.</p></div>
     </section>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Folders your phone can use</h2><p>Phone coding tasks stay in shared folders. Task controls determine which tools require approval.</p></div></div>
