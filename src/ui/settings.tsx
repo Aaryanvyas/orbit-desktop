@@ -5,6 +5,47 @@ import { ArchivedChats, Memory, Personal } from './personal';
 import { Icon } from './visuals';
 import { quickDefault, quickKeys, type QuickOptions } from '../quick-ask';
 import { voiceHint } from './voice-input';
+import { codeFonts, codeSizes, fontNameLimit, interfaceFonts, sanitizeFontName, type FontPrefs } from '../preferences';
+
+const otherFont = '\u0000other';
+function FontPicker({ label, value, choices, save }: {
+  label: string; value?: string; choices: readonly string[]; save: (name: string | undefined) => Promise<string | undefined>;
+}) {
+  const listed = !value || choices.includes(value);
+  const [other, setOther] = useState(!listed);
+  const [text, setText] = useState(listed ? '' : value ?? '');
+  const [error, setError] = useState('');
+  const id = 'font-' + label.toLowerCase().replace(/\W+/g, '-');
+  async function choose(name: string | undefined) {
+    setError((await save(name)) ?? '');
+  }
+  function applyOther(event: FormEvent) {
+    event.preventDefault();
+    const name = sanitizeFontName(text);
+    if (!name) { setError('Use up to ' + fontNameLimit + ' letters, digits, spaces or hyphens.'); return; }
+    setText(name);
+    void choose(name);
+  }
+  return <div className="appearance-row font-row">
+    <strong><label htmlFor={id}>{label}</label></strong>
+    <select id={id} value={other ? otherFont : value ?? ''} onChange={event => {
+      const next = event.target.value;
+      if (next === otherFont) { setOther(true); setError(''); return; }
+      setOther(false); setText('');
+      void choose(next || undefined);
+    }}>
+      <option value="">Default</option>
+      {choices.map(name => <option key={name} value={name} style={{ fontFamily: '"' + name + '"' }}>{name}</option>)}
+      <option value={otherFont}>Other installed font</option>
+    </select>
+    {other && <form className="font-other" onSubmit={applyOther}>
+      <input aria-label={label + ' name'} value={text} maxLength={fontNameLimit} placeholder="Font name, for example Aptos"
+        aria-invalid={Boolean(error)} onChange={event => { setText(event.target.value); setError(''); }}/>
+      <button className="secondary">Use font</button>
+    </form>}
+    {error && <p className="error" role="status">{error}</p>}
+  </div>;
+}
 
 function draftConnection(kind: Connection['kind'] = 'lmstudio'): Connection {
   return { id: '', kind, name: presets[kind].label, url: presets[kind].url, model: '' };
@@ -63,6 +104,12 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     const result = await window.orbit.setReadingFont(value);
     if (result.ok) update({ ...data, readingFont: value });
     else { setBad(true); setNotice(result.error); }
+  }
+  const fonts = data.fonts ?? {};
+  async function setFonts(next: FontPrefs) {
+    const result = await window.orbit.setFonts(next);
+    if (result.ok) { update({ ...data, fonts: result.value }); return undefined; }
+    return result.error;
   }
   async function zoom(value: Zoom) {
     const result = await window.orbit.setZoom(value);
@@ -140,6 +187,18 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <div className="appearance-row"><strong>Reading font</strong><div className="segment" role="group" aria-label="Reading font">
           {(Object.keys(readingFontNames) as ReadingFont[]).map(value => <button key={value} onClick={() => void readingFont(value)} aria-pressed={(data.readingFont ?? 'sans') === value} className={(data.readingFont ?? 'sans') === value ? 'selected' : ''}>{readingFontNames[value]}</button>)}
         </div></div>
+        <FontPicker label="Interface font" value={fonts.ui} choices={interfaceFonts} save={name => setFonts({ ...fonts, ui: name })}/>
+        <FontPicker label="Code font" value={fonts.code} choices={codeFonts} save={name => setFonts({ ...fonts, code: name })}/>
+        <div className="appearance-row"><strong><label htmlFor="code-size">Code size</label></strong>
+          <select id="code-size" value={fonts.codeSize ?? ''} onChange={event => {
+            const size = codeSizes.find(item => String(item) === event.target.value);
+            void setFonts({ ...fonts, codeSize: size }).then(error => { if (error) { setBad(true); setNotice(error); } });
+          }}>
+            <option value="">Default</option>
+            {codeSizes.map(size => <option key={size} value={size}>{size} px</option>)}
+          </select>
+        </div>
+        <p className="muted font-note">Orbit uses the font only if it is installed. If it is missing, the default font shows instead.</p>
         <div className="appearance-row"><strong>Text size</strong><div className="segment" role="group" aria-label="Text size">
           {zoomLevels.map(value => <button key={value} onClick={() => void zoom(value)} aria-pressed={(data.zoom ?? 1) === value}
             className={(data.zoom ?? 1) === value ? 'selected' : ''}>{value * 100}%</button>)}

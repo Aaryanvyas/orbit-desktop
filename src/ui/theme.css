@@ -30,6 +30,7 @@
   --ui-font: "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif;
   --display-font: "Segoe UI Variable Display", "Segoe UI", sans-serif;
   --code-font: "Cascadia Code", "Cascadia Mono", Consolas, monospace;
+  /* Settings > Appearance can override --ui-font, --display-font, --code-font and --code-size on the root element. */
   --easing: cubic-bezier(.2,.8,.2,1);
   --diff-add-bg: color-mix(in srgb, var(--positive) 14%, var(--bg));
   --diff-remove-bg: color-mix(in srgb, var(--negative) 14%, var(--bg));
@@ -235,7 +236,7 @@ p,h1,h2,h3 { margin:0; }
   border:1px solid var(--line); border-radius:8px; }
 .markdown-table:hover .table-copy,.markdown-table:focus-within .table-copy { opacity:1; }
 .code-block { margin:12px 0; border:1px solid var(--line); background:var(--code);
-  border-radius:14px; font:13.5px/1.55 var(--code-font); }
+  border-radius:14px; font:var(--code-size, 13.5px)/1.55 var(--code-font); }
 .code-head { display:flex; align-items:center; justify-content:space-between; min-height:34px; padding:0 4px 0 16px;
   border-bottom:1px solid var(--line); color:var(--faint); font:12px/1.4 var(--code-font); }
 .code-head > div { display:flex; align-items:center; gap:4px; }
@@ -1052,3 +1053,8 @@ button.context-ring { padding:0; width:24px; height:24px; }
   .fleet .fleet-key-usage { grid-column:1/-1; }
   .fleet .fleet-summary { grid-template-columns:repeat(3,minmax(0,1fr)); }
 }
+.font-row select { min-width:200px; }
+.font-other { display:flex; gap:8px; align-items:center; }
+.font-other input { width:220px; }
+.font-row .error { flex-basis:100%; margin:0 0 0 108px; }
+.font-note { margin:8px 0 0; }
