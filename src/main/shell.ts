@@ -84,6 +84,8 @@ export interface ShellResult { state: 'completed' | 'stopped' | 'timed-out' | 'f
 
 function wrapper(command: string) {
   return [
+    // Encoded commands otherwise send progress records, including module startup, to stderr as CLIXML.
+    "$ProgressPreference = 'SilentlyContinue'",
     '[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)',
     '$OutputEncoding = [Text.UTF8Encoding]::new($false)',
     '$global:LASTEXITCODE = 0',

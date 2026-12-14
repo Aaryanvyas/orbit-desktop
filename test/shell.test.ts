@@ -102,6 +102,16 @@ it.runIf(process.platform === 'win32')('runs a command in the workspace with liv
   expect(seen.join('')).toBe(result.output);
 }, 30_000);
 
+it.runIf(process.platform === 'win32')('keeps PowerShell progress records out of streamed and saved output', async () => {
+  const cwd = await folder();
+  const seen: string[] = [];
+  const command = "Write-Progress -Activity 'Checking' -Status 'Working'; Write-Output 'Three cases passed.'";
+  const result = await runShellCommand(cwd, command, new AbortController().signal, delta => seen.push(delta));
+  expect(result.state).toBe('completed');
+  expect(result.output.trim()).toBe('Three cases passed.');
+  expect(seen.join('')).toBe(result.output);
+}, 30_000);
+
 it.runIf(process.platform === 'win32')('reports a failing exit code and stderr', async () => {
   const cwd = await folder();
   const result = await runShellCommand(cwd, "cmd /c \"echo broken 1>&2 & exit 3\"", new AbortController().signal, () => undefined);
