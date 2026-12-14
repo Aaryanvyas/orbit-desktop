@@ -20,7 +20,7 @@ import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
 import { historyNotice } from '../history-notice';
-import { fileErrorMessage, friendlyError, networkErrorMessage } from '../friendly-error';
+import { fileErrorMessage, friendlyError, networkErrorMessage, rewindErrorMessage } from '../friendly-error';
 import { whatsNewDecision } from '../whats-new';
 import { defaultData, maskKey, Storage, type HistoryStartup } from './storage';
 import { chatFileName, chatMarkdown, chatJson } from '../chat-export';
@@ -41,6 +41,7 @@ import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
 import { customCommands, discoverRules, projectNotes } from './commands';
+import { personalSkillProblem } from './skills';
 import { mentionedPaths } from '../composer';
 import { activeSummary, compactionCut, contextTurns, estimateContext, shouldCompact, summaryInstructions, summaryTurnId, transcriptForSummary } from './compaction';
 import { parseTodos, todoProgress } from '../todos';
@@ -1207,6 +1208,7 @@ function handleIpc() {
     if (thread && thread.mode !== 'chat' && thread.workspace) { try { scope = await taskWorkspace(thread); } catch { /* Folder unavailable. */ } }
     return customCommands(app.getPath('userData'), scope);
   });
+  channel('skillProblem', () => personalSkillProblem(app.getPath('userData')));
   channel('files', async (id, deep) => {
     return (await taskWorkspace(findThread(id))).list('.', deep === true ? 2000 : 120, true);
   });
@@ -1329,7 +1331,8 @@ function handleIpc() {
       if (!checkpoints.length) throw new Error('No files were changed after this message.');
       if (thread.mode !== 'act') throw new Error('Files can be restored in Act only.');
       const scope = await taskWorkspace(thread);
-      changes = await prepareRestore(scope, app.getPath('userData'), thread.id, [...checkpoints].reverse());
+      try { changes = await prepareRestore(scope, app.getPath('userData'), thread.id, [...checkpoints].reverse()); }
+      catch (error) { throw new Error(rewindErrorMessage(error)); }
       if (!changes.length && value === 'files') throw new Error('The workspace already matches that point.');
       const late = blocked();
       if (late) throw new Error(late);

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { rememberOpener } from './focus-return';
+import { ErrorNote } from './error-note';
 import { accentNames, defaultContinuity, presets, requiresProviderKey, readingFontNames, stallChoices, themeNames, zoomLevels, type Accent, type AppData,
   type Connection, type ReadingFont, type Theme, type Thread, type Zoom } from '../shared';
 import { ArchivedChats, Memory, Personal } from './personal';
@@ -41,10 +42,10 @@ function FontPicker({ label, value, choices, save }: {
     </select>
     {other && <form className="font-other" onSubmit={applyOther}>
       <input aria-label={label + ' name'} value={text} maxLength={fontNameLimit} placeholder="Font name, for example Aptos"
-        aria-invalid={Boolean(error)} onChange={event => { setText(event.target.value); setError(''); }}/>
+        aria-invalid={Boolean(error)} aria-describedby={error ? id + '-error' : undefined} onChange={event => { setText(event.target.value); setError(''); }}/>
       <button className="secondary">Use font</button>
     </form>}
-    {error && <p className="error" role="status">{error}</p>}
+    {error && <ErrorNote id={id + '-error'} error={error}/>}
   </div>;
 }
 

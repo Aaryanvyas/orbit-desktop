@@ -44,6 +44,27 @@ export async function personalSkills(dataFolder: string): Promise<SlashCommand[]
   return found;
 }
 
+/**
+ * A calm message when the personal skills folder exists but Orbit cannot read it, so the owner
+ * knows why their skills are missing from the slash menu. The raw error is kept for a tooltip.
+ * A folder that does not exist is not a problem: it only means there are no personal skills yet.
+ */
+export async function personalSkillProblem(dataFolder: string): Promise<{ message: string; detail?: string } | undefined> {
+  const folder = path.join(dataFolder, 'skills');
+  try {
+    const stat = await lstat(folder);
+    if (!stat.isDirectory()) return { message: "Orbit can't use your skills folder because it isn't a folder. Rename it, then make a folder called skills in Orbit's data folder." };
+    if (stat.isSymbolicLink()) return { message: "Orbit doesn't follow links for the skills folder. Put your skill folders in a real skills folder in Orbit's data folder." };
+    await readdir(folder);
+    return undefined;
+  } catch (error) {
+    const code = (error as NodeJS.ErrnoException).code;
+    if (code === 'ENOENT') return undefined;
+    const detail = error instanceof Error ? error.message.slice(0, 300) : undefined;
+    return { message: "Orbit can't read your skills folder, so your personal skills are missing from the menu. Check the folder's permissions in Orbit's data folder, then type / again.", detail };
+  }
+}
+
 /** Project skills are read through the workspace, which blocks links, parent traversal and secret files. */
 export async function workspaceSkills(scope: Workspace): Promise<SlashCommand[]> {
   let entries: { path: string; kind: string }[];
