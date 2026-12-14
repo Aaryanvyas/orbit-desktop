@@ -23,7 +23,7 @@ The order weighs how often people need the feature, how much it changes a coding
 9. **Plugins.** All three have marketplaces. Needs a trust and update model first.
 10. **MCP OAuth.** Done. Remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
 
-Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab completion of slash command arguments (Claude Code), a status line with context use (Claude Code), and an OS-level sandbox (Codex, Claude Code).
+Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab completion of slash command arguments (Claude Code), and an OS-level sandbox (Codex, Claude Code).
 
 ## Chat and agent loop
 
@@ -104,7 +104,7 @@ Smaller gaps: Vim keys and spell-check controls in the composer (Codex), Tab com
 | Themes | `/theme`, custom themes | `/theme` | theme | done | Dark, light and midnight. |
 | Accent colors and fonts | yes | yes | yes | done | Accent, reading font, interface font, code font and code size in Settings > Appearance. Any installed font can be named; names are checked before they reach CSS. |
 | Output style | no | `outputStyle` | no | done | Default, concise or detailed replies per conversation. |
-| Status line | `/statusline` | `/statusline` | no | skipped | The desktop window has its own status display. |
+| Status line | `/statusline` | `/statusline` | no | done | No custom status line, by design. The composer's context ring shows estimated context use against the model's limit, and its tooltip gives the numbers. |
 | Notifications when a reply finishes | yes | yes | yes | done | Unfocused windows get a notification for replies of at least 15 seconds and for completed fleet tasks. |
 | Sandbox / permission profile | `sandbox_mode` | `/sandbox`, permissions | auto-approve | partial | Workspace confinement and command review. No OS sandbox. |
 | Allow/ask/deny rules per tool | yes | `permissions.allow/ask/deny` | auto-approve | done | File tools and inspections follow task rules. MCP rules are bound to a server configuration and tool. |
