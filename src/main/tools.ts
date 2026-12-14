@@ -63,6 +63,14 @@ export function toolDefinitions(mode: Mode, level: number, extra: readonly Extra
 }
 
 export function validateTool(name: unknown, argumentsValue: unknown, allowed: readonly string[]): { name: string; params: ToolStep['params'] } {
+  if (name === 'use_skill' && allowed.includes('use_skill')) {
+    const args = argumentsValue as Record<string, unknown> | null;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
+    if (Object.keys(args).some(key => key !== 'name') || typeof args.name !== 'string' || !args.name || args.name.length > 64) {
+      throw new Error('The use_skill tool needs a skill name.');
+    }
+    return { name, params: { name: args.name } };
+  }
   if (name === 'delegate' && allowed.includes('delegate')) {
     // A sub-agent call needs only a short agent name and the task text. The sub-agent itself has no tools.
     const args = argumentsValue as Record<string, unknown> | null;

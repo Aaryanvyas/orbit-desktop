@@ -36,7 +36,7 @@ export interface GitChanges { repository: boolean; branch?: string; files: GitCh
 export interface ToolStep {
   id: string;
   /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
-  name: ToolName | 'restore' | 'delegate' | `mcp__${string}`;
+  name: ToolName | 'restore' | 'delegate' | 'use_skill' | `mcp__${string}`;
   params: Record<string, string | number>;
   callId?: string;
   status: 'pending' | 'running' | 'approved' | 'rejected' | 'failed' | 'interrupted' | 'blocked';

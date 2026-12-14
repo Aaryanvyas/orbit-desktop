@@ -10,7 +10,7 @@ export interface SlashCommand {
   /** Built-in commands that only make sense in a task with a folder. */
   task?: boolean;
   hint?: string;
-  /** Set for a skill folder. Skills are only used when chosen; Orbit never loads them on its own. */
+  /** Set for a skill folder. The owner can choose one, and in a task the model can read one with use_skill. */
   skill?: boolean;
   /** A built-in added after people could name their own commands: a custom command or skill with its name wins. */
   yields?: boolean;

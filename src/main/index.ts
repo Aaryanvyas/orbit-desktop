@@ -13,6 +13,7 @@ import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { delegateTool } from './tools';
+import { skillNote, skillText, skillTool, taskSkills } from './skills';
 import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswerLimit, subAgentNote, subAgentTaskLimit, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
 import { verifyDraftRetention } from './draft-fixture';
@@ -49,7 +50,7 @@ import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
 import { customCommands, discoverRules, projectNotes } from './commands';
 import { personalSkillProblem } from './skills';
-import { mentionedPaths } from '../composer';
+import { mentionedPaths, type SlashCommand } from '../composer';
 import { activeSummary, compactionCut, contextTurns, estimateContext, shouldCompact, summaryInstructions, summaryTurnId, transcriptForSummary } from './compaction';
 import { parseTodos, todoProgress } from '../todos';
 import type { PhoneStatus } from '../shared';
@@ -263,6 +264,13 @@ function chatConnection(thread: Thread, model?: string) {
 }
 
 /** Sub-agents from the owner's folder and the project's `.orbit/agents` folder. Never offered in plain chat. */
+async function chatSkills(thread: Thread): Promise<SlashCommand[]> {
+  try {
+    const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
+    return await taskSkills(app.getPath('userData'), scope);
+  } catch { return []; }
+}
+
 async function chatSubAgents(thread: Thread): Promise<SubAgent[]> {
   try {
     const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
@@ -520,6 +528,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
   if (!resume) delete thread.resume;
   let externalTools: QualifiedMcpTool[] = [];
   let subAgents: SubAgent[] = [];
+  let skills: SlashCommand[] = [];
   try {
     if (budget.elapsed()) {
       pauseForBudget(thread, connection);
@@ -531,8 +540,10 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
     const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
     subAgents = thread.mode === 'chat' ? [] : await chatSubAgents(thread);
+    // Skills are text the owner or the project wrote. Reading one changes nothing, so Deny is the only other choice.
+    skills = thread.mode === 'chat' || permissionFor(thread.options, 'use_skill') !== 'allow' ? [] : await chatSkills(thread);
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
-      ...(subAgents.length ? [delegateTool(subAgents)] : [])];
+      ...(subAgents.length ? [delegateTool(subAgents)] : []), ...(skills.length ? [skillTool(skills)] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -595,7 +606,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         checkDispatch();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
-        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined]
+        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents) : undefined, skills.length && !comparison ? skillNote(skills) : undefined]
           .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
@@ -700,6 +711,17 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           break;
         }
         budget.throwIfAborted();
+        if (step.name === 'use_skill') {
+          (thread.steps ??= []).push(step);
+          try {
+            appendToolResult(thread, step, skillText(skills, String(step.params.name)));
+            step.status = 'approved';
+          } catch (error) {
+            step.status = 'failed';
+            appendToolResult(thread, step, error instanceof Error ? error.message : 'Orbit could not read that skill.');
+          }
+          continue;
+        }
         if (step.name === 'delegate') {
           // A read-only answer can still use provider credits. Respect Ask just as for other tools.
           (thread.steps ??= []).push(step);

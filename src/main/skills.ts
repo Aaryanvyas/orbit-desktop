@@ -1,11 +1,13 @@
 import { lstat, readFile, readdir, realpath } from 'node:fs/promises';
 import path from 'node:path';
-import { commandNamePattern, parseSkillFile, skillLimits, type SlashCommand } from '../composer';
+import { commandNamePattern, mergeSkills, parseSkillFile, skillLimits, type SlashCommand } from '../composer';
+import type { ExtraTool } from './tools';
 import type { Workspace } from './workspace';
 
 /**
- * Skills are folders that hold a SKILL.md file. Orbit only reads the Markdown and only uses a skill
- * when the owner chooses it in the composer. Other files in the folder are never read or run.
+ * Skills are folders that hold a SKILL.md file. Orbit only reads the Markdown. The owner can choose a
+ * skill in the composer, and in a task the model can read one with the use_skill tool when its
+ * description fits. Other files in the folder are never read or run.
  */
 export const workspaceSkillFolder = '.orbit/skills';
 export const skillFile = 'SKILL.md';
@@ -80,4 +82,35 @@ export async function workspaceSkills(scope: Workspace): Promise<SlashCommand[]>
     } catch { /* Missing, oversized, binary or blocked files are left out. */ }
   }
   return found;
+}
+
+/** Skills the model may read in a task. A project skill replaces a personal one with the same name. */
+export async function taskSkills(dataFolder: string, scope?: Workspace): Promise<SlashCommand[]> {
+  return mergeSkills([], await personalSkills(dataFolder), scope ? await workspaceSkills(scope) : [])
+    .filter(skill => skill.skill && skill.body).slice(0, skillLimits.folders);
+}
+
+/** The read-only tool that returns one skill's instructions. Only offered when skills exist. */
+export function skillTool(skills: readonly SlashCommand[]): ExtraTool {
+  return {
+    name: 'use_skill',
+    description: 'Read the instructions of one skill before you start work that its description fits. It changes nothing.',
+    parameters: {
+      type: 'object', additionalProperties: false, required: ['name'],
+      properties: { name: { type: 'string', enum: skills.map(skill => skill.name) } },
+    },
+  };
+}
+
+export function skillNote(skills: readonly SlashCommand[]) {
+  if (!skills.length) return undefined;
+  const list = skills.map(skill => `- ${skill.name}: ${skill.description}`).join('\n');
+  return `Skills the owner or this project set up. When a request fits one, read it with the use_skill tool first and follow it. Skip the ones that don't fit:\n${list}`;
+}
+
+/** The text use_skill returns, or why it can't. */
+export function skillText(skills: readonly SlashCommand[], name: string) {
+  const skill = skills.find(item => item.name === name);
+  if (!skill?.body) throw new Error('That skill is not set up.');
+  return skill.body;
 }
