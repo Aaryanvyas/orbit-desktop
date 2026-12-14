@@ -176,7 +176,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         {provider === 'custom' && <label>API address
           <input value={baseUrl} placeholder="https://example.com/v1" onChange={event => setBaseUrl(event.target.value)}/>
         </label>}
-        <label>Name prefix <span className="hint">optional</span>
+        <label>Name prefix (optional)
           <input value={label} maxLength={40} placeholder={presets[provider].label} onChange={event => setLabel(event.target.value)}/>
         </label>
         <label className="fleet-wide">Keys, one per line
