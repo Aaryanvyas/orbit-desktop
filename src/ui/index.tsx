@@ -664,7 +664,7 @@ function App() {
   async function reviewChanges(focus = '') {
     if (!thread || pending) { setStatus('Wait for the task to finish its current step, then review.'); return; }
     const id = thread.id;
-    setPending(id); setStatus('Reviewing the uncommitted changes…');
+    setPending(id); setStatus('Reviewing the changes…');
     const reply = await window.orbit.review(id, focus.trim() || undefined);
     setPending(undefined);
     if (activeThreadRef.current !== id) return;
@@ -672,7 +672,10 @@ function App() {
     const { files, skipped, truncated } = reply.value;
     const notes = [skipped.length ? 'Not reviewed: ' + skipped.join(', ') + '.' : '', truncated ? 'The changes were too long to review in full.' : ''].filter(Boolean);
     setFiles(undefined); setCanvas(undefined); setDiffOpen(false); setStatus('');
-    setPreview({ title: 'Review of ' + (files === 1 ? '1 changed file' : files + ' changed files'),
+    const branch = reply.value.branch;
+    setPreview({ title: branch
+      ? `Review of ${branch.commits === 1 ? '1 commit' : branch.commits + ' commits'} on ${branch.name} against ${branch.base}`
+      : 'Review of ' + (files === 1 ? '1 changed file' : files + ' changed files'),
       text: reply.value.text + (notes.length ? '\n\n---\n\n' + notes.join(' ') : ''), rich: true });
   }
   function changeThread(id: string) {

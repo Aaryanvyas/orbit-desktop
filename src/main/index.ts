@@ -39,7 +39,7 @@ import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImage
 import { checkUploadBudget } from './attachment-turns';
 import { importLimits, parseAgentSession } from './agent-import';
 import { parseHeadlessArgs, runHeadless } from './headless';
-import { gitChanges, gitCommit, gitDiff, gitReviewDiff, reviewInstructions, reviewPrompt } from './git';
+import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
@@ -1341,9 +1341,14 @@ function handleIpc() {
       throw new Error('Wait for the task to finish its current step, then review.');
     }
     const extra = focus === undefined ? '' : expectText(focus, 2000);
-    const diff = await gitReviewDiff((await taskWorkspace(thread)).directory);
+    const directory = (await taskWorkspace(thread)).directory;
+    const uncommitted = await gitReviewDiff(directory);
+    // With nothing uncommitted, review what the branch adds to its base instead.
+    const branch = !uncommitted.text.trim() && !uncommitted.skipped.length ? await gitBranchReviewDiff(directory) : undefined;
+    const diff = branch ?? uncommitted;
     if (!diff.text.trim()) {
-      throw new Error(diff.skipped.length ? 'Only files Orbit keeps private have changes, so there is nothing to review.' : 'There are no uncommitted changes to review.');
+      throw new Error(diff.skipped.length ? 'Only files Orbit keeps private have changes, so there is nothing to review.'
+        : 'There are no uncommitted changes, and this branch has no commits of its own to review.');
     }
     const connection = selectedModel(thread, chatConnection(thread));
     const controller = new AbortController();
@@ -1351,8 +1356,9 @@ function handleIpc() {
     try {
       const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
       const reply = await streamChat(connection, key, [{ id: '', role: 'user', text: reviewPrompt(diff, extra) }],
-        AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]), () => {}, reviewInstructions, undefined, undefined, uploads);
-      return { text: reply.content, files: diff.files, skipped: diff.skipped, truncated: diff.truncated };
+        AbortSignal.any([controller.signal, AbortSignal.timeout(300_000)]), () => {}, branch ? branchReviewInstructions : reviewInstructions, undefined, undefined, uploads);
+      return { text: reply.content, files: diff.files, skipped: diff.skipped, truncated: diff.truncated,
+        ...(branch ? { branch: { name: branch.branch, base: branch.base, commits: branch.commits } } : {}) };
     } finally { streams.delete(thread.id); }
   });
   channel('resumeBudget', async id => {

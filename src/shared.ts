@@ -26,7 +26,11 @@ export interface GitChange {
   /** The name looks like a key or credential file. Orbit shows no diff and leaves it unchosen. */
   secret?: boolean;
 }
-export interface ChangeReview { text: string; files: number; skipped: string[]; truncated: boolean }
+export interface ChangeReview {
+  text: string; files: number; skipped: string[]; truncated: boolean;
+  /** Set when there was no uncommitted work, so the branch's own commits were reviewed instead. */
+  branch?: { name: string; base: string; commits: number };
+}
 
 export interface GitChanges { repository: boolean; branch?: string; files: GitChange[]; truncated?: boolean }
 export interface ToolStep {
