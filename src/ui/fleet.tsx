@@ -219,12 +219,12 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
 
     {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
-        <p>Check starts the configured program. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
+        <p>Check starts a local server's program, or opens a new session with an HTTP server. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
       {mcp?.problems.map(problem => <p className="error" key={problem}>{problem}</p>)}
-      {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet.</p>}
+      {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet. A local server needs a command; an HTTP server needs "type": "http" and an https URL, with optional headers.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
         {mcp.servers.map(server => <li key={server.name}>
-          <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.command}</small></span>
+          <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.transport === 'http' ? 'HTTP · ' : 'Local · '}{server.command}</small></span>
           <span className={'fleet-pill ' + (server.error ? 'disabled' : server.tools ? 'ready' : '')}>{server.error ? 'Failed' : server.tools ? `${server.tools.length} tools` : 'Not checked'}</span>
           <span className="fleet-row-actions">
             <button className="secondary" disabled={busy || checking !== undefined} onClick={() => {

@@ -6,17 +6,29 @@ import { join } from 'node:path';
 /**
  * A small client for the Model Context Protocol over stdio: newline-delimited JSON-RPC 2.0
  * with a server process started by Orbit. Only the parts Orbit needs are implemented:
- * the initialize handshake, listing tools, and calling a tool.
+ * the initialize handshake, listing tools, and calling a tool. The HTTP transport lives in http.ts.
  */
 
 export const mcpProtocolVersion = '2024-11-05';
 
-export interface McpServerConfig {
+/** A local server Orbit starts as a process. Stdio entries carry no type field, so their fingerprints stay stable. */
+export interface McpStdioServerConfig {
   name: string;
+  type?: undefined;
   command: string;
   args: string[];
   env?: Record<string, string>;
 }
+
+/** A remote server reached with the Streamable HTTP transport. Header values are secrets and never leave the main process. */
+export interface McpHttpServerConfig {
+  name: string;
+  type: 'http';
+  url: string;
+  headers: Record<string, string>;
+}
+
+export type McpServerConfig = McpStdioServerConfig | McpHttpServerConfig;
 
 export interface McpTool {
   name: string;
@@ -52,8 +64,16 @@ export function parseMcpConfig(text: string): { servers: McpServerConfig[]; prob
   const servers: McpServerConfig[] = [];
   for (const [name, raw] of Object.entries(entries as Record<string, unknown>)) {
     if (servers.length >= maxServers) { problems.push(`Only ${maxServers} MCP servers are supported.`); break; }
-    const server = raw as Partial<Record<'command' | 'args' | 'env', unknown>> | null;
+    const server = raw as Partial<Record<'command' | 'args' | 'env' | 'type' | 'url' | 'headers', unknown>> | null;
     if (!nameLimit.test(name)) { problems.push(`The server name "${name.slice(0, 40)}" can use letters, numbers, dashes and underscores only.`); continue; }
+    const type = server && typeof server === 'object' ? server.type : undefined;
+    if (type === 'http' || type === 'streamableHttp' || type === 'streamable-http' || (type === undefined && server && typeof server === 'object' && server.url !== undefined && server.command === undefined)) {
+      const parsed = parseHttpServer(name, server as Record<string, unknown>);
+      if (typeof parsed === 'string') problems.push(parsed);
+      else servers.push(parsed);
+      continue;
+    }
+    if (type !== undefined && type !== 'stdio') { problems.push(`${name} uses a server type Orbit does not support. Use "stdio" or "http".`); continue; }
     if (!server || typeof server !== 'object' || typeof server.command !== 'string' || !server.command.trim() || server.command.length > 260 || /[\0\r\n]/.test(server.command)) {
       problems.push(`${name} needs a command to start it.`);
       continue;
@@ -77,6 +97,51 @@ export function parseMcpConfig(text: string): { servers: McpServerConfig[]; prob
   return { servers, problems };
 }
 
+const localHosts = new Set(['localhost', '127.0.0.1', '[::1]']);
+/** Headers Orbit sets itself for the transport. A configured header cannot replace them. */
+const reservedHeaders = new Set(['accept', 'content-type', 'content-length', 'host', 'connection', 'transfer-encoding', 'mcp-session-id', 'mcp-protocol-version', 'last-event-id']);
+const maxHeaders = 20;
+
+/** Check an MCP server URL. Remote servers need https; plain http is allowed only on this computer. */
+export function mcpUrlProblem(text: string): string | undefined {
+  if (text.length > 2048 || /[\0\s]/.test(text)) return 'needs a valid URL.';
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return 'needs a valid URL.';
+  }
+  if (url.username || url.password) return 'cannot carry a user name or password in its URL. Use a header instead.';
+  if (url.protocol === 'https:') return undefined;
+  if (url.protocol === 'http:' && localHosts.has(url.hostname.toLowerCase())) return undefined;
+  return 'needs an https URL. Plain http is allowed only for localhost and 127.0.0.1.';
+}
+
+/** What the owner sees for a server: the command for a local one, the address without its query for a remote one. */
+export function describeMcpServer(config: McpServerConfig): string {
+  if (config.type !== 'http') return config.command;
+  const url = new URL(config.url);
+  return url.origin + url.pathname;
+}
+
+function parseHttpServer(name: string, server: Record<string, unknown>): McpHttpServerConfig | string {
+  if (typeof server.url !== 'string' || !server.url.trim()) return `${name} needs a URL.`;
+  const url = server.url.trim();
+  const problem = mcpUrlProblem(url);
+  if (problem) return `${name} ${problem}`;
+  if (server.command !== undefined || server.args !== undefined || server.env !== undefined) return `${name} is an HTTP server, so it cannot have a command, arguments or environment.`;
+  const headers: Record<string, string> = {};
+  if (server.headers !== undefined) {
+    const entries = server.headers && typeof server.headers === 'object' && !Array.isArray(server.headers) ? Object.entries(server.headers as Record<string, unknown>) : undefined;
+    if (!entries || entries.length > maxHeaders || entries.some(([key, item]) => !/^[A-Za-z0-9!#$%&'*+.^_`|~-]{1,64}$/.test(key)
+      || reservedHeaders.has(key.toLowerCase()) || typeof item !== 'string' || item.length > 8192 || /[\0\r\n]/.test(item))) {
+      return `${name} has invalid headers.`;
+    }
+    for (const [key, item] of entries) headers[key] = item as string;
+  }
+  return { name, type: 'http', url, headers };
+}
+
 export async function loadMcpConfig(directory: string) {
   try {
     return parseMcpConfig(await readFile(join(directory, 'mcp.json'), 'utf8'));
@@ -98,13 +163,55 @@ export function serverEnvironment(extra: Record<string, string> = {}): Record<st
   return { ...env, ...extra };
 }
 
+/** The calls Orbit makes on any MCP server, whatever the transport. */
+export abstract class McpSession {
+  abstract readonly name: string;
+  abstract start(): Promise<void>;
+  abstract close(): void;
+  protected abstract request(method: string, params: unknown): Promise<unknown>;
+
+  async listTools(): Promise<McpTool[]> {
+    const tools: McpTool[] = [];
+    let cursor: string | undefined;
+    for (let page = 0; page < 20; page++) {
+      const result = await this.request('tools/list', cursor ? { cursor } : {}) as { tools?: unknown; nextCursor?: unknown };
+      if (!Array.isArray(result?.tools)) throw new Error(`${this.name} sent a tool list Orbit could not read.`);
+      for (const item of result.tools) {
+        const tool = item as Partial<McpTool>;
+        if (typeof tool?.name !== 'string' || !nameLimit.test(tool.name)) continue;
+        tools.push({
+          name: tool.name,
+          description: typeof tool.description === 'string' ? tool.description.slice(0, 1000) : '',
+          inputSchema: tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema as Record<string, unknown> : { type: 'object' },
+        });
+        if (tools.length >= maxTools) return tools;
+      }
+      cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
+      if (!cursor) break;
+    }
+    return tools;
+  }
+
+  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
+    if (!nameLimit.test(name)) throw new Error('That tool name is not valid.');
+    const result = await this.request('tools/call', { name, arguments: args }) as { content?: unknown; isError?: unknown };
+    const parts = Array.isArray(result?.content) ? result.content : [];
+    const text = parts
+      .filter((part): part is { type: 'text'; text: string } => Boolean(part) && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string')
+      .map(part => part.text)
+      .join('\n')
+      .slice(0, 200_000);
+    return { text, isError: result?.isError === true };
+  }
+}
+
 export interface McpClientOptions {
   timeoutMs?: number;
   spawn?: typeof spawn;
 }
 
-export class McpClient {
-  readonly #config: McpServerConfig;
+export class McpClient extends McpSession {
+  readonly #config: McpStdioServerConfig;
   readonly #timeoutMs: number;
   readonly #spawn: typeof spawn;
   readonly #pending = new Map<number, Pending>();
@@ -113,7 +220,8 @@ export class McpClient {
   #buffer = '';
   #closed = false;
 
-  constructor(config: McpServerConfig, options: McpClientOptions = {}) {
+  constructor(config: McpStdioServerConfig, options: McpClientOptions = {}) {
+    super();
     this.#config = config;
     this.#timeoutMs = options.timeoutMs ?? 30_000;
     this.#spawn = options.spawn ?? spawn;
@@ -139,46 +247,12 @@ export class McpClient {
     child.stdin.on('error', () => this.#failAll(new Error(`${this.#config.name} stopped accepting requests.`)));
     child.on('error', () => this.#failAll(new Error(`${this.#config.name} could not start. Check its command.`)));
     child.on('exit', () => this.#failAll(new Error(`${this.#config.name} stopped.`)));
-    await this.#request('initialize', {
+    await this.request('initialize', {
       protocolVersion: mcpProtocolVersion,
       capabilities: {},
       clientInfo: { name: 'Orbit', version: '0' },
     });
     this.#notify('notifications/initialized');
-  }
-
-  async listTools(): Promise<McpTool[]> {
-    const tools: McpTool[] = [];
-    let cursor: string | undefined;
-    for (let page = 0; page < 20; page++) {
-      const result = await this.#request('tools/list', cursor ? { cursor } : {}) as { tools?: unknown; nextCursor?: unknown };
-      if (!Array.isArray(result?.tools)) throw new Error(`${this.#config.name} sent a tool list Orbit could not read.`);
-      for (const item of result.tools) {
-        const tool = item as Partial<McpTool>;
-        if (typeof tool?.name !== 'string' || !nameLimit.test(tool.name)) continue;
-        tools.push({
-          name: tool.name,
-          description: typeof tool.description === 'string' ? tool.description.slice(0, 1000) : '',
-          inputSchema: tool.inputSchema && typeof tool.inputSchema === 'object' ? tool.inputSchema as Record<string, unknown> : { type: 'object' },
-        });
-        if (tools.length >= maxTools) return tools;
-      }
-      cursor = typeof result.nextCursor === 'string' ? result.nextCursor : undefined;
-      if (!cursor) break;
-    }
-    return tools;
-  }
-
-  async callTool(name: string, args: Record<string, unknown>): Promise<McpToolResult> {
-    if (!nameLimit.test(name)) throw new Error('That tool name is not valid.');
-    const result = await this.#request('tools/call', { name, arguments: args }) as { content?: unknown; isError?: unknown };
-    const parts = Array.isArray(result?.content) ? result.content : [];
-    const text = parts
-      .filter((part): part is { type: 'text'; text: string } => Boolean(part) && (part as { type?: unknown }).type === 'text' && typeof (part as { text?: unknown }).text === 'string')
-      .map(part => part.text)
-      .join('\n')
-      .slice(0, 200_000);
-    return { text, isError: result?.isError === true };
   }
 
   close() {
@@ -194,7 +268,7 @@ export class McpClient {
     }
   }
 
-  #request(method: string, params: unknown): Promise<unknown> {
+  protected request(method: string, params: unknown): Promise<unknown> {
     const child = this.#child;
     if (!child || this.#closed) return Promise.reject(new Error(`${this.#config.name} is not running.`));
     const id = this.#nextId++;

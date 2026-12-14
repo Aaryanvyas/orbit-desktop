@@ -98,7 +98,7 @@ This table lists the features and customization options in three tools, and wher
 | Sub-agents | `[agents]` roles | `.claude/agents` | `spawn_agent` | partial | Markdown definitions in `.orbit/agents` or the owner's folder. The `delegate` tool runs one task as a plain model call with no tools, so no approval is needed. Sub-agents cannot edit files or run commands. |
 | Workflows (saved multi-step procedures) | no | `/workflows` | `/workflows` | skipped | Saved prompts can describe a sequence. A resumable workflow runner needs separate persistence and permission controls. |
 | MCP servers (stdio) | yes | yes | yes | done | `src/main/mcp/client.ts`, tested against a fixture server. |
-| MCP servers over HTTP | yes | yes | yes | skipped | The current transport is local stdio. Remote authentication and session handling are outside this build. |
+| MCP servers over HTTP | yes | yes | yes | done | Streamable HTTP (`src/main/mcp/http.ts`): JSON or event-stream answers, `Mcp-Session-Id`, optional static headers kept in `mcp.json`. https is required except for localhost and 127.0.0.1. Each check and call opens a fresh session and ends it afterwards. No OAuth. Tested against a local fixture server. |
 | MCP tools inside chat | yes | yes | yes | done | Act defaults to desktop review. Each check and call uses a fresh process so a server cannot retain state between chats. |
 | Plugins / marketplace | yes | yes | yes | skipped | Third-party distribution and updates need a separate trust model. |
 | Scheduled tasks (automations) | yes | `/schedule` | cron | skipped | Unattended starts require a separate background lifecycle and spending controls. |
