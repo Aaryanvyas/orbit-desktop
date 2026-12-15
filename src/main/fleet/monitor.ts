@@ -52,8 +52,13 @@ export function similarity(a: string, b: string): number {
   return union === 0 ? 0 : shared / union;
 }
 
-/** Read the final `STATUS: CONTINUE` or `STATUS: DONE` line a reply must end with. */
+// Some models omit the newline. Only accept the exact uppercase marker at the end of prose.
+export const inlineStatus = /[ \t]\*{0,2}STATUS:[ \t]+(CONTINUE|DONE)\*{0,2}\s*$/;
+
+/** Read the final status marker from a task reply. */
 export function parseStatus(text: string): 'continue' | 'done' | undefined {
+  const trailing = inlineStatus.exec(text);
+  if (trailing) return trailing[1] === 'DONE' ? 'done' : 'continue';
   let found: 'continue' | 'done' | undefined;
   for (const match of text.matchAll(/^\s*\**\s*STATUS\s*:\s*\**\s*(CONTINUE|DONE)\b/gim)) {
     found = match[1].toUpperCase() === 'DONE' ? 'done' : 'continue';
@@ -66,7 +71,7 @@ export function extractCheckpoint(text: string): string | undefined {
   const matches = [...text.matchAll(/^\s*\**\s*CHECKPOINT\s*\**\s*:\s*\**\s*/gim)];
   const last = matches.at(-1);
   if (!last || last.index === undefined) return undefined;
-  const body = text.slice(last.index + last[0].length).replace(/^\s*STATUS\s*:.*$/gim, '').trim();
+  const body = text.slice(last.index + last[0].length).replace(inlineStatus, '').replace(/^\s*STATUS\s*:.*$/gim, '').trim();
   return body ? body.slice(0, 4000) : undefined;
 }
 

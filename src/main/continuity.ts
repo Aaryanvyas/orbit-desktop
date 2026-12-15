@@ -1,5 +1,5 @@
 import type { Mode } from '../shared';
-import { assess, nudgeFor, nudges, parseStatus, type TurnSummary } from './fleet/monitor';
+import { assess, inlineStatus, nudgeFor, nudges, parseStatus, type TurnSummary } from './fleet/monitor';
 import { defaultContinuity, stallChoices, type ContinuitySettings } from '../shared';
 
 /**
@@ -27,7 +27,7 @@ export function instructionFor(mode: Mode): string | undefined {
 
 /** Removes the trailing STATUS line so the person never sees the control word. */
 export function stripStatus(text: string): string {
-  return text.replace(/\n?^\s*\**\s*STATUS\s*:\s*\**\s*(CONTINUE|DONE)\b.*$/gim, '').trimEnd();
+  return text.replace(inlineStatus, '').replace(/\n?^\s*\**\s*STATUS\s*:\s*\**\s*(CONTINUE|DONE)\b.*$/gim, '').trimEnd();
 }
 
 /** Reads continuity settings from a saved file or from the settings screen. Anything else is rejected. */
