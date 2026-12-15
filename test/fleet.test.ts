@@ -38,6 +38,35 @@ async function settle(fleet: Fleet) {
 }
 
 describe('fleet scheduler', () => {
+  it.each(['', '  \n'])('waits for the owner after an empty reply and keeps its usage (%j)', async text => {
+    const env = setup();
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm', maxTurns: 4 });
+    env.respondWith(async () => ({ text, tokens: 502 }));
+    await settle(env.fleet);
+    await settle(env.fleet);
+    expect(env.requests).toHaveLength(1);
+    expect(task.status).toBe('needs-attention');
+    expect(task.error).toContain('empty reply');
+    expect(task.turns).toMatchObject([{ status: 'failed', tokens: 502 }]);
+    expect(env.fleet.snapshot().totals.tokens).toBe(502);
+    env.fleet.resume(task.id);
+    env.respondWith(async () => ({ text: 'Result.\nSTATUS: DONE', tokens: 10 }));
+    await settle(env.fleet);
+    expect(task.status).toBe('done');
+    expect(task.error).toBeUndefined();
+    expect(env.requests[1].history.at(-1)).toEqual(env.requests[0].history.at(-1));
+    expect(env.fleet.snapshot().totals.tokens).toBe(512);
+  });
+
+  it('keeps an empty-text turn with a tool result', async () => {
+    const env = setup();
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'm' });
+    env.respondWith(async () => ({ text: '', toolResult: 'Folder contents', tokens: 10 }));
+    await settle(env.fleet);
+    expect(task.status).toBe('queued');
+    expect(task.pendingNudge).toContain('Folder contents');
+  });
+
   it('runs several tasks at once, never more than the concurrency limit', async () => {
     const env = setup({ keys: 5, concurrency: 2 });
     env.respondWith(() => new Promise(resolve => setTimeout(() => resolve({ text: longReply(1) + '\nSTATUS: CONTINUE', tokens: 10 }), 5)));
