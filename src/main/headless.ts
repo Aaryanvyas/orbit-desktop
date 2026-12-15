@@ -23,7 +23,7 @@ export const headlessHelp = [
   '  --model <name>       Model to use, as the provider lists it (required)',
   '  --provider <name>    openai, anthropic, google, openrouter, custom, lmstudio, ollama or any (default any)',
   '  --folder <path>      Folder the task may read; changes wait for approval unless --auto',
-  '  --auto               Apply changes and run allowed commands in the folder without asking',
+  '  --auto               Apply changes in the folder without asking; other commands still wait for approval',
   '  --turns <n>          Turn limit (default 40)',
   '  --hours <n>          Time budget in hours',
   '  --output <file>      Also write the result to this file',
@@ -100,7 +100,11 @@ export interface HeadlessDeps {
 /** Whether a task needs nothing more from Orbit: finished, or waiting for the owner. */
 export function headlessOutcome(task: FleetTask): { code: 0 | 1 | 2; note: string } | undefined {
   if (task.status === 'done') return { code: 0, note: '' };
-  if (task.approval) return { code: 2, note: 'The task is waiting for approval: ' + task.approval.summary + '. Run it with --auto, or open Task fleet.' };
+  if (task.approval?.kind === 'run_command') {
+    const command = (task.approval.detail || task.approval.summary).split(/\r?\n/)[0].slice(0, 200);
+    return { code: 2, note: 'The task stopped before a command that needs your approval: ' + command + '. Fleet runs only commands that read files on its own, even with --auto. Start the task in Task fleet to approve it.' };
+  }
+  if (task.approval) return { code: 2, note: 'The task is waiting for approval: ' + task.approval.summary + '. Run it with --auto to apply changes in the folder, or start it in Task fleet.' };
   if (task.question) return { code: 2, note: 'The task asked: ' + task.question };
   if (task.status === 'paused' && task.healthNote) return { code: 2, note: task.healthNote };
   if (task.status === 'needs-attention' || task.status === 'stopped') return { code: 1, note: task.error || task.healthNote || 'The task stopped.' };

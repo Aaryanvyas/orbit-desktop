@@ -37,6 +37,11 @@ describe('outcomes', () => {
     expect(headlessOutcome(task({ status: 'done' }))).toEqual({ code: 0, note: '' });
     expect(headlessOutcome(task({ status: 'needs-attention', approval: { id: 'a', kind: 'run_command', summary: 'Run npm test', detail: '', params: {}, requestedAt: 1 } })))
       .toMatchObject({ code: 2, note: expect.stringContaining('Run npm test') });
+    const command = headlessOutcome(task({ status: 'needs-attention', approval: { id: 'c', kind: 'run_command', summary: 'Review a PowerShell command', detail: 'node --test', params: {}, requestedAt: 1 } }));
+    expect(command?.code).toBe(2);
+    expect(command?.note).toContain('needs your approval: node --test.');
+    expect(command?.note).toContain('runs only commands that read files on its own, even with --auto');
+    expect(command?.note).not.toContain('Run it with --auto');
     expect(headlessOutcome(task({ status: 'needs-attention', question: 'Which file?' }))).toEqual({ code: 2, note: 'The task asked: Which file?' });
     expect(headlessOutcome(task({ status: 'paused', healthNote: 'Time budget used.' }))).toEqual({ code: 2, note: 'Time budget used.' });
     expect(headlessOutcome(task({ status: 'needs-attention', error: 'The provider refused the key.' }))).toEqual({ code: 1, note: 'The provider refused the key.' });
