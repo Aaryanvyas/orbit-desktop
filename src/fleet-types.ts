@@ -10,6 +10,8 @@ export interface FleetKey {
   /** Last four characters only, for recognition. */
   mask: string;
   baseUrl?: string;
+  /** Set when the pool uses the key saved with this model connection in Settings, instead of its own copy. */
+  connectionId?: string;
   enabled: boolean;
   disabledReason?: string;
   requests: number;
@@ -175,6 +177,17 @@ export interface FleetSnapshot {
   tasks: FleetTask[];
   totals: FleetTotals;
   schedules?: FleetSchedule[];
+  /** Keys saved in Settings that the pool can use without pasting them again. Names and masks only. */
+  savedKeys?: FleetSavedKey[];
+}
+
+/** A model connection in Settings whose saved key the fleet can use. */
+export interface FleetSavedKey {
+  connectionId: string;
+  provider: ProviderKind;
+  name: string;
+  /** Last four characters only. */
+  mask: string;
 }
 
 export const fleetLimits = {

@@ -1,7 +1,7 @@
 import { toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { isLocalProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
-import { budgetFromHours, fleetLimits, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
+import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
@@ -32,6 +32,13 @@ export interface FleetServiceOptions {
   onError?: (error: unknown) => void;
   /** Clock for schedules. Tests pass their own. */
   now?: () => number;
+  /** Keys saved with model connections in Settings. The fleet reads them when a turn starts and never copies them. */
+  savedKeys?: SavedKeys;
+}
+
+export interface SavedKeys {
+  list(): (FleetSavedKey & { url: string })[];
+  read(connectionId: string): Promise<string | undefined>;
 }
 
 const secretName = (keyId: string) => 'fleet-' + keyId;
@@ -53,6 +60,7 @@ export class FleetService {
   readonly #store: FleetStore;
   readonly #userData: string;
   readonly #secrets: SecretStore;
+  readonly #savedKeys?: SavedKeys;
   readonly #pool = new KeyPool();
   readonly #fleet: Fleet;
   readonly #onChange: () => void;
@@ -67,6 +75,7 @@ export class FleetService {
     this.#store = new FleetStore(options.directory);
     this.#userData = options.userData;
     this.#secrets = options.secrets;
+    this.#savedKeys = options.savedKeys;
     this.#onChange = options.onChange ?? (() => undefined);
     this.#onError = options.onError ?? (() => undefined);
     this.#now = options.now ?? Date.now;
@@ -84,7 +93,8 @@ export class FleetService {
   async start() {
     const saved = await this.#store.loadPool();
     if (saved) {
-      this.#pool.hydrate(saved.keys.filter(key => isPooled(key.provider)));
+      this.#pool.hydrate(saved.keys.filter(key => isPooled(key.provider)).map(({ connectionId, ...key }) =>
+        typeof connectionId === 'string' && /^[\w-]{1,64}$/.test(connectionId) ? { ...key, connectionId } : key));
       this.#fleet.setConcurrency(saved.concurrency);
     }
     this.#fleet.load(await this.#store.loadTasks());
@@ -105,7 +115,11 @@ export class FleetService {
   }
 
   snapshot(): FleetSnapshot {
-    return { ...this.#fleet.snapshot(), schedules: structuredClone(this.#schedules) };
+    const snapshot = this.#fleet.snapshot();
+    const linked = new Set(snapshot.keys.map(key => key.connectionId).filter(Boolean));
+    const savedKeys = this.#savedKeyList().filter(item => !linked.has(item.connectionId))
+      .map(({ connectionId, provider, name, mask }) => ({ connectionId, provider, name, mask }));
+    return { ...snapshot, schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
   }
 
   /** Saves a schedule that starts the same task again and again while Orbit is open. */
@@ -244,6 +258,28 @@ export class FleetService {
     return { added, duplicates: keys.length - fresh.length, rejected };
   }
 
+  /** Adds the key saved with a model connection in Settings to the pool, as a link. No copy of the key is made. */
+  async useSavedKey(connectionId: unknown) {
+    const saved = this.#savedKeyList().find(item => item.connectionId === connectionId);
+    if (!saved) throw new Error('That saved key is no longer in Settings.');
+    if (this.#pool.records().some(record => record.connectionId === saved.connectionId)) throw new Error('That saved key is already in the pool.');
+    if (this.#pool.size >= fleetLimits.maxKeys) throw new Error(`The pool holds up to ${fleetLimits.maxKeys} keys.`);
+    this.#pool.add({
+      provider: saved.provider,
+      secretFingerprint: 'connection:' + saved.connectionId,
+      mask: saved.mask,
+      label: saved.name.slice(0, 32) + ' (Settings)',
+      connectionId: saved.connectionId,
+      ...(saved.provider === 'custom' ? { baseUrl: saved.url } : {}),
+    });
+    await this.#savePool();
+    this.#onChange();
+  }
+
+  #savedKeyList() {
+    try { return (this.#savedKeys?.list() ?? []).filter(item => isPooled(item.provider)); } catch { return []; }
+  }
+
   async updateKey(id: unknown, patch: { enabled?: unknown; label?: unknown }) {
     const keyId = this.#keyId(id);
     if (typeof patch.enabled === 'boolean') this.#pool.setEnabled(keyId, patch.enabled);
@@ -375,8 +411,9 @@ export class FleetService {
       model: task.model,
       toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
-    const secret = key && !isLocalProvider(kind)
-      ? await this.#secrets.read(secretName(key.id), providerBinding(connection)) : undefined;
+    const secret = !key || isLocalProvider(kind) ? undefined
+      : key.connectionId ? await this.#readSavedKey(key.connectionId)
+      : await this.#secrets.read(secretName(key.id), providerBinding(connection));
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     const native = task.workspace && connection.toolProtocol === 'native';
     const tools = native ? toolDefinitions('act', 5).filter(tool => fleetTools.some(name => name === tool.function.name)) : undefined;
@@ -387,6 +424,12 @@ export class FleetService {
     request.signal.throwIfAborted();
     const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal });
     return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
+  }
+
+  async #readSavedKey(connectionId: string) {
+    const secret = await this.#savedKeys?.read(connectionId);
+    if (!secret) throw new Error('The key saved in Settings is gone. Remove it from the pool or save it again in Settings.');
+    return secret;
   }
 
   /** Answers the change or command waiting on a task. Approved steps run in the background. */
