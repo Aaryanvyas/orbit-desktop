@@ -110,8 +110,10 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
 export function parseTool(text: string, native: ToolCall[], allowed: readonly string[]) {
   if (!allowed.length) return undefined;
   if (native.length) {
-    if (native.length !== 1 || !native[0].id || native[0].id.length > 128) throw new Error('The provider must return one identified tool call at a time.');
+    // Some models (DeepSeek, for one) ask for several tools at once. Orbit runs one step at a time, so it takes the
+    // first and the model asks again for the rest. The caller keeps only this call in the history.
     const call = native[0];
+    if (!call.id || call.id.length > 128) throw new Error('The provider returned a tool call without a usable ID.');
     let args: unknown;
     try { args = JSON.parse(call.arguments); } catch { throw new Error('The provider returned malformed tool arguments.'); }
     return { ...validateTool(call.name, args, allowed), callId: call.id };
