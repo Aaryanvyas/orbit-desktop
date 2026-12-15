@@ -51,6 +51,7 @@ import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
+import { prepareSandbox } from './sandbox';
 import { customCommands, discoverRules, projectNotes } from './commands';
 import { personalSkillProblem } from './skills';
 import { installPlugin, listPlugins, pluginContent, removePlugin, reviewPlugin, setPluginEnabled } from './plugins';
@@ -361,7 +362,8 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     if ((review.risks ?? []).some(risk => !step.risks?.includes(risk))) throw new Error('This command changed after review.');
     const controller = commands.get(thread.id);
     if (!controller) throw new Error('A command approval is required.');
-    const result = await runShellCommand(scope.directory, source, controller.signal, delta => emitCommand(thread.id, delta));
+    const sandbox = state.sandboxCommands ? await prepareSandbox(app.getPath('userData'), scope.directory) : undefined;
+    const result = await runShellCommand(scope.directory, source, controller.signal, delta => emitCommand(thread.id, delta), undefined, undefined, sandbox);
     step.commandState = result.state;
     if (result.exitCode !== undefined) step.exitCode = result.exitCode;
     const exit = result.exitCode === undefined ? '' : ' Exit code ' + result.exitCode + '.';
@@ -1710,6 +1712,12 @@ function handleIpc() {
     state.browsePages = value;
     await persist();
   });
+  channel('sandboxCommands', async value => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    if (value && process.platform !== 'win32') throw new Error('The command sandbox needs Windows.');
+    state.sandboxCommands = value;
+    await persist();
+  });
   channel('startAct', id => startAct(findThread(id)));
   channel('restore', async (id, stepId) => {
     const thread = findThread(id);
@@ -2636,6 +2644,7 @@ async function ready() {
     onFinished: () => notify('A fleet task finished.'),
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
+    sandbox: () => Boolean(state.sandboxCommands),
     secrets: {
       store: (id, secret, binding) => storage.storeKey(id, secret, binding),
       read: (id, binding) => storage.key(id, binding),

@@ -1,5 +1,6 @@
 import { spawn, type ChildProcess } from 'node:child_process';
 import path from 'node:path';
+import { launcherScript, sandboxEnvironment, type CommandSandbox } from './sandbox';
 
 export type ShellReview = { blocked: string; risks?: never } | { blocked?: never; risks: string[] };
 
@@ -108,15 +109,18 @@ export function stopCommandTree(child: ChildProcess) {
 
 export async function runShellCommand(
   directory: string, command: string, signal: AbortSignal, onOutput: (delta: string) => void,
-  timeoutMs = 600_000, outputCap = 65_536,
+  timeoutMs = 600_000, outputCap = 65_536, sandbox?: CommandSandbox,
 ): Promise<ShellResult> {
   if (signal.aborted) return { state: 'stopped', output: '', truncated: false };
   const root = process.env.SystemRoot ?? 'C:\\Windows';
   const executable = path.win32.resolve(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const encoded = Buffer.from(wrapper(command), 'utf16le').toString('base64');
+  // In the sandbox, a normal PowerShell starts the command's PowerShell under the write-restricted token.
+  const launch = sandbox ? Buffer.from(launcherScript(), 'utf16le').toString('base64') : encoded;
+  const env = sandbox ? sandboxEnvironment(commandEnvironment(), sandbox, encoded) : commandEnvironment();
   return new Promise((done, fail) => {
-    const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      cwd: directory, shell: false, windowsHide: true, env: commandEnvironment(), stdio: ['ignore', 'pipe', 'pipe'],
+    const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', launch], {
+      cwd: directory, shell: false, windowsHide: true, env, stdio: ['ignore', 'pipe', 'pipe'],
     });
     let output = '';
     let truncated = false;

@@ -4,6 +4,7 @@ import type { FleetApproval, FleetAutonomy, FleetTask } from '../../fleet-types'
 import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
 import { reviewShellCommand, runShellCommand, outputForModel } from '../shell';
+import { prepareSandbox } from '../sandbox';
 import { parseTool } from '../tools';
 import { requiresReview, Workspace } from '../workspace';
 import type { TurnOutcome } from './fleet';
@@ -107,7 +108,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 }
 
 /** Carries out a step the owner approved. The result goes back to the model. */
-export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal): Promise<string> {
+export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal, sandboxed = false): Promise<string> {
   if (!task.workspace) throw new Error('This task has no workspace.');
   const workspace = await Workspace.open(task.workspace, task.workspaceId);
   signal.throwIfAborted();
@@ -118,7 +119,8 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
       const command = String(approval.params.command);
       const shell = reviewShellCommand(command, workspace.directory);
       if (command !== approval.detail || shell.blocked || shell.risks?.length) throw new Error('This command needs a new review.');
-      const result = await runShellCommand(workspace.directory, command, signal, () => {});
+      const sandbox = sandboxed ? await prepareSandbox(userData, workspace.directory) : undefined;
+      const result = await runShellCommand(workspace.directory, command, signal, () => {}, undefined, undefined, sandbox);
       return 'Command ' + result.state + '.\n' + outputForModel(result.output);
     }
     const result = await runApprovedCommand(workspace, review.command, signal, () => undefined);
