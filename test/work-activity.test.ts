@@ -27,6 +27,8 @@ describe('owner-visible Work progress', () => {
     expect(title('run_command', { command: 'node   --test' })).toBe('Ran node --test');
     expect(title('run_command', { command: 'x'.repeat(100) })).toHaveLength('Ran '.length + 60);
     expect(title('search_files', {})).toBe('Searched the files');
+    expect(title('finish', {})).toBe('Marked the task done');
+    expect(title('ask_user', { question: 'Which?' })).toBe('Asked you a question');
     expect(title('use_skill', { name: 'release' })).toBe('Read the release skill');
     expect(title('delegate', { agent: 'reviewer', task: 'look' })).toBe('Ask reviewer');
     expect(title('mcp__docs__find', { server: 'docs', tool: 'find' })).toBe('docs · find');

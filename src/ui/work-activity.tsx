@@ -27,6 +27,8 @@ export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
     case 'edit_file': return path ? 'Edited ' + path : 'Edited a file';
     case 'run_command': return params.command ? 'Ran ' + short(params.command) : 'Ran a command';
     case 'update_todos': return 'Updated the checklist';
+    case 'ask_user': return 'Asked you a question';
+    case 'finish': return 'Marked the task done';
     case 'restore': return 'Restored files';
     default: return name.startsWith('mcp__') ? String(params.server) + ' · ' + String(params.tool) : name.replaceAll('_', ' ');
   }
