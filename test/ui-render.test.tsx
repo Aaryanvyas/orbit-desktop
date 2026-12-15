@@ -121,14 +121,14 @@ describe('TaskControls', () => {
     const html = renderToStaticMarkup(<TaskControls thread={thread('plan', { options })} connection={local}
       close={nothing} save={nothing} reads/>);
     expect(html).toContain('<h2>Task controls</h2>');
-    for (const label of ['List files', 'Read files', 'Search files', 'Edit files', 'Write files', 'Run read-only inspections', 'Ask a sub-agent', 'Read a skill', 'Open web pages']) {
+    for (const label of ['List files', 'Read files', 'Search files', 'Edit files', 'Write files', 'Run read-only inspections', 'Ask a sub-agent', 'Read a skill', 'Open web pages', 'Click and type on web pages']) {
       expect(html).toContain(label);
     }
     expect(count(html, '<option value="deny" selected="">')).toBe(1);
     // Reads are allowed automatically, as are the sub-agent and reading a skill.
     expect(count(html, '<option value="allow" selected="">')).toBe(5);
     // Reading a skill changes nothing, so it offers Allow and Deny only.
-    expect(count(html, '<option value="ask"')).toBe(8);
+    expect(count(html, '<option value="ask"')).toBe(9);
     // Opening a web page asks each time until the owner allows it.
     expect(html).toMatch(/Open web pages<select><option value="ask" selected="">/);
     expect(html).toContain('Current model · planner');

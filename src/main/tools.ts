@@ -54,6 +54,18 @@ export const browseTool: ExtraTool = {
   parameters: { type: 'object', additionalProperties: false, required: ['url'], properties: { url: { type: 'string', maxLength: 2048 } } },
 };
 
+/** Acts on the page browse_page opened. Offered with browse_page. */
+export const browserActionTool: ExtraTool = {
+  name: 'browser_action',
+  description: 'Act on the web page this task opened with browse_page, then read it again. Use a control number from the latest reading. '
+    + 'click presses a link, button, checkbox or tab. type replaces the text in a field; set submit to press Enter afterwards. '
+    + 'scroll_down, scroll_up and back move around; close closes the page. Clicks and typing need the owner\'s approval unless allowed.',
+  parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
+    action: { type: 'string', enum: ['click', 'type', 'scroll_down', 'scroll_up', 'back', 'close'] },
+    element: { type: 'number', minimum: 1, maximum: 200 }, text: { type: 'string', maxLength: 2000 }, submit: { type: 'boolean' },
+  } },
+};
+
 export function toolDefinitions(mode: Mode, level: number, extra: readonly ExtraTool[] = []) {
   const builtIn = toolNames(mode, level).map(name => {
     const spec = definitions[name];
@@ -97,6 +109,23 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
       throw new Error('The browse_page tool needs one web address.');
     }
     return { name, params: { url: args.url.trim() } };
+  }
+  if (name === 'browser_action' && allowed.includes('browser_action')) {
+    const args = argumentsValue as Record<string, unknown> | null;
+    if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
+    const action = args.action;
+    const known = ['click', 'type', 'scroll_down', 'scroll_up', 'back', 'close'];
+    if (typeof action !== 'string' || !known.includes(action) || Object.keys(args).some(key => !['action', 'element', 'text', 'submit'].includes(key))) {
+      throw new Error('The browser_action tool needs an action: click, type, scroll_down, scroll_up, back or close.');
+    }
+    const needsElement = action === 'click' || action === 'type';
+    if (needsElement && (typeof args.element !== 'number' || !Number.isSafeInteger(args.element) || args.element < 1 || args.element > 200)) {
+      throw new Error('Give the number of the control to ' + action + ', from the latest reading of the page.');
+    }
+    if (action === 'type' && (typeof args.text !== 'string' || args.text.length > 2000)) throw new Error('Give the text to type, up to 2000 characters.');
+    if (args.submit !== undefined && typeof args.submit !== 'boolean') throw new Error('submit must be true or false.');
+    return { name, params: { action, ...(needsElement ? { element: args.element as number } : {}),
+      ...(action === 'type' ? { text: args.text as string, ...(args.submit ? { submit: 'yes' } : {}) } : {}) } };
   }
   if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
     // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.

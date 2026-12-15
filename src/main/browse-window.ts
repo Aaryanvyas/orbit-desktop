@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BrowserWindow, session } from 'electron';
-import { browseLimits, checkBrowseUrl, isPrivateAddress, type PageRead } from './browse';
+import { browseLimits, checkBrowseUrl, isPrivateAddress, refusedControlKinds, type BrowserAction, type PageControl, type PageRead } from './browse';
 
 /** Fails when a site name resolves to this computer or the local network, so a public name can't point inward. */
 async function checkHost(url: string) {
@@ -12,29 +12,31 @@ async function checkHost(url: string) {
   }
 }
 
-// Runs inside the page after it loads. It reads only what a person would see, plus the page's links.
+// Runs inside the page. It reads what a person would see and numbers the controls they could use.
 const extractor = `(() => {
   const hidden = element => { for (let node = element; node && node.nodeType === 1; node = node.parentElement) {
     const style = getComputedStyle(node);
     if (style.display === 'none' || style.visibility === 'hidden' || node.getAttribute('aria-hidden') === 'true' || node.hidden) return true;
   } return false; };
   const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'OBJECT', 'CANVAS']);
-  const block = /^(P|DIV|SECTION|ARTICLE|LI|UL|OL|H[1-6]|TR|TABLE|BR|HEADER|FOOTER|MAIN|NAV|ASIDE|PRE|BLOCKQUOTE|DT|DD|FIGCAPTION)$/;
+  const block = /^(P|DIV|SECTION|ARTICLE|LI|UL|OL|H[1-6]|TR|TABLE|BR|HEADER|FOOTER|MAIN|NAV|ASIDE|PRE|BLOCKQUOTE|DT|DD|FIGCAPTION|FORM)$/;
   const parts = [];
   let size = 0;
   const walk = node => {
     if (size > ${browseLimits.text * 2}) return;
-    if (node.nodeType === 3) { parts.push(node.nodeValue); size += node.nodeValue.length; return; }
+    if (node.nodeType === 3) {
+      // In an open page, start from what is on screen: skip text the reader has scrolled past.
+      if (${'${interactive}'} && node.parentElement && node.parentElement.getBoundingClientRect().bottom < -200) return;
+      parts.push(node.nodeValue); size += node.nodeValue.length; return;
+    }
     if (node.nodeType !== 1 || skip.has(node.tagName) || hidden(node)) return;
     if (block.test(node.tagName)) parts.push('\\n');
     if (/^H[1-6]$/.test(node.tagName)) parts.push('#'.repeat(Number(node.tagName[1])) + ' ');
     for (const child of node.childNodes) walk(child);
     if (block.test(node.tagName)) parts.push('\\n');
   };
-  // Prefer the page's main content over its menus when the page marks it.
   const main = [...document.querySelectorAll('main, [role="main"], article')].find(node => !hidden(node) && node.innerText.trim().length > 200);
-  const root = main || document.body;
-  if (root) walk(root);
+  if (${'${interactive}'} ? document.body : (main || document.body)) walk(${'${interactive}'} ? document.body : (main || document.body));
   const links = [];
   const seen = new Set();
   for (const anchor of document.querySelectorAll('a[href]')) {
@@ -44,64 +46,242 @@ const extractor = `(() => {
     seen.add(href);
     links.push({ text: (anchor.innerText || anchor.getAttribute('aria-label') || '').slice(0, 300), url: href.slice(0, 2048) });
   }
-  return { url: location.href, title: document.title.slice(0, 500), text: parts.join(''), links };
+  const kindOf = element => {
+    const tag = element.tagName, type = (element.getAttribute('type') || '').toLowerCase(), role = element.getAttribute('role');
+    if (tag === 'A') return 'link';
+    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' && ['button', 'submit', 'reset', 'image'].includes(type))) return 'button';
+    if (tag === 'SELECT') return 'menu';
+    if (tag === 'TEXTAREA') return 'text area';
+    if (tag === 'INPUT') return type === 'password' ? 'password field' : type === 'file' ? 'file picker' : type === 'checkbox' ? 'checkbox'
+      : type === 'radio' ? 'radio button' : type === 'search' ? 'search field' : type === 'email' ? 'email field' : type === 'number' ? 'number field' : 'text field';
+    if (element.isContentEditable) return 'editable area';
+    return role === 'checkbox' ? 'checkbox' : role === 'tab' ? 'tab' : role === 'menuitem' ? 'menu item' : role === 'link' ? 'link' : 'button';
+  };
+  document.querySelectorAll('[data-orbit-ref]').forEach(element => element.removeAttribute('data-orbit-ref'));
+  // Keep the controls nearest to what is on screen, so scrolling brings new ones into reach. Number them top to bottom.
+  const found = [];
+  const candidates = document.querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, [contenteditable=""], [contenteditable=true], [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem]');
+  for (const element of candidates) {
+    const box = element.getBoundingClientRect();
+    if (box.width < 1 || box.height < 1 || element.disabled || hidden(element)) continue;
+    const distance = box.bottom < 0 ? -box.bottom : box.top > innerHeight ? box.top - innerHeight : 0;
+    found.push({ element, distance, order: found.length });
+  }
+  const chosen = found.sort((a, b) => a.distance - b.distance || a.order - b.order).slice(0, ${browseLimits.controls}).sort((a, b) => a.order - b.order);
+  const controls = [];
+  for (const { element } of chosen) {
+    const kind = kindOf(element);
+    const label = (element.getAttribute('aria-label') || element.innerText || element.getAttribute('placeholder') || element.getAttribute('title')
+      || (element.labels && element.labels[0] && element.labels[0].innerText) || element.getAttribute('name') || (kind === 'button' ? element.value : '') || '').trim().slice(0, 200);
+    const value = kind === 'checkbox' || kind === 'radio button' ? (element.checked ? 'checked' : 'not checked')
+      : /field|text area/.test(kind) && kind !== 'password field' ? (element.value || '').slice(0, 120) : kind === 'menu' ? (element.selectedOptions[0]?.innerText || '') : '';
+    const ref = controls.length + 1;
+    element.setAttribute('data-orbit-ref', String(ref));
+    controls.push({ ref, kind, label, ...(value ? { value } : {}) });
+  }
+  return { url: location.href, title: document.title.slice(0, 500), text: parts.join(''), links, controls };
+})()`;
+const readScript = (interactive: boolean) => extractor.replaceAll('${interactive}', String(interactive));
+
+// Finds a numbered control, brings it into view and reports where its centre is.
+const locate = (ref: number) => `(() => {
+  const element = document.querySelector('[data-orbit-ref="${ref}"]');
+  if (!element) return undefined;
+  element.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+  const box = element.getBoundingClientRect();
+  const x = Math.round(box.left + box.width / 2), y = Math.round(box.top + box.height / 2);
+  const top = document.elementFromPoint(x, y);
+  return { x, y, reachable: !!top && (top === element || element.contains(top) || top.contains(element)) };
 })()`;
 
-/**
- * Opens one page in a hidden, offscreen window with its own empty session and returns what it shows.
- * The page can't open windows, ask for permissions, download files or reach this computer or the
- * local network, and nothing it stores outlives the read.
- */
-export async function readPage(address: string, signal?: AbortSignal): Promise<PageRead> {
+const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+
+/** A page Orbit opened for one task. It keeps its private session until the task closes it or it sits idle. */
+class PageSession {
+  readonly #window: BrowserWindow;
+  readonly #session: Electron.Session;
+  #controls: PageControl[] = [];
+  #idle?: NodeJS.Timeout;
+  closed = false;
+
+  constructor(private readonly onClose: () => void) {
+    const partition = 'orbit-browse-' + randomUUID();
+    this.#session = session.fromPartition(partition, { cache: false });
+    this.#session.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+    this.#session.setPermissionCheckHandler(() => false);
+    this.#session.setDevicePermissionHandler(() => false);
+    this.#session.on('will-download', event => event.preventDefault());
+    this.#session.webRequest.onBeforeRequest((details, decide) => {
+      const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
+      decide({ cancel: !allowed });
+    });
+    this.#window = new BrowserWindow({
+      show: false, width: 1280, height: 900, paintWhenInitiallyHidden: false, focusable: false,
+      webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
+        partition, webviewTag: false, spellcheck: false, images: false, autoplayPolicy: 'user-gesture-required' },
+    });
+    const contents = this.#window.webContents;
+    contents.setAudioMuted(true);
+    contents.setWindowOpenHandler(({ url }) => {
+      // A link that opens a new window opens here instead, after the same checks.
+      if (!('error' in checkBrowseUrl(url))) setImmediate(() => { void this.#navigate(url).catch(() => undefined); });
+      return { action: 'deny' };
+    });
+    contents.on('will-attach-webview', event => event.preventDefault());
+    const guard = (event: Electron.Event, url: string) => { if ('error' in checkBrowseUrl(url)) event.preventDefault(); };
+    contents.on('will-navigate', guard);
+    contents.on('will-redirect', guard);
+    contents.on('will-frame-navigate', event => { if ('error' in checkBrowseUrl(event.url)) event.preventDefault(); });
+    this.#touch();
+  }
+
+  #touch() {
+    clearTimeout(this.#idle);
+    this.#idle = setTimeout(() => this.close(), browseLimits.idleMs);
+  }
+
+  async #navigate(url: string) {
+    const contents = this.#window.webContents;
+    const userAgent = contents.getUserAgent().replace(/\s*(Electron|orbit[-\w]*)\/\S+/gi, '');
+    await contents.loadURL(url, { userAgent });
+  }
+
+  /** Waits for a load to finish, if one started, then a moment more for scripts to settle. */
+  async #settle(signal?: AbortSignal) {
+    const contents = this.#window.webContents;
+    const deadline = Date.now() + browseLimits.timeoutMs;
+    await wait(150);
+    while (contents.isLoading() && Date.now() < deadline) {
+      signal?.throwIfAborted();
+      await wait(100);
+    }
+    await wait(browseLimits.settleMs);
+    signal?.throwIfAborted();
+  }
+
+  async open(url: string, signal?: AbortSignal): Promise<PageRead> {
+    this.#touch();
+    const contents = this.#window.webContents;
+    let timer: NodeJS.Timeout | undefined;
+    const abort = () => contents.stop();
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      await Promise.race([
+        this.#navigate(url),
+        new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('The page took too long to load.')), browseLimits.timeoutMs); }),
+      ]).catch(error => {
+        // A page that started rendering is still worth reading. A page that never arrived is not.
+        if (signal?.aborted || !contents.getURL() || contents.getURL() === 'about:blank') {
+          throw error instanceof Error && /ERR_/.test(error.message) ? new Error('Orbit could not open that page.') : error;
+        }
+      });
+    } finally {
+      clearTimeout(timer);
+      signal?.removeEventListener('abort', abort);
+    }
+    await this.#settle(signal);
+    return this.read();
+  }
+
+  async read(): Promise<PageRead> {
+    this.#touch();
+    const page = await this.#window.webContents.executeJavaScript(readScript(true), false) as PageRead;
+    this.#controls = Array.isArray(page.controls) ? page.controls.slice(0, browseLimits.controls) : [];
+    return { url: String(page.url).slice(0, 2048), title: String(page.title ?? ''), text: String(page.text ?? ''),
+      links: [], controls: this.#controls };
+  }
+
+  /** The control a number names in the last reading, as the approval card shows it. */
+  control(ref: number) { return this.#controls.find(control => control.ref === ref); }
+  url() { return this.#window.webContents.getURL(); }
+
+  async act(action: BrowserAction, ref: number | undefined, text: string, submit: boolean, expected: string | undefined, signal?: AbortSignal): Promise<PageRead> {
+    this.#touch();
+    const contents = this.#window.webContents;
+    if (action === 'scroll_down' || action === 'scroll_up') {
+      await contents.executeJavaScript(`window.scrollBy(0, ${action === 'scroll_down' ? '' : '-'}Math.round(innerHeight * 0.8))`, false);
+    } else if (action === 'back') {
+      if (!contents.navigationHistory.canGoBack()) throw new Error('There is no earlier page in this task.');
+      contents.navigationHistory.goBack();
+    } else {
+      const control = ref === undefined ? undefined : this.control(ref);
+      // The owner approved this exact control. If the page moved on since, nothing happens.
+      if (!control || (expected !== undefined && controlKey(control) !== expected)) throw new Error('The page changed since it was read. Read it again before acting.');
+      if (action === 'type' && (refusedControlKinds.includes(control.kind) || !/field|text area|editable area/.test(control.kind))) {
+        throw new Error('Orbit types only into text fields, and never into password fields or file pickers.');
+      }
+      const place = await contents.executeJavaScript(locate(control.ref), false) as { x: number; y: number; reachable: boolean } | undefined;
+      if (!place) throw new Error('The page changed since it was read. Read it again before acting.');
+      if (action === 'click') {
+        if (place.reachable) {
+          for (const type of ['mouseMove', 'mouseDown', 'mouseUp'] as const) {
+            contents.sendInputEvent({ type, x: place.x, y: place.y, button: 'left', clickCount: 1 });
+          }
+        } else {
+          // Something covers the control, such as a banner. Click the control itself.
+          await contents.executeJavaScript(`document.querySelector('[data-orbit-ref="${control.ref}"]')?.click()`, false);
+        }
+      } else {
+        await contents.executeJavaScript(`(() => { const element = document.querySelector('[data-orbit-ref="${control.ref}"]');
+          element.focus(); if ('value' in element) { element.select?.(); } else { document.execCommand('selectAll'); } })()`, false);
+        await contents.insertText(text);
+        if (submit) {
+          contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
+          contents.sendInputEvent({ type: 'char', keyCode: '\r' });
+          contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
+        }
+      }
+    }
+    await this.#settle(signal);
+    return this.read();
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.#idle);
+    if (!this.#window.isDestroyed()) this.#window.destroy();
+    void this.#session.clearStorageData().catch(() => undefined);
+    this.onClose();
+  }
+}
+
+/** Identifies a control by what it is and says, so an approval can't be spent on a different one. */
+export function controlKey(control: PageControl) { return control.kind + '\u0000' + control.label; }
+
+const sessions = new Map<string, PageSession>();
+
+/** Opens a page in this task's private window, making the window if needed. */
+export async function openPage(owner: string, address: string, signal?: AbortSignal): Promise<PageRead> {
   const checked = checkBrowseUrl(address);
   if ('error' in checked) throw new Error(checked.error);
   await checkHost(checked.url);
   signal?.throwIfAborted();
-  const partition = 'orbit-browse-' + randomUUID();
-  const pageSession = session.fromPartition(partition, { cache: false });
-  pageSession.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
-  pageSession.setPermissionCheckHandler(() => false);
-  pageSession.setDevicePermissionHandler(() => false);
-  pageSession.on('will-download', event => event.preventDefault());
-  pageSession.webRequest.onBeforeRequest((details, decide) => {
-    const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
-    decide({ cancel: !allowed });
-  });
-  const window = new BrowserWindow({
-    show: false, width: 1280, height: 900, paintWhenInitiallyHidden: false,
-    webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
-      partition, webviewTag: false, spellcheck: false, images: false, autoplayPolicy: 'user-gesture-required' },
-  });
-  const contents = window.webContents;
-  contents.setAudioMuted(true);
-  contents.setWindowOpenHandler(() => ({ action: 'deny' }));
-  contents.on('will-attach-webview', event => event.preventDefault());
-  const guard = (event: Electron.Event, url: string) => { if ('error' in checkBrowseUrl(url)) event.preventDefault(); };
-  contents.on('will-navigate', guard);
-  contents.on('will-redirect', guard);
-  let timer: NodeJS.Timeout | undefined;
-  const abort = () => contents.stop();
-  signal?.addEventListener('abort', abort, { once: true });
-  try {
-    const loaded = contents.loadURL(checked.url, { userAgent: contents.getUserAgent().replace(/\s*(Electron|orbit[-\w]*)\/\S+/gi, '') });
-    await Promise.race([
-      loaded,
-      new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('The page took too long to load.')), browseLimits.timeoutMs); }),
-      new Promise<never>((_resolve, reject) => signal?.addEventListener('abort', () => reject(new Error('Stopped.')), { once: true })),
-    ]).catch(error => {
-      // A page that started rendering is still worth reading. A page that never arrived is not.
-      if (signal?.aborted || !contents.getURL() || contents.getURL() === 'about:blank') throw error instanceof Error && /ERR_/.test(error.message) ? new Error('Orbit could not open that page.') : error;
-    });
-    clearTimeout(timer);
-    await new Promise(resolve => { timer = setTimeout(resolve, browseLimits.settleMs); });
-    signal?.throwIfAborted();
-    const page = await contents.executeJavaScript(extractor, false) as PageRead;
-    return { url: String(page.url).slice(0, 2048), title: String(page.title ?? ''), text: String(page.text ?? ''),
-      links: Array.isArray(page.links) ? page.links.filter(link => !('error' in checkBrowseUrl(String(link.url)))) : [] };
-  } finally {
-    clearTimeout(timer);
-    signal?.removeEventListener('abort', abort);
-    if (!window.isDestroyed()) window.destroy();
-    void pageSession.clearStorageData().catch(() => undefined);
+  let page = sessions.get(owner);
+  if (!page || page.closed) {
+    // Only a few tasks keep a page open at once. The oldest closes first.
+    while (sessions.size >= browseLimits.sessions) sessions.values().next().value?.close();
+    page = new PageSession(() => { if (sessions.get(owner) === page) sessions.delete(owner); });
+    sessions.set(owner, page);
   }
+  return page.open(checked.url, signal);
+}
+
+/** The page a task has open, if any. */
+export function openedPage(owner: string) {
+  const page = sessions.get(owner);
+  return page && !page.closed ? page : undefined;
+}
+
+/** Acts on the task's open page and reads it again. Close returns undefined. */
+export async function actOnPage(owner: string, action: BrowserAction, ref: number | undefined, text: string, submit: boolean,
+  expected: string | undefined, signal?: AbortSignal): Promise<PageRead | undefined> {
+  const page = openedPage(owner);
+  if (!page) throw new Error('No page is open in this task. Open one with browse_page first.');
+  if (action === 'close') { page.close(); return undefined; }
+  return page.act(action, ref, text, submit, expected, signal);
+}
+
+export function closeAllPages() {
+  for (const page of [...sessions.values()]) page.close();
 }

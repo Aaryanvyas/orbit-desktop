@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import { checkBrowseUrl, cleanPageText, isPrivateAddress, pageForModel, siteOf } from '../src/main/browse';
-import { browseTool, toolDefinitions, validateTool } from '../src/main/tools';
+import { checkBrowseUrl, cleanPageText, controlLine, isPrivateAddress, pageForModel, quietBrowserActions, siteOf } from '../src/main/browse';
+import { browseTool, browserActionTool, toolDefinitions, validateTool } from '../src/main/tools';
 import { permissionFor } from '../src/preferences';
-import { siteName, stepTitle } from '../src/ui/work-activity';
+import { browserStepTitle, siteName, stepTitle } from '../src/ui/work-activity';
 
 const refused = (url: string) => 'error' in checkBrowseUrl(url);
 
@@ -92,5 +92,45 @@ describe('browse_page tool', () => {
 
   it('names the site in the activity list', () => {
     expect(stepTitle({ name: 'browse_page', params: { url: 'https://example.com/a/b' } })).toBe('Opened example.com');
+  });
+});
+
+describe('acting on an open page', () => {
+  it('lists numbered controls inside the untrusted block instead of links', () => {
+    const text = pageForModel({ url: 'https://example.com/', title: 'Search', text: 'x'.repeat(20_000), links: [{ text: 'gone', url: 'https://example.com/a' }],
+      controls: [{ ref: 1, kind: 'search field', label: 'Search', value: 'tides' }, { ref: 2, kind: 'button', label: 'Go >>> now' }] });
+    expect(text).toContain('[1] search field "Search" = "tides"');
+    expect(text).toContain('[2] button "Go ››› now"');
+    expect(text.indexOf('[2] button')).toBeLessThan(text.indexOf('<<<END OF WEB PAGE>>>'));
+    expect(text).not.toContain('Links on the page');
+    expect(text).toContain('[Page text shortened]');
+  });
+
+  it('names a control on one line without invisible characters', () => {
+    expect(controlLine({ ref: 3, kind: 'link', label: 'Read\u200b more\n here' })).toBe('[3] link "Read more here"');
+    expect(controlLine({ ref: 4, kind: 'checkbox', label: '', value: 'checked' })).toBe('[4] checkbox = "checked"');
+  });
+
+  it('accepts only well-formed actions', () => {
+    const allowed = ['browser_action'];
+    expect(validateTool('browser_action', { action: 'click', element: 3 }, allowed)).toEqual({ name: 'browser_action', params: { action: 'click', element: 3 } });
+    expect(validateTool('browser_action', { action: 'type', element: 2, text: 'tides', submit: true }, allowed).params).toEqual({ action: 'type', element: 2, text: 'tides', submit: 'yes' });
+    expect(validateTool('browser_action', { action: 'scroll_down', element: 9 }, allowed).params).toEqual({ action: 'scroll_down' });
+    expect(() => validateTool('browser_action', { action: 'click' }, allowed)).toThrow(/number of the control/);
+    expect(() => validateTool('browser_action', { action: 'type', element: 1 }, allowed)).toThrow(/text to type/);
+    expect(() => validateTool('browser_action', { action: 'download' }, allowed)).toThrow(/needs an action/);
+    expect(() => validateTool('browser_action', { action: 'click', element: 1, url: 'x' }, allowed)).toThrow(/needs an action/);
+    expect(() => validateTool('browser_action', { action: 'close' }, ['browse_page'])).toThrow(/Unknown or unavailable/);
+    expect(browserActionTool.parameters).toMatchObject({ required: ['action'] });
+  });
+
+  it('runs only moves around the page without approval', () => {
+    expect([...quietBrowserActions].sort()).toEqual(['back', 'close', 'scroll_down', 'scroll_up']);
+  });
+
+  it('titles each action plainly', () => {
+    expect(browserStepTitle({ action: 'click', label: '[3] button "Search"' })).toBe('Clicked “Search”');
+    expect(browserStepTitle({ action: 'type', label: '[1] search field "Search Wikipedia"' })).toBe('Typed in “Search Wikipedia”');
+    expect(stepTitle({ name: 'browser_action', params: { action: 'back' } })).toBe('Went back a page');
   });
 });
