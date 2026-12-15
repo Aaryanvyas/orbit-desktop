@@ -75,7 +75,8 @@ describe('disabled buttons explain why', () => {
   it('points Show pairing code at the note that phone access is off', () => {
     const html = renderToStaticMarkup(<Phone close={noop}/>);
     expect(html).toMatch(/disabled="" aria-describedby="pair-reason">Show pairing code/);
-    expect(html).toContain('<p id="pair-reason" class="muted">Turn on phone access first.</p>');
+    expect(html).toContain('<p id="pair-reason" class="muted">Turn on Let paired phones connect to show a pairing code.</p>');
+    expect(html.split('Turn on Let paired phones connect').length - 1).toBe(1);
   });
 });
 
