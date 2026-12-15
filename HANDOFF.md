@@ -82,6 +82,36 @@ The Codex sessions ran out of usage before finishing, so these were completed he
 | #56 | `search_files` accepts a single file path. Before, it failed with "Choose a workspace folder." |
 | #57 | Rejecting a step no longer brings the same approval back. The rejection tells the model not to repeat it, and an identical request before your next message is blocked without asking. |
 
+### Live tests on a hosted provider
+
+The first full live run used OpenRouter with a DeepSeek model (`deepseek/deepseek-v4.1-flash-1214`) and the key saved in Settings. The app ran from the build, with Task Continuity on.
+
+| PR | What |
+|---|---|
+| #59 | DeepSeek returns several tool calls in one reply, and Orbit stopped with "The provider must return one identified tool call at a time." Orbit now runs the first call and asks again for the next. |
+| #60 | Code, paths, commands and keyboard keys no longer turn `=>`, `!=` and `->` into ligatures. |
+| #61 | Fleet can use a key saved in Settings (**Use in fleet** in Keys). The pool keeps a link, not a copy, and reads the key each turn. |
+
+What passed:
+
+- **Chat:** answers, Markdown lists and code blocks.
+- **Code task:** seven approved steps added a function and six tests; `node --test` passed 7 of 7.
+- **Rejecting a step:** the model didn't ask for it again, and it finished after the next approval.
+- **Stop and continue:** Stop kept the partial reply. "Continue from where you stopped" picked up from there.
+- **Long task with Task Continuity:** 17 approved steps built a small CLI with tests and a README; 13 of 13 tests passed. Orbit was killed partway through a reply. After relaunch it resumed in under 10 seconds and finished the same message.
+- **Fleet:** three tasks on the linked key at once:
+  - a text task;
+  - a task in review mode with three approvals;
+  - a task in automatic mode in a separate copy.
+
+  Both coding tasks reached their turn limit and finished after Resume. The copy's work stayed on its own branch, and the owner's folder was unchanged.
+
+Notes from the run:
+
+- One key serves one request at a time, so Fleet tasks sharing a single key take turns.
+- A step approved at the turn limit gets one extra turn, so the limit shown afterwards is one higher than the one set.
+- The windows stayed hidden for the whole run, so nothing was judged by eye. The next pass with a visible window should look at chat, Fleet and the approval cards.
+
 ## What's left
 
 - **Browser control** (gap 8). All three tools now ship it. It needs a separate browser profile, approval for each site, and defences against instructions planted in pages before it is safe to add. Not started.
@@ -91,7 +121,8 @@ The Codex sessions ran out of usage before finishing, so these were completed he
 - **MCP servers that need a client registered by hand** can't sign in yet. Only dynamic registration is supported.
 - **Steering from the phone.** Guidance can be added on the desktop only; the bridge has no `fleet.steer` call.
 - **Flaky test under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI.
-- **Live provider checks.** See `docs/ASTRA-TASK.md`. Hosted chat, Plan, Act and fleet runs need authorized credentials. Fleet on local servers had one live LM Studio pass. Ollama and the hosted providers in Fleet are unverified.
+- **Live provider checks.** OpenRouter passed chat, Act, approvals, continuity and Fleet (above). Fleet also had one live LM Studio pass. Ollama and the other hosted providers (OpenAI, Anthropic, Gemini) have not been run live. See `docs/ASTRA-TASK.md`.
+- **Settings keys in the headless CLI.** `Orbit --task` doesn't read keys saved in Settings. A pool key linked from Settings fails there with a clear message.
 - **Local Fleet servers use the preset addresses.** A Fleet task on LM Studio or Ollama always goes to the default loopback address. Fleet has no way to set a custom address for them yet.
 
 ## Checking a change
