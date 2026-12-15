@@ -705,7 +705,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           pendingNudge = decision.nudge;
           continue;
         }
-        if (call.callId) assistant.toolCalls = result.calls;
+        // Only the call Orbit runs goes in the history, so every saved call has exactly one result.
+        if (call.callId) assistant.toolCalls = result.calls.slice(0, 1);
         const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending', turn: currentTurn(thread.messages) };
         const mcpTool = externalByName.get(step.name);
         if (mcpTool) step.params = { server: mcpTool.server, config: mcpTool.config ?? '', tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };

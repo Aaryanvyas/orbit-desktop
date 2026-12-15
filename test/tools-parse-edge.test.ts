@@ -93,12 +93,14 @@ describe('parseTool edges', () => {
     expect(() => parseTool(block('{name: list_files}'), [], reads)).toThrow(/malformed JSON/);
   });
 
-  it('refuses several native calls, missing ids and bad JSON', () => {
+  it('takes the first of several native calls and refuses missing ids and bad JSON', () => {
     const call = { id: 'c1', name: 'list_files', arguments: '{}' };
     expect(parseTool('', [call], reads)).toEqual({ name: 'list_files', params: {}, callId: 'c1' });
-    expect(() => parseTool('', [call, { ...call, id: 'c2' }], reads)).toThrow(/one identified/);
-    expect(() => parseTool('', [{ ...call, id: '' }], reads)).toThrow(/one identified/);
-    expect(() => parseTool('', [{ ...call, id: 'x'.repeat(129) }], reads)).toThrow(/one identified/);
+    // DeepSeek asks for several reads at once. The first runs; the model asks again for the rest.
+    const second = { id: 'c2', name: 'read_file', arguments: '{"path":"a.ts"}' };
+    expect(parseTool('', [call, second], reads)).toEqual({ name: 'list_files', params: {}, callId: 'c1' });
+    expect(() => parseTool('', [{ ...call, id: '' }], reads)).toThrow(/usable ID/);
+    expect(() => parseTool('', [{ ...call, id: 'x'.repeat(129) }], reads)).toThrow(/usable ID/);
     expect(() => parseTool('', [{ ...call, arguments: '{' }], reads)).toThrow(/malformed tool arguments/);
   });
 
