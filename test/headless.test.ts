@@ -122,6 +122,17 @@ describe('a headless run', () => {
     expect(out.join('')).toBe('Linked.\n');
   });
 
+  it('runs on LM Studio or Ollama without a key', async () => {
+    for (const provider of ['ollama', 'lmstudio']) {
+      const linked: string[] = [], created: Record<string, unknown>[] = [], out: string[] = [];
+      const code = await runHeadless({ goal: 'x', model: 'm', auto: false, provider }, { userData: data, pollMs: 1, write: text => out.push(text), error: () => undefined,
+        makeFleet: settingsFleet([], linked, created) });
+      expect(code).toBe(0);
+      expect(linked).toEqual([]);
+      expect(created[0]).toMatchObject({ provider });
+    }
+  });
+
   it('asks for a key when neither the fleet nor Settings has one', async () => {
     const err: string[] = [];
     const code = await runHeadless({ goal: 'x', model: 'm', auto: false, provider: 'openrouter' }, { userData: data, write: () => undefined, error: text => err.push(text),
