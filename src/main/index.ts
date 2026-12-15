@@ -12,9 +12,9 @@ import { continuationFor, continuationLimit, continuityOptions, instructionFor, 
 import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
-import { browseTool, delegateTool } from './tools';
-import { browseNote, checkBrowseUrl, pageForModel } from './browse';
-import { readPage } from './browse-window';
+import { browseTool, browserActionTool, delegateTool } from './tools';
+import { browseNote, checkBrowseUrl, controlLine, pageForModel, quietBrowserActions, refusedControlKinds, siteOf, type BrowserAction } from './browse';
+import { actOnPage, closeAllPages, controlKey, openPage, openedPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
 import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswer, subAgentNote, subAgentReadTools, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
@@ -341,7 +341,15 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
     const signal = commands.get(thread.id)?.signal;
     run.throwIfAborted();
-    return pageForModel(await readPage(String(step.params.url), signal));
+    return pageForModel(await openPage(thread.id, String(step.params.url), signal));
+  }
+  if (step.name === 'browser_action') {
+    if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
+    run.throwIfAborted();
+    const element = typeof step.params.element === 'number' ? step.params.element : undefined;
+    const page = await actOnPage(thread.id, String(step.params.action) as BrowserAction, element, String(step.params.text ?? ''),
+      step.params.submit === 'yes', typeof step.params.key === 'string' ? step.params.key : undefined, commands.get(thread.id)?.signal);
+    return page ? pageForModel(page) : 'Closed the page.';
   }
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
@@ -397,7 +405,7 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     await persist();
     return;
   }
-  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name === 'browse_page' || step.name.startsWith('mcp__');
+  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name === 'browse_page' || step.name === 'browser_action' || step.name.startsWith('mcp__');
   if (cancellable) commands.set(thread.id, new AbortController());
   try {
     await persist();
@@ -571,7 +579,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     const browsing = thread.mode === 'act' && Boolean(runtime.data.browsePages) && permissionFor(thread.options, 'browse_page') !== 'deny';
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
       ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : []),
-      ...(browsing ? [browseTool] : [])];
+      ...(browsing ? [browseTool, browserActionTool] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -813,6 +821,28 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           }
           step.params = { url: checked.url };
           if (policy !== 'allow') break;
+          await completeTool(thread, step, true, '', budget);
+          continue;
+        }
+        if (step.name === 'browser_action') {
+          const action = String(step.params.action) as BrowserAction;
+          const page = openedPage(thread.id);
+          let problem = page ? '' : 'No page is open in this task. Open one with browse_page first.';
+          if (page && (action === 'click' || action === 'type')) {
+            // The card names the exact control, and the step only runs on that same control.
+            const control = page.control(Number(step.params.element));
+            if (!control) problem = 'There is no control ' + step.params.element + ' in the latest reading. Read the page again.';
+            else if (action === 'type' && (refusedControlKinds.includes(control.kind) || !/field|text area|editable area/.test(control.kind))) {
+              problem = 'Orbit types only into text fields, and never into password fields or file pickers.';
+            } else step.params = { ...step.params, label: controlLine(control), key: controlKey(control), site: siteOf(page.url()) };
+          } else if (page) step.params = { ...step.params, site: siteOf(page.url()) };
+          if (problem) {
+            step.status = 'blocked';
+            appendToolResult(thread, step, problem);
+            continue;
+          }
+          // Scrolling, going back and closing change nothing on the site, so they don't wait for approval.
+          if (policy !== 'allow' && !quietBrowserActions.includes(action)) break;
           await completeTool(thread, step, true, '', budget);
           continue;
         }
@@ -2748,6 +2778,7 @@ if (headless) {
   app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus(); });
   app.on('window-all-closed', () => { if (!fixtureMode) app.quit(); });
   app.on('before-quit', event => {
+    closeAllPages();
     dictation.close();
     mcp?.dispose();
     for (const command of commands.values()) command.abort();

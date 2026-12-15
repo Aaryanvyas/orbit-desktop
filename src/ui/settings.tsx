@@ -187,7 +187,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           const value = event.target.checked;
           void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setNotice(result.error));
         }}/> Let tasks open public web pages</label>
-        <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins. Orbit asks before each page unless you allow it in Task controls, and never opens pages on this computer or your local network.</p>
+        <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins, and the task can click and type on them. Orbit asks before each page, click and typed text unless you allow it in Task controls, never types into password fields, and never opens pages on this computer or your local network.</p>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.sandboxCommands)} aria-describedby="sandbox-note" onChange={event => {
           const value = event.target.checked;
           void window.orbit.sandboxCommands(value).then(result => result.ok ? update({ ...data, sandboxCommands: value }) : setNotice(result.error));
