@@ -49,9 +49,9 @@ export async function workspaceCommands(scope: Workspace): Promise<SlashCommand[
 }
 
 /** Custom commands and skills for the composer menu. Project files are only read for a task with a folder. */
-export async function customCommands(dataFolder: string, scope?: Workspace) {
+export async function customCommands(dataFolder: string, scope?: Workspace, plugins: readonly SlashCommand[] = []) {
   const commands = mergeCommands(await personalCommands(dataFolder), scope ? await workspaceCommands(scope) : []);
-  return mergeSkills(commands, await personalSkills(dataFolder), scope ? await workspaceSkills(scope) : []);
+  return mergeSkills(commands, [...plugins, ...await personalSkills(dataFolder)], scope ? await workspaceSkills(scope) : []);
 }
 
 export const projectNoteFiles = ['ORBIT.md', 'AGENTS.md', 'CLAUDE.md', '.clinerules'] as const;

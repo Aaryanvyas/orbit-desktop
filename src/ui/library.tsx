@@ -1,13 +1,15 @@
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
 import { ErrorNote } from './error-note';
 import { moveFocus } from './keyboard';
 import { itemName } from './personal';
+// Loaded on first use to keep the main bundle small.
+const Plugins = lazy(() => import('./plugins').then(module => ({ default: module.Plugins })));
 
-export function Library({ data, update, close, usePrompt, openChat, initial = 'prompts' }: {
+export function Library({ data, update, close, usePrompt, openChat, initial = 'prompts', reviewPlugin = false }: {
   data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void; openChat?: (id: string) => void;
-  initial?: 'prompts' | 'persona' | 'backups';
+  initial?: 'prompts' | 'persona' | 'backups' | 'plugins'; reviewPlugin?: boolean;
 }) {
   const [tab, setTab] = useState(initial);
   const [code, setCode] = useState('');
@@ -20,7 +22,7 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
   const codeField = useRef<HTMLTextAreaElement>(null);
   function note(text: string, failed = false) { setStatus(text); setError(failed); }
   async function fromCode() {
-    if (tab === 'backups') return;
+    if (tab === 'backups' || tab === 'plugins') return;
     const result = await window.orbit.importCode(tab, code);
     if (!result.ok) { note(result.error, true); setCodeInvalid(true); codeField.current?.focus(); return; }
     setCodeInvalid(false);
@@ -53,8 +55,8 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
     } else note('');
   }
   return <section className="settings scroll"><div className="page-inner">
-    <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, and import chats from your phone or other agents.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
-    <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); setCodeInvalid(false); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : 'Saved prompts'}</button>)}</div>
+    <div className="page-heading"><div><h1>Library</h1><p>Reuse prompts, share personas, add plugins, and import chats from your phone or other agents.</p></div><button className="icon-plain" aria-label="Close library" title="Close library" onClick={close}><Icon name="close"/></button></div>
+    <div className="segment library-tabs" role="group" aria-label="Library section" onKeyDown={event => moveFocus(event, 'horizontal')}>{(['prompts', 'persona', 'plugins', 'backups'] as const).map(value => <button key={value} className={value === tab ? 'selected' : ''} aria-pressed={value === tab} onClick={() => { setTab(value); setCode(''); setCodeInvalid(false); note(''); }}>{value === 'persona' ? 'Personas' : value === 'backups' ? 'Chat backups' : value === 'plugins' ? 'Plugins' : 'Saved prompts'}</button>)}</div>
     {status && (error ? <ErrorNote id="library-error" error={status}/> : <p className="page-notice" role="status">{status}</p>)}
     {tab === 'prompts' && <>
       <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Saved prompts</h2><p>Use a prompt to put it in the composer.</p></div></div>
@@ -81,7 +83,8 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
       }}>{persona.name === data.activePersona ? 'In use' : 'Use in new chats'}</button></div>)}
       {!data.personas.length && <p className="muted">No personas yet. Copy a persona code from Orbit on Android and import it below.</p>}
     </div></section>}
-    {tab !== 'backups' ? <section className="setting-card"><form className="prompt-editor" onSubmit={event => { event.preventDefault(); void fromCode(); }}>
+    {tab === 'plugins' && <Suspense fallback={<p className="muted" role="status">Loading plugins…</p>}><Plugins note={note} initialReview={reviewPlugin}/></Suspense>}
+    {tab === 'plugins' ? null : tab !== 'backups' ? <section className="setting-card"><form className="prompt-editor" onSubmit={event => { event.preventDefault(); void fromCode(); }}>
       <label>{tab === 'prompts' ? 'Import an Orbit prompt pack' : 'Import an Orbit persona'}<textarea ref={codeField} value={code} aria-invalid={codeInvalid || undefined} aria-describedby={codeInvalid && error ? 'library-error' : undefined}
         onChange={event => { setCode(event.target.value); setCodeInvalid(false); }} placeholder={tab === 'prompts' ? 'orbit-prompts:v1:…' : 'orbit-persona:v1:…'} rows={2} maxLength={124000}/></label>
       <div className="form-actions align-end"><button className="primary" disabled={!code.trim()} aria-describedby={code.trim() ? undefined : 'import-code-reason'}>Import code</button></div>

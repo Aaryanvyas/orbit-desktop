@@ -364,6 +364,20 @@ details.thought-line { display:block; }
 .saved-item span,.persona-item span { flex:1; min-width:0; }
 .saved-item strong,.persona-item strong { display:block; font-size:13px; }
 .saved-item small,.persona-item small { display:block; color:var(--muted); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.plugin-card { display:grid; gap:6px; padding:10px 12px; border:1px solid var(--line); border-radius:8px; background:var(--bg); }
+.plugin-card header { display:flex; align-items:center; justify-content:space-between; gap:10px; }
+.plugin-card header strong { font-size:13px; }
+.plugin-card p { margin:0; font-size:12.5px; }
+.plugin-actions { display:flex; align-items:center; gap:10px; }
+.plugin-actions .checkbox { font-size:13px; }
+.plugin-contents { display:grid; gap:5px; margin:2px 0 0; padding:0; list-style:none; font-size:12.5px; color:var(--muted); }
+.plugin-contents strong { color:var(--text); font-weight:600; margin-right:4px; }
+.plugin-kind { display:inline-block; min-width:68px; margin-right:8px; padding:1px 7px; border-radius:999px; background:var(--surface-2); color:var(--muted); font-size:11px; text-align:center; }
+.plugin-review { display:grid; gap:8px; padding:12px 14px; border:1px solid var(--line); border-radius:10px; background:var(--raised); }
+.plugin-review h3 { margin:0; font-size:14px; }
+.plugin-review p { margin:0; font-size:12.5px; }
+.plugin-review .form-actions { justify-content:flex-end; }
+.plugin-warning { color:var(--accent); }
 .prompt-editor { display:grid; gap:8px; }
 .saved-list + .prompt-editor { margin-top:12px; padding-top:12px; border-top:1px solid var(--line); }
 .prompt-editor label { display:grid; gap:4px; font-size:12px; font-weight:600; }

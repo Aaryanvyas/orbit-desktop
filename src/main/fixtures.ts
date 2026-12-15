@@ -9,7 +9,7 @@ import type { AttachmentStore } from './attachments';
 export const captureScreens = ['empty', 'chat', 'attachments', 'drop-overlay', 'canvas-code', 'canvas-preview',
   'project', 'temporary', 'compare', 'model-menu', 'settings-appearance', 'plan-act', 'shortcuts', 'agent-task', 'composer-menu', 'fleet',
   'external', 'delegate', 'checkpoint', 'plan', 'controls', 'keys', 'mcp', 'new-task', 'phone', 'settings', 'continuity', 'continuity-small',
-  'continuity-zoom', 'library', 'personas', 'backups', 'setup-lm'] as const;
+  'continuity-zoom', 'library', 'personas', 'plugins', 'backups', 'setup-lm'] as const;
 export const reviewScreens = [
   'setup-model', 'setup-hosted', 'setup-test', 'setup-ready', 'setup-local-empty', 'whats-new', 'settings-connection', 'settings-personal', 'settings-memory', 'settings-archived',
   'search', 'new-project', 'chat-actions', 'move-chat', 'rename-chat', 'delete-chat', 'share', 'reply-menu', 'edit-message', 'remember', 'mode-menu', 'add-menu',
@@ -316,6 +316,9 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
   } else if (screen === 'keys' || screen === 'mcp' || screen === 'new-task') {
     (await find('[data-fleet="' + (screen === 'new-task' ? 'create' : screen) + '"]')).click();
     await find(screen === 'keys' ? '.fleet-keys' : screen === 'mcp' ? '.fleet-mcp .tool-rule' : '.fleet-form textarea');
+  } else if (screen === 'plugins') {
+    await find('.plugin-card');
+    await find('.plugin-review');
   } else if (['settings','library','backups','personas','setup-lm'].includes(screen)) {
     await find('button');
   } else if (screen === 'settings-appearance') {

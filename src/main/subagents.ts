@@ -72,9 +72,10 @@ export function parseSubAgent(fileName: string, text: string, source: SubAgent['
   return { name, description, body: body.slice(0, subAgentBytes), source };
 }
 
-/** Sub-agents from the owner's folder and the project folder. A project agent wins over a personal one with the same name. */
-export async function loadSubAgents(dataFolder: string, scope?: Workspace): Promise<SubAgent[]> {
+/** Sub-agents from plugins, the owner's folder and the project folder. Later ones win: project, then personal, then plugin. */
+export async function loadSubAgents(dataFolder: string, scope?: Workspace, plugins: readonly SubAgent[] = []): Promise<SubAgent[]> {
   const found = new Map<string, SubAgent>();
+  for (const agent of plugins) found.set(agent.name, agent);
   for (const agent of await personalAgents(path.join(dataFolder, 'agents'))) found.set(agent.name, agent);
   if (scope) {
     let entries: { path: string; kind: string }[] = [];
