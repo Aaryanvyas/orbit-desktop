@@ -46,11 +46,17 @@ export function reviewCommand(source: string): CommandReview {
   return { command: { operation, path: file ?? '.', ...(count ? { count: Number(count) } : {}), ...(pattern ? { pattern } : {}) } };
 }
 
+// The reader uses no cmdlets. The first cmdlet would make PowerShell search every installed module, which takes
+// tens of seconds on a machine with many modules, and would let modules the owner installed load into an inspection.
 const script = `
 $ErrorActionPreference = 'Stop'
+$PSModuleAutoLoadingPreference = 'None'
 [Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$record = ConvertFrom-Json -InputObject ([Console]::In.ReadToEnd())
+$null = [Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
+$json = [Web.Script.Serialization.JavaScriptSerializer]::new()
+$json.MaxJsonLength = [int]::MaxValue
+$record = $json.DeserializeObject([Console]::In.ReadToEnd())
 switch ($record.operation) {
   'list' {
     foreach ($entry in $record.entries) { [Console]::WriteLine([string]$entry) }
