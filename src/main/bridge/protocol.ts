@@ -40,6 +40,8 @@ export interface FleetTaskView {
   updated: number;
   /** The time left in the task's budget, in words, such as "2 h 10 min left". Absent when it has none. */
   budget?: string;
+  /** The question the task is waiting on, when it is waiting for an answer. Older desktops leave it out. */
+  question?: string;
 }
 export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
 export type FleetAction = 'pause' | 'resume' | 'stop';
@@ -77,10 +79,14 @@ export type Request =
   | { id: number; type: 'fleet.list' }
   | ({ id: number; type: 'fleet.start' } & FleetStartInput)
   | { id: number; type: 'fleet.control'; task: string; action: FleetAction }
-  | { id: number; type: 'fleet.steer'; task: string; text: string };
+  | { id: number; type: 'fleet.steer'; task: string; text: string }
+  | { id: number; type: 'fleet.answer'; task: string; text: string };
 
 /** The longest guidance the phone may send at once, the same as on the desktop. */
 export const steerTextLimit = 2000;
+/** The longest answer the fleet keeps, and the longest question a phone is shown. */
+export const fleetAnswerLimit = 4000;
+export const fleetQuestionLimit = 1000;
 
 export class ProtocolError extends Error {
   constructor(readonly code: 'bad-request' | 'not-found' | 'denied' | 'busy' | 'rate-limited' | 'unsupported' | 'fleet-disabled' | 'failed', message: string) { super(message); }
@@ -123,6 +129,8 @@ export function parseRequest(raw: Buffer): Request {
     }
     case 'fleet.steer':
       return { ...base, type: 'fleet.steer', task: id(input.task, 'task'), text: text(input.text, steerTextLimit, 'guidance') };
+    case 'fleet.answer':
+      return { ...base, type: 'fleet.answer', task: id(input.task, 'task'), text: text(input.text, fleetAnswerLimit, 'answer') };
     case 'task.start':
       return { ...base, type: 'task.start', folder: id(input.folder, 'folder'), prompt: text(input.prompt, 64_000, 'prompt') };
     case 'task.send':

@@ -59,7 +59,7 @@ After the handshake the phone must send `hello` first. Every request carries a p
 ```json
 { "id": 1, "type": "hello", "protocol": 1, "app": "Orbit Android 1.1" }
 { "type": "reply", "re": 1, "ok": true, "result": { "protocol": 1, "desk": { "name": "PC", "version": "0.2.3" },
-  "device": { "id": "…", "name": "Pixel 8" }, "folders": [{ "id": "…", "name": "orbit-site" }] } }
+  "device": { "id": "â€¦", "name": "Pixel 8" }, "folders": [{ "id": "â€¦", "name": "orbit-site" }] } }
 { "type": "reply", "re": 7, "ok": false, "error": { "code": "denied", "message": "This folder is not shared with your phone." } }
 ```
 
@@ -73,13 +73,13 @@ Error codes: `bad-request`, `not-found`, `denied`, `busy`, `rate-limited`, `unsu
 | `ping` | | `{}` |
 | `folders.list` | | `[{ id, name }]` |
 | `tasks.list` | | `[TaskSummary]`, newest first, only tasks in shared folders |
-| `task.start` | `folder`, `prompt` (≤ 64,000 chars) | `{ task: TaskSummary, seq: 0 }`; starts in Plan mode and subscribes |
+| `task.start` | `folder`, `prompt` (â‰¤ 64,000 chars) | `{ task: TaskSummary, seq: 0 }`; starts in Plan mode and subscribes |
 | `task.get` | `task` | `{ task: TaskSnapshot, seq }`; subscribes |
 | `task.subscribe` | `task`, `after` | `{ reset, seq }`; resends events after `after` |
 | `task.unsubscribe` | `task` | `{}` |
 | `task.send` | `task`, `text` | `{}`; a follow-up message |
 | `task.act` | `task` | `{}`; switches a ready plan to Act |
-| `step.decide` | `task`, `step`, `approve`, `note?` (≤ 2,000), `confirmRisk?` | `{}` |
+| `step.decide` | `task`, `step`, `approve`, `note?` (â‰¤ 2,000), `confirmRisk?` | `{}` |
 | `task.stop` | `task` | `{}` |
 
 Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored; a wrong type refuses the request.
@@ -87,7 +87,7 @@ Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored; 
 ### Events
 
 ```json
-{ "type": "event", "task": "<task id>", "seq": 42, "event": { "event": "step", "step": { … } } }
+{ "type": "event", "task": "<task id>", "seq": 42, "event": { "event": "step", "step": { â€¦ } } }
 ```
 
 | `event` | Fields |
@@ -107,7 +107,7 @@ Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored; 
 ```ts
 TaskSummary  { id, title, folder, mode: 'plan' | 'act', state: 'working' | 'waiting' | 'finished' | 'idle', updated, pending }
 TaskSnapshot extends TaskSummary { messages: MessageView[] (last 60), steps: StepView[] (last 40), todos?, planReady }
-MessageView  { id, role: 'user' | 'assistant' | 'tool', text (≤ 20,000 chars), status }
+MessageView  { id, role: 'user' | 'assistant' | 'tool', text (â‰¤ 20,000 chars), status }
 StepView     { id, kind, status, title, command?, risks?, diff?, diffTruncated?, output? (last 8,000 chars), exitCode? }
 ```
 
@@ -160,7 +160,8 @@ The phone can see and control the desktop task fleet through the same paired, en
 | `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Tasks started by phone are text only and have no workspace. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 | `fleet.steer` | `task` (id), `text` (up to 2000 characters) | `{}`. The task reads the guidance on its next turn and keeps it in its instructions, as when it is added on the desktop. Refused with `denied` and a plain reason when the task has ended, is waiting for an answer, or already has five unread notes. Older desktops answer `unsupported`. |
+| `fleet.answer` | `task` (id), `text` (up to 4000 characters) | `{}`. Answers the question the task is waiting on, as Answer does on the desktop, and the task continues. Refused with `denied` when the task is not waiting on a question. Older desktops answer `unsupported`. |
 
-A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds).
+A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds), and, when they apply, `budget` (the time left, in words) and `question` (up to 1000 characters, only while the task waits for an answer).
 
-A pending question or approval must be resolved on the desktop before resuming. When the fleet is not running on the PC, these requests fail with `unsupported`.
+A pending question can be answered with `fleet.answer`. A pending approval must be decided on the desktop before resuming. When the fleet is not running on the PC, these requests fail with `unsupported`.

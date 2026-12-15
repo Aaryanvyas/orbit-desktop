@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { steerLimits, type FleetTask } from '../src/fleet-types';
 import { fleetView, PhoneHost, type FleetBridge, type HostDeps } from '../src/main/bridge/host';
-import { parseRequest, ProtocolError, steerTextLimit } from '../src/main/bridge/protocol';
+import { fleetAnswerLimit, fleetQuestionLimit, parseRequest, ProtocolError, steerTextLimit } from '../src/main/bridge/protocol';
 
 const raw = (value: unknown) => Buffer.from(JSON.stringify(value));
 
@@ -38,6 +38,13 @@ describe('fleet requests from the phone', () => {
     expect(() => parseRequest(raw({ id: 5, type: 'fleet.steer', task: '../x', text: 'Go on' }))).toThrow('task');
   });
 
+  it('parses an answer to a fleet question, up to the length the fleet keeps', () => {
+    expect(parseRequest(raw({ id: 6, type: 'fleet.answer', task: 'task-1', text: 'Use the staging database.' })))
+      .toEqual({ id: 6, type: 'fleet.answer', task: 'task-1', text: 'Use the staging database.' });
+    expect(() => parseRequest(raw({ id: 6, type: 'fleet.answer', task: 'task-1', text: ' ' }))).toThrow('answer');
+    expect(() => parseRequest(raw({ id: 6, type: 'fleet.answer', task: 'task-1', text: 'x'.repeat(fleetAnswerLimit + 1) }))).toThrow('answer');
+  });
+
   it('parses pause, resume and stop for a fleet task', () => {
     expect(parseRequest(raw({ id: 2, type: 'fleet.control', task: 'task-1', action: 'pause' }))).toMatchObject({ type: 'fleet.control', action: 'pause' });
     expect(parseRequest(raw({ id: 3, type: 'fleet.list' }))).toEqual({ id: 3, type: 'fleet.list' });
@@ -65,7 +72,7 @@ describe('fleet views for the phone', () => {
 
   it('sends guidance to a shared task and passes on why the fleet refused it', () => {
     const sent: string[] = [];
-    const fleet = { tasks: () => [task()], start: async () => task(), control: () => undefined,
+    const fleet = { tasks: () => [task()], start: async () => task(), control: () => undefined, answer: () => undefined,
       steer: (id: string, text: string) => {
         if (text === 'late') throw new Error('This task has ended. Start a new task instead.');
         sent.push(id + ':' + text);
@@ -78,6 +85,27 @@ describe('fleet views for the phone', () => {
     expect(refused).toBeInstanceOf(ProtocolError);
     expect(refused).toMatchObject({ code: 'denied', message: 'This task has ended. Start a new task instead.' });
     expect(() => hostWith().steerFleet('task-1', 'x')).toThrow('not running on this PC');
+  });
+
+  it('shows the question only while the task waits on it', () => {
+    expect(fleetView(task({ status: 'needs-attention', question: 'Which database?' })).question).toBe('Which database?');
+    expect(fleetView(task({ status: 'running', question: 'Which database?' })).question).toBeUndefined();
+    expect(fleetView(task({ status: 'needs-attention' }))).not.toHaveProperty('question');
+    expect(fleetView(task({ status: 'needs-attention', question: 'q'.repeat(3000) })).question).toHaveLength(fleetQuestionLimit);
+  });
+
+  it('answers a shared task and passes on why the fleet refused', () => {
+    const sent: string[] = [];
+    const fleet = { tasks: () => [task({ status: 'needs-attention', question: 'Which database?' })], start: async () => task(), control: () => undefined, steer: () => undefined,
+      answer: (id: string, text: string) => {
+        if (text === 'twice') throw new Error('Choose a waiting question and enter your answer.');
+        sent.push(id + ':' + text);
+      } } satisfies FleetBridge;
+    const host = hostWith(fleet);
+    host.answerFleet('task-1', 'Staging.');
+    expect(sent).toEqual(['task-1:Staging.']);
+    expect(() => host.answerFleet('task-1', 'twice')).toThrow(expect.objectContaining({ code: 'denied', message: 'Choose a waiting question and enter your answer.' }));
+    expect(() => host.answerFleet('other', 'Staging.')).toThrow('not shared');
   });
 
   it('shortens long goals and notes', () => {
@@ -93,6 +121,7 @@ describe('fleet views for the phone', () => {
       start: async input => { calls.push('start:' + input.goal); return task({ id: 'task-2', goal: input.goal }); },
       control: (id, action) => { calls.push(action + ':' + id); },
       steer: () => undefined,
+      answer: () => undefined,
     };
     const host = hostWith(fleet);
     expect(host.fleetTasks().map(item => item.id)).toEqual(['task-1']);
