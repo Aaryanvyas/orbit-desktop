@@ -96,6 +96,15 @@ export class Storage {
     return { ...decoded, sessionOnly: false, keptCopy };
   }
 
+  /** The saved connections, read without repairing or moving the profile. Empty when it cannot be read. */
+  async savedConnections() {
+    try {
+      const raw = new TextDecoder('utf-8', { fatal: true }).decode(await this.files.read(join(this.#dir, historyName)));
+      const decoded = decodeHistory(raw);
+      return decoded.problem ? [] : decoded.data.connections;
+    } catch { return []; }
+  }
+
   private async keepProfile(source: string, bytes: Buffer): Promise<string | undefined> {
     const epoch = Date.now();
     for (let index = 0; index < 128; index++) {

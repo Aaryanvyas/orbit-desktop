@@ -161,3 +161,29 @@ describe('Storage credentials', () => {
     await expect(new Storage(dir).key('c')).rejects.toThrow(/could not unlock/);
   });
 });
+
+describe('keys linked from Settings outside the window', () => {
+  const connection = { id: 'c1', kind: 'openrouter' as const, name: 'OpenRouter', url: '', model: 'm', keyMask: '••••1234' };
+
+  it('reads saved connections without touching an unreadable profile', async () => {
+    const storage = new Storage(dir);
+    expect(await storage.savedConnections()).toEqual([]);
+    await writeFile(join(dir, 'orbit-v1.json'), '{not json');
+    expect(await storage.savedConnections()).toEqual([]);
+    expect(await readdir(dir)).toEqual(['orbit-v1.json']);
+  });
+
+  it('lists and opens a key saved in Settings the same way the window does', async () => {
+    const { settingsKeys } = await import('../src/main/saved-keys');
+    const { providerBinding } = await import('../src/main/provider');
+    const storage = new Storage(dir);
+    await storage.write({ ...defaultData(), connections: [connection, { ...connection, id: 'c2', keyMask: undefined }] });
+    await storage.storeKey('c1', fakeSecret(), providerBinding(connection));
+    const connections = await storage.savedConnections();
+    const keys = settingsKeys(() => connections, (id, binding) => storage.key(id, binding));
+    expect(keys.list()).toEqual([{ connectionId: 'c1', provider: 'openrouter', name: 'OpenRouter', mask: '1234', url: '' }]);
+    expect(await keys.read('c1')).toBe(fakeSecret());
+    expect(await keys.read('c2')).toBeUndefined();
+    expect(await keys.read('gone')).toBeUndefined();
+  });
+});

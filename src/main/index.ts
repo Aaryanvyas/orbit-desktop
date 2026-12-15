@@ -40,6 +40,7 @@ import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImage
 import { checkUploadBudget } from './attachment-turns';
 import { importLimits, parseAgentSession } from './agent-import';
 import { parseHeadlessArgs, runHeadless } from './headless';
+import { settingsKeys } from './saved-keys';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
@@ -2572,14 +2573,7 @@ async function ready() {
       forget: id => storage.forgetKey(id),
     },
     // The fleet reads a Settings key at the start of each turn, so a key changed or removed in Settings applies at once.
-    savedKeys: {
-      list: () => state.connections.filter(item => item.keyMask)
-        .map(item => ({ connectionId: item.id, provider: item.kind, name: item.name, mask: item.keyMask!.slice(-4), url: item.url })),
-      read: async connectionId => {
-        const connection = state.connections.find(item => item.id === connectionId && item.keyMask);
-        return connection ? storage.key(connection.id, providerBinding(connection)) : undefined;
-      },
-    },
+    savedKeys: settingsKeys(() => state.connections, (id, binding) => storage.key(id, binding)),
     onError: () => diagnostics?.record('fleet-failed'),
   });
   mcp = new McpRegistry(app.getPath('userData'), createMcpClient, new McpOAuth({
@@ -2650,15 +2644,17 @@ if (headless) {
     process.stderr.write(headless.error + '\n');
     app.exit(1);
   } else {
-    void app.whenReady().then(() => {
+    void app.whenReady().then(async () => {
       const keys = new Storage(app.getPath('userData'));
+      // Read-only: a headless run never rewrites the profile, even while the window has it open.
+      const connections = await keys.savedConnections();
       return runHeadless(headless, {
         userData: app.getPath('userData'),
         makeFleet: directory => new FleetService({ directory, userData: app.getPath('userData'), secrets: {
           store: async () => { throw new Error('Add keys in the Orbit window.'); },
           read: (id, binding) => keys.key(id, binding),
           forget: async () => undefined,
-        } }),
+        }, savedKeys: settingsKeys(() => connections, (id, binding) => keys.key(id, binding)) }),
         write: text => { process.stdout.write(text); },
         error: text => { process.stderr.write(text); },
       });
