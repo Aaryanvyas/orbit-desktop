@@ -53,6 +53,8 @@ import { reviewCommand, runApprovedCommand } from './command';
 import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
 import { customCommands, discoverRules, projectNotes } from './commands';
 import { personalSkillProblem } from './skills';
+import { installPlugin, listPlugins, pluginContent, removePlugin, reviewPlugin, setPluginEnabled } from './plugins';
+import { pluginFixtures } from './plugin-fixture';
 import { mentionedPaths, type SlashCommand } from '../composer';
 import { activeSummary, compactionCut, contextTurns, estimateContext, shouldCompact, summaryInstructions, summaryTurnId, transcriptForSummary } from './compaction';
 import { parseTodos, todoProgress } from '../todos';
@@ -270,14 +272,14 @@ function chatConnection(thread: Thread, model?: string) {
 async function chatSkills(thread: Thread): Promise<SlashCommand[]> {
   try {
     const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
-    return await taskSkills(app.getPath('userData'), scope);
+    return await taskSkills(app.getPath('userData'), scope, (await pluginContent(app.getPath('userData'))).skills);
   } catch { return []; }
 }
 
 async function chatSubAgents(thread: Thread): Promise<SubAgent[]> {
   try {
     const scope = thread.workspace ? await taskWorkspace(thread) : undefined;
-    return await loadSubAgents(app.getPath('userData'), scope);
+    return await loadSubAgents(app.getPath('userData'), scope, (await pluginContent(app.getPath('userData'))).agents);
   } catch { return []; }
 }
 
@@ -1540,7 +1542,42 @@ function handleIpc() {
     const thread = id === undefined ? undefined : findThread(id);
     let scope: Workspace | undefined;
     if (thread && thread.mode !== 'chat' && thread.workspace) { try { scope = await taskWorkspace(thread); } catch { /* Folder unavailable. */ } }
-    return customCommands(app.getPath('userData'), scope);
+    return customCommands(app.getPath('userData'), scope, (await pluginContent(app.getPath('userData'))).skills);
+  });
+  // The folder the owner reviewed stays here; the window only names the digest it agreed to.
+  let pendingPlugin: { folder: string; digest: string } | undefined;
+  const pluginName = (value: unknown) => {
+    if (typeof value !== 'string' || !/^[a-z0-9][a-z0-9-]{0,39}$/.test(value)) throw new Error('Choose an installed plugin.');
+    return value;
+  };
+  channel('plugins', () => fixtureMode ? pluginFixtures.list : listPlugins(app.getPath('userData')));
+  channel('reviewPlugin', async () => {
+    if (fixtureMode) return pluginFixtures.review;
+    if (!window) return undefined;
+    const selected = await dialog.showOpenDialog(window, { title: 'Choose an Orbit plugin folder', properties: ['openDirectory'] });
+    if (selected.canceled || !selected.filePaths[0]) return undefined;
+    const review = await reviewPlugin(app.getPath('userData'), selected.filePaths[0]);
+    pendingPlugin = { folder: selected.filePaths[0], digest: review.digest };
+    return review;
+  });
+  channel('installPlugin', async digest => {
+    if (fixtureMode) return pluginFixtures.list;
+    const pending = pendingPlugin;
+    if (typeof digest !== 'string' || !pending || pending.digest !== digest) throw new Error('Review the plugin again before installing.');
+    pendingPlugin = undefined;
+    await installPlugin(app.getPath('userData'), pending.folder, digest);
+    return listPlugins(app.getPath('userData'));
+  });
+  channel('pluginEnabled', async (name, value) => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    if (fixtureMode) return pluginFixtures.list;
+    await setPluginEnabled(app.getPath('userData'), pluginName(name), value);
+    return listPlugins(app.getPath('userData'));
+  });
+  channel('removePlugin', async name => {
+    if (fixtureMode) return pluginFixtures.list;
+    await removePlugin(app.getPath('userData'), pluginName(name));
+    return listPlugins(app.getPath('userData'));
   });
   channel('skillProblem', () => personalSkillProblem(app.getPath('userData')));
   channel('files', async (id, deep) => {

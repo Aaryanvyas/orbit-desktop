@@ -100,7 +100,7 @@ function App() {
   const liveSidebarWidth = useRef<number>();
   const [narrow, setNarrow] = useState(() => matchMedia('(max-width: 900px)').matches);
   const [active, setActive] = useState<string>();
-  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'keys' || fixture === 'new-task' || fixture === 'mcp' ? 'fleet' : fixture?.startsWith('continuity') || fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' ? 'library' : 'thread');
+  const [view, setView] = useState<'thread' | 'settings' | 'library' | 'phone' | 'fleet'>(fixture === 'keys' || fixture === 'new-task' || fixture === 'mcp' ? 'fleet' : fixture?.startsWith('continuity') || fixture === 'settings-appearance' ? 'settings' : fixture === 'settings' || fixture === 'library' || fixture === 'phone' || fixture === 'fleet' ? fixture : fixture === 'personas' || fixture === 'backups' || fixture === 'plugins' ? 'library' : 'thread');
   const [draft, setDraft] = useState('');
   const drafts = useRef(new DraftCache());
   const activeThreadRef = useRef<string>();
@@ -1383,7 +1383,7 @@ function App() {
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
-          view === 'library' ? <Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : 'prompts'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
+          view === 'library' ? <Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : fixture === 'plugins' ? 'plugins' : 'prompts'} reviewPlugin={fixture === 'plugins'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
           view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
           view === 'fleet' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading fleet…</div></section>}><Fleet policy={data.externalPolicy} change={(key, permission) => setData(old => ({ ...old,
             externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/></Suspense> : <>

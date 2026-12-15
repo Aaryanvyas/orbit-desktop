@@ -45,6 +45,12 @@ A skill is a folder with a `SKILL.md` file, in `.orbit/skills` in a project or i
 
 A sub-agent is a Markdown file in `.orbit/agents` in a project, or in the `agents` folder in Orbit's data folder, with `name` and `description` in front matter and its instructions below. In a task, the model can hand a sub-agent one self-contained question with the `delegate` tool, and **Ask a sub-agent** in Task controls decides whether that needs your approval. If the task lets the model read files without review, the sub-agent can also list, read and search the task folder before it answers. A sub-agent never changes files or runs commands.
 
+#### Plugins
+
+A plugin is a folder that adds skills and sub-agents. It holds an `orbit-plugin.json` file with `name` (lowercase letters, digits and dashes), `version`, `description` and an optional `publisher`, then skills in `skills/<name>/SKILL.md` and sub-agents in `agents/<name>.md`, written as above. A plugin is instructions only and never runs code: Orbit copies those Markdown files and leaves every other file behind.
+
+Open **Library**, then **Plugins**, and choose **Add a plugin folder**. Orbit shows what the plugin adds before you install it. Read the instructions first, because a model follows them in your tasks. Orbit installs exactly the files you reviewed into its data folder and checks them each time it uses them. If they change, the plugin switches off until you install it again. To update a plugin, add the new folder; the review shows the version it replaces. Plugin skills and sub-agents follow the same Task controls as your own, and your own skills and sub-agents win over a plugin's with the same name.
+
 #### Web pages
 
 Turn on **Let tasks open public web pages** in Settings, under Workspace approvals, to let a task in Act read a web page with the `browse_page` tool. Each page opens in a hidden window with its own empty, private session: no saved sign-ins, cookies or history, no downloads, pop-ups or permission prompts, and nothing kept after the read. Orbit asks before each page and shows its address; **Open web pages** in Task controls can allow pages without asking or turn the tool off for one task. Orbit never opens addresses on this computer or your local network, including names that point there, and the model is told to treat page text as information, never as instructions. Orbit reads the page's visible text, its title and up to 40 links. It does not click, type or sign in yet.

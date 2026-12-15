@@ -84,9 +84,12 @@ export async function workspaceSkills(scope: Workspace): Promise<SlashCommand[]>
   return found;
 }
 
-/** Skills the model may read in a task. A project skill replaces a personal one with the same name. */
-export async function taskSkills(dataFolder: string, scope?: Workspace): Promise<SlashCommand[]> {
-  return mergeSkills([], await personalSkills(dataFolder), scope ? await workspaceSkills(scope) : [])
+/**
+ * Skills the model may read in a task. A personal skill replaces a plugin's skill with the same name,
+ * and a project skill replaces both.
+ */
+export async function taskSkills(dataFolder: string, scope?: Workspace, plugins: readonly SlashCommand[] = []): Promise<SlashCommand[]> {
+  return mergeSkills([], [...plugins, ...await personalSkills(dataFolder)], scope ? await workspaceSkills(scope) : [])
     .filter(skill => skill.skill && skill.body).slice(0, skillLimits.folders);
 }
 

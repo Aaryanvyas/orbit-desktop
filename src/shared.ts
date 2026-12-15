@@ -383,6 +383,13 @@ export interface Orbit {
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
   browsePages(value: boolean): Promise<Reply<void>>;
+  /** Installed plugins, each checked against the digest pinned at install. */
+  plugins(): Promise<Reply<PluginInfo[]>>;
+  /** Choose a plugin folder and see what it adds. Undefined when the owner cancels. */
+  reviewPlugin(): Promise<Reply<PluginReview | undefined>>;
+  installPlugin(digest: string): Promise<Reply<PluginInfo[]>>;
+  pluginEnabled(name: string, value: boolean): Promise<Reply<PluginInfo[]>>;
+  removePlugin(name: string): Promise<Reply<PluginInfo[]>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
   vimKeys(value: boolean): Promise<Reply<void>>;
   /** Save the follow-ups waiting in a chat, oldest first. */
@@ -464,3 +471,22 @@ export function currentPlan(thread: Thread): string | undefined {
   const text = messages.slice(start, end + 1).map(message => message.text).join('\n\n');
   return numberedPlan(text) ? text : undefined;
 }
+
+/** A plugin adds skills and sub-agents, which are Markdown instructions. It never runs code. */
+export interface PluginItem { name: string; description: string }
+/** What the owner sees before installing: everything the plugin adds, and the digest the install must match. */
+export interface PluginReview {
+  name: string;
+  version: string;
+  description: string;
+  publisher?: string;
+  skills: PluginItem[];
+  agents: PluginItem[];
+  /** Files in the folder that Orbit leaves behind because a plugin can't use them. */
+  skipped: number;
+  digest: string;
+  /** The version already installed under this name, when this review would replace it. */
+  replaces?: string;
+}
+export type PluginStatus = 'ready' | 'changed' | 'missing';
+export interface PluginInfo extends Omit<PluginReview, 'skipped' | 'replaces'> { enabled: boolean; status: PluginStatus }
