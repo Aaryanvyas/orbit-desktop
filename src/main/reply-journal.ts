@@ -104,24 +104,53 @@ export function recovery(data: AppData, thread: Thread, now: number) {
   return { connection, entry: { ...entry, launches: entry.launches + 1 } };
 }
 
-/** Buffer just the possible replayed prefix. A provider may ignore a continuation request and start over. */
+/** A resumed sentence sometimes restarts with its last few words, lowercasing the first letter. */
+function endingPhrases(previous: string): string[] {
+  const phrases: string[] = [];
+  // Keep this bounded and conservative. A single repeated word or a code fragment can be intentional.
+  if (previous.includes('~~~') || previous.includes('```')) return phrases;
+  const tail = previous.slice(-192);
+  const words = /(?:^|\s)([A-Za-z]+(?: [A-Za-z]+)+)$/.exec(tail)?.[1];
+  if (!words || words.length < 12) return phrases;
+  const item = /(?:^|\n)(\d{1,6}[.)] [A-Za-z]+(?: [A-Za-z]+)+)$/.exec(tail)?.[1];
+  if (item) phrases.push(item);
+  for (let end = words; end.length >= 12 && end.includes(' '); end = end.slice(end.indexOf(' ') + 1)) {
+    phrases.push(end);
+    if (/^[A-Z]/.test(end)) phrases.push(end[0].toLowerCase() + end.slice(1));
+  }
+  return phrases;
+}
+
+/** Prefer a complete replay of the answer. Otherwise check for a repeated phrase across chunks. */
 export function joinContinuation(previous: string, write: (delta: string) => void) {
   let matched = 0;
   let comparing = Boolean(previous);
+  let endings: string[] | undefined;
+  let pending = '';
   return (delta: string, final = false) => {
-    if (!comparing) { if (delta) write(delta); return; }
-    const size = Math.min(previous.length - matched, delta.length);
-    if (!previous.startsWith(delta.slice(0, size), matched)) {
-      // A partial match is new text. Only discard a complete replay.
+    if (comparing) {
+      const size = Math.min(previous.length - matched, delta.length);
+      if (previous.startsWith(delta.slice(0, size), matched)) {
+        matched += size;
+        if (matched < previous.length && !final) return;
+        delta = matched < previous.length ? previous.slice(0, matched) : delta.slice(size);
+      } else {
+        delta = previous.slice(0, matched) + delta;
+        endings = endingPhrases(previous);
+      }
       comparing = false;
-      write(previous.slice(0, matched) + delta);
-      return;
     }
-    matched += size;
-    if (matched < previous.length && !final) return;
-    comparing = false;
-    const suffix = matched < previous.length ? previous.slice(0, matched) : delta.slice(size);
-    if (suffix) write(suffix);
+    if (endings) {
+      const incoming = pending + delta;
+      // Wait for a word boundary. Never trim a partial match or an intentional leading space.
+      const phrase = endings.find(end => (!final && end.startsWith(incoming))
+        || (incoming.startsWith(end) && /[\s.,!?]/.test(incoming.charAt(end.length))));
+      if (phrase && incoming.length <= phrase.length) { pending = incoming; return; }
+      delta = phrase ? incoming.slice(phrase.length) : incoming;
+      endings = undefined;
+      pending = '';
+    }
+    if (delta) write(delta);
   };
 }
 

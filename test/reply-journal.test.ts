@@ -166,6 +166,42 @@ it('preserves the next sentence and removes only an exact replay, independent of
   }
 });
 
+it('joins a repeated phrase at the interruption point across every stream split', () => {
+  const before = '145. Autumn brings fairs.\n146. Children carve';
+  for (const reply of ['children carve pumpkins.', 'Children carve pumpkins.', '146. Children carve pumpkins.']) {
+    for (let i = 0; i <= reply.length; i++) {
+      let text = before;
+      const append = joinContinuation(before, delta => { text += delta; });
+      append(reply.slice(0, i));
+      append(reply.slice(i));
+      append('', true);
+      expect(text).toBe(before + ' pumpkins.');
+    }
+  }
+});
+
+it('preserves partial matches, intentional repeats, identifiers and exact full replays', () => {
+  for (const [before, reply, expected] of [
+    ['146. Children carve', 'children car', 'children car'],
+    ['146. Children carve', '145. Children carve again.', '145. Children carve again.'],
+    ['```txt\nChildren carve', 'children carve here', 'children carve here'],
+    ['146. Children carve', 'children carved', 'children carved'],
+    ['146. Children carve', ' children carve again.', ' children carve again.'],
+    ['146. Children carve', 'carve again.', 'carve again.'],
+    ['146. Children carve.', 'Children carve again.', 'Children carve again.'],
+    ['const example_value', 'example_value + 1', 'example_value + 1'],
+    ['A line about winter nights', 'winter nights glow.', ' glow.'],
+    ['A line about winter nights', 'A line about winter nights glow.', ' glow.'],
+    ['A line about winter nights', 'A line about winter nightswinter nights glow.', 'winter nights glow.'],
+  ]) {
+    let output = '';
+    const append = joinContinuation(before, delta => { output += delta; });
+    for (const char of reply) append(char);
+    append('', true);
+    expect(output).toBe(expected);
+  }
+});
+
 it('checkpoints the first token immediately, coalesces bursts and retires timers', async () => {
   vi.useFakeTimers();
   const save = vi.fn(async () => {});
