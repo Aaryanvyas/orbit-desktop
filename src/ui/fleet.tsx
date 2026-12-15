@@ -108,6 +108,8 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [checking, setChecking] = useState<string>();
   const [signingIn, setSigningIn] = useState<string>();
   const [loadError, setLoadError] = useState('');
+  /** A calm confirmation, kept apart from errors so success never reads as a problem. */
+  const [confirmation, setConfirmation] = useState('');
 
   async function refreshMcp() {
     const result = await window.orbit.mcpStatus();
@@ -116,6 +118,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   }
 
   function apply<T>(result: Result<T>, done?: (value: T) => void) {
+    setConfirmation('');
     if (result.ok) { setNotice(''); done?.(result.value); }
     else setNotice(result.error);
   }
@@ -149,6 +152,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
     {notice && <ErrorNote error={notice}/>}
+    {confirmation && !notice && <p className="fleet-confirmation" role="status">{confirmation}</p>}
     {loadError && <ErrorNote error={loadError}/>}
 
     <div className="fleet-summary" role="group" aria-label="Fleet totals">
@@ -170,7 +174,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
       {snapshot?.savedKeys?.length ? <ul className="fleet-keys fleet-saved-keys" aria-label="Keys saved in Settings">
         {snapshot.savedKeys.map(saved => <li key={saved.connectionId}>
           <span className="fleet-key-name"><strong>{saved.name}</strong><small>Saved in Settings · {presets[saved.provider].label} · {saved.mask}</small></span>
-          <span className="fleet-row-actions"><button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(saved.connectionId), () => setNotice(`Fleet can now use the key saved for ${saved.name}.`))}>Use in fleet</button></span>
+          <span className="fleet-row-actions"><button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(saved.connectionId), () => setConfirmation(`Fleet can now use the key saved for ${saved.name}.`))}>Use in fleet</button></span>
         </li>)}
       </ul> : null}
       <div className="fleet-form">
@@ -191,7 +195,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <div className="fleet-actions">
           <button disabled={busy || !keysText.trim()} onClick={() => void run(() => window.orbit.fleetAddKeys({ provider, text: keysText, baseUrl, label }), result => {
             setKeysText('');
-            setNotice(`Added ${result.added} ${result.added === 1 ? 'key' : 'keys'}.${result.duplicates ? ` ${result.duplicates} already in the pool.` : ''}${result.rejected ? ` ${result.rejected} lines were skipped.` : ''}`);
+            setConfirmation(`Added ${result.added} ${result.added === 1 ? 'key' : 'keys'}.${result.duplicates ? ` ${result.duplicates} already in the pool.` : ''}${result.rejected ? ` ${result.rejected} lines were skipped.` : ''}`);
           })}>Add keys</button>
         </div>
       </div>
@@ -385,6 +389,13 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
       <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Choose New task to use a local server or a provider with a key.'}</p></div></div>
+      {snapshot && keys.length === 0 && snapshot.savedKeys?.length ? <div className="fleet-offer" role="note">
+        <p>{snapshot.savedKeys.length === 1 ? `The key you saved for ${snapshot.savedKeys[0].name} in Settings can run tasks here too.` : 'Keys you saved in Settings can run tasks here too.'}</p>
+        {snapshot.savedKeys.length === 1
+          ? <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(snapshot.savedKeys![0].connectionId),
+            () => setConfirmation(`Fleet can now use the key saved for ${snapshot.savedKeys![0].name}.`))}>Use this key</button>
+          : <button className="secondary" onClick={() => setSection('keys')}>Choose keys</button>}
+      </div> : null}
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
       {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
         <header>

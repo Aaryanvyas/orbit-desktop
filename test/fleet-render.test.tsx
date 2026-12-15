@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -68,6 +68,24 @@ describe('fleet state seeding', () => {
 });
 
 describe('fleet totals', () => {
+  it('shows a confirmation calmly, not as an alert', () => {
+    const html = render({ snapshot: snapshot(), confirmation: 'Added 2 keys.' });
+    expect(html).toContain('<p class="fleet-confirmation" role="status">Added 2 keys.</p>');
+    expect(html).not.toContain('role="alert"');
+  });
+  it('offers a key saved in Settings when the pool is empty', () => {
+    const one = render({ snapshot: snapshot({ savedKeys: [{ connectionId: 'c1', provider: 'openrouter', name: 'OpenRouter', mask: '662e' }] }) });
+    expect(one).toContain('The key you saved for OpenRouter in Settings can run tasks here too.');
+    expect(one).toContain('>Use this key</button>');
+    const two = render({ snapshot: snapshot({ savedKeys: [
+      { connectionId: 'c1', provider: 'openrouter', name: 'OpenRouter', mask: '662e' },
+      { connectionId: 'c2', provider: 'openai', name: 'OpenAI', mask: 'ab12' }] }) });
+    expect(two).toContain('Keys you saved in Settings can run tasks here too.');
+    expect(two).toContain('>Choose keys</button>');
+    const pooled = render({ snapshot: snapshot({ keys: [key('k1', 'ready')], savedKeys: [{ connectionId: 'c1', provider: 'openrouter', name: 'OpenRouter', mask: '662e' }] }) });
+    expect(pooled).not.toContain('fleet-offer');
+    expect(render({ snapshot: snapshot() })).not.toContain('fleet-offer');
+  });
   it('shows placeholders before the first snapshot', () => {
     const html = render({});
     expect(html).toContain('<span>Running</span><strong>…</strong>');
