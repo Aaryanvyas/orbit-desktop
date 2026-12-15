@@ -195,8 +195,8 @@ export class KeyPool {
     return times.length ? Math.min(...times) : undefined;
   }
 
-  settle(lease: Lease, outcome: KeyOutcome) {
-    if (lease.settled) return;
+  settle(lease: Lease | undefined, outcome: KeyOutcome) {
+    if (!lease || lease.settled) return;
     lease.settled = true;
     const id = lease.key.id;
     const record = this.#records.get(id);

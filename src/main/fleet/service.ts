@@ -1,6 +1,6 @@
 import { toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
-import { presets, type Connection, type Message, type ProviderKind } from '../../shared';
+import { isLocalProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { budgetFromHours, fleetLimits, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
@@ -35,6 +35,11 @@ export interface FleetServiceOptions {
 }
 
 const secretName = (keyId: string) => 'fleet-' + keyId;
+
+function taskProvider(value: unknown): ProviderKind | 'any' {
+  if (value === 'any' || isPooled(value) || isLocalProvider(value)) return value;
+  throw new Error('Choose a provider for this task.');
+}
 
 function isPooled(value: unknown): value is PooledProvider {
   return typeof value === 'string' && (pooledProviders as readonly string[]).includes(value);
@@ -79,7 +84,7 @@ export class FleetService {
   async start() {
     const saved = await this.#store.loadPool();
     if (saved) {
-      this.#pool.hydrate(saved.keys);
+      this.#pool.hydrate(saved.keys.filter(key => isPooled(key.provider)));
       this.#fleet.setConcurrency(saved.concurrency);
     }
     this.#fleet.load(await this.#store.loadTasks());
@@ -109,8 +114,7 @@ export class FleetService {
     const repeat = readRepeat(input);
     if (typeof input.goal !== 'string' || !input.goal.trim()) throw new Error('Describe the goal before saving the schedule.');
     if (input.goal.length > fleetLimits.maxGoalLength) throw new Error(`The goal is longer than ${fleetLimits.maxGoalLength} characters.`);
-    const provider = input.provider === 'any' ? 'any' : input.provider;
-    if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
+    const provider = taskProvider(input.provider);
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
     const budgetHours = budgetFromHours(input.budgetHours) ? input.budgetHours as number : undefined;
     let workspace: Workspace | undefined;
@@ -121,7 +125,7 @@ export class FleetService {
     const schedule = createSchedule({
       ...(typeof input.title === 'string' && input.title.trim() ? { title: input.title.trim().slice(0, fleetLimits.maxTitleLength) } : {}),
       goal: input.goal.trim(),
-      provider: provider as ProviderKind | 'any',
+      provider,
       model: input.model.trim(),
       ...(typeof input.maxTurns === 'number' && Number.isFinite(input.maxTurns) ? { maxTurns: Math.floor(input.maxTurns) } : {}),
       ...(budgetHours ? { budgetHours } : {}),
@@ -259,8 +263,7 @@ export class FleetService {
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
     workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown }): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
-    const provider = input.provider === 'any' ? 'any' : input.provider;
-    if (provider !== 'any' && !isPooled(provider)) throw new Error('Choose a provider for this task.');
+    const provider = taskProvider(input.provider);
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
     let workspace: Workspace | undefined;
     if (typeof input.workspace === 'string' && input.workspace.trim()) {
@@ -283,7 +286,7 @@ export class FleetService {
     const create: CreateTaskInput = {
       id,
       goal: input.goal,
-      provider: provider as ProviderKind | 'any',
+      provider,
       model: input.model,
       autonomy: workspace ? autonomyOf(input.autonomy) : 'review',
       ...(workspace ? { workspace: workspace.directory, workspaceId: workspace.id } : {}),
@@ -362,16 +365,18 @@ export class FleetService {
 
   async #runTurn(request: TurnRequest): Promise<TurnResult> {
     const { key, task } = request;
-    const kind = key.provider as ProviderKind;
+    const kind = isLocalProvider(task.provider) ? task.provider : key?.provider;
+    if (!kind) throw new Error('Choose a provider for this task.');
     const connection: Connection = {
-      id: 'fleet-' + key.id,
+      id: 'fleet-' + (key?.id ?? kind),
       kind,
       name: presets[kind].label,
-      url: key.baseUrl ?? presets[kind].url,
+      url: key?.baseUrl ?? presets[kind].url,
       model: task.model,
       toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
-    const secret = await this.#secrets.read(secretName(key.id), providerBinding(connection));
+    const secret = key && !isLocalProvider(kind)
+      ? await this.#secrets.read(secretName(key.id), providerBinding(connection)) : undefined;
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     const native = task.workspace && connection.toolProtocol === 'native';
     const tools = native ? toolDefinitions('act', 5).filter(tool => fleetTools.some(name => name === tool.function.name)) : undefined;
