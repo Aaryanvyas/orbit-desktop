@@ -140,6 +140,16 @@ Live checks:
 | #75 | Dark theme pass from offscreen renders: regular-weight Settings fields, themed Appearance menus, themed checkboxes, primary buttons in the Fleet forms, a themed chevron on Add guidance, and a stable scrollbar gutter so Fleet tabs don't shift. |
 | #76 | Fleet's final answer comes without "Step:" and "Result:" labels. A headless run that stops before a command names the command and says why. |
 | #77 | Bridge request `fleet.steer`: a paired phone adds guidance to a fleet task, with the same gates as the other fleet requests. Orbit Android #48 sends it. |
+| #79 | Bridge request `fleet.answer`, and fleet task views carry the waiting `question`. A paired phone answers a task that asked something. Orbit Android #50 sends it. Approvals still stay on the desktop. |
+| #80 | Browser control, reading only: the `browse_page` tool opens one public page in a hidden offscreen window with its own empty session, after approval. Off until *Let tasks open public web pages* is on in Settings. Local and private addresses are refused, also after DNS; page text reaches the model marked as untrusted. |
+| #81 | Local plugins: a folder with `orbit-plugin.json` adds skills and sub-agents (instructions only, never code). Library > Plugins reviews before install, copies only those files, pins a digest and switches a plugin off if they change. |
+| #82 | Opt-in Windows sandbox: approved PowerShell commands, in Act and Fleet, run under a write-restricted token that can only write in the task folder and Orbit's sandbox temp folder. |
+
+Notes on #80 to #82:
+
+- **Web pages.** Live in a hidden Electron window: example.com read in about 1 s, a Wikipedia article in about 1.4 s; `localhost`, `169.254.169.254` and a public name that resolves to 127.0.0.1 were refused. Pages with a `<main>` or `<article>` are read from there, which drops menus. Fleet and the phone don't get the tool.
+- **Plugins.** The window only ever sends back the digest the owner agreed to; the folder path stays in the main process and install refuses if the folder changed since review. The Plugins tab is lazy-loaded to keep the main bundle near 496 kB, close to the 500 kB check.
+- **Sandbox.** `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED)` with restricting SIDs: Orbit's sandbox SID, RESTRICTED, Everyone and the logon SID. Without the logon SID the process fails with `0xC0000142`; without Everyone PowerShell's runtime fails with `0x80070005`; the token's default DACL must list the same SIDs. Capability SIDs (`S-1-15-3-…`) are rejected as restricting SIDs, so the sandbox SID is a fixed custom `S-1-5-21-…` SID. `test/sandbox.test.ts` runs real sandboxed commands and CI runs on Windows.
 
 Live checks on OpenRouter (`deepseek/deepseek-v4.1-flash-1214`, Settings key), headless from the build, no window:
 
@@ -151,13 +161,13 @@ The Android branch `orbit/release-lead-20261207` had five polish commits on the 
 
 ## What's left
 
-- **Browser control** (gap 8). All three tools now ship it. It needs a separate browser profile, approval for each site, and defences against instructions planted in pages before it is safe to add. Not started.
-- **Plugins** (gap 9). Distributing third-party code needs a trust model first: signing, per-plugin permissions and updates. Not started.
-- **OS-level sandbox.** Orbit confines tools to the task folder and reviews every command, but it has no Windows sandbox such as AppContainer. Codex and Claude Code have one.
+- **Browser control, beyond reading** (gap 8). #80 reads public pages. Clicking, typing, forms and signed-in pages are not supported; each needs its own approval design, as clicking can submit things.
+- **Plugins, beyond local skills and sub-agents** (gap 9). No marketplace, publisher signing, or plugin code such as MCP servers and hooks. Code needs verified publishers and per-plugin permissions first.
+- **Sandbox, beyond writes.** #82 limits writes only, and only for approved PowerShell commands. Reads and network are not limited, and project hooks and the built-in inspections don't use it. It is off by default until it has seen more real projects; turning it on by default is the next step once it has.
 - **Native web search, live check.** The Anthropic and Gemini search paths are tested against recorded stream shapes, not live keys. A long Anthropic search that stops with `pause_turn` ends where it paused rather than continuing.
 - **MCP servers that need a client registered by hand** can't sign in yet. Only dynamic registration is supported.
-- **Answering from the phone.** The phone can add guidance (#77) but not answer a fleet task's question or approve its steps; those stay on the desktop.
-- **Flaky test under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI.
+- **Approving from the phone.** The phone can add guidance (#77) and answer a question (#79), but approvals stay on the desktop by design: the phone shows no diff or command review.
+- **Flaky tests under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI. On Android, `AnthropicMetadataCancellationTest.leavingModelDiscoveryClosesTheRequest` failed once in CI on a loopback socket timing and passed on rerun.
 - **Live provider checks.** OpenRouter passed chat, Act, approvals, continuity and Fleet (above). Fleet also had one live LM Studio pass. The headless CLI passed text and file tasks on OpenRouter with the Settings key; a command in a headless run still needs Task fleet to approve it. Ollama (not installed here) and the other hosted providers (OpenAI, Anthropic, Gemini) have not been run live. See `docs/ASTRA-TASK.md`.
 - **Local Fleet servers use the preset addresses.** A Fleet task on LM Studio or Ollama always goes to the default loopback address. Fleet has no way to set a custom address for them yet.
 
