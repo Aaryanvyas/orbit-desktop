@@ -159,7 +159,7 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       {status?.folders?.length ? <ul className="phone-list">{status.folders.map(folder => <li key={folder.id}><span><strong>{folder.name}</strong><span className="muted">{folder.path}</span></span>
         <button className="secondary" disabled={busy} aria-label={'Remove folder ' + itemName(folder.name)} onClick={() => void act(() => window.orbit.phoneRemoveFolder(folder.id))}>Remove</button></li>)}</ul>
         : <p className="muted">No folders yet. Choose Add a folder to let your phone work in one.</p>}
-      <button className="secondary" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
+      <button className="secondary phone-add-folder" disabled={busy || !status} onClick={() => void act(() => window.orbit.phoneAddFolder())}><Icon name="plus"/> Add a folder</button>
     </section>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="phone"/></span><div><h2>Pair a phone</h2><p>Open Orbit Desktop from your profile on Android. Scan the code or paste it, then check the fingerprint. The code works once for five minutes.</p></div></div>

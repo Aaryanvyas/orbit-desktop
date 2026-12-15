@@ -200,7 +200,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <textarea rows={4} value={keysText} spellCheck={false} placeholder="Paste keys here. Blank lines are ignored." onChange={event => setKeysText(event.target.value)}/>
         </label>
         <div className="fleet-actions">
-          <button disabled={busy || !keysText.trim()} onClick={() => void run(() => window.orbit.fleetAddKeys({ provider, text: keysText, baseUrl, label }), result => {
+          <button className="primary" disabled={busy || !keysText.trim()} onClick={() => void run(() => window.orbit.fleetAddKeys({ provider, text: keysText, baseUrl, label }), result => {
             setKeysText('');
             setConfirmation(`Added ${result.added} ${result.added === 1 ? 'key' : 'keys'}.${result.duplicates ? ` ${result.duplicates} already in the pool.` : ''}${result.rejected ? ` ${result.rejected} lines were skipped.` : ''}`);
           })}>Add keys</button>
@@ -302,7 +302,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <textarea className="fleet-goal" rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <div className="fleet-actions">
-          <button disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
+          <button className="primary" disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
             const input = {
               title, goal, model, provider: taskProvider, maxTurns,
               ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),

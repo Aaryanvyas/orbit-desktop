@@ -154,6 +154,9 @@ a:focus-visible,[role="menuitem"]:focus-visible,[role="option"]:focus-visible,[t
 button,select { -webkit-app-region:no-drag; }
 p,h1,h2,h3 { margin:0; }
 .scroll { overflow:auto; scrollbar-width:thin; scrollbar-color:var(--line) transparent; }
+/* Pages keep room for the scrollbar, so switching between a short and a long tab does not shift the layout. */
+.settings.scroll { scrollbar-gutter:stable; }
+.phone-add-folder { margin-top:4px; }
 .muted { color:var(--muted); }
 .error { color:var(--negative); font-size:13px; padding:5px 8px 8px; }
 .app-shell { display:flex; flex-direction:column; height:100vh; overflow:hidden; }
@@ -290,7 +293,7 @@ details.thought-line { display:block; }
 .form-grid label { display:grid; align-content:start; gap:5px; font-size:12px; font-weight:600; }
 .form-grid label span { display:contents; }
 .form-grid .wide { grid-column:1/-1; }
-.form-grid input,.form-grid select { min-width:0; width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:7px; background:var(--bg); }
+.form-grid input,.form-grid select { min-width:0; width:100%; padding:8px 9px; border:1px solid var(--line); border-radius:7px; background:var(--bg); font-size:13px; font-weight:400; }
 .form-actions { display:flex; justify-content:space-between; gap:8px; padding-top:15px; }
 .primary,.secondary { display:inline-flex; align-items:center; justify-content:center; gap:6px; min-height:34px; border:1px solid var(--line); padding:6px 11px; border-radius:8px; color:var(--text); font-size:12px; font-weight:600; }
 .primary { border-color:var(--accent); background:var(--accent-fill); color:var(--on-accent); }
@@ -1035,7 +1038,8 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .task-controls :is(label,small,pre) { overflow-wrap:anywhere; white-space:pre-wrap; font-size:13px; }
 .task-controls small,.continuation,.queued-note { color:var(--muted); line-height:1.5; }
 .task-controls pre { padding:10px; background:var(--code); border-radius:9px; }
-.task-controls input:not([type=checkbox]),.task-controls select,.tool-rule select,.continuity select,.quick-settings select,.fleet-approval textarea {
+.task-controls input:not([type=checkbox]),.task-controls select,.tool-rule select,.continuity select,.quick-settings select,.fleet-approval textarea,
+.appearance-row select,.font-other input {
   font:inherit; color:var(--text); border:1px solid var(--line); background:var(--bg); border-radius:8px;
   padding:7px 10px; max-width:100%; min-width:0; width:auto;
 }
@@ -1193,7 +1197,11 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-runs ol { margin:6px 0 0; padding-left:20px; color:var(--muted); }
 .fleet-form textarea.fleet-goal { font-family:inherit; font-size:0.95rem; line-height:1.5; }
 .fleet-steer { margin-top:8px; }
-.fleet-steer summary { cursor:pointer; color:var(--muted); font-size:13px; width:max-content; }
+.fleet-steer summary { cursor:pointer; color:var(--muted); font-size:13px; width:max-content; list-style:none; display:inline-flex; align-items:center; gap:8px; }
+.fleet-steer summary::-webkit-details-marker { display:none; }
+.fleet-steer summary::before { content:''; width:5px; height:5px; border-right:1.5px solid currentColor; border-bottom:1.5px solid currentColor;
+  transform:rotate(-45deg); transition:transform var(--motion-tap) var(--easing); }
+.fleet-steer[open] summary::before { transform:rotate(45deg); }
 .fleet-steer summary:hover { color:var(--text); }
 .fleet-steer form { display:grid; gap:8px; margin-top:8px; }
 .fleet-steer textarea { width:100%; box-sizing:border-box; resize:vertical; font:inherit; font-size:0.95rem; line-height:1.5; color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:6px; padding:8px 10px; }
@@ -1209,6 +1217,8 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .settings-toggle { margin-top:18px; }
 .settings-toggle .checkbox { color:var(--text); }
 .settings-toggle .font-note { margin:4px 0 0 24px; }
+.setting-card .checkbox { color:var(--text); }
+.quick-settings > .checkbox + p.muted { margin:-3px 0 6px 24px; }
 /* Code shows the characters as typed. Cascadia Code draws >= as one symbol and !== as another, which misreads in code. */
 .markdown code, .code-block, .code-head, .path-text, .side-panel pre, .command-console, kbd, .canvas-source pre,
 .canvas-editor-wrap textarea, .work-step-detail pre, .composer-option-label, .fleet-form textarea, .changes-name { font-variant-ligatures:none; }
@@ -1222,6 +1232,25 @@ select:not([multiple]) {
 }
 select:not([multiple]):disabled { opacity:.6; }
 input[type=checkbox], input[type=radio] { accent-color:var(--accent-fill); }
+/* Checkboxes drawn to match the theme: a quiet outline, filled with the accent when on. */
+input[type=checkbox] {
+  appearance:none; -webkit-appearance:none; flex:none; display:inline-grid; place-content:center;
+  width:16px; height:16px; margin:0; border:1.5px solid var(--faint); border-radius:4px; background:var(--bg); cursor:pointer;
+}
+input[type=checkbox]::before {
+  content:''; width:10px; height:10px; background:var(--on-accent); transform:scale(0); transition:transform var(--motion-tap) var(--easing);
+  clip-path:polygon(14% 44%, 0 65%, 40% 100%, 100% 22%, 84% 8%, 40% 70%);
+}
+input[type=checkbox]:checked { background:var(--accent-fill); border-color:var(--accent-fill); }
+input[type=checkbox]:checked::before { transform:scale(1); }
+input[type=checkbox]:hover:not(:disabled) { border-color:var(--muted); }
+input[type=checkbox]:checked:hover:not(:disabled) { border-color:var(--accent-fill); }
+input[type=checkbox]:disabled { opacity:.5; cursor:default; }
+input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+@media (forced-colors: active) {
+  input[type=checkbox] { appearance:auto; -webkit-appearance:auto; }
+  input[type=checkbox]::before { content:none; }
+}
 
 /* Disabled primary actions read as neutral, not a dimmed accent */
 .primary:disabled:not(.destructive) { opacity:1; background:var(--surface-2); border-color:var(--line); color:var(--faint); }
