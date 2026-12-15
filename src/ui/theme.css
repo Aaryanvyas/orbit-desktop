@@ -1212,3 +1212,19 @@ button.context-ring { padding:0; width:24px; height:24px; }
 /* Code shows the characters as typed. Cascadia Code draws >= as one symbol and !== as another, which misreads in code. */
 .markdown code, .code-block, .code-head, .path-text, .side-panel pre, .command-console, kbd, .canvas-source pre,
 .canvas-editor-wrap textarea, .work-step-detail pre, .composer-option-label, .fleet-form textarea, .changes-name { font-variant-ligatures:none; }
+
+/* Form controls: themed chevron and accent-tinted checks in every theme */
+select:not([multiple]) {
+  appearance:none; -webkit-appearance:none; padding-right:30px !important;
+  background-image:linear-gradient(45deg, transparent 50%, var(--muted) 50%), linear-gradient(135deg, var(--muted) 50%, transparent 50%) !important;
+  background-position:calc(100% - 15px) 52%, calc(100% - 10px) 52% !important;
+  background-size:5px 5px, 5px 5px !important; background-repeat:no-repeat !important;
+}
+select:not([multiple]):disabled { opacity:.6; }
+input[type=checkbox], input[type=radio] { accent-color:var(--accent-fill); }
+
+/* Disabled primary actions read as neutral, not a dimmed accent */
+.primary:disabled:not(.destructive) { opacity:1; background:var(--surface-2); border-color:var(--line); color:var(--faint); }
+@media (forced-colors: active) {
+  .primary:disabled:not(.destructive) { background:Canvas; color:GrayText; border-color:GrayText; }
+}
