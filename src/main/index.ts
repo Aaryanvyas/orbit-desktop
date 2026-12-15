@@ -43,7 +43,7 @@ import { parseHeadlessArgs, runHeadless } from './headless';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
-import { agentInstructions, parseTool, toolDefinitions, toolNames } from './tools';
+import { agentInstructions, parseTool, repeatsRejected, toolDefinitions, toolNames } from './tools';
 import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
@@ -380,7 +380,7 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
   if (step.status !== 'pending') throw new Error('This approval is no longer pending.');
   step.status = approved ? 'running' : 'rejected';
   if (!approved) {
-    appendToolResult(thread, step, 'The owner rejected this step.' + (feedback ? ' Feedback: ' + feedback : ''));
+    appendToolResult(thread, step, 'The owner rejected this step. Do not request the same step again. Try another approach or ask the owner how to continue.' + (feedback ? ' Feedback: ' + feedback : ''));
     await persist();
     return;
   }
@@ -709,6 +709,13 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         const step: ToolStep = { ...call, name: call.name as ToolStep['name'], id: randomUUID(), status: 'pending', turn: currentTurn(thread.messages) };
         const mcpTool = externalByName.get(step.name);
         if (mcpTool) step.params = { server: mcpTool.server, config: mcpTool.config ?? '', tool: mcpTool.tool, arguments: step.params.arguments ?? '{}' };
+        if (repeatsRejected(thread.steps, step)) {
+          // The owner already said no to this exact step since their last message. Don't ask them again.
+          (thread.steps ??= []).push(step);
+          step.status = 'blocked';
+          appendToolResult(thread, step, 'The owner already rejected this exact step. Ask the owner how to continue.');
+          break;
+        }
         const policy = mcpTool
           ? permissionFor({ policy: runtime.data.externalPolicy }, externalKey(mcpTool.server, mcpTool.tool, mcpTool.config))
           : permissionFor(thread.options, step.name, runtime.data.approveReads);

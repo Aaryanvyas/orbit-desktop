@@ -138,3 +138,10 @@ export function agentInstructions(mode: Mode, instructions: string, level: numbe
     ...(instructions ? ['Owner notes for this work:\n' + instructions] : []),
   ].join('\n\n');
 }
+
+/** True when the owner rejected this same request, with the same parameters, since their last message. */
+export function repeatsRejected(steps: readonly ToolStep[] | undefined, call: Pick<ToolStep, 'name' | 'params' | 'turn'>) {
+  const key = (params: ToolStep['params']) => JSON.stringify(Object.entries(params ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+  const wanted = key(call.params);
+  return (steps ?? []).some(step => step.status === 'rejected' && step.turn === call.turn && step.name === call.name && key(step.params) === wanted);
+}
