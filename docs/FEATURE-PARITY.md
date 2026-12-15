@@ -24,7 +24,7 @@ The order weighs how often people need the feature, how much it changes a coding
 10. ~~**MCP OAuth.**~~ Done: remote servers that ask for a bearer sign-in show Sign in in Fleet. Orbit finds the authorization server from the server's metadata, registers itself as a public client, and signs in through the browser with PKCE (S256) and a loopback address. Tokens are stored encrypted, bound to the server URL, and refreshed before they run out. Servers that need a client registered by hand are not supported yet.
 11. ~~**Skills the model picks.**~~ Done: in a task, the model sees each skill's name and description and reads one with the read-only `use_skill` tool when it fits the request. The transcript names the skill it read. **Read a skill** in Task controls can be set to Deny. Scripts in a skill folder are still never run.
 
-Smaller gap: an OS-level sandbox (Codex, Claude Code).
+Smaller gap, now partly closed: an opt-in Windows sandbox runs approved PowerShell commands under a write-restricted token that can only write in the task folder. It doesn't limit reads or network yet, as Codex and Claude Code can.
 
 ## Chat and agent loop
 
@@ -107,7 +107,7 @@ Smaller gap: an OS-level sandbox (Codex, Claude Code).
 | Output style | no | `outputStyle` | no | done | Default, concise or detailed replies per conversation. |
 | Status line | `/statusline` | `/statusline` | no | done | No custom status line, by design. The composer's context ring shows estimated context use against the model's limit, and its tooltip gives the numbers. |
 | Notifications when a reply finishes | yes | yes | yes | done | Unfocused windows get a notification for replies of at least 15 seconds and for completed fleet tasks. |
-| Sandbox / permission profile | `sandbox_mode` | `/sandbox`, permissions | auto-approve | partial | Workspace confinement and command review. No OS sandbox. |
+| Sandbox / permission profile | `sandbox_mode` | `/sandbox`, permissions | auto-approve | partial | Workspace confinement and command review. Opt-in Windows sandbox: commands can only write in the task folder. Reads and network are not limited. |
 | Allow/ask/deny rules per tool | yes | `permissions.allow/ask/deny` | auto-approve | done | File tools and inspections follow task rules. MCP rules are bound to a server configuration and tool. |
 
 ## Hooks, skills and extensions

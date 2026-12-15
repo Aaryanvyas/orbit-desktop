@@ -270,6 +270,8 @@ export interface AppData {
   approveReads?: boolean;
   /** Let tasks offer the model a tool that opens public web pages in a private, hidden browser. Off by default. */
   browsePages?: boolean;
+  /** Run approved PowerShell commands under a write-restricted token that can only write in the task folder. Off by default. */
+  sandboxCommands?: boolean;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
   spellcheck?: boolean;
   /** Vim-style Normal and Insert modes in the message box. */
@@ -390,6 +392,7 @@ export interface Orbit {
   installPlugin(digest: string): Promise<Reply<PluginInfo[]>>;
   pluginEnabled(name: string, value: boolean): Promise<Reply<PluginInfo[]>>;
   removePlugin(name: string): Promise<Reply<PluginInfo[]>>;
+  sandboxCommands(value: boolean): Promise<Reply<void>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
   vimKeys(value: boolean): Promise<Reply<void>>;
   /** Save the follow-ups waiting in a chat, oldest first. */
