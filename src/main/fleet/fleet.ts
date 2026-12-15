@@ -70,6 +70,11 @@ export interface CreateTaskInput {
 /** A tick that arrives much later than expected (for example after sleep) counts at most this much budget time. */
 const maxBudgetStepMs = 60_000;
 
+/** The owner's turn limit plus any extra turns Resume has granted, never above the app-wide maximum. */
+export function turnLimitOf(task: Pick<FleetTask, 'maxTurns' | 'turnGrant'>): number {
+  return Math.min(task.maxTurns + (task.turnGrant ?? 0), fleetLimits.maxTurns);
+}
+
 /** What one turn produced beyond its text: a tool result to show the model, or a step that needs the owner. */
 export interface TurnOutcome {
   /** Output of a tool the model used this turn, sent back with the next turn. */
@@ -196,7 +201,9 @@ export class Fleet {
     if (task.status !== 'paused' && task.status !== 'needs-attention' && task.status !== 'stopped') {
       throw new Error('This task is already running or finished.');
     }
-    if (task.turns.length >= task.maxTurns) task.maxTurns = Math.min(task.turns.length + 20, fleetLimits.maxTurns);
+    // Resume grants up to 20 more turns past the owner's limit. The limit the owner set is never changed.
+    const reach = Math.min(task.turns.length + 20, fleetLimits.maxTurns);
+    if (task.turns.length >= turnLimitOf(task) && reach > turnLimitOf(task)) task.turnGrant = reach - task.maxTurns;
     if (task.turns.length >= fleetLimits.maxTurns) throw new Error('This task reached the maximum number of turns.');
     task.status = 'queued';
     task.health = 'healthy';
@@ -589,12 +596,12 @@ export class Fleet {
     }
     // Decide the next instruction before pausing. A tool result can still replace it in #applyOutcome.
     task.pendingNudge = nudgeFor(assessment.health, status !== undefined);
-    if (task.turns.length >= task.maxTurns) {
+    if (task.turns.length >= turnLimitOf(task)) {
       task.status = 'needs-attention';
       task.health = 'healthy';
       task.healthNote = '';
       task.error = task.turns.length >= fleetLimits.maxTurns ? 'This task reached the maximum number of turns.'
-        : `Reached the limit of ${task.maxTurns} ${task.maxTurns === 1 ? 'turn' : 'turns'}. Resume to continue.`;
+        : `Reached the limit of ${turnLimitOf(task)} ${turnLimitOf(task) === 1 ? 'turn' : 'turns'}. Resume to continue.`;
       return;
     }
     if (assessment.health === 'looping' || assessment.health === 'drifting') {

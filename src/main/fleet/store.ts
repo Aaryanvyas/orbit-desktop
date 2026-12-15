@@ -192,6 +192,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     autonomy: task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
     ...(sanitizeApproval(task.approval) ? { approval: sanitizeApproval(task.approval) } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
+    ...(count(task.turnGrant) > 0 ? { turnGrant: Math.min(count(task.turnGrant), 200) } : {}),
     ...budgetOf(task),
     status: resumes ? 'queued' : interrupted ? 'paused' : status,
     health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',

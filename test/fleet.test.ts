@@ -314,7 +314,9 @@ describe('fleet scheduler', () => {
     await settle(env.fleet);
     expect(env.fleet.task(task.id)?.status).toBe('needs-attention');
     env.fleet.resume(task.id);
-    expect(env.fleet.task(task.id)?.maxTurns).toBe(22);
+    // The owner's limit stays as set; Resume grants the extra turns separately.
+    expect(env.fleet.task(task.id)?.maxTurns).toBe(2);
+    expect(env.fleet.task(task.id)?.turnGrant).toBe(20);
   });
 
   it('rejects an empty goal and clamps concurrency to a safe range', () => {
