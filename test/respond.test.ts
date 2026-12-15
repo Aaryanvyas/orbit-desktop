@@ -2,7 +2,7 @@ import { afterEach, expect, it, vi } from 'vitest';
 import { defaultData } from '../src/main/history-codec';
 import { HttpStatusError, type streamChat } from '../src/main/provider';
 import { respond } from '../src/main/index';
-import { budgetConnection, closingReply, continueReply, recovery } from '../src/main/reply-journal';
+import { budgetConnection, closingReply, continuationPrompt, continueReply, recovery } from '../src/main/reply-journal';
 import { decodeHistory } from '../src/main/history-codec';
 import { continuationLimit, stalledNudge } from '../src/main/continuity';
 import { SaveError } from '../src/main/storage';
@@ -142,6 +142,37 @@ it('continues a stalled partial in place, without duplicating a replayed prefix'
   expect(thread.messages).toHaveLength(2);
   expect(thread.messages.at(-1)).toMatchObject({ status: 'done', text: 'A clear night', restarts: 1 });
   expect(thread.resume).toBeUndefined();
+});
+
+it('keeps the current list position in the continuation request only', async () => {
+  vi.useFakeTimers();
+  let prompt: string | undefined;
+  const partial = '201. Spring showers refresh the earth.\n202. Bees buzz around bright';
+  let count = 0;
+  const { result } = begin(async (...args) => {
+    if (++count === 1) {
+      args[4](partial);
+      return silent(...args);
+    }
+    prompt = args[2].at(-1)?.text;
+    args[4](' flowers.\n203. The days are longer.');
+    return { content: ' flowers.\n203. The days are longer.', calls: [], tokens: 8 };
+  });
+  await vi.advanceTimersByTimeAsync(65_000);
+  const thread = await result;
+  expect(thread.messages).toHaveLength(2);
+  expect(prompt).toContain('all remaining items');
+  expect(prompt).toContain('item 202');
+  expect(prompt).toContain('203.');
+  expect(prompt).not.toContain('Bees');
+  expect(thread.messages.at(-1)?.text).toBe(partial + ' flowers.\n203. The days are longer.');
+});
+
+it('only hints at sequential numbered prose in the same list format', () => {
+  expect(continuationPrompt('8) First\n\n9) Next')).toContain('10)');
+  for (const partial of ['3. A heading', '3. A\n5. B', '3. A\n4) B', '1.0\n2.0', '```txt\n1. A\n2. B']) {
+    expect(continuationPrompt(partial)).toBe(continueReply);
+  }
 });
 
 it('resumes saved text after shutdown and ignores late provider chunks', async () => {
