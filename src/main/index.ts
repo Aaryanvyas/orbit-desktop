@@ -12,7 +12,9 @@ import { continuationFor, continuationLimit, continuityOptions, instructionFor, 
 import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
-import { delegateTool } from './tools';
+import { browseTool, delegateTool } from './tools';
+import { browseNote, checkBrowseUrl, pageForModel } from './browse';
+import { readPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
 import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswer, subAgentNote, subAgentReadTools, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
@@ -332,6 +334,12 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     signal.throwIfAborted();
     return await runSubAgent(thread, connection, key, agent, task, signal) || '(No answer)';
   }
+  if (step.name === 'browse_page') {
+    if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
+    const signal = commands.get(thread.id)?.signal;
+    run.throwIfAborted();
+    return pageForModel(await readPage(String(step.params.url), signal));
+  }
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
     if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
@@ -385,7 +393,7 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     await persist();
     return;
   }
-  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name.startsWith('mcp__');
+  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name === 'browse_page' || step.name.startsWith('mcp__');
   if (cancellable) commands.set(thread.id, new AbortController());
   try {
     await persist();
@@ -555,8 +563,11 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     subAgents = thread.mode === 'chat' ? [] : await chatSubAgents(thread);
     // Skills are text the owner or the project wrote. Reading one changes nothing, so Deny is the only other choice.
     skills = thread.mode === 'chat' || permissionFor(thread.options, 'use_skill') !== 'allow' ? [] : await chatSkills(thread);
+    // Web pages are opt-in in Settings, and only Act can open them.
+    const browsing = thread.mode === 'act' && Boolean(runtime.data.browsePages) && permissionFor(thread.options, 'browse_page') !== 'deny';
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
-      ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : [])];
+      ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : []),
+      ...(browsing ? [browseTool] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -619,7 +630,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         checkDispatch();
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
-        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents, subAgentReads(thread, connection).length > 0) : undefined, skills.length && !comparison ? skillNote(skills) : undefined]
+        const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents, subAgentReads(thread, connection).length > 0) : undefined, skills.length && !comparison ? skillNote(skills) : undefined,
+          browsing && !comparison ? browseNote : undefined]
           .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
@@ -785,6 +797,19 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             appendToolResult(thread, step, error instanceof Error ? error.message : 'The checklist could not be read.');
           }
           if (turn === 7) appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after updating the checklist. Send a message to continue.' });
+          continue;
+        }
+        if (step.name === 'browse_page') {
+          // Check the address before the owner sees it, so the card only ever offers a page Orbit would open.
+          const checked = checkBrowseUrl(String(step.params.url));
+          if ('error' in checked) {
+            step.status = 'blocked';
+            appendToolResult(thread, step, checked.error);
+            continue;
+          }
+          step.params = { url: checked.url };
+          if (policy !== 'allow') break;
+          await completeTool(thread, step, true, '', budget);
           continue;
         }
         if (step.name === 'write_file' || step.name === 'edit_file') {
@@ -1641,6 +1666,11 @@ function handleIpc() {
   channel('approveReads', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.approveReads = value;
+    await persist();
+  });
+  channel('browsePages', async value => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    state.browsePages = value;
     await persist();
   });
   channel('startAct', id => startAct(findThread(id)));

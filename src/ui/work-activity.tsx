@@ -13,6 +13,11 @@ export function activitySummary(steps: readonly ToolStep[]) {
 
 const short = (value: unknown, max = 60) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? text.slice(0, max - 1) + '…' : text; };
 
+/** The site of a web address, for step titles and approval cards. */
+export function siteName(value: unknown) {
+  try { return new URL(String(value)).host || 'a web page'; } catch { return 'a web page'; }
+}
+
 /** A plain name for a step, naming the file, search or command it touched. */
 export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
   const { name, params } = step;
@@ -20,6 +25,7 @@ export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
   switch (name) {
     case 'delegate': return 'Ask ' + String(params.agent);
     case 'use_skill': return 'Read the ' + String(params.name) + ' skill';
+    case 'browse_page': return 'Opened ' + siteName(params.url);
     case 'read_file': return path ? 'Read ' + path : 'Read a file';
     case 'list_files': return path && path !== '.' ? 'Listed ' + path : 'Listed the folder';
     case 'search_files': return (params.pattern ? 'Searched for “' + short(params.pattern, 40) + '”' : 'Searched the files') + (path && path !== '.' ? ' in ' + path : '');

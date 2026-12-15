@@ -45,6 +45,10 @@ A skill is a folder with a `SKILL.md` file, in `.orbit/skills` in a project or i
 
 A sub-agent is a Markdown file in `.orbit/agents` in a project, or in the `agents` folder in Orbit's data folder, with `name` and `description` in front matter and its instructions below. In a task, the model can hand a sub-agent one self-contained question with the `delegate` tool, and **Ask a sub-agent** in Task controls decides whether that needs your approval. If the task lets the model read files without review, the sub-agent can also list, read and search the task folder before it answers. A sub-agent never changes files or runs commands.
 
+#### Web pages
+
+Turn on **Let tasks open public web pages** in Settings, under Workspace approvals, to let a task in Act read a web page with the `browse_page` tool. Each page opens in a hidden window with its own empty, private session: no saved sign-ins, cookies or history, no downloads, pop-ups or permission prompts, and nothing kept after the read. Orbit asks before each page and shows its address; **Open web pages** in Task controls can allow pages without asking or turn the tool off for one task. Orbit never opens addresses on this computer or your local network, including names that point there, and the model is told to treat page text as information, never as instructions. Orbit reads the page's visible text, its title and up to 40 links. It does not click, type or sign in yet.
+
 Type `@` and a file or folder name in a task to attach it from the task folder. Files are sent as text and folders as a list of their contents, up to 8 per message.
 
 ### Notes for Orbit

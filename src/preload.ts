@@ -96,6 +96,7 @@ const orbit: Orbit = {
   preview: (id, path) => ipcRenderer.invoke('orbit:preview', id, path),
   decideTool: (thread, id, approved, feedback, confirmRisk) => ipcRenderer.invoke('orbit:decideTool', thread, id, approved, feedback, confirmRisk),
   approveReads: value => ipcRenderer.invoke('orbit:approveReads', value),
+  browsePages: value => ipcRenderer.invoke('orbit:browsePages', value),
   spellcheck: value => ipcRenderer.invoke('orbit:spellcheck', value),
   vimKeys: value => ipcRenderer.invoke('orbit:vimKeys', value),
   setQueued: (id, values) => ipcRenderer.invoke('orbit:setQueued', id, values),

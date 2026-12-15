@@ -39,7 +39,7 @@ export interface GitChanges { repository: boolean; branch?: string; files: GitCh
 export interface ToolStep {
   id: string;
   /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
-  name: ToolName | 'restore' | 'delegate' | 'use_skill' | `mcp__${string}`;
+  name: ToolName | 'restore' | 'delegate' | 'use_skill' | 'browse_page' | `mcp__${string}`;
   params: Record<string, string | number>;
   callId?: string;
   status: 'pending' | 'running' | 'approved' | 'rejected' | 'failed' | 'interrupted' | 'blocked';
@@ -268,6 +268,8 @@ export interface AppData {
   activePersona?: string;
   firstRun: boolean;
   approveReads?: boolean;
+  /** Let tasks offer the model a tool that opens public web pages in a private, hidden browser. Off by default. */
+  browsePages?: boolean;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
   spellcheck?: boolean;
   /** Vim-style Normal and Insert modes in the message box. */
@@ -380,6 +382,7 @@ export interface Orbit {
   preview(id: string, path: string): Promise<Reply<string>>;
   decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
+  browsePages(value: boolean): Promise<Reply<void>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
   vimKeys(value: boolean): Promise<Reply<void>>;
   /** Save the follow-ups waiting in a chat, oldest first. */

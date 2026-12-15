@@ -5,7 +5,7 @@ import { efforts, modelKey, permissions, permissionFor, type Options, type Proje
 import { ErrorNote } from './error-note';
 
 const tools = { list_files: 'List files', read_file: 'Read files', search_files: 'Search files',
-  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent', use_skill: 'Read a skill' };
+  edit_file: 'Edit files', write_file: 'Write files', run_command: 'Run read-only inspections', delegate: 'Ask a sub-agent', use_skill: 'Read a skill', browse_page: 'Open web pages' };
 
 // The same arc runs from dawn to full light at each effort level. No idle loop.
 function EffortOrbit({ level }: { level?: Effort }) {

@@ -183,6 +183,11 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           const value = event.target.checked;
           void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
+        <label className="checkbox"><input type="checkbox" checked={Boolean(data.browsePages)} aria-describedby="browse-pages-note" onChange={event => {
+          const value = event.target.checked;
+          void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setNotice(result.error));
+        }}/> Let tasks open public web pages</label>
+        <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins. Orbit asks before each page unless you allow it in Task controls, and never opens pages on this computer or your local network.</p>
       </section>
       <section className="setting-card continuity">
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keep work going</h2><p>Retry silent replies and continue interrupted chats when Orbit opens. Each retry sends a request to the same provider and may use credits.</p></div></div>
