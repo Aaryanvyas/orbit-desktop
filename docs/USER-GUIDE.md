@@ -106,7 +106,7 @@ Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Sav
 
 ### Run a task from a terminal
 
-`Orbit --task "<goal>" --model <name>` runs one fleet task without opening a window, using the keys saved in Task fleet, and prints the result. Run it from the folder that holds `Orbit.exe`, or give its full path. It works while the Orbit window is open, and the run is not added to your task list.
+`Orbit --task "<goal>" --model <name>` runs one fleet task without opening a window, using the keys in Task fleet (including keys linked from Settings), and prints the result. Run it from the folder that holds `Orbit.exe`, or give its full path. It works while the Orbit window is open, and the run is not added to your task list.
 
 ```powershell
 .\Orbit.exe --task "Summarize CHANGELOG.md in five bullets" --model gpt-5-mini --folder . --output summary.md

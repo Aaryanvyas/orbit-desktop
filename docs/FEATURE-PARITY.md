@@ -169,7 +169,7 @@ Smaller gap: an OS-level sandbox (Codex, Claude Code).
 | Several agents working at once | threads | background agents, agent view | Kanban, CLI | done | Task fleet runs up to 50 tasks with a shared key pool and health per task. |
 | One screen for all background work | sidebar | `claude agents` | Kanban board | done | Task fleet, also on the paired phone. |
 | Steer a running task | steering queue | yes | yes | done | Chat queues follow-ups for after the reply. **Add guidance** on a fleet task sends a note with its next step without interrupting the current one; the task keeps following it in every later turn. Fleet also corrects looping or drifting tasks on its own. |
-| Headless or CI runs | `codex exec` | `claude -p` | `cline "…"` | done | `Orbit --task`. Uses the keys saved in Task fleet; works while the window is open; the run is not kept. Unit tests in `test/headless.test.ts`. |
+| Headless or CI runs | `codex exec` | `claude -p` | `cline "…"` | done | `Orbit --task`. Uses the keys in Task fleet, including keys linked from Settings; works while the window is open; the run is not kept. Unit tests in `test/headless.test.ts`. |
 | Editor extension | VS Code | VS Code, JetBrains | VS Code | skipped | Orbit is a standalone desktop app with its own diff review. |
 | Cloud tasks | yes | web sessions | no | skipped | Orbit runs on the owner's computer and keys by design. |
 | Phone companion | ChatGPT app | mobile app | no | done | Encrypted pairing, approvals and fleet control from the Orbit Android app. |

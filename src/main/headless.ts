@@ -17,7 +17,7 @@ export interface HeadlessArgs {
 export const headlessHelp = [
   'Usage: Orbit --task "<goal>" --model <model> [options]',
   '',
-  'Runs one fleet task without opening a window, using the keys saved in Task fleet.',
+  'Runs one fleet task without opening a window, using the keys in Task fleet, including keys linked from Settings.',
   '',
   '  --model <name>       Model to use, as the provider lists it (required)',
   '  --provider <name>    openai, anthropic, google, openrouter, custom or any (default any)',
