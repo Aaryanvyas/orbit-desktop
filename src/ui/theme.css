@@ -639,6 +639,9 @@ button, summary { transition: background-color var(--motion-tap) var(--easing), 
 .assistant-row:is(:hover,:focus-within,.last-reply) .message-actions,
 .user-row:is(:hover,:focus-within) .message-actions,.message-actions:has(.branch-arrows) { opacity:1; }
 .user-row .message-actions { position:absolute; right:0; bottom:-27px; min-height:24px; margin:0; }
+/* A short note before a tool step keeps its actions out of the flow, so a long task reads as one column of steps. */
+.assistant-row.step-note { margin-bottom:10px; }
+.assistant-row.step-note .message-actions:not(:has(.branch-arrows)) { position:absolute; top:0; right:0; margin:0; }
 .user-row .message-actions:not(:has(.branch-arrows)) .icon-plain { width:32px; height:24px; }
 .user-row .message-actions:has(.branch-arrows) { position:static; }
 .message-menu { position:relative; }

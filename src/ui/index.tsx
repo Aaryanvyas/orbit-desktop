@@ -1457,7 +1457,7 @@ function App() {
                   keep={choice => void keepComparison(choice)} keeping={keeping} close={closeComparison}
                   stop={() => void window.orbit.stop(openComparison.threadId)} save={text => void saveCode(text)} canvas={openCanvas}/>
                 : message.text || message.thinking || message.status === 'cancelled' || message.status === 'error' || message.status === 'streaming'
-                  ? <div key={message.id} data-message-id={message.id} tabIndex={-1} className={'assistant-row' + (message.id === lastReply ? ' last-reply' : '')}
+                  ? <div key={message.id} data-message-id={message.id} tabIndex={-1} className={'assistant-row' + (message.id === lastReply ? ' last-reply' : message.toolCalls?.length ? ' step-note' : '')}
                       title={message.model} role="article" aria-label={message.model ?? thread?.model ?? connection?.model ?? 'Orbit'}>
                     <span className="assistant-marker"><Mark/>
                       {(message.model || thread?.model || connection?.model) && <small className={message.model && message.model !== (thread?.model ?? connection?.model) ? 'model-name' : 'model-name same'}>
