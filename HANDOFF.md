@@ -143,6 +143,8 @@ Live checks:
 | #79 | Bridge request `fleet.answer`, and fleet task views carry the waiting `question`. A paired phone answers a task that asked something. Orbit Android #50 sends it. Approvals still stay on the desktop. |
 | #80 | Browser control, reading only: the `browse_page` tool opens one public page in a hidden offscreen window with its own empty session, after approval. Off until *Let tasks open public web pages* is on in Settings. Local and private addresses are refused, also after DNS; page text reaches the model marked as untrusted. |
 | #81 | Local plugins: a folder with `orbit-plugin.json` adds skills and sub-agents (instructions only, never code). Library > Plugins reviews before install, copies only those files, pins a digest and switches a plugin off if they change. |
+| #84 | Browser actions: the page `browse_page` opens stays open for the task, and `browser_action` clicks, types (with optional Enter), scrolls, goes back or closes it. Controls are numbered in each reading, so text-only models can act. Clicks and typing ask first and name the exact control; the step is refused if the page changed. |
+| #86 | The built-in reader no longer uses `ConvertFrom-Json`. The first cmdlet made PowerShell search every installed module, about 20 s per inspection on the CI image, and `test/command.test.ts` timed out in five CI runs. It now parses with .NET and turns module auto-loading off: the test went from about 40 s to 0.7 s in CI. |
 | #82 | Opt-in Windows sandbox: approved PowerShell commands, in Act and Fleet, run under a write-restricted token that can only write in the task folder and Orbit's sandbox temp folder. |
 
 Notes on #80 to #82:
@@ -161,7 +163,7 @@ The Android branch `orbit/release-lead-20261207` had five polish commits on the 
 
 ## What's left
 
-- **Browser control, beyond reading** (gap 8). #80 reads public pages. Clicking, typing, forms and signed-in pages are not supported; each needs its own approval design, as clicking can submit things.
+- **Browser control, what's missing** (gap 8). #80 and #84 open, read, click, type and scroll on public pages. Not supported: signed-in pages (the session keeps nothing on purpose), screenshots for vision models, canvas-heavy apps and drag-and-drop. Fleet and the phone don't get the browser tools. Live-checked in a hidden window, but not yet run end to end with a model choosing the actions.
 - **Plugins, beyond local skills and sub-agents** (gap 9). No marketplace, publisher signing, or plugin code such as MCP servers and hooks. Code needs verified publishers and per-plugin permissions first.
 - **Sandbox, beyond writes.** #82 limits writes only, and only for approved PowerShell commands. Reads and network are not limited, and project hooks and the built-in inspections don't use it. It is off by default until it has seen more real projects; turning it on by default is the next step once it has.
 - **Native web search, live check.** The Anthropic and Gemini search paths are tested against recorded stream shapes, not live keys. A long Anthropic search that stops with `pause_turn` ends where it paused rather than continuing.
