@@ -240,7 +240,7 @@ describe('fleet keys', () => {
     expect(render({ section: 'keys' })).toContain('Loading keys...');
     const empty = render({ section: 'keys', snapshot: snapshot() });
     expect(empty).toContain('No keys yet. Paste one or more keys above, then choose Add keys.');
-    expect(empty).toContain('<button disabled="">Add keys</button>');
+    expect(empty).toContain('<button class="primary" disabled="">Add keys</button>');
   });
 
   it('labels each key state with its tooltip, wait and usage', () => {
@@ -266,7 +266,7 @@ describe('fleet keys', () => {
   it('rounds a long wait to minutes and enables adding pasted keys', () => {
     const html = render({ section: 'keys', snapshot: snapshot({ keys: [key('1', 'cooling', { cooldownUntil: 600_000 })] }), now: 0, keysText: 'one\ntwo' });
     expect(html).toContain('Resting · 10 min');
-    expect(html).toContain('<button>Add keys</button>');
+    expect(html).toContain('<button class="primary">Add keys</button>');
   });
 
   it('asks for an address only for a custom provider and shows the concurrency', () => {
@@ -364,8 +364,8 @@ describe('fleet steering', () => {
 
 describe('fleet new task', () => {
   it('keeps start off until there is a goal and a model', () => {
-    expect(render({ section: 'create' })).toContain('<button disabled="">Start task</button>');
-    expect(render({ section: 'create', goal: 'Summarize', model: 'model-x' })).toContain('<button>Start task</button>');
+    expect(render({ section: 'create' })).toContain('<button class="primary" disabled="">Start task</button>');
+    expect(render({ section: 'create', goal: 'Summarize', model: 'model-x' })).toContain('<button class="primary">Start task</button>');
   });
 
   it('offers local servers without keys and only lists configured remote providers', () => {
@@ -386,12 +386,12 @@ describe('fleet new task', () => {
     expect(review).toContain('When Fleet wants to change files or run a command');
     expect(review).toContain('>Clear</button>');
     expect(review).not.toContain('class="fleet-warning"');
-    expect(review).toContain('<button>Start task</button>');
+    expect(review).toContain('<button class="primary">Start task</button>');
     const auto = render({ section: 'create', folder: 'C:\\work', goal: 'g', model: 'm', autonomy: 'auto' });
     expect(auto).toContain('<div class="fleet-warning" role="alert">');
-    expect(auto).toContain('<button disabled="">Start task</button>');
+    expect(auto).toContain('<button class="primary" disabled="">Start task</button>');
     const accepted = render({ section: 'create', folder: 'C:\\work', goal: 'g', model: 'm', autonomy: 'auto', autoAccepted: true });
-    expect(accepted).toContain('<button>Start task</button>');
+    expect(accepted).toContain('<button class="primary">Start task</button>');
     expect(review).toContain('<strong>Work in a separate copy</strong>');
     expect(render({ section: 'create', goal: 'g', model: 'm' })).not.toContain('Work in a separate copy');
     expect(render({ section: 'create', folder: 'C:\\work', autonomy: 'auto', separate: true })).toContain('change files in its copy of this folder');
@@ -442,10 +442,10 @@ describe('fleet schedules', () => {
 
   it('turns the start button into Save schedule and shows the time fields', () => {
     const once = render({ section: 'create', goal: 'g', model: 'm' });
-    expect(once).toContain('<button>Start task</button>');
+    expect(once).toContain('<button class="primary">Start task</button>');
     expect(once).not.toContain('type="time"');
     const weekly = render({ section: 'create', goal: 'g', model: 'm', repeat: 'weekly', time: '17:30', day: 5 });
-    expect(weekly).toContain('<button>Save schedule</button>');
+    expect(weekly).toContain('<button class="primary">Save schedule</button>');
     expect(weekly).toContain('<option value="5" selected="">Friday</option>');
     expect(weekly).toContain('type="time" required="" value="17:30"');
     expect(weekly).toContain('Schedules run while Orbit is open.');
