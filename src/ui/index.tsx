@@ -44,7 +44,7 @@ function ReplyWatch({ message, settings, retryAt }: { message: Partial<Message>;
 }
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
-import { WorkActivity } from './work-activity';
+import { WorkActivity, stepTitle } from './work-activity';
 import { ChangesPanel } from './changes-panel';
 import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasItem } from './canvas-content';
 import { ChangePreview } from './diff';
@@ -62,9 +62,9 @@ import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } fr
 import './theme.css';
 import { ErrorBoundary } from './error-boundary';
 
-/** A tool result inside the transcript. A skill read is named, since it is the owner's own instructions. */
+/** A tool result inside the transcript, named for the file, search or command it came from. */
 function ToolOutput({ step, text }: { step?: ToolStep; text: string }) {
-  return <details className="tool-output"><summary><StepStatus state={step?.status}/> {step?.name === 'use_skill' ? 'Read the ' + String(step.params.name) + ' skill' : 'Workspace tool output'}</summary><pre>{text}</pre></details>;
+  return <details className="tool-output"><summary><StepStatus state={step?.status}/> {step ? stepTitle(step) : 'Tool result'}</summary><pre>{text}</pre></details>;
 }
 
 const QuickPanel = lazy(() => import('./quick-panel'));
