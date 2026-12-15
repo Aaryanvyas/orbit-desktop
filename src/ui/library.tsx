@@ -173,10 +173,9 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
             <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.phoneCancelPair())}>Cancel</button></div></div>
       </div> : <>
         {expired && <p className="muted" role="status">{pairingExpiredNote}</p>}
-        {status && !status.enabled && <p className="muted">Turn on Let paired phones connect to show a pairing code.</p>}
         <button className="primary" disabled={busy || !status?.listening} aria-describedby={status?.listening ? undefined : 'pair-reason'}
           onClick={() => void act(() => window.orbit.phonePair())}>Show pairing code</button></>}
-      {!status?.listening && <p id="pair-reason" className="muted">Turn on phone access first.</p>}
+      {!status?.listening && <p id="pair-reason" className="muted">Turn on Let paired phones connect to show a pairing code.</p>}
     </section>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="phone"/></span><div><h2>Paired phones</h2><p>Check that the code matches the one your phone shows. Revoke a phone you lose or no longer use.</p></div></div>
