@@ -90,7 +90,7 @@ describe('fleet scheduler', () => {
     }));
     for (let index = 0; index < 5; index++) env.fleet.create({ goal, provider: 'openai', model: 'm' });
     env.fleet.tick();
-    const keys = env.requests.map(request => request.key.id);
+    const keys = env.requests.map(request => request.key!.id);
     expect(new Set(keys).size).toBe(3);
     const snapshot = env.fleet.snapshot();
     expect(snapshot.tasks.filter(task => task.status === 'waiting-key')).toHaveLength(2);
@@ -163,6 +163,33 @@ describe('fleet scheduler', () => {
     expect(after.error).toMatch(/stopped responding/);
   });
 
+  it('lets explicitly local tasks run concurrently without borrowing a pooled key', async () => {
+    const env = setup({ keys: 0, concurrency: 2 });
+    env.respondWith(async () => ({ text: 'All done.\nSTATUS: DONE', tokens: 17 }));
+    const tasks = (['lmstudio', 'lmstudio', 'ollama'] as const).map(provider => env.fleet.create({ goal, provider, model: 'local' }));
+    const other = env.fleet.create({ goal, provider: 'any', model: 'hosted' });
+    env.fleet.tick();
+    expect(env.fleet.snapshot().totals.running).toBe(2);
+    await env.fleet.drain();
+    await settle(env.fleet);
+    expect(tasks.map(task => task.status)).toEqual(['done', 'done', 'done']);
+    expect(other.status).toBe('needs-attention');
+    expect(env.requests).toHaveLength(3);
+    expect(env.requests.every(request => !request.key)).toBe(true);
+    expect(env.fleet.snapshot().totals).toMatchObject({ keys: 0, requests: 3, tokens: 51 });
+    expect(tasks.map(task => task.turns[0].keyLabel)).toEqual(['LM Studio', 'LM Studio', 'Ollama']);
+  });
+
+  it('keeps local failures out of the key pool and uses the normal failure backoff', async () => {
+    const env = setup({ keys: 1 });
+    env.respondWith(async () => { throw Object.assign(new Error('Unavailable'), { status: 401 }); });
+    const task = env.fleet.create({ goal, provider: 'lmstudio', model: 'local' });
+    await settle(env.fleet);
+    expect(task.turns[0]?.status).toBe('failed');
+    expect(task.retryAt).toBeGreaterThan(env.clock.now);
+    expect(env.fleet.snapshot().keys[0]).toMatchObject({ state: 'ready', requests: 0, failures: 0 });
+  });
+
   it('switches to another key after a rate limit without using up a turn', async () => {
     const env = setup({ keys: 2 });
     let first = true;
@@ -182,7 +209,7 @@ describe('fleet scheduler', () => {
     env.fleet.tick();
     await env.fleet.drain();
     expect(env.fleet.task(task.id)?.status).toBe('done');
-    expect(env.requests[1].key.id).not.toBe(limited.id);
+    expect(env.requests[1].key!.id).not.toBe(limited.id);
   });
 
   it('turns off a key the provider rejects and carries on with another', async () => {

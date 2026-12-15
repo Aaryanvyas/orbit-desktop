@@ -104,7 +104,7 @@ describe('fleet totals', () => {
 describe('fleet tasks', () => {
   it('explains an empty list once loaded', () => {
     const html = render({ snapshot: snapshot() });
-    expect(html).toContain('Add a key, then choose New task to start working.');
+    expect(html).toContain('Choose New task to use a local server or a provider with a key.');
   });
 
   it('offers the right controls for each status', () => {
@@ -343,9 +343,14 @@ describe('fleet new task', () => {
     expect(render({ section: 'create', goal: 'Summarize', model: 'model-x' })).toContain('<button>Start task</button>');
   });
 
-  it('only offers providers that have keys', () => {
+  it('offers local servers without keys and only lists configured remote providers', () => {
+    const local = render({ section: 'create', snapshot: snapshot(), taskProvider: 'lmstudio' });
+    expect(local).toContain('<option value="lmstudio" selected="">LM Studio</option>');
+    expect(local).toContain('<option value="ollama">Ollama</option>');
+    expect(local).not.toContain('<option value="google">');
+    expect(local).toContain('No API key is needed.');
     const html = render({ section: 'create', snapshot: snapshot({ keys: [key('1', 'ready'), key('2', 'ready'), key('3', 'ready', { provider: 'google' })] }) });
-    expect(html).toContain('<option value="any" selected="">Any provider with a key</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option></select>');
+    expect(html).toContain('<option value="any" selected="">Any provider with a key</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option><optgroup label="Local servers">');
   });
 
   it('asks how to handle changes once a folder is chosen and requires the warning for automatic mode', () => {

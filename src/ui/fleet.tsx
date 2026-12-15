@@ -1,7 +1,7 @@
 import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useState } from 'react';
 import type { ProviderKind } from '../shared';
-import { presets } from '../shared';
+import { isLocalProvider, presets } from '../shared';
 export { formatBudget } from '../fleet-types';
 import { dayNames, formatBudget, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
 import { Icon } from './visuals';
@@ -76,7 +76,7 @@ function taskTone(task: FleetTask) {
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
-/** Keys, concurrency and tasks for the fleet. Each running task holds one key. */
+/** Keys, concurrency and tasks for the fleet. */
 export function Fleet({ close, policy, change }: { close: () => void; policy?: Record<string, Permission>; change: (key: string, mode: Permission) => void }) {
   const [section, setSection] = useState('tasks');
   const [answers, setAnswers] = useState<Record<string, string>>({});
@@ -212,7 +212,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
 
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>New task</h2>
-        <p>Choose a model and describe the result you want. Add a folder to work with files.</p></div></div>
+        <p>{isLocalProvider(taskProvider) ? `Start ${presets[taskProvider].label} on this computer. No API key is needed.` : 'Choose a model and describe the result you want.'} Add a folder to work with files.</p></div></div>
       <div className="fleet-form">
         <label>Title (optional)
           <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
@@ -224,6 +224,10 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
           <select value={taskProvider} onChange={event => setTaskProvider(event.target.value as ProviderKind | 'any')}>
             <option value="any">Any provider with a key</option>
             {providerChoices.map(item => <option key={item} value={item}>{presets[item].label}</option>)}
+            <optgroup label="Local servers">
+              <option value="lmstudio">{presets.lmstudio.label}</option>
+              <option value="ollama">{presets.ollama.label}</option>
+            </optgroup>
           </select>
         </label>
         <label>Turn limit
@@ -374,7 +378,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     </section>}
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
-      <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Add a key, then choose New task to start working.'}</p></div></div>
+      <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Choose New task to use a local server or a provider with a key.'}</p></div></div>
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
       {tasks.map(task => <article key={task.id} className={'fleet-task ' + taskTone(task)}>
         <header>

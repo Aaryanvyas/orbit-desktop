@@ -15,6 +15,9 @@ export type Zoom = (typeof zoomLevels)[number];
 export type Mode = 'chat' | 'plan' | 'act';
 export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
 export type LocalProviderKind = 'lmstudio' | 'ollama';
+export function isLocalProvider(value: unknown): value is LocalProviderKind {
+  return value === 'lmstudio' || value === 'ollama';
+}
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
 /** One uncommitted file in a task folder, relative to that folder. */
