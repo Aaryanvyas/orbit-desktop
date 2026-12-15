@@ -62,6 +62,26 @@ Task Continuity is complete:
 
 They were not reviewed here. #48 needed one rebase over #42: the shared import line now carries both `currentPlan` and `ToolName`.
 
+Later Codex work, merged once `check` passed:
+
+- #45: a Fleet task continues from its next step after it reaches the turn limit.
+- #47: LM Studio streams report token counts.
+- #50: plans pause at the automatic continuation limit.
+- #51: a final inline status line is read even without a newline.
+- #52: resuming a reply doesn't repeat the last phrase.
+- #53: resuming keeps the numbered list position.
+- #54: Fleet pauses when a provider returns no answer or action. Merged here after review.
+
+### Finishing the Codex handoff
+
+The Codex sessions ran out of usage before finishing, so these were completed here:
+
+| PR | What |
+|---|---|
+| #55 | Fleet runs tasks on LM Studio and Ollama with no key: no Authorization header, no secret read, the same concurrency limit, and counted in the totals. Codex built it and had a live LM Studio run pass. This PR committed, rebased and merged it. |
+| #56 | `search_files` accepts a single file path. Before, it failed with "Choose a workspace folder." |
+| #57 | Rejecting a step no longer brings the same approval back. The rejection tells the model not to repeat it, and an identical request before your next message is blocked without asking. |
+
 ## What's left
 
 - **Browser control** (gap 8). All three tools now ship it. It needs a separate browser profile, approval for each site, and defences against instructions planted in pages before it is safe to add. Not started.
@@ -71,8 +91,8 @@ They were not reviewed here. #48 needed one rebase over #42: the shared import l
 - **MCP servers that need a client registered by hand** can't sign in yet. Only dynamic registration is supported.
 - **Steering from the phone.** Guidance can be added on the desktop only; the bridge has no `fleet.steer` call.
 - **Flaky test under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI.
-- **Live provider checks.** See `docs/ASTRA-TASK.md`. Hosted chat, Plan, Act and fleet runs need authorized credentials.
-- **Open PRs from other sessions:** #45 (continue a fleet task after its turn limit) and #47 (LM Studio token counts) on `codex/` branches were left for their owners.
+- **Live provider checks.** See `docs/ASTRA-TASK.md`. Hosted chat, Plan, Act and fleet runs need authorized credentials. Fleet on local servers had one live LM Studio pass. Ollama and the hosted providers in Fleet are unverified.
+- **Local Fleet servers use the preset addresses.** A Fleet task on LM Studio or Ollama always goes to the default loopback address. Fleet has no way to set a custom address for them yet.
 
 ## Checking a change
 
