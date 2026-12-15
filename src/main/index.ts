@@ -1017,6 +1017,7 @@ async function startBridge() {
       tasks: () => requireFleet().snapshot().tasks,
       start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
       control: (id, action) => requireFleet().control(id, action),
+      steer: (id, text) => requireFleet().steer(id, text),
     },
   });
   bridge = new DeskBridge({

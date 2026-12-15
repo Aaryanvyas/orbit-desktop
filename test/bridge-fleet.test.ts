@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { FleetTask } from '../src/fleet-types';
+import { steerLimits, type FleetTask } from '../src/fleet-types';
 import { fleetView, PhoneHost, type FleetBridge, type HostDeps } from '../src/main/bridge/host';
-import { parseRequest, ProtocolError } from '../src/main/bridge/protocol';
+import { parseRequest, ProtocolError, steerTextLimit } from '../src/main/bridge/protocol';
 
 const raw = (value: unknown) => Buffer.from(JSON.stringify(value));
 
@@ -29,6 +29,15 @@ describe('fleet requests from the phone', () => {
     expect(() => parseRequest(raw({ id: 1, type: 'fleet.control', task: 'task-1', action: 'delete' }))).toThrow('Choose pause, resume or stop.');
   });
 
+  it('parses guidance for a fleet task, with the same length limit as the desktop', () => {
+    expect(parseRequest(raw({ id: 5, type: 'fleet.steer', task: 'task-1', text: 'Keep the API as it is.' })))
+      .toEqual({ id: 5, type: 'fleet.steer', task: 'task-1', text: 'Keep the API as it is.' });
+    expect(steerTextLimit).toBe(steerLimits.length);
+    expect(() => parseRequest(raw({ id: 5, type: 'fleet.steer', task: 'task-1', text: '   ' }))).toThrow('guidance');
+    expect(() => parseRequest(raw({ id: 5, type: 'fleet.steer', task: 'task-1', text: 'x'.repeat(steerTextLimit + 1) }))).toThrow('guidance');
+    expect(() => parseRequest(raw({ id: 5, type: 'fleet.steer', task: '../x', text: 'Go on' }))).toThrow('task');
+  });
+
   it('parses pause, resume and stop for a fleet task', () => {
     expect(parseRequest(raw({ id: 2, type: 'fleet.control', task: 'task-1', action: 'pause' }))).toMatchObject({ type: 'fleet.control', action: 'pause' });
     expect(parseRequest(raw({ id: 3, type: 'fleet.list' }))).toEqual({ id: 3, type: 'fleet.list' });
@@ -51,6 +60,24 @@ describe('fleet views for the phone', () => {
     // A task in a separate copy is shared by the folder it was copied from.
     expect(host.fleetTasks().map(item => item.id)).toEqual(['two', 'copy']);
     expect(() => host.controlFleet('task-1', 'resume')).toThrow('not shared');
+    expect(() => host.steerFleet('task-1', 'Go on')).toThrow('not shared');
+  });
+
+  it('sends guidance to a shared task and passes on why the fleet refused it', () => {
+    const sent: string[] = [];
+    const fleet = { tasks: () => [task()], start: async () => task(), control: () => undefined,
+      steer: (id: string, text: string) => {
+        if (text === 'late') throw new Error('This task has ended. Start a new task instead.');
+        sent.push(id + ':' + text);
+      } } satisfies FleetBridge;
+    const host = hostWith(fleet);
+    host.steerFleet('task-1', 'Keep the API as it is.');
+    expect(sent).toEqual(['task-1:Keep the API as it is.']);
+    let refused: unknown;
+    try { host.steerFleet('task-1', 'late'); } catch (error) { refused = error; }
+    expect(refused).toBeInstanceOf(ProtocolError);
+    expect(refused).toMatchObject({ code: 'denied', message: 'This task has ended. Start a new task instead.' });
+    expect(() => hostWith().steerFleet('task-1', 'x')).toThrow('not running on this PC');
   });
 
   it('shortens long goals and notes', () => {
@@ -65,6 +92,7 @@ describe('fleet views for the phone', () => {
       tasks: () => [task()],
       start: async input => { calls.push('start:' + input.goal); return task({ id: 'task-2', goal: input.goal }); },
       control: (id, action) => { calls.push(action + ':' + id); },
+      steer: () => undefined,
     };
     const host = hostWith(fleet);
     expect(host.fleetTasks().map(item => item.id)).toEqual(['task-1']);
