@@ -713,6 +713,7 @@ function systemPrompt(task: FleetTask): string {
     task.checkpoint ? `Checkpoint so far:\n${task.checkpoint}` : 'There is no checkpoint yet.',
     ...(task.steered?.length ? ['Guidance from the owner, oldest first. Follow it; later guidance wins:\n' + task.steered.map(item => '- ' + item).join('\n')] : []),
     'Reply with the next concrete step and its result. When your progress changes, add a section that starts with "CHECKPOINT:" and lists what is done and what remains.',
+    'In the reply that finishes the goal, write the result itself in the form the goal asks for, without labels such as "Step:" or "Result:".',
     'End every reply with one line: STATUS: CONTINUE, or STATUS: DONE when the goal is fully met.',
   ].join('\n\n');
 }

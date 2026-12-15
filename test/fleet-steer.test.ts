@@ -54,6 +54,12 @@ describe('steering a running fleet task', () => {
     expect(env.requests[2].system).toContain('Guidance from the owner, oldest first. Follow it; later guidance wins:\n- Keep the public API as it is.');
   });
 
+  it('asks for the finished result without step labels', async () => {
+    const env = setup();
+    await env.step();
+    expect(env.requests[0].system).toContain('write the result itself in the form the goal asks for, without labels such as "Step:" or "Result:"');
+  });
+
   it('keeps guidance that arrives during a turn for the turn after it', async () => {
     const env = setup();
     env.fleet.steer(env.id, 'First note');
