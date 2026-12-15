@@ -17,7 +17,7 @@ const definitions: Record<ToolName, Definition> = {
   read_file: { description: 'Read a UTF-8 workspace file. Optional line bounds are one-based and inclusive.', fields: {
     path, start: { type: 'number', optional: true, maximum: 1_000_000 }, end: { type: 'number', optional: true, maximum: 1_000_000 },
   } },
-  search_files: { description: 'Find matching lines in discoverable workspace text files.', fields: { pattern: { type: 'string', maxLength: 180 }, path: { ...path, optional: true } } },
+  search_files: { description: 'Find matching lines in discoverable workspace text files. The path can be a folder or one file.', fields: { pattern: { type: 'string', maxLength: 180 }, path: { ...path, optional: true } } },
   write_file: { description: 'Propose the complete new text for a workspace file.', fields: { path, text: { type: 'string', maxLength: 200_000 } } },
   edit_file: { description: 'Propose replacing one exact occurrence of text in a workspace file.', fields: { path, find: { type: 'string', maxLength: 100_000 }, replace: { type: 'string', maxLength: 100_000 } } },
   run_command: { description: 'Propose one single-line Windows PowerShell command to run in the workspace folder, such as a build, test or git command. The owner reviews it before it runs. It cannot use administrator rights.', fields: { command: { type: 'string', maxLength: 800 } } },

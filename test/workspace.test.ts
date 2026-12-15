@@ -35,6 +35,17 @@ it('reads text with line bounds and ignores secrets, build folders and gitignore
   expect(await scope.search('orbit')).toBe('read.txt:2: Orbit example');
   await expect(scope.text('.env')).rejects.toThrow('secret');
 });
+it('searches one file when the path names a file', async () => {
+  const { root, scope } = await make();
+  await mkdir(path.join(root, 'src'));
+  await writeFile(path.join(root, 'src', 'one.ts'), 'const orbit = 1;\nlet other = 2;\nexport { orbit };');
+  await writeFile(path.join(root, 'src', 'two.ts'), 'const orbit = 3;');
+  await writeFile(path.join(root, '.env'), 'ORBIT=dummy');
+  expect(await scope.search('orbit', 'src/one.ts')).toBe('src/one.ts:1: const orbit = 1;\nsrc/one.ts:3: export { orbit };');
+  expect(await scope.search('missing', 'src/one.ts')).toBe('No matching lines.');
+  expect((await scope.search('orbit', 'src')).split('\n')).toHaveLength(3);
+  await expect(scope.search('orbit', '.env')).rejects.toThrow('secret');
+});
 it('rejects junctions and files shared through hard links', async () => {
   const { root, outer, scope } = await make();
   await mkdir(path.join(outer, 'elsewhere'));

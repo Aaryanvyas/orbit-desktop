@@ -161,7 +161,11 @@ export class Workspace {
 
   async search(pattern: string, input = '.') {
     if (!pattern || pattern.length > 180) throw new Error('Enter a short regular expression.');
-    const candidates = await this.list(input, 200, true);
+    const start = await this.resolve(input);
+    // A file path searches that one file; a folder path searches what list_files would show.
+    const candidates = start.stat?.isFile()
+      ? [{ path: start.local.split(path.sep).join('/'), kind: 'file' as const }]
+      : await this.list(input, 200, true);
     const files: { path: string; text: string }[] = [];
     let size = 0;
     for (const item of candidates) {
