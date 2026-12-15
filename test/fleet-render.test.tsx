@@ -165,6 +165,13 @@ describe('fleet tasks', () => {
     expect(article(html, 'Task b')).not.toContain('>Resume</button>');
   });
 
+  it('keeps the set limit in view after a follow-up runs past it', () => {
+    const turn = { index: 1, at: 1, keyLabel: 'Local', nudge: '', status: 'done' as const, text: 'A step', tokens: 1 };
+    const html = render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention', { maxTurns: 1, turns: [turn, { ...turn, index: 2 }] })] }) });
+    expect(article(html, 'Task a')).toContain('2 turns · limit 1');
+    expect(article(html, 'Task a')).not.toContain('2 of 1');
+  });
+
   it('shows health, turns, budget and model on the detail line', () => {
     const html = render({ snapshot: snapshot({ tasks: [task('a', 'running', {
       health: 'looping', healthNote: 'It keeps repeating the same step.', budgetMs: 90 * 60_000, budgetUsedMs: 10 * 60_000, maxTurns: 30,
