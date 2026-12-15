@@ -695,7 +695,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
               const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
               if (next) { continuations++; pendingNudge = next; continue; }
             }
-            if (turn >= 7 && enabled() && parseStatus(latest) === 'continue') {
+            if ((turn >= 7 || continuations >= continuationLimit) && enabled() && parseStatus(latest) === 'continue') {
               assistant.pausedAtLimit = true;
               appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', text: 'I paused after several steps. Send a message to continue.' });
             }
