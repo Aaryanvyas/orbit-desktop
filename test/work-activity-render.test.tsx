@@ -61,7 +61,7 @@ describe('WorkActivity steps', () => {
       step('b', 'approved', { name: 'mcp__docs__lookup', params: { server: 'docs', tool: 'lookup' } }),
       step('c', 'running', { name: 'delegate', params: { agent: 'reviewer', task: 'Check the tests' } }),
     ]}/>);
-    expect(html).toContain('<span class="work-step-title">search files</span>');
+    expect(html).toContain('<span class="work-step-title">Searched the files</span>');
     expect(html).toContain('<span class="work-step-title">docs · lookup</span>');
     expect(html).toContain('<span class="work-step-title">Ask reviewer</span>');
     expect(html).toContain('<p>Check the tests</p>');

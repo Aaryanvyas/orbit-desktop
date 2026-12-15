@@ -11,6 +11,27 @@ export function activitySummary(steps: readonly ToolStep[]) {
   return { total: steps.length, completed, awaiting, running, problems };
 }
 
+const short = (value: unknown, max = 60) => { const text = String(value ?? '').replace(/\s+/g, ' ').trim(); return text.length > max ? text.slice(0, max - 1) + '…' : text; };
+
+/** A plain name for a step, naming the file, search or command it touched. */
+export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
+  const { name, params } = step;
+  const path = params.path ? short(params.path) : '';
+  switch (name) {
+    case 'delegate': return 'Ask ' + String(params.agent);
+    case 'use_skill': return 'Read the ' + String(params.name) + ' skill';
+    case 'read_file': return path ? 'Read ' + path : 'Read a file';
+    case 'list_files': return path && path !== '.' ? 'Listed ' + path : 'Listed the folder';
+    case 'search_files': return (params.pattern ? 'Searched for “' + short(params.pattern, 40) + '”' : 'Searched the files') + (path && path !== '.' ? ' in ' + path : '');
+    case 'write_file': return path ? 'Wrote ' + path : 'Wrote a file';
+    case 'edit_file': return path ? 'Edited ' + path : 'Edited a file';
+    case 'run_command': return params.command ? 'Ran ' + short(params.command) : 'Ran a command';
+    case 'update_todos': return 'Updated the checklist';
+    case 'restore': return 'Restored files';
+    default: return name.startsWith('mcp__') ? String(params.server) + ' · ' + String(params.tool) : name.replaceAll('_', ' ');
+  }
+}
+
 const stepLabels: Record<ToolStep['status'], string> = {
   pending: 'Waiting for your approval', running: 'Running', approved: 'Completed',
   rejected: 'Rejected', failed: 'Failed', interrupted: 'Interrupted', blocked: 'Blocked',
@@ -33,7 +54,7 @@ export function WorkActivity({ steps }: { steps: readonly ToolStep[] }) {
             <summary>
               <span className="work-step-number">{index + 1}</span>
               <StepStatus state={step.status}/>
-              <span className="work-step-title">{step.name === 'delegate' ? 'Ask ' + step.params.agent : step.name === 'use_skill' ? 'Read the ' + step.params.name + ' skill' : step.name.startsWith('mcp__') ? String(step.params.server) + ' · ' + String(step.params.tool) : step.name.replaceAll('_', ' ')}</span>
+              <span className="work-step-title">{stepTitle(step)}</span>
               <span className="work-step-state">{stepLabels[step.status]}</span>
             </summary>
             <div className="work-step-detail">
