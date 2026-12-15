@@ -8,6 +8,20 @@ export const closingReply = Symbol('Orbit closed');
 export const maxLaunches = 2;
 export const continueReply = 'Continue the unfinished answer from its exact last character. Return only the missing part. Do not repeat or introduce the answer.';
 
+/** Carry the position of a numbered list without quoting its contents in the retry instruction. */
+export function continuationPrompt(partial: string) {
+  const lines = partial.slice(-4096).trimEnd().split(/\r?\n/).filter(line => line.trim());
+  const item = /^([1-9]\d{0,5})([.)])(?:[ \t]|$)/;
+  const current = item.exec(lines.at(-1) ?? '');
+  const prior = item.exec(lines.at(-2) ?? '');
+  if (!current || !prior || current[2] !== prior[2] || Number(current[1]) !== Number(prior[1]) + 1
+      || partial.includes('```') || partial.includes('~~~')) return continueReply;
+  const next = Number(current[1]) + 1;
+  return continueReply + ' Complete the entire original request in this reply, including all remaining items and any requested ending.'
+    + ' List item ' + current[1] + ' has already started. Supply its missing text with any needed leading space or newline.'
+    + ' Continue the numbering from ' + next + current[2] + ' through the requested end of the list.';
+}
+
 /** Keep the bookmark in the same atomic write as the answer. Never copy a URL, key or transcript into it. */
 function source(thread: Thread, connection: Connection, message: Message) {
   return createHash('sha256').update(JSON.stringify([thread.id, thread.messages.at(-2)?.id, message.id,

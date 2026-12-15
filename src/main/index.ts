@@ -1,5 +1,5 @@
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
-import { bookmark, budgetConnection, checkpointWriter, closingReply, continueReply, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
+import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal } from '../shared';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
@@ -582,7 +582,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         delete assistant.budgetSource;
         delete assistant.retryInSeconds;
         if (resumed) assistant.resumed = true;
-        pendingNudge = partial ? continueReply : stalledNudge;
+        pendingNudge = partial ? continuationPrompt(partial) : stalledNudge;
         retryNode = undefined;
       }
       if (stalls) assistant.restarts = stalls;
