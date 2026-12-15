@@ -409,6 +409,17 @@ export class Fleet {
       });
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
+      // Usage can include reasoning even when the model returned no visible answer or action.
+      if (!result.text.trim() && !result.approval && result.question === undefined && result.toolResult === undefined) {
+        task.turns.push({ index: task.turns.length + 1, at: this.#clock(), keyLabel, nudge: sent, status: 'failed',
+          text: '', tokens: Math.max(0, Math.floor(result.tokens) || 0) });
+        task.status = 'needs-attention';
+        task.health = 'healthy';
+        task.healthNote = '';
+        task.error = task.turns.length >= fleetLimits.maxTurns ? 'The model returned an empty reply on the last allowed turn.'
+          : 'The model returned an empty reply. Check the model, then choose Resume.';
+        return;
+      }
       if (guidance.length) {
         // Guidance added while this turn ran stays waiting for the next one.
         const waiting = (task.guidance ?? []).slice(guidance.length);
