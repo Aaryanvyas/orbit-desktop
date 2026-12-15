@@ -32,6 +32,7 @@ export interface DeskHost {
   fleetTasks(): FleetTaskView[];
   startFleet(input: FleetStartInput): Promise<FleetTaskView>;
   controlFleet(task: string, action: FleetAction): void;
+  steerFleet(task: string, text: string): void;
 }
 
 export type BridgeLog = (entry: { event: string; device?: string; reach?: string; reason?: string }) => void;
@@ -439,6 +440,7 @@ export class DeskBridge {
         return host.startFleet({ goal: request.goal, title: request.title, model: request.model, provider: request.provider });
       }
       case 'fleet.control': host.controlFleet(request.task, request.action); return {};
+      case 'fleet.steer': host.steerFleet(request.task, request.text); return {};
     }
   }
 

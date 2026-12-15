@@ -12,6 +12,8 @@ export interface FleetBridge {
   tasks(): FleetTask[];
   start(input: FleetStartInput): Promise<FleetTask>;
   control(id: string, action: FleetAction): void;
+  /** Adds the owner's guidance; the task reads it on its next turn. Throws a plain message when it can't. */
+  steer(id: string, text: string): void;
 }
 
 export interface HostDeps {
@@ -213,6 +215,16 @@ export class PhoneHost implements DeskHost {
   controlFleet(id: string, action: FleetAction) {
     if (!this.sharedFleetTasks().some(task => task.id === id)) throw new ProtocolError('not-found', 'This task is not shared.');
     this.fleet().control(id, action);
+  }
+
+  steerFleet(id: string, text: string) {
+    if (!this.sharedFleetTasks().some(task => task.id === id)) throw new ProtocolError('not-found', 'This task is not shared.');
+    try {
+      this.fleet().steer(id, text);
+    } catch (error) {
+      // The fleet's reasons are written for the owner, such as "Answer the task's question instead."
+      throw error instanceof ProtocolError ? error : new ProtocolError('denied', error instanceof Error ? error.message : 'The guidance was not added.');
+    }
   }
 
   private fleet(): FleetBridge {

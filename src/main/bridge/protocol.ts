@@ -76,7 +76,11 @@ export type Request =
   | { id: number; type: 'task.stop'; task: string }
   | { id: number; type: 'fleet.list' }
   | ({ id: number; type: 'fleet.start' } & FleetStartInput)
-  | { id: number; type: 'fleet.control'; task: string; action: FleetAction };
+  | { id: number; type: 'fleet.control'; task: string; action: FleetAction }
+  | { id: number; type: 'fleet.steer'; task: string; text: string };
+
+/** The longest guidance the phone may send at once, the same as on the desktop. */
+export const steerTextLimit = 2000;
 
 export class ProtocolError extends Error {
   constructor(readonly code: 'bad-request' | 'not-found' | 'denied' | 'busy' | 'rate-limited' | 'unsupported' | 'fleet-disabled' | 'failed', message: string) { super(message); }
@@ -117,6 +121,8 @@ export function parseRequest(raw: Buffer): Request {
       if (input.action !== 'pause' && input.action !== 'resume' && input.action !== 'stop') throw new ProtocolError('bad-request', 'Choose pause, resume or stop.');
       return { ...base, type: 'fleet.control', task: id(input.task, 'task'), action: input.action };
     }
+    case 'fleet.steer':
+      return { ...base, type: 'fleet.steer', task: id(input.task, 'task'), text: text(input.text, steerTextLimit, 'guidance') };
     case 'task.start':
       return { ...base, type: 'task.start', folder: id(input.folder, 'folder'), prompt: text(input.prompt, 64_000, 'prompt') };
     case 'task.send':
