@@ -64,7 +64,7 @@ describe('a headless run', () => {
       const snapshot = (): FleetSnapshot => ({ now: 0, concurrency: 1, totals: { keys: 1, ready: 1, cooling: 0, requests: 0, tokens: 0, rateLimits: 0, running: 0, queued: 0 },
         keys: [{ id: 'k', provider: 'openai', label: 'K', mask: '1234', enabled: true, requests: 0, tokens: 0, rateLimits: 0, failures: 0, state: 'ready' }],
         tasks: [task(states[Math.min(step++, states.length - 1)])] });
-      return { start: async () => undefined, dispose: async () => undefined, snapshot, createTask: async input => { created.push(input); return task(); } };
+      return { start: async () => undefined, dispose: async () => undefined, snapshot, createTask: async input => { created.push(input); return task(); }, useSavedKey: async () => undefined };
     };
   }
 
@@ -96,11 +96,37 @@ describe('a headless run', () => {
     expect(err.join('')).toContain('waiting for approval: Write notes.md');
   });
 
-  it('asks for keys when none are saved', async () => {
+  function settingsFleet(saved: { connectionId: string; provider: 'openai' | 'openrouter' }[], linked: string[], created: Record<string, unknown>[]) {
+    return (): HeadlessFleet => {
+      const keys: FleetSnapshot['keys'] = [];
+      const snapshot = (): FleetSnapshot => ({ now: 0, concurrency: 1, totals: { keys: keys.length, ready: keys.length, cooling: 0, requests: 0, tokens: 0, rateLimits: 0, running: 0, queued: 0 },
+        keys: [...keys], savedKeys: saved.filter(item => !linked.includes(item.connectionId)).map(item => ({ ...item, name: item.connectionId, mask: '1234' })),
+        tasks: [task({ status: 'done', turns: [turn('Linked.')] })] });
+      return { start: async () => undefined, dispose: async () => undefined, snapshot,
+        createTask: async input => { created.push(input); return task(); },
+        useSavedKey: async id => {
+          linked.push(id);
+          const item = saved.find(entry => entry.connectionId === id)!;
+          keys.push({ id, provider: item.provider, label: id + ' (Settings)', mask: '1234', enabled: true, requests: 0, tokens: 0, rateLimits: 0, failures: 0, state: 'ready' });
+        } };
+    };
+  }
+
+  it('runs on the keys saved in Settings when the fleet has none', async () => {
+    const linked: string[] = [], created: Record<string, unknown>[] = [], out: string[] = [];
+    const code = await runHeadless({ goal: 'x', model: 'm', auto: false, provider: 'openrouter' }, { userData: data, pollMs: 1, write: text => out.push(text), error: () => undefined,
+      makeFleet: settingsFleet([{ connectionId: 'a', provider: 'openai' }, { connectionId: 'b', provider: 'openrouter' }], linked, created) });
+    expect(code).toBe(0);
+    expect(linked).toEqual(['b']);
+    expect(created[0]).toMatchObject({ provider: 'openrouter' });
+    expect(out.join('')).toBe('Linked.\n');
+  });
+
+  it('asks for a key when neither the fleet nor Settings has one', async () => {
     const err: string[] = [];
-    const code = await runHeadless({ goal: 'x', model: 'm', auto: false }, { userData: data, write: () => undefined, error: text => err.push(text),
-      makeFleet: () => { throw new Error('not reached'); } });
+    const code = await runHeadless({ goal: 'x', model: 'm', auto: false, provider: 'openrouter' }, { userData: data, write: () => undefined, error: text => err.push(text),
+      makeFleet: settingsFleet([{ connectionId: 'a', provider: 'openai' }], [], []) });
     expect(code).toBe(1);
-    expect(err.join('')).toContain('No fleet keys are saved');
+    expect(err.join('')).toContain('No openrouter key is ready');
   });
 });

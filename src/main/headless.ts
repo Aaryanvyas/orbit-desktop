@@ -17,7 +17,7 @@ export interface HeadlessArgs {
 export const headlessHelp = [
   'Usage: Orbit --task "<goal>" --model <model> [options]',
   '',
-  'Runs one fleet task without opening a window, using the keys in Task fleet, including keys linked from Settings.',
+  'Runs one fleet task without opening a window, using the keys in Task fleet, or else the keys saved in Settings.',
   '',
   '  --model <name>       Model to use, as the provider lists it (required)',
   '  --provider <name>    openai, anthropic, google, openrouter, custom or any (default any)',
@@ -85,6 +85,7 @@ export interface HeadlessFleet {
   dispose(): Promise<void>;
   snapshot(): FleetSnapshot;
   createTask(input: Record<string, unknown>): Promise<FleetTask>;
+  useSavedKey(connectionId: string): Promise<void>;
 }
 
 export interface HeadlessDeps {
@@ -126,11 +127,23 @@ export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promi
   let fleet: HeadlessFleet | undefined;
   try {
     await mkdir(join(directory, 'fleet'), { recursive: true });
-    try { await copyFile(join(deps.userData, 'fleet', 'pool.json'), join(directory, 'fleet', 'pool.json')); }
-    catch { deps.error('No fleet keys are saved. Open Orbit, choose Task fleet > Keys, and add a key first.\n'); return 1; }
+    // A profile with no fleet keys yet can still run on the keys saved in Settings.
+    await copyFile(join(deps.userData, 'fleet', 'pool.json'), join(directory, 'fleet', 'pool.json')).catch(() => undefined);
     fleet = deps.makeFleet(directory);
     await fleet.start();
-    if (!fleet.snapshot().keys.some(key => key.enabled)) { deps.error('No fleet key is turned on. Open Task fleet > Keys and turn one on.\n'); return 1; }
+    const provider = args.provider ?? 'any';
+    const fits = (kind: string) => provider === 'any' || kind === provider;
+    const ready = () => fleet!.snapshot().keys.some(key => key.enabled && fits(key.provider));
+    if (!ready()) {
+      // Link the Settings keys into this run's own copy of the pool; the app's pool is not changed.
+      for (const saved of (fleet.snapshot().savedKeys ?? []).filter(item => fits(item.provider))) await fleet.useSavedKey(saved.connectionId);
+    }
+    if (!ready()) {
+      deps.error(provider === 'any'
+        ? 'No key is ready. Save a key in Settings, or add one in Task fleet > Keys.\n'
+        : `No ${provider} key is ready. Save one in Settings, or add one in Task fleet > Keys.\n`);
+      return 1;
+    }
     const task = await fleet.createTask({
       goal: args.goal, model: args.model, provider: args.provider ?? 'any',
       ...(args.turns ? { maxTurns: args.turns } : {}),
