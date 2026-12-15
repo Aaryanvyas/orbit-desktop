@@ -84,3 +84,49 @@ it('rotates on Retry-After, receives a native question and returns the answer on
     await rm(directory, { recursive: true, force: true, maxRetries: 3 });
   }
 }, 15000);
+
+it('uses a key saved in Settings as a link, reading it per turn without storing a copy', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'orbit-fleet-'));
+  const secrets = { read: vi.fn(), store: vi.fn(), forget: vi.fn() };
+  let saved: string | undefined = 'settings-test-value';
+  const read = vi.fn(async (id: string) => id === 'conn-1' ? saved : undefined);
+  const savedKeys = {
+    list: () => [{ connectionId: 'conn-1', provider: 'openrouter' as const, name: 'OpenRouter', mask: '662e', url: 'https://openrouter.ai/api/v1' }],
+    read,
+  };
+  const service = new FleetService({ directory, userData: directory, secrets, savedKeys });
+  const auth: (string | null)[] = [];
+  vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
+    auth.push(new Headers(init.headers).get('authorization'));
+    expect(url).toBe('https://openrouter.ai/api/v1/chat/completions');
+    const packet = { choices: [{ delta: { content: 'Done.\nSTATUS: DONE' } }], usage: { total_tokens: 10 } };
+    return new Response('data: ' + JSON.stringify(packet) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+  });
+  try {
+    await service.start();
+    expect(service.snapshot().savedKeys).toEqual([{ connectionId: 'conn-1', provider: 'openrouter', name: 'OpenRouter', mask: '662e' }]);
+    await service.useSavedKey('conn-1');
+    const snapshot = service.snapshot();
+    expect(snapshot.savedKeys).toBeUndefined();
+    expect(snapshot.keys).toEqual([expect.objectContaining({ provider: 'openrouter', mask: '662e', connectionId: 'conn-1' })]);
+    await expect(service.useSavedKey('conn-1')).rejects.toThrow('already in the pool');
+    await expect(service.useSavedKey('missing')).rejects.toThrow('no longer in Settings');
+
+    await service.createTask({ provider: 'openrouter', goal: 'Say done', model: 'deepseek/test' });
+    await vi.waitFor(() => expect(service.snapshot().tasks[0].status).toBe('done'), { timeout: 5000 });
+    expect(auth).toEqual(['Bearer settings-test-value']);
+    expect(read).toHaveBeenCalledWith('conn-1');
+    expect(secrets.store).not.toHaveBeenCalled();
+    expect(secrets.read).not.toHaveBeenCalled();
+
+    // A key removed from Settings stops the fleet using it, with a plain reason.
+    saved = undefined;
+    await service.createTask({ provider: 'openrouter', goal: 'Say done again', model: 'deepseek/test' });
+    await vi.waitFor(() => expect(service.snapshot().tasks.find(task => task.goal === 'Say done again')?.error ?? '').toMatch(/saved in Settings is gone/), { timeout: 5000 });
+    expect(auth).toHaveLength(1);
+  } finally {
+    await service.dispose();
+    vi.unstubAllGlobals();
+    await rm(directory, { recursive: true, force: true });
+  }
+}, 10000);

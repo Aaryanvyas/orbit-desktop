@@ -167,6 +167,12 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
     {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keys</h2>
         <p>Windows encrypts up to {fleetLimits.maxKeys} keys. Orbit switches keys when a provider asks it to wait.</p></div></div>
+      {snapshot?.savedKeys?.length ? <ul className="fleet-keys fleet-saved-keys" aria-label="Keys saved in Settings">
+        {snapshot.savedKeys.map(saved => <li key={saved.connectionId}>
+          <span className="fleet-key-name"><strong>{saved.name}</strong><small>Saved in Settings · {presets[saved.provider].label} · {saved.mask}</small></span>
+          <span className="fleet-row-actions"><button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(saved.connectionId), () => setNotice(`Fleet can now use the key saved for ${saved.name}.`))}>Use in fleet</button></span>
+        </li>)}
+      </ul> : null}
       <div className="fleet-form">
         <label>Provider
           <select value={provider} onChange={event => setProvider(event.target.value as typeof provider)}>
@@ -190,10 +196,10 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         </div>
       </div>
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading keys...</p>}
-      {snapshot && keys.length === 0 && <p className="fleet-note">No keys yet. Paste one or more keys above, then choose Add keys.</p>}
+      {snapshot && keys.length === 0 && <p className="fleet-note">{snapshot.savedKeys?.length ? 'No keys yet. Use a key saved in Settings, or paste keys above and choose Add keys.' : 'No keys yet. Paste one or more keys above, then choose Add keys.'}</p>}
       {keys.length > 0 && <ul className="fleet-keys" aria-label="Saved keys">
         {keys.map(key => <li key={key.id}>
-          <span className="fleet-key-name"><strong>{key.label}</strong><small>{presets[key.provider].label} · {key.mask}</small></span>
+          <span className="fleet-key-name"><strong>{key.label}</strong><small>{presets[key.provider].label} · {key.mask}{key.connectionId ? ' · from Settings' : ''}</small></span>
           <span className={'fleet-pill ' + key.state} title={keyHints[key.state]}>{keyLabels[key.state]}{key.state === 'cooling' && key.cooldownUntil ? ` · ${formatWait(key.cooldownUntil - now)}` : ''}</span>
           <span className="fleet-key-usage">{key.requests} requests · {compact.format(key.tokens)} tokens{key.rateLimits ? ` · ${key.rateLimits} limits` : ''}</span>
           {key.disabledReason && <span className="fleet-key-note">{key.disabledReason}</span>}

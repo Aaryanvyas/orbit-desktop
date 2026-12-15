@@ -122,6 +122,7 @@ const orbit: Orbit = {
   phoneHealth: () => ipcRenderer.invoke('orbit:phoneHealth'),
   fleetSnapshot: () => ipcRenderer.invoke('orbit:fleetSnapshot'),
   fleetAddKeys: input => ipcRenderer.invoke('orbit:fleetAddKeys', input),
+  fleetUseSavedKey: connectionId => ipcRenderer.invoke('orbit:fleetUseSavedKey', connectionId),
   fleetUpdateKey: (id, patch) => ipcRenderer.invoke('orbit:fleetUpdateKey', id, patch),
   fleetRemoveKey: id => ipcRenderer.invoke('orbit:fleetRemoveKey', id),
   fleetCreateTask: input => ipcRenderer.invoke('orbit:fleetCreateTask', input),

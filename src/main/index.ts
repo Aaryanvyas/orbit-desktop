@@ -1800,6 +1800,7 @@ function handleIpc() {
   channel('phoneHealth', () => fixtureMode ? { status: 'running', version: '0.4.0' } : phoneHealth());
   channel('fleetSnapshot', () => requireFleet().snapshot());
   channel('fleetAddKeys', input => requireFleet().addKeys(input as Parameters<FleetService['addKeys']>[0]));
+  channel('fleetUseSavedKey', connectionId => requireFleet().useSavedKey(connectionId));
   channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
   channel('fleetRemoveKey', id => requireFleet().removeKey(id));
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
@@ -2569,6 +2570,15 @@ async function ready() {
       store: (id, secret, binding) => storage.storeKey(id, secret, binding),
       read: (id, binding) => storage.key(id, binding),
       forget: id => storage.forgetKey(id),
+    },
+    // The fleet reads a Settings key at the start of each turn, so a key changed or removed in Settings applies at once.
+    savedKeys: {
+      list: () => state.connections.filter(item => item.keyMask)
+        .map(item => ({ connectionId: item.id, provider: item.kind, name: item.name, mask: item.keyMask!.slice(-4), url: item.url })),
+      read: async connectionId => {
+        const connection = state.connections.find(item => item.id === connectionId && item.keyMask);
+        return connection ? storage.key(connection.id, providerBinding(connection)) : undefined;
+      },
     },
     onError: () => diagnostics?.record('fleet-failed'),
   });

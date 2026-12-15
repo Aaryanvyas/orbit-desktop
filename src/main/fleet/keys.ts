@@ -70,6 +70,7 @@ export interface PoolRecord {
   label: string;
   mask: string;
   baseUrl?: string;
+  connectionId?: string;
   fingerprint: string;
   enabled: boolean;
   disabledReason?: string;
@@ -124,7 +125,7 @@ export class KeyPool {
   }
 
   /** Register a key whose secret the caller has already stored under `id`. */
-  add(input: { id?: string; provider: ProviderKind; secretFingerprint: string; label?: string; mask: string; baseUrl?: string }): FleetKey {
+  add(input: { id?: string; provider: ProviderKind; secretFingerprint: string; label?: string; mask: string; baseUrl?: string; connectionId?: string }): FleetKey {
     if (this.#records.size >= fleetLimits.maxKeys) throw new Error(`Orbit keeps up to ${fleetLimits.maxKeys} keys in one pool.`);
     if (this.hasFingerprint(input.secretFingerprint)) throw new Error('That key is already in the pool.');
     const id = input.id ?? randomUUID();
@@ -134,6 +135,7 @@ export class KeyPool {
       label: input.label?.trim() || `Key ${this.#records.size + 1}`,
       mask: input.mask,
       ...(input.baseUrl ? { baseUrl: input.baseUrl } : {}),
+      ...(input.connectionId ? { connectionId: input.connectionId } : {}),
       fingerprint: input.secretFingerprint,
       enabled: true,
       requests: 0,
@@ -254,6 +256,7 @@ export class KeyPool {
       label: record.label,
       mask: record.mask,
       ...(record.baseUrl ? { baseUrl: record.baseUrl } : {}),
+      ...(record.connectionId ? { connectionId: record.connectionId } : {}),
       enabled: record.enabled,
       ...(record.disabledReason ? { disabledReason: record.disabledReason } : {}),
       requests: record.requests,
