@@ -62,6 +62,13 @@ export function formatRunTime(at: number, now: number): string {
 
 const runLabels: Record<FleetSchedule['runs'][number]['result'], string> = { started: 'Started', skipped: 'Skipped', failed: 'Could not start' };
 
+// A follow-up may run past the limit; the limit is still shown as the owner set it.
+function turnCount(task: FleetTask) {
+  const used = task.turns.length;
+  if (used > task.maxTurns) return `${used} turns · limit ${task.maxTurns}`;
+  return `${used} of ${task.maxTurns} ${task.maxTurns === 1 ? 'turn' : 'turns'}`;
+}
+
 function excerpt(text: string, limit = 360) {
   const clean = text.replace(/\s+/g, ' ').trim();
   return clean.length > limit ? `${clean.slice(0, limit).trimEnd()}…` : clean;
@@ -401,7 +408,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
         <header>
           <div className="fleet-task-title"><strong>{task.title}</strong>
             <small className={'watch-status ' + fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).tone} data-watch={fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}><b>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label}</b><span>{fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).detail}</span></small>
-            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{task.turns.length} of {task.maxTurns} {task.maxTurns === 1 ? 'turn' : 'turns'}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
+            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{turnCount(task)}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}

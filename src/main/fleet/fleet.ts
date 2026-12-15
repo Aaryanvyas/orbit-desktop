@@ -538,7 +538,7 @@ export class Fleet {
       this.#notify();
       return;
     }
-    if (task.turns.length >= task.maxTurns) task.maxTurns = Math.min(task.turns.length + 1, fleetLimits.maxTurns);
+    // The follow-up turn may go past the limit; the limit stays as the owner set it.
     task.status = 'queued';
     task.health = 'healthy';
     task.healthNote = '';

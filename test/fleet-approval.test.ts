@@ -61,7 +61,15 @@ describe('fleet approvals and tool results', () => {
     await env.fleet.drain();
     expect(task.status).toBe('queued');
     expect(task.pendingNudge).toContain('Updated notes.md.');
-    expect(task.maxTurns).toBe(2);
+    expect(task.maxTurns).toBe(1);
+
+    env.respondWith(async () => ({ text: longReply, tokens: 5 }));
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(task.turns).toHaveLength(2);
+    expect(task.maxTurns).toBe(1);
+    expect(task.status).toBe('needs-attention');
+    expect(task.error).toBe('Reached the limit of 1 turn. Resume to continue.');
   });
 
   it('refuses to begin a step when nothing is waiting', () => {
