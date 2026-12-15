@@ -109,8 +109,27 @@ What passed:
 Notes from the run:
 
 - One key serves one request at a time, so Fleet tasks sharing a single key take turns.
-- A step approved at the turn limit gets one extra turn, so the limit shown afterwards is one higher than the one set.
+- A step approved at the turn limit gets one extra turn. Fleet used to show the limit one higher afterwards; #69 keeps the limit as set.
 - The windows stayed hidden for the whole run, so nothing was judged by eye. The next pass with a visible window should look at chat, Fleet and the approval cards.
+
+### Polish after the live run
+
+| PR | What |
+|---|---|
+| #63 | Each tool step is named by what it touched (the file, folder or command) instead of the tool's name. |
+| #64 | A note the model writes before a tool step stays next to that step. |
+| #65 | The checklist folds away once every item is done. |
+| #66 | An empty Fleet offers the key saved in Settings, and confirmations use calm wording. |
+| #67 | Turning on phone pairing shows one note instead of several. |
+| #68 | `Orbit --task` can use pool keys linked from Settings. |
+| #69 | Fleet keeps the turn limit as the owner set it, also after a step approved at the limit. |
+| #70 | Dark theme pass: inputs, selects, toggles, scrollbars and disabled buttons match the rest of the app. |
+| #71 | `Orbit --task` falls back to the keys saved in Settings when no fleet key fits. The run links them into its own copy of the pool, so the app's pool isn't changed. |
+
+Live checks:
+
+- **Headless on OpenRouter:** `Orbit --task` with `--provider openrouter` and a DeepSeek model, on a profile whose fleet had no keys, ran on the Settings key and exited 0 with the expected answer.
+- **Ollama:** not installed on this machine, so it was not run.
 
 ## What's left
 
@@ -121,8 +140,7 @@ Notes from the run:
 - **MCP servers that need a client registered by hand** can't sign in yet. Only dynamic registration is supported.
 - **Steering from the phone.** Guidance can be added on the desktop only; the bridge has no `fleet.steer` call.
 - **Flaky test under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI.
-- **Live provider checks.** OpenRouter passed chat, Act, approvals, continuity and Fleet (above). Fleet also had one live LM Studio pass. Ollama and the other hosted providers (OpenAI, Anthropic, Gemini) have not been run live. See `docs/ASTRA-TASK.md`.
-- **Settings keys in the headless CLI.** `Orbit --task` doesn't read keys saved in Settings. A pool key linked from Settings fails there with a clear message.
+- **Live provider checks.** OpenRouter passed chat, Act, approvals, continuity and Fleet (above). Fleet also had one live LM Studio pass. The headless CLI passed on OpenRouter with the Settings key. Ollama (not installed here) and the other hosted providers (OpenAI, Anthropic, Gemini) have not been run live. See `docs/ASTRA-TASK.md`.
 - **Local Fleet servers use the preset addresses.** A Fleet task on LM Studio or Ollama always goes to the default loopback address. Fleet has no way to set a custom address for them yet.
 
 ## Checking a change
