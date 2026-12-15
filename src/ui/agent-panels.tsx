@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { Todo } from '../todos';
 import { todoProgress } from '../todos';
 import { Icon, RenderMessage } from './visuals';
@@ -13,11 +13,18 @@ export function RiskList({ risks }: { risks?: readonly string[] }) {
 
 const stateLabel: Record<Todo['state'], string> = { pending: 'Not started', active: 'In progress', done: 'Done' };
 
+const roomy = () => typeof matchMedia !== 'function' || !matchMedia('(max-height: 620px)').matches;
+
+/** The checklist folds away once every item is done, so a finished task gives the room back to the reply. */
 export function TodoPanel({ todos }: { todos?: readonly Todo[] }) {
-  const [expanded, setExpanded] = useState(() => typeof matchMedia !== 'function' || !matchMedia('(max-height: 620px)').matches);
+  const complete = Boolean(todos?.length) && todos!.every(todo => todo.state === 'done');
+  const [expanded, setExpanded] = useState(() => !complete && roomy());
+  const completeNow = useRef(complete);
+  completeNow.current = complete;
+  useEffect(() => { setExpanded(!complete && roomy()); }, [complete]);
   useEffect(() => {
     const query = matchMedia('(max-height: 620px)');
-    const fit = () => setExpanded(!query.matches);
+    const fit = () => setExpanded(!query.matches && !completeNow.current);
     query.addEventListener('change', fit);
     return () => query.removeEventListener('change', fit);
   }, []);
