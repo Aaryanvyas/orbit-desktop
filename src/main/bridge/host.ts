@@ -3,7 +3,7 @@ import { basename } from 'node:path';
 import { formatBudget, type FleetTask } from '../../fleet-types';
 import { createTwoFilesPatch, formatPatch } from 'diff';
 import { currentPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
-import { ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
+import { fleetQuestionLimit, ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 
 /** The parts of the app the phone host needs. index.ts supplies them; tests supply fakes. */
@@ -14,6 +14,8 @@ export interface FleetBridge {
   control(id: string, action: FleetAction): void;
   /** Adds the owner's guidance; the task reads it on its next turn. Throws a plain message when it can't. */
   steer(id: string, text: string): void;
+  /** Answers the question the task is waiting on, then lets it continue. Throws a plain message when it can't. */
+  answer(id: string, text: string): void;
 }
 
 export interface HostDeps {
@@ -135,6 +137,8 @@ export function fleetView(task: FleetTask): FleetTaskView {
     status: task.status, health: task.health, healthNote: task.healthNote.slice(0, 200), turns: task.turns.length, maxTurns: task.maxTurns,
     updated: task.turns.at(-1)?.at ?? task.createdAt,
     ...(formatBudget(task) ? { budget: formatBudget(task) } : {}),
+    // Only a question the task is waiting on; an approval is still decided on the desktop.
+    ...(task.question && task.status === 'needs-attention' ? { question: phoneText(task.question).slice(0, fleetQuestionLimit) } : {}),
   };
 }
 
@@ -218,12 +222,21 @@ export class PhoneHost implements DeskHost {
   }
 
   steerFleet(id: string, text: string) {
+    this.onSharedTask(id, fleet => fleet.steer(id, text), 'The guidance was not added.');
+  }
+
+  answerFleet(id: string, text: string) {
+    this.onSharedTask(id, fleet => fleet.answer(id, text), 'The answer was not sent.');
+  }
+
+  private onSharedTask(id: string, act: (fleet: FleetBridge) => void, fallback: string) {
+    const fleet = this.fleet();
     if (!this.sharedFleetTasks().some(task => task.id === id)) throw new ProtocolError('not-found', 'This task is not shared.');
     try {
-      this.fleet().steer(id, text);
+      act(fleet);
     } catch (error) {
       // The fleet's reasons are written for the owner, such as "Answer the task's question instead."
-      throw error instanceof ProtocolError ? error : new ProtocolError('denied', error instanceof Error ? error.message : 'The guidance was not added.');
+      throw error instanceof ProtocolError ? error : new ProtocolError('denied', error instanceof Error ? error.message : fallback);
     }
   }
 
