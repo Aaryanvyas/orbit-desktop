@@ -82,7 +82,10 @@ export interface FleetTask {
   autonomy: FleetAutonomy;
   question?: string;
   approval?: FleetApproval;
+  /** The turn limit the owner set. It is shown as set; Resume grants extra turns in turnGrant. */
   maxTurns: number;
+  /** Extra turns Resume has granted past maxTurns. Absent means none. */
+  turnGrant?: number;
   /** Optional time budget in milliseconds. Absent means no limit. */
   budgetMs?: number;
   /** Active time used from the current budget. Reset to zero on Resume. */
