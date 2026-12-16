@@ -55,7 +55,7 @@ describe('real synthetic owner-reviewed coding workflow', () => {
     expect(changed).not.toContain('a + b');
     audit.push({ kind: 'file_written', detail: proposal.path });
 
-    // Real authorized read-only PowerShell operation, not an unrestricted shell.
+    // Real authorized inspection of the workspace snapshot, without a shell.
     const command = reviewCommand('Get-Content -LiteralPath math.ts -TotalCount 1').command;
     if (!command) throw new Error('Synthetic approved inspection was unexpectedly blocked.');
     const streamed: string[] = [];

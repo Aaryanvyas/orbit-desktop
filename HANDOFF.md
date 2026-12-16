@@ -233,3 +233,9 @@ Live checks:
   remain unsigned: checksums catch corruption, not a compromised release account.
   Tests mock the feed and exercise the per-user installer in a Windows-only fixture.
   No release, tag, live update request or production install is part of this work.
+
+### Confined workspace inspections
+
+The four built-in read operations run directly on bounded workspace snapshots, without launching a shell.
+Stop and deadlines discard late results. Directory results are sorted, and sign-in records stay out of
+workspace listings and reads. Reviewed scripts still use the separate Windows command runner.

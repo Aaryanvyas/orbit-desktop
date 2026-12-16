@@ -6,7 +6,7 @@ import ignore, { type Ignore } from 'ignore';
 import { fileErrorMessage } from '../friendly-error';
 
 const skipped = new Set(['node_modules', '.git', 'build', 'dist', 'release', '.next', 'target']);
-const secret = /^(?:\.env.*|\.npmrc|\.netrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(?:rsa|ecdsa|ed25519|dsa).*|credentials.*|signing.*\.properties|local\.properties|\.git)$|\.(?:pem|key|jks|keystore|p12|pfx)$/i;
+const secret = /^(?:\.env.*|\.npmrc|\.netrc|\.pypirc|\.ssh|\.aws|\.gnupg|id_(?:rsa|ecdsa|ed25519|dsa).*|credentials.*|signing.*\.properties|local\.properties|\.git|auth\.json|\.credentials\.json|\.netrc\.json)$|\.(?:pem|key|jks|keystore|p12|pfx)$/i;
 const reserved = /^(?:CON|PRN|AUX|NUL|COM[1-9¹²³]|LPT[1-9¹²³])(?:\.|$)/i;
 
 /** Tool and repository configuration must stay under explicit owner review. */
@@ -156,7 +156,7 @@ export class Workspace {
       }
     };
     await visit(start.local, inherited, 0);
-    return paths;
+    return paths.sort((a, b) => a.path < b.path ? -1 : a.path > b.path ? 1 : 0);
   }
 
   async search(pattern: string, input = '.') {
