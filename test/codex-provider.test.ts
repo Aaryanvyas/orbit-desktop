@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { codexLogin, codexStatus } from '../src/main/codex-provider';
+import { cliSearchPath } from '../src/main/installed-cli';
 import { FleetService } from '../src/main/fleet/service';
 import { parseHeadlessArgs, runHeadless } from '../src/main/headless';
 import { decodeHistory } from '../src/main/history-codec';
@@ -48,6 +49,7 @@ if (args[0] === 'login') {
   }
   if (args[1] !== 'status') process.exit(7);
   if (mode === 'other') console.error('Logged in using an API key');
+  else if (mode === 'ambiguous') console.log('Logged in using ChatGPT\nNot logged in');
   else if (mode === 'unknown') console.log('Other status');
   else if (mode === 'signed-in' || fs.existsSync(marker)) console.error('Logged in using ChatGPT');
   else { console.error('Not logged in'); process.exitCode = 1; }
@@ -91,6 +93,16 @@ if (args[0] === 'login') {
 }
 
 describe('installed ChatGPT connection', () => {
+  it('keeps only explicit installed program locations for child lookup', () => {
+    const path = ['', '.', 'bin', process.cwd(), join(directory, 'node_modules', '.bin'), '"' + directory + '"', directory];
+    expect(cliSearchPath(path.join(delimiter))).toEqual([directory]);
+  });
+
+  it('does not accept a contradictory status report from the fixture', async () => {
+    await install('ambiguous');
+    expect(await codexStatus()).toBe('signed-out');
+  });
+
   it('detects missing, signed out, login and signed in, without saving or reading a key', async () => {
     expect(await codexStatus()).toBe('missing');
     await expect(send('default')).rejects.toThrow('Install the Codex CLI');

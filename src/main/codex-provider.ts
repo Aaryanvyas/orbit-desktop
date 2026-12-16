@@ -13,9 +13,9 @@ async function status(cli: InstalledCli, signal: AbortSignal): Promise<CodexStat
   const collect = (text: string) => { summary = (summary + text).slice(-4096); };
   const result = await runCli(cli, ['login', 'status'], AbortSignal.any([signal, AbortSignal.timeout(10_000)]),
     { stdout: collect, stderr: collect });
-  if (result === 0 && /^\s*logged in (?:using|with) chatgpt\b/im.test(summary)) return 'signed-in';
   if (/logged in (?:using|with) (?:an? )?api key/i.test(summary)) return 'other-login';
   if (/not logged in|not signed in/i.test(summary)) return 'signed-out';
+  if (result === 0 && /^\s*logged in (?:using|with) chatgpt\b/im.test(summary)) return 'signed-in';
   return 'unknown';
 }
 
