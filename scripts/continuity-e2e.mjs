@@ -15,6 +15,7 @@ const file = join(profile, 'orbit-v1.json');
 const counts = new Map();
 let unexpected = 0;
 let greetings = 0;
+let photoRequests = 0;
 const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/v1/chat/completions' || req.headers.authorization) {
     unexpected++;
@@ -33,6 +34,20 @@ const server = createServer(async (req, res) => {
     if (++greetings === 1) { res.writeHead(503).end(); return; }
     res.writeHead(200, { 'Content-Type': 'text/event-stream' });
     res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Hello there.' } }] }) + '\n\ndata: [DONE]\n\n');
+    return;
+  }
+  const groups = messages.filter(m => m.role === 'user' && Array.isArray(m.content));
+  if (groups.length) {
+    const batch = ++photoRequests;
+    const correct = batch <= 4 && groups.length === batch && groups.every(({ content }, i) => {
+      const labels = Array.from({ length: 10 }, (_, n) => 'photo ' + (10 * i + n + 1));
+      return content.length === 11 && content[0].text === '[Images in order: ' + labels.join(', ') + '.]' &&
+        content.slice(1).every(part => part.image_url?.url.startsWith('data:image/png;base64,'));
+    });
+    if (!correct) { unexpected++; res.writeHead(400).end(); return; }
+    const content = batch === 4 ? 'See **photo 37**, not `photo 2` or photo 51.' : 'Batch ' + batch + ' reviewed.';
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content } }] }) + '\n\ndata: [DONE]\n\n');
     return;
   }
   const name = messages.findLast(m => m.role === 'user' && m.content.startsWith('Scenario '))?.content.slice(9);
@@ -97,7 +112,9 @@ try {
   assert.equal(counts.size, 0, 'An example is a draft, not a request');
   console.log('First-run skip, connection retry, unsent example and restart passed.');
   await stage('photo-stack', true, config);
-  assert.equal(counts.size + unexpected, 0, 'Reviewing 214 local photos sends nothing');
+  assert.equal(counts.size + unexpected + photoRequests, 0, 'Reviewing 214 local photos sends nothing');
+  await stage('photo-answer', true, config);
+  assert.equal(photoRequests, 4, 'Four deliberately confirmed messages, no requests on opening a reference');
   await stage('stall', true, config);
   await stage('off', false);
   await stage('budget');

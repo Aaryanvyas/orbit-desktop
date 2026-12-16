@@ -1,6 +1,7 @@
-import { lazy, Suspense, useRef, useState } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { fileExtension, imageExtensions, maxDraftPhotos, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
   type Attachment, type Reply } from '../shared';
+import { rememberOpener } from './focus-return';
 import { Icon, Mark, OrbitIndicator } from './visuals';
 import type { uploadReview } from '../upload-sharing';
 import { attachRejectionMessage, pickedFileMessage } from '../friendly-error';
@@ -180,8 +181,8 @@ export function sizeLabel(size: number) {
   return size >= 1024 * 1024 ? (size / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB';
 }
 
-export function AttachmentList({ rows, remove, removeMany, retry, open, sent = false }: {
-  rows: UploadRow[]; removeMany?: (keys: string[]) => void; remove?: (key: string) => void; retry?: (key: string) => void; open: (file: Attachment) => void; sent?: boolean;
+export function AttachmentList({ rows, remove, removeMany, retry, open, sent = false, firstPhoto }: {
+  firstPhoto?: number; rows: UploadRow[]; removeMany?: (keys: string[]) => void; remove?: (key: string) => void; retry?: (key: string) => void; open: (file: Attachment) => void; sent?: boolean;
 }) {
   if (!rows.length) return null;
   const single = sent && rows.length === 1;
@@ -191,7 +192,7 @@ export function AttachmentList({ rows, remove, removeMany, retry, open, sent = f
   const chips = stack ? rows.filter(row => row.error || !isPhotoRow(row)) : rows;
   return <div className={'upload-list' + (sent ? ' sent-uploads' : '')}>
     {stack && <Suspense fallback={<span role="status">{photos.length} photos</span>}>
-      <PhotoStack photos={photos} open={open} remove={removeMany} documents={rows.length - photos.length - failures.length}/>
+      <PhotoStack photos={photos} firstPhoto={firstPhoto} open={open} remove={removeMany} documents={rows.length - photos.length - failures.length}/>
     </Suspense>}
     {removeMany && failures.length > 1 && <button type="button" className="secondary"
       onClick={() => removeMany(failures.map(row => row.key))}>Remove {failures.length} failed files</button>}
@@ -202,8 +203,9 @@ export function AttachmentList({ rows, remove, removeMany, retry, open, sent = f
       const detail = file?.kind === 'pdf' && file.truncated && file.pages
         ? 'Only the first ' + file.pages + ' pages of ' + name + ' were added.' : summary;
       return <div className={'upload-item' + (file?.kind === 'image' ? ' upload-image' : '') + (single ? ' single-upload' : '')} key={key}>
-        {file?.kind === 'image' ? <button type="button" className="thumbnail-button" title={name}
-          aria-label={'View ' + name} onClick={() => open(file)}>
+        {file?.kind === 'image' ? <button type="button" className="thumbnail-button"
+          title={firstPhoto ? 'Photo ' + firstPhoto + ': ' + name : name}
+          aria-label={firstPhoto ? 'View photo ' + firstPhoto + ': ' + name : 'View ' + name} onClick={() => open(file)}>
           <img src={imageUrl(file, !single)} alt={name} width={file.width} height={file.height}/>
         </button> : <button type="button" className={'upload-chip' + (error ? ' upload-error' : '')}
           title={error || name} disabled={!file} onClick={() => file && open(file)}>
@@ -230,8 +232,8 @@ export function UploadReview({ review, confirmed, change }: {
   </label>;
 }
 
-export function SentAttachments({ files, open }: { files: Attachment[]; open: (file: Attachment) => void }) {
-  return <AttachmentList rows={files.map(file => ({ key: file.id, name: file.name, file }))} open={open} sent/>;
+export function SentAttachments({ files, open, firstPhoto }: { firstPhoto?: number; files: Attachment[]; open: (file: Attachment) => void }) {
+  return <AttachmentList rows={files.map(file => ({ key: file.id, name: file.name, file }))} firstPhoto={firstPhoto} open={open} sent/>;
 }
 
 export function DropOverlay() {
@@ -242,12 +244,20 @@ export function DropOverlay() {
 }
 
 export function ImageViewer({ file, close, save }: { file: Attachment; close: () => void; save: () => void }) {
+  const [missing, setMissing] = useState(false);
+  const dismiss = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const restore = rememberOpener();
+    dismiss.current?.focus();
+    return restore;
+  }, []);
   return <div className="image-viewer overlay" onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <section role="dialog" aria-modal="true" aria-label={file.name}>
-      <img src={imageUrl(file)} alt={file.name}/>
+      {missing ? <p role="status">This photo is no longer available on this PC.</p>
+        : <img src={imageUrl(file)} alt={file.name} onError={() => setMissing(true)}/>}
       <div><small>{file.width && file.height ? file.width + ' × ' + file.height + ' · ' : ''}{sizeLabel(file.size)}</small>
-        <button className="secondary" type="button" onClick={save}>Save</button>
-        <button className="icon-plain" type="button" aria-label="Close image" title="Close image" onClick={close}><Icon name="close" size={16}/></button></div>
+        <button className="secondary" type="button" onClick={save} disabled={missing}>Save</button>
+        <button ref={dismiss} className="icon-plain" type="button" aria-label="Close image" title="Close image" onClick={close}><Icon name="close" size={16}/></button></div>
     </section>
   </div>;
 }

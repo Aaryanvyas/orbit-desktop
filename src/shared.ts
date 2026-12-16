@@ -204,6 +204,10 @@ export interface Message {
   attachments?: Attachment[];
   /** Digest of the chosen file IDs, endpoint and model. Absent on old chats. */
   uploadReceipt?: string;
+  /** One-based image number within this branch and approved destination. */
+  firstPhoto?: number;
+  /** Local only. The precise numbered image groups sent for this completed answer. */
+  photoSources?: { chat: string; model: string; groups: { turn: string; receipt: string; first: number; ids: string[] }[] };
   search?: SearchReport;
   model?: string;
   thinking?: string;

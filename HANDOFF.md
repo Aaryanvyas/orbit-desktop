@@ -71,6 +71,12 @@ different endpoint, fallback model or web search. Earlier chats without a matchi
 need fresh attachments. The 12 MB batch limit applies after resizing; newer photos take priority.
 On Windows, check paste, drag and drop, a temporary chat and switching models before Send.
 
+A confirmed chat message numbers its photos for that connection and model. An answer's
+**photo 37** opens only a local image actually included with that reply. Old, ambiguous,
+unavailable or differently scoped references cannot launch a file or remote link. The offline
+Windows check sends four separately approved groups of ten to a loopback fixture, then opens
+receipt 37 without another request. This is not automatic batch sending.
+
 ### Web search
 
 Turn on **Search the web** in Chat or Task controls. Each direct question goes to the selected

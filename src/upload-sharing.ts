@@ -1,5 +1,8 @@
 import { maxDraftUploads, presets, requiresWebSearch, type Attachment, type Connection } from './shared';
 
+// Match a standalone reference, not a filename, range, decimal or fragment of another word.
+export const photoReference = /(?<![\p{L}\p{N}_/@.\\])photo[ \t]+#?([1-9]\d{0,8})(?![\p{L}\p{N}_/\\]|[.,:][\p{L}\p{N}]|[ \t]*[-\u2013\u2014][ \t]*\d)/giu;
+
 // A 12 MiB image batch already becomes 16 MiB of base64 before request serialization.
 export const imageBatchLimit = 12 * 1024 * 1024;
 export const imageBatchProblem = 'Send up to 12 MB of images at a time. Remove a photo or use a smaller copy.';

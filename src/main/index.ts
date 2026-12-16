@@ -54,7 +54,7 @@ import { addComparedReply, comparisonParent, keepComparedReply } from '../compar
 import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } from '../tree';
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
-import { checkUploadBudget, confirmUploads, uploadsForReply } from './attachment-turns';
+import { checkUploadBudget, confirmUploads, mentionedPhotos, photoReply, uploadsForReply } from './attachment-turns';
 import { checkSearch, searchQuestion } from './search-question';
 import { importLimits, parseAgentSession } from './agent-import';
 import { readPublicPage } from './read-page';
@@ -794,7 +794,15 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         watch.touch();
         // A silent reply always ends; only the automatic retry depends on the continuity switch.
         stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
-        const request = () => runtime.stream(connection, key, uploadsForReply(turns, connection), attempt.signal, delta => {
+        let photoSources: Message['photoSources'];
+        const forRequest = () => {
+          if (thread.mode !== 'chat' || comparison || partial) return uploadsForReply(turns, connection);
+          // Run this again on fallback: the original model's sharing decision cannot follow it.
+          const reply = photoReply(turns, connection, thread.id);
+          photoSources = reply.sources;
+          return reply.turns;
+        };
+        const request = () => runtime.stream(connection, key, forRequest(), attempt.signal, delta => {
           if (budget.elapsed() || attempt.signal.aborted) return;
           watch.touch();
           append(delta);
@@ -831,6 +839,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         delete thread.resume;
         if (!assistant.text && !result.calls.length) throw new Error('The model returned an empty reply.');
         assistant.status = 'done';
+        const references = mentionedPhotos(photoSources, assistant.text);
+        if (references) assistant.photoSources = references;
         if (result.tokens != null && result.tokens >= 0) {
           assistant.usedTokens = result.tokens;
           if (!comparison) thread.usedTokens = result.tokens;
@@ -2454,7 +2464,7 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     if (!text && !attachments.length) throw new Error('Write a message or add a file.');
     const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
       status: 'done', ...confirmUploads(attachments, selected,
-        source === 'desktop' && !options?.fromQueue, options?.uploadConfirmation) };
+        source === 'desktop' && !options?.fromQueue, options?.uploadConfirmation, thread.messages) };
     if (isScreenQuestion(text)) {
       if (!questionAllowed(source, thread.mode, options?.fromQueue, attachments.length + files.length))
         throw new Error('Ask about the screen directly in Windows Chat, without attachments.');
