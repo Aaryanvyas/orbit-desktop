@@ -91,6 +91,12 @@ Use a standard account, disposable windows and demo data only.
 8. Verify a task cannot start without local approval and that Stop or disabling access cancels review.
 9. Test voice preview, discard and approved transcription. A transcript cannot start a session.
 
+### Freefall parity
+
+[The feature inventory](docs/DRIVE.md#freefall-parity) pins the upstream revision and separates
+Windows equivalents, in-scope adaptations and behaviors we won't copy. Drive stays foreground-bound,
+starts in Dry-run and requires affirmative local approval for risky and planned input.
+
 Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is available as a verified Windows package workflow artifact. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
 
 ## Merged

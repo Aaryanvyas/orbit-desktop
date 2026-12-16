@@ -108,3 +108,71 @@ Windows account and a model you are allowed to use. Do not enter credentials or 
 
 Record the Windows version, display layout and scaling, app, observed result and any failures.
 Keep screenshots, voice clips, private labels and provider details out of the test record.
+
+## Freefall parity
+
+This is a product-behavior inventory, not a compatibility claim. Reviewed upstream
+[`e369e3ecf673`](https://github.com/walidboulanouar/freefall/commit/e369e3ecf6733df6e6de389d2050f487c8f361cf) and its
+[v0.2.0 release](https://github.com/walidboulanouar/freefall/releases/tag/v0.2.0)
+on 16 December 2026. Sources: [README](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/README.md),
+[Windows preview](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/clients/windows/README.md),
+[client notes](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/clients/README.md), [privacy](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/SECURITY.md),
+[protocol and saved routines](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/protocol/README.md),
+[benchmarks](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/BENCHMARKS.md) and the upstream
+[desktop controls](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/app/Sources/FreefallApp/SettingsView.swift),
+[task history](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/app/Sources/FreefallApp/HistoryView.swift) and
+[command menu](https://github.com/walidboulanouar/freefall/blob/e369e3ecf6733df6e6de389d2050f487c8f361cf/app/Sources/FreefallApp/PopoverView.swift).
+These are descriptions of independently written behavior; Orbit does not use Freefall code,
+assets, installers, models or wire protocol.
+
+**In Drive** means available on Windows with the existing policy. **Adapt** is the Windows
+parity work, not a claim that it already ships. **Different** explains why the upstream
+behavior is not a fit. Physical Windows checks are separate from automated fixture coverage.
+
+### Session and controls
+
+| Freefall behavior | Orbit on Windows |
+| --- | --- |
+| Menu bar status, lightweight typed command entry, configurable keyboard shortcuts, optional startup at login | **Adapt:** expose a conscious Drive entry with its live status and controls. Orbit already has Quick Ask and existing desktop startup policy; a shortcut must not silently activate capture or input. |
+| Push-to-talk from another app, optional floating microphone, sound/visual listening feedback | **In Drive:** held Space or pointer in Settings, visual recording, release, text review or discard. **Adapt:** one explicit local mic session. No background or hidden listening. |
+| One-click Stop, dedicated stop shortcut, double Escape, held input release | **In Drive:** Stop and double Esc work during review and pause. Single-step bounded input rather than sustained held gestures. |
+| Takeover on real keyboard or mouse input, pause, optional assistive pointer tolerance | **In Drive:** physical input cancels pending work; resume requires a fresh reading and approval. **Different:** do not relax takeover detection to tolerate drift. |
+| Dry-run, foreground Drive, app-targeted Background, and Guide | **In Drive:** Dry-run by default, Ask each step, Drive and read-only Guide. **Adapt:** a cursor-free semantic interaction for one visible verified control with affirmative review. No unseen-window or raw background input. |
+| Confirm/cancel UI with countdown, configurable wait and permission to turn off confirmations | **In Drive:** exact-step F8, Reject or stop; timeout rejects. **Different:** confirmations cannot be disabled; approval never comes from elapsed time, a model or a phone. |
+| Custom companion appearance, reduce motion, pointer travel/speed/trails, idle cursor following, permission to see the overlay | **In Drive:** fixed corner companion, themed states, streaming proposals, click-through, automatic move away from targets. **Adapt:** readable status without cursor animation or capturing the overlay. |
+| Command box answer card, rich written replies, copy and insert | **In Drive:** read-only screen answers in Chat with one-time consent. **Adapt:** written visual guidance and copy only. Insertion is not a side effect of receiving an answer. |
+| Guide points out controls and draws boxes, circles, arrows, highlights, numbers, labels, notes or freehand marks; Escape clears marks | **In Drive:** click-through outline for a verified control. **Adapt:** bounded numbered guidance and written captions. No arbitrary coordinates, credential targets or untrusted overlay content. |
+
+### Voice, visibility and privacy
+
+| Freefall behavior | Orbit on Windows |
+| --- | --- |
+| Microphone selection, short held clips, voice activity, partial and final transcripts, clear transcription errors | **In Drive:** system input, bounded local validation and clear failure. **Adapt:** on-device transcript review; no planning from partial speech. |
+| WAV input and CLI input source selection | **Different:** no file ingestion into a live Drive session. Dictate or paste text consciously into Settings. |
+| Cloud transcription through more than one provider, model/language choice, local loopback speech server | **In Drive:** reviewed cloud clip to explicitly configured audio endpoint. **Adapt:** Windows speech recognition with selected installed language as the keyless local path. No fallback or second recipient. |
+| Optional downloaded on-device speech models, show progress, reuse or remove weights | **Adapt:** use Windows speech packs managed by Windows, not a second kit or model installer. |
+| Spoken answers, local/cloud engine, select voice and rate, test, interrupt and avoid hearing itself | **Adapt:** off by default; local installed voice, test/stop, no cloud voice or listening while speaking. |
+| Whole display or private app capture; continuous changed frames; exclude app IDs, hide own windows; user disclosure | **In Drive:** exact foreground window, read-only masked changed frames only on request, app lists and visible indicator; per-screen answer recipient consent. **Adapt:** make the selected destination and data clearly visible before a session. **Different:** no whole-display or unattended stream. |
+| UI Automation/Accessibility metadata, password omission, target identity and visibility, multi-display/DPI support | **In Drive:** app preflight, secure controls excluded, physical coordinates per monitor, verify target and layout again. No private field values, document text or credentials go to a model. |
+| Off-screen rendering, window capture border, native platform permissions and app identity | **In Drive:** Windows helper, mixed-scale geometry and its own visible read indicator. Does not change UAC, Windows privacy permissions or signing policy. |
+| Scoped app notes, optional local recent memory, manual clear | **Adapt:** owner-written app-scoped notes with explicit use and reconsideration at each app boundary. **Different:** do not build automatic cross-app memory from screen or speech. |
+| Local task book, recent actions and timings, Copy log, Replay in dry-run | **In Drive:** last three completed steps in the companion. **Adapt:** ephemeral sanitized summaries, dry-run review and timing without recording prompts, images or audio. |
+| Save confirmed named routines from successful tasks and run against matching accessibility labels | **Adapt:** user-saved request text or a dry-run template, not a replay of recorded commands. Any live input still gets fresh verification and consent. |
+| Local timing logs and replay, synthetic latency benchmark and optional live benchmark, no telemetry | **Adapt:** local mock readiness check and aggregate phase timings only; no content logs or CI on an actual keyboard, microphone or screen. |
+
+### Planning, providers and distribution
+
+| Freefall behavior | Orbit on Windows |
+| --- | --- |
+| Pick hosted, router, compatible self-hosted or local models; use existing ChatGPT plan through signed-in CLI | **In Orbit:** shared provider list, keyless local setup and installed-client sign-in. Drive follows configured image capabilities and never opens CLI auth files. |
+| Account management, credentials in OS store, redacted errors, disclose provider and routing | **In Orbit:** OS-protected credentials, provider bindings and reviewed connections. **Adapt:** a Drive-specific preflight; no credentials in processes not using them, logs or fixtures. |
+| Provider/model catalog and readiness checks, offline model list, opt-in provider ping, explain fixes | **In Orbit:** Settings checks a selected connection and lists Ollama models. **Adapt:** a Drive checklist and offline demo; no general scan or chargeable checks just by opening Drive. |
+| Scripted offline model and dry-run during onboarding; repeat setup and native permission prompts | **Adapt:** Drive demo with synthetic controls, no permission prompts, capture, keys, network or input; main onboarding stays independent. |
+| Instant commands for current UI, scroll/repeat, typing, app/folder/link launch, key combos | **In Drive:** named current control, focused scroll and quoted literal text. **Adapt:** narrow current-window phrases that remain inside the same gate. **Different:** no launches, arbitrary shortcuts, external destinations or shell commands from a screen agent. |
+| Line-by-line plans, fresh observations, accessibility references, coordinate fallback, drag/right/double clicks and held inputs | **In Drive:** one plan line per current snapshot with bounded streamed preview, revalidation and local rejection. **Different:** no arbitrary coordinates, continuous gestures or model-supplied control sequences. |
+| Separate decision model for addressing, risk, staleness, completion and a speed/settle control | **In Drive:** strict local validation, foreground and freshness checks. **Adapt:** measure observation and planning stages without granting a decision provider approval or sharing a second copy. |
+| Optional pointer grounding model or computer-use provider for pixel actions, fast local/remote planner backend | **Different:** only identified, visible UI Automation controls; no remote pointer or coordinate executor. Local providers remain selectable. |
+| Always-on realtime voice and screen, start acting while user talks, delegated tool calls and second-model planning | **Different:** one user-started session, completed text and explicit review. No always-on audio/visibility and no unreviewed or delegated autonomy. |
+| Brain server, external client control, MCP tools, status, agent start/stop and raw observations | **Different:** no new external Drive surface. The existing local task path previews by default and requires local approval and local F8. |
+| Terminal runner, connection/permission doctor, headless sample, fixture clients and test exports | **In Orbit:** existing headless text runner. **Adapt:** local Drive fixture reserved for tests and an offline Settings demo. No headless Windows capture/input. |
+| macOS installer, signature permissions, release checks and rollback, Windows MSI and Linux preview packages | **In Orbit:** Windows installer, portable artifact and GitHub update integration are separate from Drive. No copied packaging, Linux/macOS port, release or tag in this work. |
