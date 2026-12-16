@@ -1,11 +1,14 @@
-import { mkdtemp, rm } from 'node:fs/promises';
+import { mkdtemp, readdir, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { expect, it, vi } from 'vitest';
 import { activeBuiltIns, builtInCommands, matchCommands, mergeCommands, parseSlash } from '../src/composer';
 import { decodeHistory } from '../src/main/history-codec';
-import { branchSession, sessionGuard } from '../src/main/session-branch';
+import { confirmUploads, uploadsForReply } from '../src/main/attachment-turns';
+import { uploadReview } from '../src/upload-sharing';
+import { AttachmentStore } from '../src/main/attachments';
+import { branchSession, sessionGuard, unreferencedUploads } from '../src/main/session-branch';
 import { Workspace } from '../src/main/workspace';
 import { forkChat } from '../src/preferences';
 import { currentPlan, type Thread } from '../src/shared';
@@ -21,12 +24,15 @@ const chat = (): Thread => ({
 it('keeps only the chosen conversation path and no waiting sends across a restart', async () => {
   const original = chat();
   const first = addChild(fromLinear(original.messages), 'u', { id: 'a', role: 'assistant', text: 'Earlier', status: 'done' });
-  const tree = addChild(first, 'u', { id: 'b', role: 'assistant', text: 'Later', status: 'done' });
+  const active = addChild(first, 'u', { id: 'b', role: 'assistant', text: 'Later', status: 'done' });
+  const tree = addChild(active, 'b', { id: 'card', role: 'assistant', text: 'Read-only note', displayOnly: true });
   Object.assign(original, tree, { messages: activePath(tree) });
   const branch = await branchSession(original, 'second', 'New direction', 200, () => true);
   const fork = forkChat(original, 'third', 300);
   expect(fork.queued).toBeUndefined();
   expect(fork.nodes?.a.text).toBe('Earlier');
+  expect(fork.nodes?.card.displayOnly).toBe(true);
+  expect(branch.nodes?.card).toBeUndefined();
   expect(branch.nodes?.a).toBeUndefined();
   expect(branch.messages.map(turn => turn.text)).toEqual(['Pick a title', 'Later']);
   expect(branch).toMatchObject({ id: 'second', projectId: 'book', title: 'New direction' });
@@ -106,4 +112,53 @@ it('invalidates a prepared undo when its session state is no longer current', ()
   const latest = sessionGuard(thread, () => true);
   thread.options = { disabled: ['notes'] };
   expect(latest()).toBe(false);
+});
+
+it.each(['original', 'branch', 'fork'])('keeps shared uploads when the %s is deleted first', async first => {
+  const dir = await mkdtemp(path.join(tmpdir(), 'orbit-session-files-'));
+  const store = new AttachmentStore(dir, () => { throw new Error('Not an image'); });
+  try {
+    const shared = await store.add('draft.txt', Buffer.from('Read this later'), false);
+    const single = await store.add('private.txt', Buffer.from('Older revision'), false);
+    store.commit([shared, single]);
+    const original = chat();
+    original.messages[0].attachments = [shared];
+    const copy = first === 'fork' ? forkChat(original, 'copy', 200) : await branchSession(original, 'copy', '', 200, () => true);
+    const [deleted, saved] = first === 'original' ? [original, copy] : [copy, original];
+    const tree = addChild(fromLinear(saved.messages), null, { id: 'alternate', role: 'user', text: 'New draft' });
+    Object.assign(saved, tree, { messages: activePath(tree), archived: true });
+    const removedTree = addChild(fromLinear(deleted.messages), null, { id: 'extra', role: 'user', text: 'Another', attachments: [single] });
+    Object.assign(deleted, removedTree, { messages: activePath(removedTree) });
+    await store.removeChat(unreferencedUploads(deleted, { threads: [saved] }));
+    expect(await store.text(shared.id)).toBe('Read this later');
+    await expect(store.text(single.id)).rejects.toThrow();
+    expect(unreferencedUploads(saved, { threads: [], projects: [{
+      id: 'book', name: 'Book', color: 'sun', files: [shared], instructions: '', created: 1, updated: 2,
+    }] })).toEqual([]);
+    await store.removeChat(unreferencedUploads(saved, { threads: [] }));
+    expect(await readdir(path.join(dir, 'attachments'))).toEqual([]);
+  } finally {
+    await store.close();
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+it('keeps attachments visible but never copies permission to send them, even on a hidden path', async () => {
+  const model = { id: 'local', name: 'Local', kind: 'custom' as const, url: 'http://127.0.0.1:8910/v1', model: 'reader' };
+  const files = [{ id: 'draft', kind: 'text' as const, mime: 'text/plain', name: 'draft.txt', size: 8 }];
+  const reviewed = confirmUploads(files, model, true, uploadReview(files, model)?.confirmation);
+  const turn = { ...chat().messages[0], ...reviewed };
+  const paths = addChild(fromLinear([turn]), null, { ...turn, id: 'other' });
+  const original = { ...chat(), ...paths, messages: structuredClone(activePath(paths)) };
+  const fork = forkChat(original, 'full', 100);
+  const branch = await branchSession(original, 'selected', '', 200, () => true);
+  for (const copy of [fork, branch, forkChat({ ...chat(), messages: [turn] }, 'legacy', 300)]) {
+    for (const message of [...copy.messages, ...Object.values(copy.nodes ?? {})]) {
+      expect(message.attachments).toEqual(files);
+      expect(message.uploadReceipt).toBeUndefined();
+      expect(uploadsForReply([message], model)[0].attachments).toEqual([]);
+    }
+  }
+  expect(Object.values(original.nodes).every(message => message.uploadReceipt === reviewed.uploadReceipt)).toBe(true);
+  expect(uploadsForReply(original.messages, model)[0].attachments).toEqual(files);
 });

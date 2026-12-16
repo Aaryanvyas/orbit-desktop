@@ -53,7 +53,8 @@ import { useHunkReview } from './hunk-review';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { vimKey, vimStart, type VimState } from './vim';
-import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
+import { activeBuiltIns, composerToken, initPrompt, matchCommands, parseSlash, rankPaths } from '../composer';
+import { commandScope, commandsInScope, routeSlash, type CommandList } from '../command-routing';
 import { phoneDot } from './phone-health';
 import type { PaletteAction } from './palette';
 import { shortcut } from './shortcuts';
@@ -169,7 +170,8 @@ function App() {
   const [cursor, setCursor] = useState(0);
   const [menuIndex, setMenuIndex] = useState(0);
   const [menuClosed, setMenuClosed] = useState<string>();
-  const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
+  const [commandList, setCommandList] = useState<CommandList>();
+  const slashRequest = useRef(0);
   const [skillProblem, setSkillProblem] = useState<{ message: string; detail?: string }>();
   const [mentionFiles, setMentionFiles] = useState<{ threadId: string; items: { path: string; kind: string }[] }>();
   const [paletteOpen, setPaletteOpen] = useState<boolean | { resume: string }>(false);
@@ -329,6 +331,13 @@ function App() {
   const inTask = Boolean(thread && thread.mode !== 'chat' && thread.workspace);
   const rawToken = voice.recording || editingMessage ? undefined : composerToken(draft, Math.min(cursor, draft.length));
   const token = rawToken && (rawToken.kind === 'command' || inTask) && menuClosed !== rawToken.kind + ':' + rawToken.start + ':' + draft.slice(0, rawToken.start) ? rawToken : undefined;
+  const scope = commandScope(thread, project?.id);
+  const commandPreview = commandsInScope(commandList, scope);
+  const slashCommands = commandPreview ?? [];
+  // Discard a late lookup if the draft or its destination has changed, even after switching back.
+  useLayoutEffect(() => { slashRequest.current++; },
+    [scope, draft, view, pending, approval, keeping, voice.recording, attachments, uploadDraft.rows,
+      uploadConfirmation, connection, destination?.model]);
   const menuCommands = token?.kind === 'command' ? matchCommands(token.query, [...activeBuiltIns(slashCommands), ...slashCommands], inTask) : [];
   const menuPaths = token?.kind === 'mention' && mentionFiles?.threadId === thread?.id ? rankPaths(token.query, mentionFiles?.items ?? []) : [];
   const menuOptions = token?.kind === 'command' ? commandOptions(menuCommands) : pathOptions(menuPaths);
@@ -336,10 +345,12 @@ function App() {
   useEffect(() => {
     if (token?.kind !== 'command') return;
     let live = true;
-    void window.orbit.commands(thread?.id).then(result => { if (live && result.ok) setSlashCommands(result.value); });
+    void window.orbit.commands(thread?.id).then(result => {
+      if (live && result.ok) setCommandList({ scope, commands: result.value });
+    }, () => undefined);
     void window.orbit.skillProblem().then(result => { if (live) setSkillProblem(result.ok ? result.value : undefined); }, () => undefined);
     return () => { live = false; };
-  }, [token?.kind, thread?.id]);
+  }, [token?.kind, thread?.id, scope]);
   useEffect(() => {
     const id = thread?.id;
     if (token?.kind !== 'mention' || !id) return;
@@ -522,24 +533,17 @@ function App() {
     }
     const slash = !queued && parseSlash(value);
     if (slash) {
-      let custom = slashCommands.find(command => command.name === slash.name);
-      const builtIn = builtInCommands.find(command => command.name === slash.name);
-      if (builtIn?.yields && !custom) {
-        // The owner may have a command or skill with this name that the menu has not loaded yet.
-        const listed = await window.orbit.commands(thread?.id);
-        if (listed.ok) { setSlashCommands(listed.value); custom = listed.value.find(command => command.name === slash.name); }
-      }
-      if (builtIn && !(builtIn.yields && custom)) {
+      const request = ++slashRequest.current;
+      const route = await routeSlash(slash, commandPreview, () => window.orbit.commands(thread?.id));
+      if (request !== slashRequest.current || activeThreadRef.current !== active) return;
+      if (route.commands) setCommandList({ scope, commands: route.commands });
+      if (route.kind === 'stop') { setStatus(route.reason); return; }
+      if (route.kind === 'built-in') {
         if (text === draft) setDraft('');
         await runCommand(slash.name, slash.args);
         return;
       }
-      if (!custom) {
-        const listed = await window.orbit.commands(thread?.id);
-        if (listed.ok) { setSlashCommands(listed.value); custom = listed.value.find(command => command.name === slash.name); }
-      }
-      // An unknown name is sent as ordinary text, so a message can still start with a slash.
-      if (custom?.body) value = expandCommand(custom.body, slash.args).trim();
+      value = route.expanded ?? value;
     }
     setComparison(undefined);
     if (!connection) { setStatus('Choose a model connection to start chatting.'); setView('settings'); return; }

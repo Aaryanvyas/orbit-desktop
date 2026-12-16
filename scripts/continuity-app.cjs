@@ -146,6 +146,20 @@ async function check(win) {
     await until("document.querySelector('.palette-list [role=option]')?.textContent === 'Example edits'", 'saved session picker');
     await click('.palette-list [role=option]');
     await until("document.querySelector('.chat-history-title[aria-current=page]')?.textContent === 'Example edits'", 'return to original');
+
+    // Don't send an earlier preview if the command file changed before submission.
+    const commands = join(profile, 'sample', '.orbit', 'commands');
+    await mkdir(commands, { recursive: true });
+    const digest = join(commands, 'digest.md');
+    await writeFile(digest, 'Summarize the notes.');
+    await run("document.querySelector('#message-box').focus()");
+    await contents.insertText('/digest');
+    await until("document.querySelector('#composer-menu')?.textContent.includes('Summarize the notes.')", 'project command preview');
+    await writeFile(digest, 'List the headings.');
+    await click('button[aria-label="Send message"]');
+    await until("document.querySelector('.composer-wrap [role=alert]')?.textContent.includes('command changed')", 'changed command warning');
+    assert.equal(await run("document.getElementById('message-box').value"), '/digest');
+    console.log('Changed project command kept the original draft.');
     return win.close();
   }
   if (stage === 'stall') {
