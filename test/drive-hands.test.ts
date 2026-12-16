@@ -10,7 +10,7 @@ vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
 afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
 
 const button: Control = { id: 1, x: 0, y: 0, width: 32, height: 50, label: 'Plus', kind: 'button', focused: false };
-const reading: Reading = { app: 'Calculator', controls: [button] };
+const reading: Reading = { app: 'Calculator', exe: 'CalculatorApp.exe', controls: [button] };
 const click = parseAction('click 1');
 
 it('only skips review for narrowly classified controls and refuses credential fields', () => {
@@ -23,9 +23,11 @@ it('only skips review for narrowly classified controls and refuses credential fi
     expect(() => review({ ...reading, controls }, click, false)).toThrow();
   const type = parseAction('type 1 "Hello"');
   expect(() => review(reading, type, false)).toThrow();
-  const editor: Control = { ...button, kind: 'editor', label: 'Document' };
-  expect(() => review({ app: 'Notepad', controls: [editor] }, type, false)).toThrow();
-  expect(review({ app: 'Notepad', controls: [{ ...editor, focused: true }] }, type, false).ask).toBe(true);
+  const editor: Control = { ...button, kind: 'document', label: 'Text editor' };
+  const notepad = { app: 'Notepad', exe: 'Notepad.exe' };
+  expect(() => review({ ...notepad, controls: [editor] }, type, false)).toThrow();
+  expect(review({ ...notepad, controls: [{ ...editor, focused: true }] }, type, false).ask).toBe(true);
+  expect(() => review({ ...reading, controls: [{ ...button, hidden: true }] }, click, false)).toThrow();
 });
 
 async function fixture() {
@@ -36,7 +38,7 @@ async function fixture() {
   const port = openScreen(true, controller.signal, () => controller.abort(), 'Calculator', false);
   const read = port.read(false);
   const { id: _id, ...item } = button;
-  child.stdout.write(JSON.stringify({ app: 'Calculator', items: [item],
+  child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item],
     png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS9kAAAAASUVORK5CYII=' }) + '\n');
   await read;
   return { port, child, controller };

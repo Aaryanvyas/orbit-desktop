@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
 import { quickDefault, quickOptions } from '../quick-ask';
 import { continuityOptions } from './continuity';
+import { driveApps } from './drive/apps';
 import { defaultContinuity, maxQueued } from '../shared';
 import { artifactEdits } from '../artifact-edits';
 import { validTodos } from '../todos';
@@ -178,6 +179,7 @@ export function decodeHistory(raw: string): DecodedHistory {
   const continuity = continuityOptions(parsed.continuity);
   if (Object.hasOwn(parsed, 'continuity') && !continuity) problem.settingsReset = true;
   data.continuity = continuity ?? defaultContinuity;
+  if (Object.hasOwn(parsed, 'driveApps')) data.driveApps = driveApps(parsed.driveApps);
   if (parsed.externalPolicy) data.externalPolicy = optionsFor({ policy: parsed.externalPolicy }).policy;
   const quick = quickOptions(parsed.quickAsk);
   if (Object.hasOwn(parsed, 'quickAsk') && !quick) problem.settingsReset = true;

@@ -23,6 +23,7 @@ import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from '.
 import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
+import { driveApps } from './drive/apps';
 import { PushToTalk } from './drive/voice';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
@@ -130,7 +131,7 @@ let quickNotice: string | undefined;
 let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
-const drive = new DriveSession();
+const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps));
 const talk = new PushToTalk();
 function disableDrive() {
   talk.discard();
@@ -1143,6 +1144,11 @@ function handleIpc() {
     else disableDrive();
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); });
+  channel('driveApps', async value => {
+    state.driveApps = driveApps(value);
+    await persist();
+    return state.driveApps;
+  });
   channel('driveVoice', async (action, model) => {
     if (action === 'discard') { talk.discard(); return ''; }
     const connection = state.connections.find(item => item.id === state.activeConnection);

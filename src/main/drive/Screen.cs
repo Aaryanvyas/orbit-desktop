@@ -51,11 +51,13 @@ internal static partial class Drive {
     [DllImport("user32")] static extern IntPtr GetAncestor(IntPtr window, uint flags);
     [DllImport("user32")] static extern bool SetProcessDpiAwarenessContext(IntPtr mode);
     [DllImport("user32")] static extern bool GetWindowDisplayAffinity(IntPtr window, out uint affinity);
+    [DllImport("user32", CharSet = CharSet.Unicode)]
+    static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string className, string title);
     static readonly JavaScriptSerializer Json = new JavaScriptSerializer();
     static Indicator indicator;
     static IntPtr window;
-    static int pid;
-    static string app;
+    static int pid, framePid;
+    static string app, exe;
     static string requestedApp;
     static bool preview;
 
@@ -73,22 +75,47 @@ internal static partial class Drive {
         try { Require(DefaultDesktop(input) && DefaultDesktop(GetThreadDesktop(GetCurrentThreadId()))); }
         finally { if (input != IntPtr.Zero) CloseDesktop(input); }
     }
-    static string Identify(int id) {
-        using (var process = Process.GetProcessById(id)) {
-            string path = process.MainModule.FileName;
-            string store = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "WindowsApps");
-            foreach (var pair in new [] {
-                new [] { "Notepad", "WindowsNotepad", "Notepad.exe" },
-                new [] { "Paint", "Paint", "mspaint.exe" },
-                new [] { "Calculator", "WindowsCalculator", "CalculatorApp.exe" }
-            }) {
-                if (String.Equals(path, Path.Combine(Environment.SystemDirectory, pair[2]), StringComparison.OrdinalIgnoreCase)
-                    || Regex.IsMatch(path, "^" + Regex.Escape(store) + @"\\Microsoft\." + pair[1]
-                        + @"_[^\\]+_8wekyb3d8bbwe\\(?:[^\\]+\\)?" + Regex.Escape(pair[2]) + "$", RegexOptions.IgnoreCase))
-                    return pair[0];
-            }
+    // Shells, system tools, sign-in and permission prompts, password managers, remote sessions and
+    // Orbit itself. Matches neverDriven in apps.ts. Refused before a single control is read.
+    static readonly HashSet<string> Never = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
+        "cmd","powershell","pwsh","WindowsTerminal","wt","OpenConsole","conhost","regedit","mmc","taskmgr",
+        "consent","LogonUI","LockApp","CredentialUIBroker","SecHealthUI","SecurityHealthHost",
+        "UserAccountControlSettings","KeePass","KeePassXC","1Password","Bitwarden","Dashlane","LastPass","Enpass",
+        "mstsc","msrdc","Orbit","OrbitDrive","electron"
+    };
+    static readonly Dictionary<string, string> Friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
+        {"CalculatorApp","Calculator"}, {"Notepad","Notepad"}, {"mspaint","Paint"}, {"explorer","File Explorer"},
+        {"SystemSettings","Settings"}, {"msedge","Microsoft Edge"}, {"chrome","Google Chrome"}, {"firefox","Firefox"},
+        {"WINWORD","Word"}, {"EXCEL","Excel"}, {"POWERPNT","PowerPoint"}, {"OUTLOOK","Outlook"}, {"olk","Outlook"}
+    };
+    internal static string SafeName(string text) {
+        string clean = Regex.Replace(text ?? "", @"[^\p{L}\p{N} _.()&+-]", "").Trim();
+        return clean.Length > 60 ? clean.Substring(0, 60).Trim() : clean;
+    }
+    // Store apps draw inside ApplicationFrameHost. Their controls belong to the CoreWindow child's process.
+    static int ContentProcess(IntPtr frame, int owner) {
+        using (var process = Process.GetProcessById(owner))
+            if (!String.Equals(Path.GetFileName(process.MainModule.FileName), "ApplicationFrameHost.exe", StringComparison.OrdinalIgnoreCase))
+                return owner;
+        for (IntPtr child = FindWindowEx(frame, IntPtr.Zero, "Windows.UI.Core.CoreWindow", null); child != IntPtr.Zero;
+             child = FindWindowEx(frame, child, "Windows.UI.Core.CoreWindow", null)) {
+            int id;
+            if (GetWindowThreadProcessId(child, out id) != 0 && id != owner) return id;
         }
         throw new InvalidOperationException();
+    }
+    // Returns the display name and the program file. Elevated or protected processes throw here.
+    static string[] Identify(int id) {
+        using (var process = Process.GetProcessById(id)) {
+            var module = process.MainModule;
+            string file = Path.GetFileName(module.FileName), stem = Path.GetFileNameWithoutExtension(file);
+            Require(!Never.Contains(stem) && SafeName(file) == file && file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase));
+            string name;
+            if (!Friendly.TryGetValue(stem, out name)) name = SafeName(module.FileVersionInfo.FileDescription);
+            if (name.Length == 0) name = SafeName(stem);
+            Require(name.Length > 0);
+            return new [] { name, file };
+        }
     }
     static void CheckWindow() {
         Require(!paused && IsWindowVisible(indicatorHandle));
@@ -96,8 +123,8 @@ internal static partial class Drive {
         uint affinity;
         int current;
         Require(window != IntPtr.Zero && window == GetForegroundWindow()
-            && GetWindowThreadProcessId(window, out current) != 0 && current == pid
-            && GetWindow(window, 4) == IntPtr.Zero && Identify(current) == app
+            && GetWindowThreadProcessId(window, out current) != 0 && current == framePid
+            && GetWindow(window, 4) == IntPtr.Zero && Identify(pid)[1] == exe
             && GetWindowDisplayAffinity(window, out affinity) && affinity == 0);
     }
 
@@ -105,48 +132,72 @@ internal static partial class Drive {
         public string kind, label;
         public int x, y, width, height;
         public bool focused;
-        internal string identity;
+        internal string identity, type;
         internal Point Center { get { return new Point(x + width / 2, y + height / 2); } }
     }
-    static readonly HashSet<string> Labels = new HashSet<string>(StringComparer.OrdinalIgnoreCase) {
-        "Zero","One","Two","Three","Four","Five","Six","Seven","Eight","Nine",
-        "Plus","Minus","Multiply by","Divide by","Equals","Clear","Clear entry","Backspace",
-        "Decimal separator","Percent","Square","Square root","Negate","History","Memory",
-        "Zoom in","Zoom out","Brushes","Eraser","Pencil","Fill","Text","Undo","Redo",
-        "Find","Next","Previous","Select all","New tab","Delete","Send","Pay","Sign in"
-    };
+    internal const int MaxItems = 150;
+    internal static string Kind(ControlType t) {
+        if (t == ControlType.Button || t == ControlType.SplitButton) return "button";
+        if (t == ControlType.Hyperlink) return "link";
+        if (t == ControlType.MenuItem) return "menu item";
+        if (t == ControlType.TabItem) return "tab";
+        if (t == ControlType.ListItem || t == ControlType.DataItem) return "list item";
+        if (t == ControlType.TreeItem) return "tree item";
+        if (t == ControlType.CheckBox) return "checkbox";
+        if (t == ControlType.RadioButton) return "radio button";
+        if (t == ControlType.ComboBox) return "combo box";
+        if (t == ControlType.Edit) return "text field";
+        if (t == ControlType.Document) return "document";
+        return null;
+    }
+    internal static bool Editor(Target t) { return t.kind == "text field" || t.kind == "document"; }
+    // Control names only. Orbit cleans them again and hides anything that looks private.
+    // Values, document text, help text, selection and window titles are never read.
+    internal static string Label(string name) {
+        string text = Regex.Replace(name ?? "", @"\s+", " ").Trim();
+        return text.Length > 100 ? text.Substring(0, 100) : text;
+    }
     static void Visit(AutomationElement e, List<Target> items, int depth, ref int count) {
-        Require(++count <= 600 && depth <= 32 && !e.Current.IsPassword);
-        var type = e.Current.ControlType;
-        Require(type != ControlType.Window || depth == 0);
-        if (e.Current.IsOffscreen) return;
-        bool editor = type == ControlType.Document || type == ControlType.Edit;
-        bool button = type == ControlType.Button;
-        if (editor || button) {
-            if (!e.Current.IsEnabled || e.Current.ProcessId != pid) return;
-            // Never read edit names, values, document text, titles, help text or selection.
-            string label = button ? e.Current.Name : "Document";
-            if (button && !Labels.Contains(label)) return;
-            if (editor && (app != "Notepad" || !Regex.IsMatch(e.Current.ClassName, "^(RichEditD2DPT|RichEditD2D|Edit)$"))) return;
-            var r = e.Current.BoundingRectangle;
-            if (r.IsEmpty || r.Width < 6 || r.Height < 6 || r.Width > 16384 || r.Height > 16384) return;
-            var target = new Target { kind = button ? "button" : "editor", label = label,
-                x = (int)r.X, y = (int)r.Y, width = (int)r.Width, height = (int)r.Height,
-                focused = e.Current.HasKeyboardFocus, identity = String.Join(",", e.GetRuntimeId()) };
-            if (GetAncestor(WindowFromPoint(target.Center), 2) == window) items.Add(target);
-            return;
-        }
+        if (++count > 1000 || depth > 40 || items.Count >= MaxItems) return;
+        var current = e.Current;
+        Require(!current.IsPassword);
+        var type = current.ControlType;
+        // Nested windows are other surfaces, such as dialogs or embedded processes. Leave them out.
+        if ((type == ControlType.Window && depth > 0) || current.IsOffscreen) return;
         if (type == ControlType.Text || type == ControlType.Image) return;
+        string kind = Kind(type);
+        if (kind != null && current.IsEnabled && current.ProcessId == pid) {
+            var r = current.BoundingRectangle;
+            if (!r.IsEmpty && r.Width >= 6 && r.Height >= 6 && r.Width <= 16384 && r.Height <= 16384) {
+                var target = new Target { kind = kind, label = Label(current.Name), type = type.ProgrammaticName,
+                    x = (int)r.X, y = (int)r.Y, width = (int)r.Width, height = (int)r.Height,
+                    focused = current.HasKeyboardFocus, identity = String.Join(",", e.GetRuntimeId()) };
+                if (GetAncestor(WindowFromPoint(target.Center), 2) == window) items.Add(target);
+            }
+        }
+        // Lists, trees, menus, tabs, panes and documents (web pages) hold more controls. Other controls are leaves.
+        if (kind != null && kind != "document" && kind != "list item" && kind != "tree item" && kind != "menu item" && kind != "tab")
+            return;
         var walker = TreeWalker.ControlViewWalker;
         for (var child = walker.GetFirstChild(e); child != null; child = walker.GetNextSibling(child))
             Visit(child, items, depth + 1, ref count);
+    }
+    // The point may land on a label or icon inside the target. Walk up a few levels to the target itself,
+    // but stop at any other control: then the click would land on something else.
+    internal static AutomationElement Owner(AutomationElement hit, string identity) {
+        var walker = TreeWalker.ControlViewWalker;
+        for (int level = 0; hit != null && level < 6; level++, hit = walker.GetParent(hit)) {
+            if (String.Join(",", hit.GetRuntimeId()) == identity) return hit;
+            if (Kind(hit.Current.ControlType) != null) return null;
+        }
+        return null;
     }
     static List<Target> Inspect() {
         CheckWindow();
         var items = new List<Target>();
         int count = 0;
         Visit(AutomationElement.FromHandle(window), items, 0, ref count);
-        Require(items.Count > 0 && items.Count <= 100);
+        Require(items.Count > 0 && items.Count <= MaxItems);
         CheckWindow();
         return items;
     }
@@ -163,8 +214,8 @@ internal static partial class Drive {
         foreach (var p in new [] { t.Center, new Point(x,y), new Point(x+w-1,y),
                                    new Point(x,y+h-1), new Point(x+w-1,y+h-1) })
             Require(GetAncestor(WindowFromPoint(p), 2) == window);
-        var hit = AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y));
-        Require(!hit.Current.IsPassword && hit.Current.ProcessId == pid
+        var hit = Owner(AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y)), t.identity);
+        Require(hit != null && !hit.Current.IsPassword && hit.Current.ProcessId == pid
             && String.Join(",", hit.GetRuntimeId()) == t.identity);
         using (var patch = new Bitmap(w, h))
         using (var capture = Graphics.FromImage(patch)) {
@@ -209,16 +260,20 @@ internal static partial class Drive {
         if (window == IntPtr.Zero) {
             Desktop();
             window = GetForegroundWindow();
-            Require(GetWindowThreadProcessId(window, out pid) != 0);
-            app = Identify(pid);
-            Require(app == requestedApp);
+            Require(window != IntPtr.Zero && GetWindowThreadProcessId(window, out framePid) != 0);
+            pid = ContentProcess(window, framePid);
+            var identity = Identify(pid);
+            app = identity[0];
+            exe = identity[1];
+            Require(requestedApp == "any" || String.Equals(requestedApp, app, StringComparison.OrdinalIgnoreCase)
+                || String.Equals(requestedApp, Path.GetFileNameWithoutExtension(exe), StringComparison.OrdinalIgnoreCase));
         }
         var items = Inspect();
         string before = Fingerprint(items);
         string png = image ? Frame(items, Screen.FromHandle(window).Bounds, Sample) : "";
         Require(before == Fingerprint(Inspect()) && !paused);
         snapshot = before;
-        Emit(new { app, items, png });
+        Emit(new { app, exe, items, png });
     }
     static void Emit(object message) {
         lock (Json) { Console.WriteLine(Json.Serialize(message)); Console.Out.Flush(); }
@@ -248,7 +303,7 @@ internal static partial class Drive {
             Desktop();
             Require(SetProcessDpiAwarenessContext(new IntPtr(-4)));
             indicator = new Indicator();
-            indicator.Status.Text = "Orbit Drive   /   Screen on   /   " + requestedApp
+            indicator.Status.Text = "Orbit Drive   /   Screen on   /   " + (requestedApp == "any" ? "App behind Orbit" : requestedApp)
                 + (preview ? "   /   Dry-run" : "") + "\nMove to pause   /   Esc twice to stop";
             var watch = new System.Windows.Forms.Timer { Interval = 150 };
             watch.Tick += delegate {

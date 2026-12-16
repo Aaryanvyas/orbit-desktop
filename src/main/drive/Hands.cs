@@ -129,20 +129,34 @@ internal static partial class Drive {
     }
 
     static readonly Dictionary<string, ushort> Navigation = new Dictionary<string, ushort> {
-        {"Left",37}, {"Right",39}, {"Up",38}, {"Down",40}, {"Home",36}, {"End",35}
+        {"Left",37}, {"Right",39}, {"Up",38}, {"Down",40}, {"Home",36}, {"End",35},
+        {"PageUp",33}, {"PageDown",34}, {"Tab",9}, {"Enter",13}
     };
-    static bool Automatic(string op, Target t) {
-        if (op == "scroll" || op == "press") return t.kind == "editor" && t.focused && app == "Notepad";
-        return op == "click" && t.kind == "button" && app == "Calculator"
-            && Regex.IsMatch(t.label, "^(Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|Equals|Decimal separator|Percent)$");
+    // The same rules as autoClick and review in gate.ts. Anything not listed waits for F8.
+    static readonly Regex Risky = new Regex(@"\b(?:send|pay|buy|purchase|order|checkout|check out|delete|remove|erase|format|discard|clear|reset|sign|log ?in|log ?out|submit|post|publish|share|accept|agree|allow|grant|approve|confirm|install|uninstall|transfer|close|quit|exit|save|overwrite|replace|move|rename|upload|download|run|open|empty|restore|undo|redo|reply)\b", RegexOptions.IgnoreCase);
+    static readonly HashSet<string> Moves = new HashSet<string> {
+        "back", "forward", "next", "previous", "zoom in", "zoom out", "expand", "collapse",
+        "show more", "more", "scroll up", "scroll down", "page up", "page down"
+    };
+    internal static bool Automatic(string op, Target t, string arg = "") {
+        if (op == "scroll") return true;
+        if (op == "press") return Editor(t) && t.focused && arg != "Tab" && arg != "Enter" && Navigation.ContainsKey(arg);
+        if (op != "click") return false;
+        if (app == "Calculator" && t.kind == "button"
+            && Regex.IsMatch(t.label, "^(Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|Equals|Decimal separator|Percent)$"))
+            return true;
+        string label = t.label.Trim().ToLowerInvariant();
+        if (Risky.IsMatch(label) && !Moves.Contains(label)) return false;
+        if (t.kind == "tab" || t.kind == "tree item") return true;
+        return t.kind == "button" && Moves.Contains(label);
     }
     static void Hit(Target t, bool focus) {
         var e = focus ? AutomationElement.FocusedElement
-            : AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y));
+            : Owner(AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y)), t.identity);
         Require(e != null && e.Current.ProcessId == pid && !e.Current.IsPassword && e.Current.IsEnabled
             && !e.Current.IsOffscreen && String.Join(",", e.GetRuntimeId()) == t.identity);
-        if (t.kind == "button") Require(e.Current.ControlType == ControlType.Button && e.Current.Name == t.label);
-        else Require(e.Current.ControlType == ControlType.Edit || e.Current.ControlType == ControlType.Document);
+        Require(e.Current.ControlType.ProgrammaticName == t.type && Label(e.Current.Name) == t.label);
+        if (focus) Require(Editor(t));
     }
     static void Inject(Target t, bool focus, params Input[] events) {
         Require(!paused);
@@ -188,12 +202,11 @@ internal static partial class Drive {
         } else {
             Require(id <= items.Count);
             var item = items[id - 1];
-            bool editor = app == "Notepad" && item.kind == "editor" && item.focused;
-            Require((op == "click" && arg == "") || (editor && (
+            bool editor = Editor(item) && item.focused;
+            Require((op == "click" && arg == "") || (op == "scroll" && Regex.IsMatch(arg, @"^-?[1-5]\z")) || (editor && (
                 (op == "type" && Regex.IsMatch(arg, "^\"[a-zA-Z0-9 .,?!'()-]{1,64}\"\\z"))
-                || (op == "press" && Navigation.ContainsKey(arg))
-                || (op == "scroll" && Regex.IsMatch(arg, @"^-?[1-5]\z")))));
-            if (ask || !Automatic(op, item)) Review(op + " #" + id + " " + item.label + " " + arg);
+                || (op == "press" && Navigation.ContainsKey(arg)))));
+            if (ask || !Automatic(op, item, arg)) Review(op + " #" + id + " " + item.kind + " " + item.label + " " + arg);
             Require(Fingerprint(Inspect()) == snapshot);
             if (op == "type") {
                 foreach (char c in arg.Substring(1, arg.Length - 2)) KeyPair(item, 0, c, 4);

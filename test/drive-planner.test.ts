@@ -5,19 +5,20 @@ import { providerBinding } from '../src/main/provider';
 import type { Connection } from '../src/shared';
 
 const local: Connection = { kind: 'ollama', id: 'fixture', name: 'Test', url: '', model: 'test' };
-const screen: Reading = { app: 'Calculator', controls: [
+const screen: Reading = { app: 'Calculator', exe: 'CalculatorApp.exe', controls: [
   { id: 1, kind: 'button', label: 'Plus', focused: false, x: 0, y: 0, width: 24, height: 24 },
 ] };
 afterEach(() => { vi.restoreAllMocks(); });
 
 it('round trips a single canonical instruction, including split Windows line endings', () => {
-  for (const line of ['click 1', 'type 3 "Hello there"', 'press 4 End', 'scroll 5 -2', 'wait 300', 'done'])
+  for (const line of ['click 1', 'click 150', 'type 3 "Hello there"', 'press 4 End', 'press 2 PageDown', 'press 2 Enter',
+    'scroll 5 -2', 'wait 300', 'done'])
     expect(describe(parseAction(line + '\r\n'))).toBe(line);
 });
 
 it('never recovers a prefix, a chord, a shell command or a second instruction', () => {
-  for (const bad of ['', 'done\n\n', 'click 1\nclick 2', 'click 01', 'click 101', 'click 1 ', ' click 1',
-    'click 1 2', 'click 0', 'press 1 Enter', 'press 1 Control+V', 'press 1 Win+R', 'scroll 1 0',
+  for (const bad of ['', 'done\n\n', 'click 1\nclick 2', 'click 01', 'click 1 ', ' click 1',
+    'click 1 2', 'click 0', 'click 151', 'press 1 Escape', 'press 1 enter', 'press 1 Control+V', 'press 1 Win+R', 'scroll 1 0',
     'scroll 1 6', 'wait 1', 'wait 3001', 'type 1 "hello\\n"', 'type 1 "cmd"', 'type 1 "password"',
     'type 1 "hello";', 'type 1 "ok\u202e"', 'done\u0000', 'shell', 'Click 1', 'done followed by text'])
     expect(() => parseAction(bad)).toThrow();
