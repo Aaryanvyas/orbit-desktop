@@ -1,0 +1,116 @@
+using System;
+using System.IO;
+using System.Runtime.InteropServices;
+using System.Security.Principal;
+using System.Speech.AudioFormat;
+using System.Speech.Recognition;
+using System.Threading;
+
+internal static partial class Drive {
+    [StructLayout(LayoutKind.Sequential, Pack = 2)]
+    struct WaveFormat {
+        public ushort encoding, channels;
+        public uint rate, bytesPerSecond;
+        public ushort alignment, bits, extra;
+    }
+    [StructLayout(LayoutKind.Sequential)]
+    struct WaveHeader {
+        public IntPtr data;
+        public uint length, recorded;
+        public IntPtr user;
+        public uint flags, loops;
+        public IntPtr next, reserved;
+    }
+    [DllImport("winmm")] static extern uint waveInOpen(out IntPtr device, uint index, ref WaveFormat format,
+        IntPtr callback, IntPtr instance, uint flags);
+    [DllImport("winmm")] static extern uint waveInPrepareHeader(IntPtr device, IntPtr header, uint size);
+    [DllImport("winmm")] static extern uint waveInAddBuffer(IntPtr device, IntPtr header, uint size);
+    [DllImport("winmm")] static extern uint waveInStart(IntPtr device);
+    [DllImport("winmm")] static extern uint waveInReset(IntPtr device);
+    [DllImport("winmm")] static extern uint waveInUnprepareHeader(IntPtr device, IntPtr header, uint size);
+    [DllImport("winmm")] static extern uint waveInClose(IntPtr device);
+
+    // Stop the device at release, before recognition. The driver writes into a
+    // single pinned buffer that cannot grow past twelve seconds of mono PCM.
+    static int Record(byte[] pcm) {
+        var format = new WaveFormat { encoding = 1, channels = 1, rate = 16000,
+            bytesPerSecond = 32000, alignment = 2, bits = 16 };
+        uint size = (uint)Marshal.SizeOf(typeof(WaveHeader));
+        var samples = GCHandle.Alloc(pcm, GCHandleType.Pinned);
+        var header = new [] { new WaveHeader { data = samples.AddrOfPinnedObject(), length = (uint)pcm.Length } };
+        var handle = GCHandle.Alloc(header, GCHandleType.Pinned);
+        IntPtr address = handle.AddrOfPinnedObject(), device;
+        try {
+            Desktop();
+            Require(waveInOpen(out device, UInt32.MaxValue, ref format, IntPtr.Zero, IntPtr.Zero, 0) == 0);
+            bool prepared = false;
+            try {
+                prepared = waveInPrepareHeader(device, address, size) == 0;
+                Require(prepared && waveInAddBuffer(device, address, size) == 0);
+                Desktop();
+                Require(waveInStart(device) == 0);
+                Emit(new { listening = true });
+                Require(Console.ReadLine() == "release");
+            } finally {
+                if (waveInReset(device) != 0) Environment.Exit(1);
+                if (prepared && waveInUnprepareHeader(device, address, size) != 0) Environment.Exit(1);
+                Require(waveInClose(device) == 0);
+            }
+            int length = checked((int)header[0].recorded);
+            Require(length > 0 && length < pcm.Length && length % 2 == 0);
+            return length;
+        } finally { handle.Free(); samples.Free(); }
+    }
+
+    // Only an accepted single utterance is eligible for local review.
+    // No file-backed input, raw microphone stream or recognition log.
+    static void Talk() {
+        Require(Console.IsInputRedirected && Console.IsOutputRedirected);
+        Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
+        Desktop();
+        using (var recognizer = new SpeechRecognitionEngine())
+        using (var done = new ManualResetEventSlim()) {
+            recognizer.LoadGrammar(new DictationGrammar());
+            RecognitionResult result = null;
+            int accepted = 0;
+            bool rejected = false;
+            recognizer.SpeechRecognized += delegate(object sender, SpeechRecognizedEventArgs args) {
+                result = args.Result;
+                accepted++;
+            };
+            recognizer.SpeechRecognitionRejected += delegate { rejected = true; };
+            recognizer.RecognizeCompleted += delegate(object sender, RecognizeCompletedEventArgs args) {
+                if (args.Error != null || args.Cancelled) rejected = true;
+                done.Set();
+            };
+            Emit(new { ready = true });
+            Require(Console.ReadLine() == "hold");
+            var pcm = new byte[32000 * 12];
+            try {
+                int length;
+                using (var guard = new Timer(delegate {
+                    try { Desktop(); } catch { Environment.Exit(1); }
+                }, null, 100, 100))
+                using (var limit = new Timer(delegate { Environment.Exit(1); }, null, 12000, Timeout.Infinite))
+                    length = Record(pcm);
+                using (var source = new MemoryStream(pcm, 0, length, false)) {
+                    recognizer.SetInputToAudioStream(source,
+                        new SpeechAudioFormatInfo(16000, AudioBitsPerSample.Sixteen, AudioChannel.Mono));
+                    recognizer.RecognizeAsync(RecognizeMode.Multiple);
+                    Require(done.Wait(5000));
+                    recognizer.SetInputToNull();
+                }
+            } finally { Array.Clear(pcm, 0, pcm.Length); }
+            Desktop();
+            Require(!rejected && accepted == 1 && result != null && result.Audio != null
+                && result.Confidence >= 0.65 && result.Text.Length <= 240
+                && result.Audio.Duration.TotalSeconds <= 12);
+            using (var audio = new MemoryStream()) {
+                result.Audio.WriteToWaveStream(audio);
+                Require(audio.Length > 44 && audio.Length <= 768000);
+                Emit(new { text = result.Text, wav = Convert.ToBase64String(audio.GetBuffer(), 0, (int)audio.Length) });
+                Array.Clear(audio.GetBuffer(), 0, (int)audio.Length);
+            }
+        }
+    }
+}

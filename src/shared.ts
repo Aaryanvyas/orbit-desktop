@@ -309,6 +309,7 @@ export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
+  driveVoice(action: 'hold' | 'release' | 'discard' | 'send', model?: string): Promise<Reply<string>>;
   showHistoryFile(): Promise<Reply<void>>;
   quickPreferences(options: QuickOptions): Promise<Reply<{ options: QuickOptions; notice?: string }>>;
   quickInfo(): Promise<Reply<QuickInfo>>;

@@ -25,8 +25,13 @@
    prompts for every operation. Drive still gates risky steps. Masked images are opt-in. Each start
    lasts up to two minutes or 12 steps. A mismatch or interruption requires a new explicit start.
 
-Local Windows checks use synthetic pixels, actions and provider responses. Live desktop input, capture
-and hosted providers have not been exercised.
+5. Push-to-talk in Drive uses Windows speech recognition to check a single short phrase locally.
+   Hold the button or Space, release, review, then explicitly send audio to the configured transcription
+   endpoint. The result is editable and requires a separate Start. No automatic provider fallback.
+   Text-only screen sessions skip pixel sampling. See [Drive usage and gaps](docs/DRIVE.md).
+
+Local Windows checks use synthetic pixels, actions, microphone events and provider responses. Live
+desktop input, screen capture, microphone hardware and hosted providers have not been exercised.
 
 Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
 after the previous PR passes CI and merges.
