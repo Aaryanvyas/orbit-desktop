@@ -44,20 +44,33 @@ export class DriveCompanion {
     return window;
   }
 
-  private place(window: BrowserWindow) {
+  private place(window: BrowserWindow, avoid?: Electron.Point) {
     const area = screen.getPrimaryDisplay().workArea;
-    window.setBounds({ x: area.x + area.width - width - 16, y: area.y + area.height - height - 16, width, height });
+    const current = window.isVisible() ? window.getBounds() :
+      { x: area.x + area.width - width - 16, y: area.y + area.height - height - 16, width, height };
+    if (avoid) {
+      // Only the overlay uses DIPs. Never round-trip an input target through Electron.
+      const point = screen.screenToDipPoint(avoid);
+      if (point.x >= current.x - 12 && point.x < current.x + current.width + 12 &&
+          point.y >= current.y - 12 && point.y < current.y + current.height + 12) {
+        this.hover(false);
+        current.x = point.x < area.x + area.width / 2 ? area.x + area.width - width - 16 : area.x + 16;
+        current.y = point.y < area.y + area.height / 2 ? area.y + area.height - height - 16 : area.y + 16;
+      }
+    }
+    window.setBounds(current);
   }
 
   /** Called for each Drive change. Shows the window on the first one and closes it a while after the end. */
-  update(view: DriveView) {
+  update(view: DriveView, avoid?: Electron.Point) {
     this.latest = view;
     clearTimeout(this.hideTimer);
     const window = this.window && !this.window.isDestroyed() ? this.window : this.create();
+    if (avoid || !window.isVisible()) this.place(window, avoid);
     void this.loading?.then(() => {
       if (window.isDestroyed() || this.latest !== view) return;
       if (view.state === 'finished' || view.state === 'stopped') this.hover(false);
-      if (!window.isVisible()) { this.place(window); window.showInactive(); }
+      if (!window.isVisible()) window.showInactive();
       window.webContents.send('orbit:driveView', view, this.look());
     }).catch(() => undefined);
     if (view.state === 'finished' || view.state === 'stopped') this.hideTimer = setTimeout(() => this.close(), 6000);

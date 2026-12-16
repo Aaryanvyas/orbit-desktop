@@ -34,6 +34,11 @@ Resume is separate from Pause, stays with the same window and reads it again. Ev
 after Resume asks for F8. The last three completed steps stay visible. Stop and the original
 two-minute limit keep working while paused. Previews and Guide dismiss on takeover.
 
+**Multiple displays:** Window inspection, Guide and pointer input use physical coordinates.
+Only the companion converts a target to display-independent units to move clear. A change
+in monitor bounds ends the current run. The Windows fixture covers 125%, 150% and 200%,
+a negative origin, a seam, gaps and a window spanning two displays.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.
