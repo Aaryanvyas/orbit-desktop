@@ -58,7 +58,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
     setBusy(true);
     setNotice('Screen session active. Move to pause or press Esc twice to stop.');
     try {
-      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision });
+      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision: mode === 'semantic' ? false : vision });
       setNotice(result.ok ? result.value : result.error);
     } finally { setBusy(false); }
   }
@@ -78,27 +78,31 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
     <label className="checkbox"><input type="checkbox" role="switch" checked={enabled}
       onChange={event => void toggle(event.target.checked)}/> Enable Drive until I leave Settings</label>
     {enabled && <>
-      <p className="muted">Open the app you want directly behind Orbit. Start minimizes Orbit and sends your request and
-        the app's numbered buttons, links, tabs and fields (never their contents) to {connection ? connection.name + ' · ' + connection.model : 'the selected model'}.
-        Never include passwords or private information.</p>
+      <p className="muted">Open the app you want directly behind Orbit. Start minimizes Orbit.
+        {mode === 'semantic' ? ' Pointer-free checks the named control locally. No model or image is used.'
+          : ' Your request and the window’s numbered controls (never their contents) go to '
+            + (connection ? connection.name + ' · ' + connection.model : 'the selected model') + '.'}
+        {' '}Never include passwords or private information.</p>
       <div className="form-grid">
         <label>Mode<select disabled={busy} value={mode} onChange={event => setMode(event.target.value as DriveRequest['mode'])}>
           <option value="dry">Dry-run</option><option value="guide">Guide</option><option value="ask">Ask each step</option><option value="drive">Drive</option>
+          <option value="semantic">Pointer-free</option>
         </select></label>
         <label className="wide">What should Drive do?<input disabled={busy} value={goal} autoComplete="off" spellCheck={false}
           maxLength={240} placeholder="Click plus" onChange={event => setGoal(event.target.value)}/></label>
       </div>
       {!busy && <TalkButton connection={connection} setGoal={setGoal} setActive={setSpeaking}/>}
-      <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
-        onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
+      {mode !== 'semantic' && <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
+        onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>}
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
         : mode === 'guide' ? 'Mark up to three controls in order. You do the clicking.'
+        : mode === 'semantic' ? 'Name a visible navigation button or tab, such as “Click Back”. F8 uses it without moving the pointer.'
         : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Drive can scroll or follow a simple click you name. Confirm each planned step with F8 or reject it in the corner.'}
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>
-          : <button className="primary" disabled={speaking || !goal.trim() || !connection?.model} onClick={() => void start()}>
-            {mode === 'dry' ? 'Start dry-run' : mode === 'guide' ? 'Show me where' : mode === 'ask' ? 'Start with approvals' : 'Start Drive'}</button>}
+          : <button className="primary" disabled={speaking || !goal.trim() || (mode !== 'semantic' && !connection?.model)} onClick={() => void start()}>
+            {mode === 'dry' ? 'Start dry-run' : mode === 'guide' ? 'Show me where' : mode === 'ask' ? 'Start with approvals' : mode === 'semantic' ? 'Review one control' : 'Start Drive'}</button>}
       </div>
     </>}
     {notice && <p className="muted" role="status">{notice}</p>}

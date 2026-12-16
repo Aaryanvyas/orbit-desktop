@@ -1,6 +1,6 @@
 /** One Drive start. Drive works in the window directly behind Orbit, if the app lists allow it. */
 export interface DriveRequest {
-  mode: 'dry' | 'guide' | 'ask' | 'drive';
+  mode: 'dry' | 'guide' | 'ask' | 'drive' | 'semantic';
   goal: string;
   vision: boolean;
 }

@@ -91,6 +91,25 @@ it.runIf(process.platform === 'win32')('only points once at an inspected target 
   port.close();
 });
 
+it.runIf(process.platform === 'win32')('only sends an asked native action in the pointer-free helper', async () => {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  const port = openScreen(true, new AbortController().signal, vi.fn(), 'any', 'semantic');
+  await expect(port.read(true)).rejects.toThrow();
+  const read = port.read(false);
+  child.stdout.write('{"app":"Calculator","exe":"CalculatorApp.exe"}\n');
+  await Promise.resolve();
+  const { id: _id, ...item } = button;
+  child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item], png: '' }) + '\n');
+  await read;
+  await expect(port.execute({ op: 'scroll', id: 1, ticks: 2 }, false)).rejects.toThrow();
+  const clicked = port.execute(click, false);
+  expect(child.stdin.read().toString()).toBe('identify\nread\nask click 1\n');
+  child.stdout.write('{"executed":true}\n');
+  await clicked;
+  port.close();
+});
+
 it.runIf(process.platform === 'win32')('requires a pause acknowledgement and new observation after Resume', async () => {
   const pause = vi.fn();
   const { port, child } = await fixture(pause);

@@ -1246,9 +1246,9 @@ function handleIpc() {
   channel('driveRun', async request => {
     const owner = window;
     const connection = state.connections.find(item => item.id === state.activeConnection);
-    if (!owner?.isFocused() || fixtureMode || talk.busy || dictationSession !== undefined || !connection?.model)
-      throw new Error('Choose a model and stop voice typing before starting Drive.');
-    const result = await drive.run(request, { ...connection }, (id, binding) => storage.key(id, binding),
+    if (!owner?.isFocused() || fixtureMode || talk.busy || dictationSession !== undefined)
+      throw new Error('Open Drive Settings and stop voice typing before starting Drive.');
+    const result = await drive.run(request, connection && { ...connection }, (id, binding) => storage.key(id, binding),
       () => owner.minimize());
     if (result.startsWith('Dry-run') && !owner.isDestroyed() && owner.isMinimized()) owner.restore();
     return result;

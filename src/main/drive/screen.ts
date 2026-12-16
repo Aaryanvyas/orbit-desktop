@@ -3,7 +3,7 @@ import { spawn } from 'node:child_process';
 import { join } from 'node:path';
 import { driveKinds, isEditor, type DriveApps, type DriveKind } from '../../drive-types';
 import { appAllowed, neverDriven } from './apps';
-import { review } from './gate';
+import { review, reviewSemantic } from './gate';
 import { guideTargets, type GuideMark } from './guide';
 import { driveLimits, privateText, type Action } from './planner';
 
@@ -95,9 +95,10 @@ export class ScreenReader {
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
 export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (reason?: 'pause') => void = () => {},
-  app = 'any', dry: boolean | 'guide' = true, apps: () => DriveApps = () => ({ only: [], never: [] })) {
+  app = 'any', dry: boolean | 'guide' | 'semantic' = true, apps: () => DriveApps = () => ({ only: [], never: [] })) {
   if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
-  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry === 'guide' ? 'guide' : dry ? 'preview' : 'input'], {
+  const preview = dry === true || dry === 'guide';
+  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, typeof dry === 'string' ? dry : dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
   });
   const reader = new ScreenReader();
@@ -138,7 +139,7 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
         const reply = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
         if (reply?.paused === true) {
-          if (dry || paused || Object.keys(reply).length !== 1) return lost();
+          if (preview || paused || Object.keys(reply).length !== 1) return lost();
           clearTimeout(pauseTimeout);
           clearTimeout(timeout);
           paused = true;
@@ -166,19 +167,20 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
   return {
     close,
     pause() {
-      if (dry || closed || paused || signal.aborted) throw invalid();
+      if (preview || closed || paused || signal.aborted) throw invalid();
       current = undefined;
       pauseTimeout = setTimeout(lost, 2500);
       child.stdin.write('pause\n');
     },
     async resume() {
-      if (dry || !paused) throw invalid();
+      if (preview || !paused) throw invalid();
       const reply = await request('resume', 5000);
       if (closed || JSON.stringify(reply) !== '{"resumed":true}') { close(); throw invalid(); }
       paused = false;
     },
     async read(vision: boolean) {
       current = undefined;
+      if (dry === 'semantic' && vision) throw invalid();
       try {
         const identity = reader.identify(await request('identify', 10_000), apps());
         if (closed || paused || signal.aborted) throw invalid();
@@ -203,8 +205,8 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
       if (closed || JSON.stringify(result) !== '{"pointed":true}') { close(); throw invalid(); }
     },
     async execute(action: Action, askEach: boolean) {
-      if (dry || !current || !appAllowed(current, apps()) || action.op === 'done') throw invalid();
-      const step = review(current, action, askEach);
+      if (preview || !current || !appAllowed(current, apps()) || action.op === 'done') throw invalid();
+      const step = dry === 'semantic' ? reviewSemantic(current, action) : review(current, action, askEach);
       current = undefined;
       const result = await request((step.ask ? 'ask ' : 'auto ') + step.line, 35_000);
       if (closed || JSON.stringify(result) !== '{"executed":true}') { close(); throw invalid(); }
