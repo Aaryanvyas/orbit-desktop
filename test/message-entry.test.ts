@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { enteringMessages } from '../src/ui/use-message-entry';
+import { enteringMessages, unpaintedEntries } from '../src/ui/use-message-entry';
 
-const idle = { thread: 'a', sending: false, streaming: false, reply: 'prior' };
+const before = { user: 'question', reply: 'answer' };
+const idle = { thread: 'a', sending: false, streaming: false, ...before };
 const send = { ...idle, pending: 'a', sending: true };
 const stream = { ...send, streaming: true };
-const done = { ...idle, reply: 'answer' };
-const still = { sent: false, stream: false, saved: false };
+const done = { ...idle, user: 'new-question', reply: 'new-answer' };
+const still = { sent: false, stream: false };
+const receipt = { thread: 'a', before, user: true, reply: true };
 
 describe('chat entrances', () => {
-  it('animates only a new send and the first answer frame, never a later token or its saved copy', () => {
+  it('animates only a new send and the first answer frame, never a later token', () => {
     expect(enteringMessages(idle, send)).toEqual({ ...still, sent: true });
     expect(enteringMessages(send, stream)).toEqual({ ...still, stream: true });
     expect(enteringMessages(stream, stream)).toEqual(still);
@@ -16,21 +18,24 @@ describe('chat entrances', () => {
     expect(enteringMessages(done, send)).toEqual({ ...still, sent: true });
   });
 
-  it('allows a complete answer without a streaming frame, but not a failed send or an old answer', () => {
-    expect(enteringMessages(send, done)).toEqual({ ...still, saved: true });
-    expect(enteringMessages(send, idle)).toEqual(still);
-    expect(enteringMessages(send, { ...idle, reply: undefined })).toEqual(still);
-    expect(enteringMessages(idle, done)).toEqual(still);
+  it('passes unplayed entrances to the new saved rows, individually', () => {
+    expect(unpaintedEntries(receipt, done)).toEqual(['new-question', 'new-answer']);
+    expect(unpaintedEntries({ ...receipt, user: false }, done)).toEqual(['new-answer']);
+    expect(unpaintedEntries({ ...receipt, reply: false }, done)).toEqual(['new-question']);
+    expect(unpaintedEntries({ ...receipt, user: false, reply: false }, done)).toEqual([]);
+    expect(unpaintedEntries(receipt, stream)).toEqual([]);
   });
 
-  it('does not replay history, a resumed partial answer, or a request while changing views', () => {
+  it('allows no saved movement on failure, prior history or navigation', () => {
+    expect(unpaintedEntries(receipt, idle)).toEqual([]);
+    expect(unpaintedEntries(receipt, { ...idle, user: undefined, reply: undefined })).toEqual([]);
+    expect(unpaintedEntries(receipt, { ...done, thread: 'b' })).toEqual([]);
+    expect(unpaintedEntries(receipt, { ...done, thread: undefined })).toEqual([]);
     expect(enteringMessages(idle, { ...stream, sending: false })).toEqual(still);
     for (const thread of ['b', undefined]) {
       expect(enteringMessages({ ...send, thread }, send)).toEqual(still);
       expect(enteringMessages({ ...stream, thread }, stream)).toEqual(still);
       expect(enteringMessages(send, { ...stream, thread })).toEqual(still);
-      expect(enteringMessages(send, { ...done, thread })).toEqual(still);
-      expect(enteringMessages({ ...send, thread }, done)).toEqual(still);
     }
   });
 });
