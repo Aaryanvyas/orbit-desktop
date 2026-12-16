@@ -136,7 +136,8 @@ const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
  */
 class TaskBrowser {
   readonly partition = 'orbit-browse-' + randomUUID();
-  readonly session: Electron.Session;
+  // Not named "session": the test runner would mistake a field of that name for the import.
+  readonly profile: Electron.Session;
   readonly tabs: PageSession[] = [];
   current = 0;
   closed = false;
@@ -145,12 +146,12 @@ class TaskBrowser {
   #idle?: NodeJS.Timeout;
 
   constructor(private readonly onClose: () => void) {
-    this.session = session.fromPartition(this.partition, { cache: false });
-    this.session.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
-    this.session.setPermissionCheckHandler(() => false);
-    this.session.setDevicePermissionHandler(() => false);
-    this.session.on('will-download', event => event.preventDefault());
-    this.session.webRequest.onBeforeRequest((details, decide) => {
+    this.profile = session.fromPartition(this.partition, { cache: false });
+    this.profile.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+    this.profile.setPermissionCheckHandler(() => false);
+    this.profile.setDevicePermissionHandler(() => false);
+    this.profile.on('will-download', event => event.preventDefault());
+    this.profile.webRequest.onBeforeRequest((details, decide) => {
       const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
       if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:') && details.webContentsId !== undefined) {
         const pending = this.#pending.get(details.webContentsId) ?? new Set();
@@ -160,9 +161,9 @@ class TaskBrowser {
       decide({ cancel: !allowed });
     });
     const done = (details: { id: number; webContentsId?: number }) => { if (details.webContentsId !== undefined) this.#pending.get(details.webContentsId)?.delete(details.id); };
-    this.session.webRequest.onCompleted(done);
-    this.session.webRequest.onErrorOccurred(done);
-    browseTestHooks.prepare?.(this.session);
+    this.profile.webRequest.onCompleted(done);
+    this.profile.webRequest.onErrorOccurred(done);
+    browseTestHooks.prepare?.(this.profile);
     this.touch();
   }
 
@@ -207,7 +208,7 @@ class TaskBrowser {
     this.closed = true;
     clearTimeout(this.#idle);
     for (const tab of this.tabs.splice(0)) tab.destroy();
-    void this.session.clearStorageData().catch(() => undefined);
+    void this.profile.clearStorageData().catch(() => undefined);
     this.onClose();
   }
 }
