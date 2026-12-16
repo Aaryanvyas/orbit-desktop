@@ -240,6 +240,8 @@ Live checks:
 - **Headless on OpenRouter:** `Orbit --task` with `--provider openrouter` and a DeepSeek model, on a profile whose fleet had no keys, ran on the Settings key and exited 0 with the expected answer.
 - **Ollama:** not installed on this machine, so it was not run.
 
+- Chat review names the pending action, with optional feedback separate from Reject and Approve. Risky commands still require a second explicit decision, with Escape and return focus on cancellation. Very short chat windows give the review more room without hiding its decisions or the composer.
+
 ### December 15
 
 | PR | What |

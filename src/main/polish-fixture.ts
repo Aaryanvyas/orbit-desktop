@@ -159,10 +159,11 @@ export async function checkNarrowApproval(contents: WebContents) {
     review.scrollIntoView({ block: 'end' });
     controls[0].focus({ preventScroll: true });
     await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const top = review.closest('.thread').getBoundingClientRect().top;
     const bottom = composer.getBoundingClientRect().top;
     const fits = element => {
       const bounds = element.getBoundingClientRect();
-      return bounds.left >= 0 && bounds.right <= innerWidth + 1 && bounds.bottom <= bottom && bounds.top >= 0;
+      return bounds.left >= 0 && bounds.right <= innerWidth + 1 && bounds.bottom <= bottom && bounds.top >= top;
     };
     return {
       forced: matchMedia('(forced-colors: active)').matches,

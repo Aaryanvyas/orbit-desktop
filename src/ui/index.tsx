@@ -82,6 +82,7 @@ const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({
 const Palette = lazy(() => import('./palette').then(({ Palette }) => ({ default: Palette })));
 const TaskControls = lazy(() => import('./task-controls').then(({ TaskControls }) => ({ default: TaskControls })));
 const Fleet = lazy(() => import('./fleet').then(({ Fleet }) => ({ default: Fleet })));
+const ApprovalActions = lazy(() => import('./approval-actions').then(({ ApprovalActions }) => ({ default: ApprovalActions })));
 
 const blankData: AppData = { theme: 'dark', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
 const fixture = new URLSearchParams(location.search).get('fixture');
@@ -134,7 +135,7 @@ function App() {
   const [addOpen, setAddOpen] = useState(false);
   const uploadDraft = useUploads();
   const [feedback, setFeedback] = useState<string>();
-  const [riskConfirm, setRiskConfirm] = useState(false);
+  const [riskConfirm, setRiskConfirm] = useState<{ threadId: string; stepId: string }>();
   const [diffOpen, setDiffOpen] = useState(false);
   const [taskDialog, setTaskDialog] = useState<'rename' | 'delete'>();
   const [titleDraft, setTitleDraft] = useState('');
@@ -729,7 +730,7 @@ function App() {
     if (id !== active) uploadDraft.clear(true);
     switchDraft(id);
     setActive(id); setOpenProjectId(undefined); setView('thread'); setStatus(''); setAttachments([]); setFiles(undefined);
-    setPreview(undefined); setFeedback(undefined); setDiffOpen(false); setViewImage(undefined); setCanvas(undefined);
+    setPreview(undefined); setFeedback(undefined); setRiskConfirm(undefined); setDiffOpen(false); setViewImage(undefined); setCanvas(undefined);
     setEditingMessage(undefined);
     setSearchTarget(undefined);
     if (reading) { window.speechSynthesis.cancel(); setReading(undefined); }
@@ -1032,7 +1033,7 @@ function App() {
   }
   async function decideTool(step: ToolStep, approved: boolean, confirmRisk = false) {
     if (!thread || pending) return;
-    setRiskConfirm(false);
+    setRiskConfirm(undefined);
     stream.current.threadId = thread.id;
     stream.current.text = '';
     stream.current.thinking = '';
@@ -1040,7 +1041,8 @@ function App() {
     setCommandOutput('');
     setRunningCommand(approved && step.name === 'run_command');
     setStreamText(''); setPending(thread.id); setStatus('');
-    const result = await window.orbit.decideTool(thread.id, step.id, approved, feedback, confirmRisk);
+    const result = await window.orbit.decideTool(thread.id, step.id, approved, feedback, confirmRisk)
+      .catch(() => ({ ok: false as const, error: 'Orbit could not confirm the decision. Check the task before trying again.' }));
     if (result.ok) record(result.value); else setStatus(result.error);
     if (stream.current.frame) cancelAnimationFrame(stream.current.frame);
     stream.current = { frame: 0, text: '', thinking: '', threadId: '' };
@@ -1539,7 +1541,7 @@ function App() {
               {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div className="user-row" role="article" aria-label="You">
                 <SentAttachments files={outgoingFiles} open={file => void showUpload(file)}/>
                 {outgoing && <div className="user-bubble">{outgoing}</div>}
-              </div>}{runningCommand && <section className="approval"><div className="section-label"><StepStatus state="running"/><div><h2>Command output</h2><p className="path-text">{approval?.params.command}</p></div></div><pre className="command-console scroll">{commandOutput || 'Waiting for output…'}</pre></section>}
+              </div>}{runningCommand && <section className="approval" aria-labelledby="command-output-title"><div className="section-label"><StepStatus state="running"/><div><h2 id="command-output-title">Command output</h2><p className="path-text">{approval?.params.command}</p></div></div>{commandOutput ? <pre className="command-console scroll">{commandOutput}</pre> : <p className="muted" role="status">Waiting for command output…</p>}</section>}
               {!runningCommand || streamText ? <div className="assistant-row" role="article" aria-busy="true"
                 aria-label={thread?.model ?? connection?.model ?? 'Orbit'}>
                 <span className="assistant-marker"><OrbitIndicator writing={Boolean(streamText)}/></span>
@@ -1553,12 +1555,18 @@ function App() {
               </div> : null}</>}
               {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>{step.name === 'run_command' ? 'Command blocked' : 'Tool blocked'}</h2><p>{step.output}</p></div></div>{step.params.command && <pre className="command-console">{step.params.command}</pre>}</section>)}
               {thread?.steps?.filter(step => step.checkpoint).map(step => <details key={step.id} className="tool-output"><summary>{step.output}</summary><button className="secondary" disabled={Boolean(approval) || visiblePending} onClick={() => void restore(step.id)}>Restore to before this step</button></details>)}
-              {planReady && <section className="approval plan-start"><div><h2>Ready to start?</h2><p className="muted">Act follows the permissions in Task controls.</p></div><button className="primary" onClick={() => void startAct()}>Start</button></section>}
-              {approval && !visiblePending && <section className="approval"><div className="section-label"><StepStatus state={approval.status}/><div><h2>{approval.changes ? (approval.name === 'restore' ? 'Restore workspace files' : approval.name === 'edit_file' ? 'Edit a workspace file' : 'Write a workspace file') : approval.name === 'delegate' ? 'Ask ' + approval.params.agent : approval.name === 'browse_page' ? 'Open a web page' : approval.name === 'browser_action' ? (approval.params.action === 'type' ? 'Type on a web page' : approval.params.action === 'select' ? 'Choose on a web page' : 'Click on a web page') : approval.name === 'drive_app' ? (approval.params.preview !== 'no' ? 'Preview a step with Drive' : 'Control an app with Drive') : approval.name.startsWith('mcp__') ? 'Call an external tool' : approval.name === 'run_command' ? (approval.shell ? 'Run a PowerShell command' : 'Run a workspace inspection') : approval.name === 'read_file' ? 'Read a workspace file' : approval.name === 'search_files' ? 'Search the workspace' : 'List workspace files'}</h2><p>{approval.changes ? 'Review the proposed changes before approving' : approval.name === 'delegate' ? approval.params.provider + ' · ' + approval.params.model : approval.name === 'browse_page' ? siteName(approval.params.url) + ' · Opens in a private window with no saved sign-ins' : approval.name === 'browser_action' ? String(approval.params.site ?? 'The open page') + ' · This can send something to the site' : approval.name === 'drive_app' ? 'The window directly behind Orbit · Orbit minimizes while Drive works' : approval.name.startsWith('mcp__') ? approval.params.server + ' · ' + approval.params.tool : approval.name === 'run_command' ? (thread?.workspace ?? '') + (approval.shell ? ' · Runs in the sandbox' : '') : 'Read only'}</p></div></div>
+              {planReady && <section className="approval plan-start" aria-labelledby="review-plan-title"><div><p className="review-step" role="status">Plan ready</p><h2 id="review-plan-title">Ready to start?</h2><p className="muted">Act follows the permissions in Task controls.</p></div><button className="primary" onClick={() => void startAct()}>Start</button></section>}
+              {approval && !visiblePending && <section className="approval review-card" aria-labelledby="review-operation-title">
+                <p className="review-step" role="status">Waiting for your approval</p>
+                <div className="section-label"><div><h2 id="review-operation-title">{approval.changes ? (approval.name === 'restore' ? 'Restore workspace files' : approval.name === 'edit_file' ? 'Edit a workspace file' : 'Write a workspace file') : approval.name === 'delegate' ? 'Ask ' + approval.params.agent : approval.name === 'browse_page' ? 'Open a web page' : approval.name === 'browser_action' ? (approval.params.action === 'type' ? 'Type on a web page' : approval.params.action === 'select' ? 'Choose on a web page' : 'Click on a web page') : approval.name === 'drive_app' ? (approval.params.preview !== 'no' ? 'Preview a step with Drive' : 'Control an app with Drive') : approval.name.startsWith('mcp__') ? 'Call an external tool' : approval.name === 'run_command' ? (approval.shell ? 'Run a PowerShell command' : 'Run a workspace inspection') : approval.name === 'read_file' ? 'Read a workspace file' : approval.name === 'search_files' ? 'Search the workspace' : 'List workspace files'}</h2><p>{approval.changes ? 'Review the proposed changes before approving' : approval.name === 'delegate' ? approval.params.provider + ' · ' + approval.params.model : approval.name === 'browse_page' ? siteName(approval.params.url) + ' · Opens in a private window with no saved sign-ins' : approval.name === 'browser_action' ? String(approval.params.site ?? 'The open page') + ' · This can send something to the site' : approval.name === 'drive_app' ? 'The window directly behind Orbit · Orbit minimizes while Drive works' : approval.name.startsWith('mcp__') ? approval.params.server + ' · ' + approval.params.tool : approval.name === 'run_command' ? (thread?.workspace ?? '') + (approval.shell ? ' · Runs in the sandbox' : '') : 'Read only'}</p></div></div>
                 {approval.changes ? <><ChangePreview changes={approval.changes}/><button className="secondary diff-button" onClick={() => { setFiles(undefined); setPreview(undefined); setCanvas(undefined); setDiffOpen(!diffOpen); }}>{diffOpen ? 'Close review panel' : 'Open review panel'}</button></> : approval.name === 'delegate' ? <pre className="command-console">{approval.params.task}</pre> : approval.name === 'browse_page' ? <p className="path-text">{approval.params.url}</p> : approval.name === 'browser_action' ? <><p className="path-text">{approval.params.label}</p>{(approval.params.action === 'type' || approval.params.action === 'select') && <pre className="command-console">{approval.params.text}</pre>}{approval.params.submit === 'yes' && <p className="muted">Then presses Enter.</p>}</> : approval.name === 'drive_app' ? <><pre className="command-console">{approval.params.goal}</pre><p className="muted">{approval.params.preview !== 'no' ? 'Plans one step without touching the app.' : 'Confirm each click or keystroke with F8 on the PC. Move the mouse to pause, or press Esc twice to stop.'}</p></> : approval.name.startsWith('mcp__') ? <pre className="command-console">{approval.params.arguments}</pre> : approval.name === 'run_command' ? <><pre className="command-console">{approval.params.command}</pre><RiskList risks={approval.risks}/></> : <p className="path-text">{approval.params.path ?? '.'}</p>}{approval.params.pattern && <p className="muted">{approval.params.pattern}</p>}
-                {feedback !== undefined && <label className="feedback">Feedback<input value={feedback} maxLength={2000} onChange={event => setFeedback(event.target.value)}/></label>}
-                <div className="approval-actions" role="group" aria-label="Review decision"><button type="button" className="secondary" onClick={() => void decideTool(approval, false)}>Reject</button><button type="button" className="secondary" onClick={() => feedback === undefined ? setFeedback('') : void decideTool(approval, false)}>Reject with feedback</button><button type="button" className="primary" onClick={() => approval.risks?.length ? setRiskConfirm(true) : void decideTool(approval, true)}>Approve</button></div>
-                {riskConfirm && approval.risks?.length ? <div className="risk-confirm" role="alertdialog" aria-label="Confirm risky command"><p>This command is risky. Run it anyway?</p><div className="approval-actions"><button type="button" className="secondary" autoFocus onClick={() => setRiskConfirm(false)}>Cancel</button><button type="button" className="danger" onClick={() => void decideTool(approval, true, true)}>Run risky command</button></div></div> : null}</section>}
+                <Suspense fallback={<p className="muted" role="status">Opening review controls…</p>}>
+                  <ApprovalActions key={approval.id} feedback={feedback} setFeedback={setFeedback}
+                    confirming={riskConfirm?.threadId === thread?.id && riskConfirm?.stepId === approval.id}
+                    setConfirming={show => setRiskConfirm(show && thread ? { threadId: thread.id, stepId: approval.id } : undefined)}
+                    requiresConfirmation={Boolean(approval.risks?.length)}
+                    decide={(approved, confirmRisk) => void decideTool(approval, approved, confirmRisk)}/>
+                </Suspense></section>}
             </div>}
           </div>
           <div className="composer-zone"><div className="composer-wrap">
