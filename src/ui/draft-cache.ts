@@ -7,6 +7,8 @@ export class DraftCache {
   private readonly contents = new Map<string, string>();
   private readonly limit = 32;
 
+  get hasDrafts() { return this.contents.size > 0; }
+
   read(slot: string): string { return this.contents.get(slot) ?? ''; }
 
   save(slot: string, text: string): void {

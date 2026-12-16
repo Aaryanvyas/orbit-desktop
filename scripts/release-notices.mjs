@@ -1,0 +1,41 @@
+import { cp, mkdir, readFile, readdir, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
+
+// Resolve aliases and nested dependencies from the same locations the updater uses.
+export function noticeRoot(name) {
+  if (name === '@visulima/yaml' || name === 'sax') {
+    const updater = createRequire(createRequire(import.meta.url).resolve('electron-updater'));
+    if (name === 'sax') return dirname(createRequire(updater.resolve('builder-util-runtime')).resolve('sax/package.json'));
+    return dirname(updater.resolve('js-yaml/package.json'));
+  }
+  return join('node_modules', name);
+}
+
+export async function copyReleaseNotices(app, version) {
+  if (version === '0.1.0') return;
+  const source = await readFile('THIRD_PARTY_NOTICES.md', 'utf8');
+  await writeFile(join(app, 'THIRD_PARTY_NOTICES.md'), source);
+  const licenseRoot = join(app, 'licenses');
+  const packages = [...source.matchAll(/^\| `((?:@[\w-]+\/)?[\w-][\w.-]*)@[^`]+\x60 \|/gm)].map(match => match[1]);
+  for (const name of new Set(packages)) {
+    const root = noticeRoot(name);
+    const licenses = (await readdir(root, { withFileTypes: true })).filter(entry =>
+      entry.isFile() && /^licen[cs]e(?:[.-].*)?$/i.test(entry.name));
+    const destination = join(licenseRoot, name);
+    await mkdir(destination, { recursive: true });
+    if (!licenses.length && (name === 'remark-math' || name === 'rehype-katex')) {
+      await cp(join('third-party', 'licenses', 'remark-math.txt'), join(destination, 'LICENSE'));
+    } else if (!licenses.length && name === 'lazy-val') {
+      // This package declares MIT without a separate file. Its author also publishes the updater.
+      await cp(join('node_modules', 'electron-updater', 'LICENSE'), join(destination, 'LICENSE'));
+    } else if (!licenses.length && name === 'qrcode-generator') {
+      await cp(join('third-party', 'licenses', 'qrcode-generator.txt'), join(destination, 'LICENSE'));
+    } else {
+      if (!licenses.length) throw new Error('No license file was found for ' + name + '.');
+      for (const license of licenses) await cp(join(root, license.name), join(destination, license.name));
+    }
+  }
+  await cp(join('third-party', 'licenses', 'katex-fonts.txt'), join(licenseRoot, 'katex', 'LICENSE-FONTS'));
+  await cp(join('node_modules', 'unpdf', 'dist', 'licenses'), join(licenseRoot, 'unpdf', 'bundled'), { recursive: true });
+}

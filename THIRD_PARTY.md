@@ -26,6 +26,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `@types/unist@3.0.3` | MIT |
 | `@types/yauzl@2.10.3` | MIT |
 | `@ungap/structured-clone@1.4.0` | ISC |
+| `@visulima/yaml@2.0.0` | MIT |
 | `@vitest/expect@3.2.7` | MIT |
 | `@vitest/mocker@3.2.7` | MIT |
 | `@vitest/pretty-format@3.2.7` | MIT |
@@ -36,6 +37,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `assertion-error@2.0.1` | MIT |
 | `bail@2.0.2` | MIT |
 | `buffer-crc32@0.2.13` | MIT |
+| `builder-util-runtime@9.7.0` | MIT |
 | `cac@6.7.14` | MIT |
 | `ccount@2.0.1` | MIT |
 | `chai@5.3.3` | MIT |
@@ -53,6 +55,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `dequal@2.0.3` | MIT |
 | `devlop@1.1.0` | MIT |
 | `diff@9.0.0` | BSD-3-Clause |
+| `electron-updater@6.8.11` | MIT |
 | `electron@45.4.1` | MIT |
 | `end-of-stream@1.4.5` | MIT |
 | `entities@9.0.0` | BSD-2-Clause |
@@ -67,6 +70,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `extract-zip@2.0.1` | BSD-2-Clause |
 | `fd-slicer@1.1.0` | MIT |
 | `fdir@6.5.0` | MIT |
+| `fs-extra@10.1.0` | MIT |
 | `get-stream@5.2.0` | MIT |
 | `graceful-fs@4.2.11` | ISC |
 | `hast-util-from-dom@5.0.1` | ISC |
@@ -88,7 +92,11 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `is-plain-obj@4.1.0` | MIT |
 | `js-tokens@4.0.0` | MIT |
 | `js-tokens@9.0.1` | MIT |
+| `jsonfile@6.2.1` | MIT |
 | `katex@0.16.47` | MIT |
+| `lazy-val@1.0.5` | MIT |
+| `lodash.escaperegexp@4.1.2` | MIT |
+| `lodash.isequal@4.5.0` | MIT |
 | `longest-streak@3.1.0` | MIT |
 | `loose-envify@1.4.0` | MIT |
 | `loupe@3.2.1` | MIT |
@@ -165,6 +173,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `remark-parse@11.0.0` | MIT |
 | `remark-rehype@11.1.2` | MIT |
 | `remark-stringify@11.0.0` | MIT |
+| `sax@1.4.1` | ISC |
 | `scheduler@0.23.2` | MIT |
 | `semver@7.8.6` | ISC |
 | `siginfo@2.0.0` | ISC |
@@ -176,6 +185,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `strip-literal@3.1.0` | MIT |
 | `style-to-object@2.0.2` | MIT |
 | `sumchecker@3.0.1` | Apache-2.0 |
+| `tiny-typed-emitter@2.1.0` | MIT |
 | `tinybench@2.9.0` | MIT |
 | `tinyexec@0.3.2` | MIT |
 | `tinyglobby@0.2.17` | MIT |
@@ -194,6 +204,7 @@ Installed Windows npm dependencies. Exact versions come from package-lock.json.
 | `unist-util-stringify-position@4.0.0` | MIT |
 | `unist-util-visit-parents@6.1.0` | MIT |
 | `unist-util-visit@5.2.0` | MIT |
+| `universalify@2.0.1` | MIT |
 | `unpdf@2.2.1` | MIT |
 | `vfile-location@5.0.4` | MIT |
 | `vfile-message@4.0.4` | MIT |

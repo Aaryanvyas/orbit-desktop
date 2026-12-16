@@ -224,3 +224,12 @@ Live checks:
   Skipping and finishing each persist. Reopen only by choosing Run first-run again in
   Settings. The Windows Electron continuity test also checks skip, failed test, retry,
   the empty message history, and restart against an isolated loopback service.
+- **Installed Windows updates:** after launch and every four hours, look for a stable
+  GitHub release of this repo. Only the expected setup asset is downloaded. The app
+  checks its size and SHA-512 again before an explicit Restart to update. Ordinary exit
+  does not install anything. Portable, dev, headless and isolated test profiles opt out.
+  Build packaging writes resources/app-update.yml and a latest.yml for the setup EXE;
+  a future release needs the matching installer and latest.yml together. These builds
+  remain unsigned: checksums catch corruption, not a compromised release account.
+  Tests mock the feed and exercise the per-user installer in a Windows-only fixture.
+  No release, tag, live update request or production install is part of this work.

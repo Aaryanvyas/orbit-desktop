@@ -61,11 +61,14 @@ internal static class OrbitLauncher
                 using (var archive = new ZipArchive(stream, ZipArchiveMode.Read))
                 {
                     var names = archive.Entries.Select(entry => entry.FullName.Replace('\\', '/')).ToList();
-                    return names.Contains(AppFile) && names.Contains("resources/app/dist/main/index.cjs") ? 0 : 2;
+                    return names.Contains(AppFile) && names.Contains("resources/app/dist/main/index.cjs")
+                        && names.Contains("resources/app-update.yml") ? 0 : 2;
                 }
             }
 #if SETUP
-            return Install(locations);
+            bool updating = args.Contains("--updated");
+            if (updating && (!args.Contains("/S") || !args.Contains("--force-run"))) return 2;
+            return Install(locations, updating);
 #else
             return LaunchPortable(locations, args);
 #endif
@@ -257,10 +260,13 @@ internal static class OrbitLauncher
         }
     }
 
-    private static int Install(Locations locations)
+    private static int Install(Locations locations, bool updating)
     {
         string destination = locations.InstallDirectory;
-        if (locations.Fixture == null &&
+        // Only the existing, marked per-user install may accept an updater handoff.
+        if (updating && !HasMarker(destination, Marker, MarkerValue))
+            throw new IOException("The target is not an installed copy of Orbit.");
+        if (!updating && locations.Fixture == null &&
             MessageBox.Show("Install Orbit for this Windows account?\n\n" + destination, "Orbit Setup",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return 0;
@@ -281,6 +287,19 @@ internal static class OrbitLauncher
             using (var target = File.Open(Path.Combine(staging, Uninstaller), FileMode.CreateNew, FileAccess.Write, FileShare.None))
                 helper.CopyTo(target);
             File.WriteAllText(Path.Combine(staging, Marker), MarkerValue);
+            if (updating)
+            {
+                // The updater starts Setup just before quitting. Wait for the executable to
+                // be released without terminating any process or replacing a locked install.
+                string executable = Path.Combine(destination, AppFile);
+                if (!IsPlainPath(executable)) throw new IOException("Invalid application path.");
+                for (int retry = 0; ; retry++)
+                {
+                    try { using (File.Open(executable, FileMode.Open, FileAccess.Read, FileShare.None)) { } break; }
+                    catch (IOException) { if (retry == 100) throw; Thread.Sleep(200); }
+                }
+                if (!HasMarker(destination, Marker, MarkerValue)) throw new IOException("Installation changed.");
+            }
             if (Directory.Exists(destination)) MoveDirectory(destination, previous);
             try { MoveDirectory(staging, destination); }
             catch
@@ -295,7 +314,16 @@ internal static class OrbitLauncher
         SetShortcut(locations, "Orbit.lnk", AppFile, true);
         SetShortcut(locations, "Uninstall Orbit.lnk", Uninstaller, true);
         SetRegistry(locations, true);
-        if (locations.Fixture == null)
+        if (locations.Fixture == null && updating)
+        {
+            var start = new ProcessStartInfo(Path.Combine(destination, AppFile));
+            start.WorkingDirectory = destination;
+            start.UseShellExecute = false;
+            start.EnvironmentVariables.Remove("ELECTRON_RUN_AS_NODE");
+            start.EnvironmentVariables.Remove("NODE_OPTIONS");
+            using (Process.Start(start)) { }
+        }
+        else if (locations.Fixture == null)
             MessageBox.Show("Orbit was installed for this Windows account.", "Orbit Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }

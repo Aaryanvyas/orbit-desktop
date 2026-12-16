@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "diff": "9.0.0",
+    "electron-updater": "6.8.11",
     "ignore": "7.0.16",
     "katex": "0.16.47",
     "qrcode-generator": "2.0.4",
@@ -49,6 +50,13 @@
     "vite": "$vite",
     "rollup": "$rollup",
     "@electron-internal/extract-zip": "npm:extract-zip@2.0.1",
-    "graceful-fs": "4.2.11"
+    "graceful-fs": "4.2.11",
+    "electron-updater": {
+      "js-yaml": "npm:@visulima/yaml@2.0.0",
+      "builder-util-runtime": {
+        "sax": "1.4.1"
+      },
+      "semver": "7.8.6"
+    }
   }
 }

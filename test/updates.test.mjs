@@ -1,0 +1,177 @@
+import { createHash } from 'node:crypto';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
+import { createRequire } from 'node:module';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { copyReleaseNotices, noticeRoot } from '../scripts/release-notices.mjs';
+import { installerName, updateConfig, writeUpdateFeed } from '../scripts/update-feed.mjs';
+import { installedBuild, updateInterval, watchUpdates } from '../src/main/updates';
+
+// Use the real release parser, version comparison, installer selection and cache, but no
+// network, app profile, installer execution, or real release. Only the transport is mocked.
+const { NsisUpdater } = createRequire(import.meta.url)('electron-updater');
+const version = '0.4.0';
+const payload = Buffer.from('simulated installer contents');
+const hash = createHash('sha512').update(payload).digest('base64');
+const root = '/orcaonmars/orbit-desktop/releases';
+const name = installerName(version);
+let directory;
+let watcher;
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'orbit-feed-'));
+});
+afterEach(async () => {
+  watcher?.dispose();
+  watcher = undefined;
+  vi.useRealTimers();
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+});
+
+async function mockedRelease(edit = text => text, bytes = payload, current = '0.3.0') {
+  const appUpdateConfigPath = join(directory, 'app-update.yml');
+  await writeFile(appUpdateConfigPath, updateConfig);
+  await writeFile(join(directory, name), payload);
+  await writeUpdateFeed(directory, version);
+  const manifest = edit(await readFile(join(directory, 'latest.yml'), 'utf8'));
+  const app = {
+    version: current, name: 'Orbit', isPackaged: true, appUpdateConfigPath,
+    userDataPath: directory, baseCachePath: directory, whenReady: async () => {}, onQuit: vi.fn(), quit: vi.fn(),
+  };
+  const updater = new NsisUpdater(null, app);
+  updater._testOnlyOptions = { platform: 'win32' };
+  const request = vi.fn(async ({ path }) => {
+    if (path === root + '.atom') return '<feed><entry><title>Orbit</title><link href="https://github.com' +
+      root + '/tag/v' + version + '"/><content>Notes</content></entry></feed>';
+    if (path === root + '/latest') return JSON.stringify({ tag_name: 'v' + version });
+    if (path === root + '/download/v' + version + '/latest.yml') return manifest;
+    throw new Error('Unexpected request');
+  });
+  const download = vi.fn(async (_url, destination) => { await writeFile(destination, bytes); });
+  updater.httpExecutor = { request, download };
+  const restart = vi.spyOn(updater, 'quitAndInstall').mockImplementation(() => {});
+  const changed = vi.fn();
+  watcher = watchUpdates(updater, changed);
+  await watcher.initialCheck;
+  return { updater, changed, app, request, download, restart, manifest };
+}
+
+describe('installed desktop updater', () => {
+  it('checks only a marked Windows installation, never dev, portable or a foreign install', async () => {
+    const home = 'C:\\Local';
+    const exe = home + '\\Programs\\Orbit\\Orbit.exe';
+    const marker = vi.fn(async () => 'Orbit Desktop');
+    expect(await installedBuild(false, 'win32', exe, home, marker)).toBe(false);
+    expect(await installedBuild(true, 'linux', exe, home, marker)).toBe(false);
+    expect(await installedBuild(true, 'win32', home + '\\Orbit\\portable\\Orbit.exe', home, marker)).toBe(false);
+    expect(await installedBuild(true, 'win32', exe, undefined, marker)).toBe(false);
+    expect(marker).not.toHaveBeenCalled();
+    expect(await installedBuild(true, 'win32', exe, home, marker)).toBe(true);
+    expect(marker).toHaveBeenCalledWith(home + '\\Programs\\Orbit\\.orbit-install');
+    expect(await installedBuild(true, 'win32', exe, home, async () => 'Orbit Desktop portable')).toBe(false);
+    expect(await installedBuild(true, 'win32', exe, home, async () => { throw new Error('missing'); })).toBe(false);
+  });
+
+  it('uses the packaged feed and a single installer, and waits for an explicit idle restart', async () => {
+    const { request, download, restart, app, changed, updater, manifest } = await mockedRelease();
+    expect(updateConfig).toContain('provider: github\nowner: orcaonmars\nrepo: orbit-desktop\n');
+    expect(manifest).toContain('sha512: ' + hash);
+    expect(manifest).toContain('size: ' + payload.length);
+    expect(manifest).not.toContain('Portable');
+    expect(request.mock.calls.map(([req]) => req.path)).toEqual([root + '.atom', root + '/latest', root + '/download/v0.4.0/latest.yml']);
+    for (const [req] of request.mock.calls) {
+      expect(req).toMatchObject({ protocol: 'https:', hostname: 'github.com' });
+      expect(new Headers(req.headers).has('authorization')).toBe(false);
+    }
+    expect(download).toHaveBeenCalledOnce();
+    expect(download.mock.calls[0][0].href).toBe('https://github.com' + root + '/download/v0.4.0/' + name);
+    expect(download.mock.calls[0][2].sha512).toBe(hash);
+    expect(updater).toMatchObject({ allowPrerelease: false, allowDowngrade: false, disableDifferentialDownload: true,
+      disableWebInstaller: true, autoInstallOnAppQuit: false });
+    expect(changed).toHaveBeenCalledWith(true);
+    expect(watcher.ready).toBe(true);
+    expect(app.onQuit).not.toHaveBeenCalled();
+    expect(app.quit).not.toHaveBeenCalled();
+    await expect(watcher.restart(() => true)).rejects.toThrow('pause');
+    expect(restart).not.toHaveBeenCalled();
+    await watcher.restart(() => false);
+    expect(restart).toHaveBeenCalledWith(true, true);
+    await expect(watcher.restart(() => false)).rejects.toThrow('No update');
+    expect(restart).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    text => text.replace(name, 'Orbit-Portable-0.4.0-x64.exe'),
+    text => text.replace(name, 'https://invalid.test/installer.exe'),
+    text => text.replace('version: 0.4.0', 'version: 0.4.1'),
+    text => text.replace('version: 0.4.0', 'version: 0.4.0-beta.1'),
+    text => text.replace(hash, 'invalid'),
+    text => text.replace('    size:', '    isAdminRightsRequired: true\n    size:'),
+    text => text.replace('    size:', '    sha2: bad\n    size:'),
+    text => text + 'packages: {}\n',
+    () => 'not a manifest',
+  ])('rejects an unexpected asset or feed before downloading', async edit => {
+    const { download, changed } = await mockedRelease(edit);
+    expect(download).not.toHaveBeenCalled();
+    expect(changed).not.toHaveBeenCalled();
+    expect(watcher.ready).toBe(false);
+    await expect(watcher.restart(() => false)).rejects.toThrow('No update');
+  });
+
+  it('ignores a release older than the installed version', async () => {
+    const { download } = await mockedRelease(undefined, payload, '0.5.0');
+    expect(download).not.toHaveBeenCalled();
+  });
+
+  it('does not offer a damaged download, even if the transport reports success', async () => {
+    const { changed, download } = await mockedRelease(undefined, Buffer.alloc(payload.length));
+    expect(download).toHaveBeenCalledOnce();
+    expect(changed).not.toHaveBeenCalled();
+    expect(watcher.ready).toBe(false);
+  });
+
+  it('checks the cached bytes again at restart', async () => {
+    const { updater, changed, restart } = await mockedRelease();
+    await writeFile(updater.installerPath, Buffer.alloc(payload.length));
+    await expect(watcher.restart(() => false)).rejects.toThrow('changed');
+    expect(restart).not.toHaveBeenCalled();
+    expect(changed.mock.calls).toEqual([[true], [false]]);
+    expect(watcher.ready).toBe(false);
+  });
+
+  it('retries silently every four hours, without overlapping checks or timers after shutdown', async () => {
+    vi.useFakeTimers();
+    expect(updateInterval).toBe(4 * 60 * 60 * 1000);
+    let finish;
+    const checkForUpdates = vi.fn().mockRejectedValueOnce(new Error('offline'))
+      .mockImplementationOnce(() => new Promise(resolve => { finish = resolve; }))
+      .mockResolvedValue(null);
+    const changed = vi.fn();
+    watcher = watchUpdates({ setFeedURL: vi.fn(), checkForUpdates }, changed);
+    await watcher.initialCheck;
+    expect(checkForUpdates).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(updateInterval * 2);
+    expect(checkForUpdates).toHaveBeenCalledTimes(2);
+    finish(null);
+    await vi.advanceTimersByTimeAsync(updateInterval);
+    expect(checkForUpdates).toHaveBeenCalledTimes(3);
+    watcher.dispose();
+    await vi.advanceTimersByTimeAsync(updateInterval * 3);
+    expect(checkForUpdates).toHaveBeenCalledTimes(3);
+    expect(changed).not.toHaveBeenCalled();
+  });
+
+  it('resolves the pinned runtime notices and refuses an unsafe package name', async () => {
+    expect(() => installerName('../preview')).toThrow('stable');
+    await copyReleaseNotices(directory, version);
+    const notices = await readFile(join(directory, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+    const table = notices.split('Packages used by the desktop updater')[1];
+    for (const [, dep, pinned] of table.matchAll(/^\| \x60(.+)@([0-9.]+)\x60 \|/gm)) {
+      const dir = noticeRoot(dep);
+      const pkg = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8'));
+      expect(pkg).toMatchObject({ name: dep, version: pinned });
+      const licenseDir = join(directory, 'licenses', dep);
+      expect((await readdir(licenseDir)).some(file => /^license\b/i.test(file))).toBe(true);
+    }
+  });
+});

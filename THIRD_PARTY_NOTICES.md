@@ -31,3 +31,23 @@ Package added for phone access:
 
 KaTeX font files are bundled locally. The [KaTeX fonts repository](https://github.com/KaTeX/katex-fonts/blob/master/LICENSE) lists MIT.
 The unpdf distribution includes PDF.js under Apache-2.0, with its bundled decoder license notices.
+
+Packages used by the desktop updater (including shared runtime dependencies):
+
+| Package | License |
+| --- | --- |
+| `@visulima/yaml@2.0.0` | MIT |
+| `builder-util-runtime@9.7.0` | MIT |
+| `debug@4.4.3` | MIT |
+| `electron-updater@6.8.11` | MIT |
+| `fs-extra@10.1.0` | MIT |
+| `graceful-fs@4.2.11` | ISC |
+| `jsonfile@6.2.1` | MIT |
+| `lazy-val@1.0.5` | MIT |
+| `lodash.escaperegexp@4.1.2` | MIT |
+| `lodash.isequal@4.5.0` | MIT |
+| `ms@2.1.3` | MIT |
+| `sax@1.4.1` | ISC |
+| `semver@7.8.6` | ISC |
+| `tiny-typed-emitter@2.1.0` | MIT |
+| `universalify@2.0.1` | MIT |

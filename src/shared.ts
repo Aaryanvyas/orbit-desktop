@@ -347,6 +347,9 @@ export interface Orbit {
   onDictation(listener: (event: DictationEvent) => void): () => void;
   openMicrophoneSettings(): Promise<Reply<void>>;
   initial(): Promise<Reply<InitialData>>;
+  updateReady(): Promise<Reply<boolean>>;
+  onUpdateReady(listener: (ready: boolean) => void): () => void;
+  restartToUpdate(hasDrafts: boolean): Promise<Reply<void>>;
   dismissWhatsNew(): Promise<Reply<void>>;
   setTheme(theme: Theme): Promise<Reply<void>>;
   setAccent(accent: Accent): Promise<Reply<void>>;

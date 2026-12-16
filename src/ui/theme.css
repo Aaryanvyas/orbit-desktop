@@ -684,6 +684,11 @@ button, summary { transition: background-color var(--motion-tap) var(--easing), 
   .assistant-marker .model-name.same { display:none; }
 }
 
+.restart-update { flex:none; margin-inline-start:auto; padding:6px 9px; color:var(--accent); font-size:12px;
+  border-radius:7px; transition:background var(--motion-tap) var(--easing); }
+.restart-update:hover:not(:disabled) { background:var(--accent-soft); }
+.restart-update:disabled { opacity:.6; }
+.restart-update + .header-actions { margin-inline-start:0; }
 .header-actions { margin-inline-start:auto; display:flex; align-items:center; gap:4px; }
 .header-actions .active { background:var(--accent-soft); color:var(--accent); }
 .share-menu { position:relative; }
