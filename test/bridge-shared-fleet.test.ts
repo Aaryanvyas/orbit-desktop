@@ -1,0 +1,143 @@
+import { mkdir, mkdtemp, rename, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { DeskClient } from '../src/main/bridge/client';
+import { PhoneHost, type HostDeps } from '../src/main/bridge/host';
+import { generateKeyPair } from '../src/main/bridge/noise';
+import { decodeQr, parseRequest, ProtocolError, type FleetTaskView, type FolderView } from '../src/main/bridge/protocol';
+import { defaultBridgeConfig, DeskBridge } from '../src/main/bridge/server';
+import { parseBridgeConfig } from '../src/main/bridge/store';
+import { FleetService } from '../src/main/fleet/service';
+import { Workspace } from '../src/main/workspace';
+
+vi.mock('electron', () => ({ safeStorage: {} }));
+
+const draft = { goal: 'Review the notes', folder: 'project', folderName: 'Project', model: 'local' };
+
+it('accepts only explicit selections and bounded limits, not extra permissions', () => {
+  const request = (extra: Record<string, unknown>) =>
+    parseRequest(Buffer.from(JSON.stringify({ id: 1, type: 'fleet.startShared', ...draft, ...extra })));
+  expect(request({ maxTurns: 200, budgetHours: 0.1 })).toMatchObject({ ...draft, provider: 'any', maxTurns: 200, budgetHours: 0.1 });
+  for (const extra of [{ folder: '' }, { folderName: undefined }, { workspace: 'other' }, { autonomy: 'auto' }, { separate: true },
+    { browse: 'allow' }, { maxTurns: 0 }, { maxTurns: 1.5 }, { maxTurns: 201 }, { budgetHours: 0 }, { budgetHours: 73 }]) {
+    expect(() => request(extra)).toThrow(ProtocolError);
+  }
+});
+
+describe('explicit Fleet folders over a paired connection', () => {
+  let data: string;
+  let workspace: Workspace;
+  let fleet: FleetService;
+  let bridge: DeskBridge;
+  let phone: DeskClient;
+  let request: typeof draft;
+
+  beforeEach(async () => {
+    data = await mkdtemp(join(tmpdir(), 'orbit-shared-fleet-'));
+    await mkdir(join(data, 'Project'));
+    workspace = await Workspace.open(join(data, 'Project'));
+    // Use the real queue but never start its timer or contact a provider.
+    fleet = new FleetService({ directory: data, userData: data,
+      secrets: { read: async () => '', store: async () => undefined, forget: async () => undefined } });
+    const host = new PhoneHost({
+      name: () => 'Desktop', version: () => '1', allows: path => bridge.allows(path),
+      fleet: {
+        tasks: () => fleet.snapshot().tasks,
+        start: input => fleet.createTask(input),
+        startShared: (input, grant) => fleet.createSharedTask(input, grant),
+        control: (id, action) => fleet.control(id, action),
+        steer: (id, text) => fleet.steer(id, text),
+        answer: (id, text, revision) => fleet.answer(id, text, revision),
+      },
+    } as HostDeps);
+    bridge = new DeskBridge({ identity: generateKeyPair(), host, bind: '127.0.0.1', addresses: () => ['192.168.1.20'],
+      config: { ...defaultBridgeConfig(), enabled: true, fleetAccess: true, port: 0,
+        folders: [{ id: 'legacy', name: 'Old', path: join(data, 'Old') }] },
+      save: async () => undefined });
+    await bridge.start();
+    const folder = await bridge.addFolder(workspace.directory, 'Project', workspace.id);
+    request = { ...draft, folder: folder.id };
+    const offer = decodeQr(bridge.createOffer().qr);
+    phone = new DeskClient({ host: '127.0.0.1', port: bridge.port!, deskKey: offer.key, identity: generateKeyPair(),
+      pair: { id: offer.pairing, code: offer.code } });
+    await phone.connect();
+    await phone.request('hello', { protocol: 1 });
+  });
+
+  afterEach(async () => {
+    vi.restoreAllMocks();
+    phone?.close();
+    await bridge?.close();
+    await fleet?.dispose();
+    await rm(data, { recursive: true, force: true, maxRetries: 3 });
+  });
+
+  it('pins the selected folder, grants review only, and hides the path and disk identity', async () => {
+    expect(parseBridgeConfig(JSON.stringify(bridge.config)).folders[1].workspaceId).toBe(workspace.id);
+    expect(await phone.request('folders.list')).toEqual([{ id: 'legacy', name: 'Old' }, { id: request.folder, name: 'Project', fleet: true }]);
+    const result = await phone.request<FleetTaskView>('fleet.startShared', { ...request, maxTurns: 9, budgetHours: 0.5 });
+    expect(result).toMatchObject({ status: 'queued', maxTurns: 9 });
+    expect(result).not.toHaveProperty('workspace');
+    expect(result).not.toHaveProperty('workspaceId');
+    const [task] = fleet.snapshot().tasks;
+    expect(task).toMatchObject({ id: result.id, workspace: workspace.directory, workspaceId: workspace.id, autonomy: 'review', budgetMs: 1_800_000 });
+    expect(task.browse).toBeUndefined();
+    expect(task.worktree).toBeUndefined();
+    await bridge.removeFolder(request.folder);
+    expect(await phone.request('fleet.list')).toEqual([]);
+    await expect(phone.request('fleet.control', { task: task.id, action: 'resume' })).rejects.toMatchObject({ code: 'not-found' });
+  });
+
+  it('does not substitute an old, stale, ambiguous or unselected folder', async () => {
+    for (const extra of [{ folder: 'legacy', folderName: 'Old' }, { folderName: 'Other' }, { folder: 'unknown' }]) {
+      await expect(phone.request('fleet.startShared', { ...request, ...extra })).rejects.toMatchObject({ code: 'denied' });
+    }
+    await bridge.addFolder(join(data, 'Other'), 'Project', '1:2');
+    const folders = await phone.request<FolderView[]>('folders.list');
+    expect(folders.every(folder => !folder.fleet)).toBe(true);
+    await expect(phone.request('fleet.startShared', request)).rejects.toMatchObject({ code: 'denied' });
+    expect(fleet.snapshot().tasks).toHaveLength(0);
+    await phone.request('fleet.start', { goal: draft.goal, model: draft.model });
+    expect(fleet.snapshot().tasks[0].workspace).toBeUndefined();
+  });
+
+  it('does not offer a truncated label for a folder start', async () => {
+    const name = 'p'.repeat(81);
+    const folder = await bridge.addFolder(join(data, name), name, '1:3');
+    const folders = await phone.request<FolderView[]>('folders.list');
+    const view = folders.find(entry => entry.id === folder.id)!;
+    expect(view.name).toHaveLength(80);
+    expect(view.fleet).toBeUndefined();
+    await expect(phone.request('fleet.startShared', { ...request, folder: view.id, folderName: view.name })).rejects.toMatchObject({ code: 'denied' });
+    expect(fleet.snapshot().tasks).toHaveLength(0);
+  });
+
+  it('refuses the replacement when a different directory occupies the approved path', async () => {
+    await rename(workspace.directory, join(data, 'Prior'));
+    await mkdir(workspace.directory);
+    await expect(phone.request('fleet.startShared', request)).rejects.toMatchObject({ code: 'denied' });
+    expect(fleet.snapshot().tasks).toHaveLength(0);
+  });
+
+  it.each(['remove', 'toggle', 'revoke'])('rechecks an in-flight grant after the folder opens: %s', async change => {
+    const start = vi.spyOn(fleet, 'createSharedTask');
+    const open = Workspace.open;
+    const check = vi.spyOn(Workspace, 'open').mockImplementationOnce(async (path, id) => {
+      const result = await open(path, id);
+      if (change === 'remove') await bridge.removeFolder(request.folder);
+      else if (change === 'revoke') await bridge.revoke(bridge.config.devices[0].id);
+      else {
+        await bridge.update({ fleetAccess: false });
+        await bridge.update({ fleetAccess: true });
+      }
+      return result;
+    });
+    const response = phone.request('fleet.startShared', request);
+    if (change === 'revoke') await expect(response).rejects.toThrow('closed');
+    else await expect(response).rejects.toMatchObject({ code: 'denied' });
+    expect(check).toHaveBeenCalledWith(workspace.directory, workspace.id);
+    await expect(start.mock.results[0].value).rejects.toThrow('shared folder changed');
+    expect(fleet.snapshot().tasks).toHaveLength(0);
+  });
+});

@@ -2,6 +2,14 @@
 
 ## Fleet and continuity
 
+### Start in a shared folder
+
+A paired phone can opt in to a named, previously shared folder with
+[`fleet.startShared`](docs/PROTOCOL.md#starting-fleet-in-a-shared-folder).
+Older shares must be removed and added again to record the disk identity.
+On a PC, confirm that turning Fleet access off or unsharing during a start
+prevents it, and that changes still wait for review on the PC.
+
 ### Recover after interruption
 
 Fleet writes a checkpoint before an approved step, automatic edit or automatic

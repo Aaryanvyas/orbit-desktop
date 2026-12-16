@@ -157,12 +157,34 @@ The phone can see and control the desktop task fleet through the same paired, en
 | Request | Fields | Result |
 | --- | --- | --- |
 | `fleet.list` | none | An array of fleet task views (up to 50) |
-| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Tasks started by phone are text only and have no workspace. |
+| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. This method never selects a workspace. |
+| `fleet.startShared` | `goal`, `model`, `provider?`, `title?` as above, `folder`, `folderName`, `maxTurns?`, `budgetHours?` | A new task in the explicitly selected shared folder. See below. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 | `fleet.steer` | `task` (id), `text` (up to 2000 characters) | `{}`. The task reads the guidance on its next turn and keeps it in its instructions, as when it is added on the desktop. Refused with `denied` and a plain reason when the task has ended, is waiting for an answer, or already has five unread notes. Older desktops answer `unsupported`. |
 | `fleet.answer` | `task` (id), `questionRevision` (id), `text` (up to 4000 characters) | `{}`. One explicit answer for the current question. A missing, stale or already used revision returns `denied`. |
 
 A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds), and, when they apply, `budget` (the time left, in words) and `question` (up to 1000 characters, only while the task waits for an answer).
+
+### Starting Fleet in a shared folder
+
+Offer an optional picker with **no initial selection**. Show only entries with
+`fleet: true` from `hello.folders` or `folders.list`. Display the exact selected
+name before Start; never shorten it. The PC omits eligibility for ambiguous,
+filtered or truncated folder labels. Send its opaque `id` as `folder` and its unchanged `name` as
+`folderName`. Optional limits are `maxTurns` (integer 1–200) and `budgetHours`
+(0.1–72). For example:
+
+```json
+{ "id": 13, "type": "fleet.startShared", "goal": "Review the notes", "model": "local", "folder": "project", "folderName": "Project", "maxTurns": 9, "budgetHours": 0.5 }
+```
+
+A PC checks the paired session, active Fleet access, unique folder label and saved
+disk identity immediately before enqueueing. The phone never supplies a path.
+Changes wait for PC review. There is no automatic editing, separate checkout,
+browser or approval option on this route. Older shares without a recorded identity
+need to be removed and shared again on the PC. A denied, unsupported or interrupted
+start must not be retried automatically or silently changed to `fleet.start`.
+Refresh the list and let the owner check whether the task already started.
 
 ### Answering a Fleet question
 

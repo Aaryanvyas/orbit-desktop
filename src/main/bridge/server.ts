@@ -1,17 +1,18 @@
-import { phoneJson } from './privacy';
+import { phoneJson, phoneText } from './privacy';
+import type { FleetFolderGrant } from '../fleet/service';
 import { portErrorMessage } from '../../friendly-error';
 import { createServer, type Server, type Socket } from 'node:net';
 import { networkInterfaces } from 'node:os';
 import { createHash, randomBytes, timingSafeEqual } from 'node:crypto';
-import { relative, resolve, isAbsolute, sep } from 'node:path';
+import { basename, relative, resolve, isAbsolute, sep } from 'node:path';
 import { Assembler, frame, FrameReader, pieces } from './frames';
 import { HandshakeState, hmacSha256, type KeyPair, type Transport } from './noise';
 import { AddressGuard, allowedReach, Bucket, normalizeAddress, reachOf } from './policy';
-import type { FleetAction, FleetStartInput, FleetTaskView } from './protocol';
+import type { FleetAction, FleetStartInput, FleetTaskView, SharedFleetStart } from './protocol';
 import { defaultPort, encodeQr, pairingProofInput, parseRequest, prologue, protocolVersion, ProtocolError,
   type FolderView, type Request, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 
-export interface BridgeFolder { id: string; name: string; path: string }
+export interface BridgeFolder { id: string; name: string; path: string; workspaceId?: string }
 export interface BridgeDevice { id: string; name: string; key: string; added: number; lastSeen?: number }
 export interface BridgeConfig { enabled: boolean; port: number; tailnet: boolean; fleetAccess: boolean; folders: BridgeFolder[]; devices: BridgeDevice[] }
 
@@ -31,6 +32,7 @@ export interface DeskHost {
   /** Fleet tasks, as the phone may see them. Empty when the fleet is not running. */
   fleetTasks(): FleetTaskView[];
   startFleet(input: FleetStartInput): Promise<FleetTaskView>;
+  startSharedFleet(input: SharedFleetStart, grant: FleetFolderGrant): Promise<FleetTaskView>;
   controlFleet(task: string, action: FleetAction): void;
   steerFleet(task: string, text: string): void;
   answerFleet(task: string, text: string, revision?: string): void;
@@ -87,6 +89,7 @@ class Session {
 export class DeskBridge {
   #server: Server | undefined;
   #config: BridgeConfig;
+  #fleetEpoch = 0;
   readonly #sessions = new Set<Session>();
   readonly #guard: AddressGuard;
   readonly #journals = new Map<string, Journal>();
@@ -157,6 +160,7 @@ export class DeskBridge {
   async update(change: Partial<Pick<BridgeConfig, 'enabled' | 'tailnet' | 'fleetAccess' | 'port'>>) {
     if (change.port !== undefined && (!Number.isInteger(change.port) || change.port < 1024 || change.port > 65535)) throw new Error('Choose a port from 1024 to 65535.');
     const restart = (change.port !== undefined && change.port !== this.#config.port) || (change.enabled !== undefined && change.enabled !== this.#config.enabled);
+    if (change.fleetAccess !== undefined && change.fleetAccess !== this.#config.fleetAccess) this.#fleetEpoch++;
     Object.assign(this.#config, change);
     if (change.tailnet === false) for (const session of this.#sessions) if (reachOf(session.address) === 'tailnet') session.socket.destroy();
     if (restart) await this.close();
@@ -165,10 +169,10 @@ export class DeskBridge {
     this.changed();
   }
 
-  async addFolder(path: string, name: string) {
+  async addFolder(path: string, name: string, workspaceId: string) {
     if (this.#config.folders.some(folder => insideFolder(path, folder.path) && insideFolder(folder.path, path))) throw new Error('This folder is already allowed.');
     if (this.#config.folders.length >= 20) throw new Error('Allow at most 20 folders.');
-    const folder = { id: randomBytes(9).toString('base64url'), name: name.slice(0, 80) || 'Folder', path };
+    const folder = { id: randomBytes(9).toString('base64url'), name: name.slice(0, 80) || 'Folder', path, workspaceId };
     this.#config.folders.push(folder);
     await this.persist();
     this.changed();
@@ -385,7 +389,18 @@ export class DeskBridge {
     catch (error) { this.replyError(session, hello.id, error); }
   }
 
-  private folders(): FolderView[] { return this.#config.folders.map(({ id, name }) => ({ id, name })); }
+  /** A phone must see one exact, unambiguous label for an owner-pinned folder. */
+  private sharedForFleet(folder: BridgeFolder) {
+    const { id, name, workspaceId } = folder;
+    return this.#config.fleetAccess && Boolean(workspaceId && /^\d+:\d+$/.test(workspaceId))
+      && name === basename(folder.path) && phoneText(name) === name && name.trim() === name
+      && name.length > 0 && name.length <= 80 && !/[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)
+      && !this.#config.folders.some(other => other !== folder && (other.id === id || other.name.normalize().toLowerCase() === name.normalize().toLowerCase()));
+  }
+
+  private folders(): FolderView[] {
+    return this.#config.folders.map(folder => ({ id: folder.id, name: folder.name, ...(this.sharedForFleet(folder) ? { fleet: true as const } : {}) }));
+  }
 
   private async handle(session: Session, request: Request): Promise<unknown> {
     const host = this.options.host;
@@ -439,6 +454,23 @@ export class DeskBridge {
       case 'fleet.start': {
         if (!session.starts.take()) throw new ProtocolError('rate-limited', 'Too many new tasks. Wait a minute.');
         return host.startFleet({ goal: request.goal, title: request.title, model: request.model, provider: request.provider });
+      }
+      case 'fleet.startShared': {
+        const folder = this.folder(request.folder);
+        if (!folder?.workspaceId || request.folderName !== folder.name || !this.sharedForFleet(folder)) {
+          throw new ProtocolError('denied', 'Choose a current Fleet folder shared by the PC.');
+        }
+        if (!session.starts.take()) throw new ProtocolError('rate-limited', 'Too many new tasks. Wait a minute.');
+        const epoch = this.#fleetEpoch;
+        const { path, workspaceId } = folder;
+        return host.startSharedFleet({ goal: request.goal, model: request.model, provider: request.provider, title: request.title,
+          maxTurns: request.maxTurns, budgetHours: request.budgetHours }, {
+          path, workspaceId,
+          current: () => this.#config.enabled && this.#fleetEpoch === epoch && this.sharedForFleet(folder)
+            && this.folder(request.folder) === folder && folder.path === path && folder.workspaceId === workspaceId && folder.name === request.folderName
+            && session.authenticated && !session.socket.destroyed && this.#sessions.has(session)
+            && this.#config.devices.some(device => device.key === session.device?.key),
+        });
       }
       case 'fleet.control': host.controlFleet(request.task, request.action); return {};
       case 'fleet.steer': host.steerFleet(request.task, request.text); return {};

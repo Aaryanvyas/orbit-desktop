@@ -1214,6 +1214,7 @@ async function startBridge() {
     fleet: {
       tasks: () => requireFleet().snapshot().tasks,
       start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
+      startShared: (input, grant) => requireFleet().createSharedTask(input, grant),
       control: (id, action) => requireFleet().control(id, action),
       steer: (id, text) => requireFleet().steer(id, text),
       answer: (id, text, revision) => requireFleet().answer(id, text, revision),
@@ -2182,7 +2183,7 @@ function handleIpc() {
     const selection = await dialog.showOpenDialog(window, { title: 'Choose a folder your phone can work in', properties: ['openDirectory'] });
     if (selection.canceled || !selection.filePaths[0]) return phoneStatus();
     const scope = await Workspace.open(selection.filePaths[0]);
-    await shared.addFolder(scope.directory, basename(scope.directory));
+    await shared.addFolder(scope.directory, basename(scope.directory), scope.id);
     return phoneStatus();
   });
   channel('phoneRemoveFolder', async id => { await requireBridge().removeFolder(expectText(id, 64)); return phoneStatus(); });

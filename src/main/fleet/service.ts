@@ -43,6 +43,13 @@ export interface FleetServiceOptions {
   pageReader?: () => PageReader | undefined;
 }
 
+/** Created by the PC's pairing service. Never accepted from IPC or sent over the wire. */
+export interface FleetFolderGrant {
+  path: string;
+  workspaceId: string;
+  current(): boolean;
+}
+
 export interface SavedKeys {
   list(): (FleetSavedKey & { url: string })[];
   read(connectionId: string): Promise<string | undefined>;
@@ -315,6 +322,19 @@ export class FleetService {
     await this.#secrets.forget(secretName(keyId)).catch(this.#onError);
     await this.#savePool();
     this.#onChange();
+  }
+
+  /** Start in an already shared folder; the phone can never grant edit or browser permission. */
+  async createSharedTask(input: { goal: string; provider: string; model: string; title?: string; maxTurns?: number; budgetHours?: number },
+    grant: FleetFolderGrant): Promise<FleetTask> {
+    if (!grant.workspaceId || !grant.current()) throw new Error('This folder is no longer shared.');
+    const workspace = await Workspace.open(grant.path, grant.workspaceId);
+    if (workspace.directory !== grant.path || workspace.id !== grant.workspaceId || !grant.current()) {
+      throw new Error('The shared folder changed. Check it on the PC first.');
+    }
+    // No await between the final grant check and the synchronous enqueue.
+    return this.#fleet.create({ goal: input.goal, provider: taskProvider(input.provider), model: input.model, title: input.title,
+      maxTurns: input.maxTurns, budgetHours: input.budgetHours, autonomy: 'review', workspace: workspace.directory, workspaceId: workspace.id });
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
