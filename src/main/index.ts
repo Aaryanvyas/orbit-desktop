@@ -1267,6 +1267,7 @@ function handleIpc() {
       throw error;
     } finally { changingDriveLauncher = false; }
   });
+  channel('driveTiming', () => drive.lastTiming());
   channel('drivePresented', id => companion.acknowledge(id), 'companion');
   channel('driveCompanionReady', () => companion.ready(), 'companion');
   channel('driveControl', (action, id) => drive.control(action, id), 'companion');

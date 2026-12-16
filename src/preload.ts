@@ -8,6 +8,7 @@ const orbit: Orbit = {
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
   driveSetup: checkDesktop => ipcRenderer.invoke('orbit:driveSetup', checkDesktop),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
+  driveTiming: () => ipcRenderer.invoke('orbit:driveTiming'),
   drivePresented: id => ipcRenderer.invoke('orbit:drivePresented', id),
   driveControl: (action, id) => ipcRenderer.invoke('orbit:driveControl', action, id),
   driveCompanionHover: over => ipcRenderer.invoke('orbit:driveCompanionHover', over),

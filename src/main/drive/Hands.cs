@@ -96,6 +96,7 @@ internal static partial class Drive {
         CancelApproval();
         foreach (var frame in guideFrames) frame.Close();
         guideFrames.Clear();
+        ClearGuideVoice();
         ThreadPool.QueueUserWorkItem(delegate {
             Show("Paused");
             Emit(new { paused = true });
@@ -249,7 +250,9 @@ internal static partial class Drive {
         var item = items[id - 1];
         Require(SemanticTarget(item));
         SemanticPattern(item, Hit(item, false));
+        long reviewed = Clock.ElapsedMilliseconds;
         Review("Use " + item.kind + " " + item.label + " without moving the pointer");
+        long action = Clock.ElapsedMilliseconds;
         Require(Fingerprint(Inspect()) == snapshot);
         var pattern = SemanticPattern(item, Hit(item, false));
         Ready();
@@ -258,7 +261,7 @@ internal static partial class Drive {
         else ((SelectionItemPattern)pattern).Select();
         snapshot = null;
         Require(!paused);
-        Emit(new { executed = true }, true);
+        Emit(new { executed = true, reviewMs = action - reviewed, actionMs = Clock.ElapsedMilliseconds - action }, true);
     }
     static void Execute(string line) {
         Require(!semanticOnly && !preview && !guideOnly && snapshot != null && !paused && line.Length <= 128);
@@ -269,9 +272,15 @@ internal static partial class Drive {
         int id = Int32.Parse(m.Groups[3].Value);
         var items = Inspect();
         Require(Fingerprint(items) == snapshot);
+        long reviewMs = 0, actionAt;
         if (op == "wait") {
             Require(id >= 100 && id <= 3000 && arg == "");
-            if (ask) Review("Wait " + id + " ms");
+            if (ask) {
+                long began = Clock.ElapsedMilliseconds;
+                Review("Wait " + id + " ms");
+                reviewMs = Clock.ElapsedMilliseconds - began;
+            }
+            actionAt = Clock.ElapsedMilliseconds;
             Require(Fingerprint(Inspect()) == snapshot);
             Ready();
             Require(!Answer.Wait(id) && !paused);
@@ -282,7 +291,12 @@ internal static partial class Drive {
             Require((op == "click" && arg == "") || (op == "scroll" && Regex.IsMatch(arg, @"^-?[1-5]\z")) || (editor && (
                 (op == "type" && Regex.IsMatch(arg, "^\"[a-zA-Z0-9 .,?!'()-]{1,64}\"\\z"))
                 || (op == "press" && Navigation.ContainsKey(arg)))));
-            if (ask || !Automatic(op, item, arg)) Review(op + " #" + id + " " + item.kind + " " + item.label + " " + arg);
+            if (ask || !Automatic(op, item, arg)) {
+                long began = Clock.ElapsedMilliseconds;
+                Review(op + " #" + id + " " + item.kind + " " + item.label + " " + arg);
+                reviewMs = Clock.ElapsedMilliseconds - began;
+            }
+            actionAt = Clock.ElapsedMilliseconds;
             Require(Fingerprint(Inspect()) == snapshot);
             if (op == "type") {
                 foreach (char c in arg.Substring(1, arg.Length - 2)) KeyPair(item, 0, c, 4);
@@ -291,6 +305,6 @@ internal static partial class Drive {
         }
         snapshot = null;
         Require(!paused);
-        Emit(new { executed = true }, true);
+        Emit(new { executed = true, reviewMs, actionMs = Clock.ElapsedMilliseconds - actionAt }, true);
     }
 }

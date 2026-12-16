@@ -4,6 +4,8 @@ using System.Runtime.InteropServices;
 using System.Security.Principal;
 using System.Speech.AudioFormat;
 using System.Speech.Recognition;
+using System.Speech.Synthesis;
+using System.Collections.Generic;
 using System.Threading;
 
 internal static partial class Drive {
@@ -71,6 +73,36 @@ internal static partial class Drive {
             if (item.Culture.Name.Length > 0) cultures.Add(item.Culture.Name);
         }
         Emit(new { languages = cultures });
+    }
+
+    static SpeechSynthesizer guideSpeaker;
+
+    internal static string GuideSpeechText(List<Target> targets) {
+        Require(targets.Count > 0 && targets.Count <= 3);
+        var steps = new List<string>();
+        for (int i = 0; i < targets.Count; i++) {
+            string name = Label(targets[i].label);
+            if (name.Length > 48) name = name.Substring(0, 48);
+            steps.Add((i + 1).ToString() + ". " + name);
+        }
+        return String.Join(". ", steps);
+    }
+
+    static bool SpeakGuide(List<Target> targets) {
+        try {
+            guideSpeaker = new SpeechSynthesizer();
+            guideSpeaker.SetOutputToDefaultAudioDevice();
+            guideSpeaker.SpeakAsync(GuideSpeechText(targets));
+            return true;
+        } catch { ClearGuideVoice(); return false; }
+    }
+
+    static void ClearGuideVoice() {
+        var voice = guideSpeaker;
+        guideSpeaker = null;
+        if (voice != null) ThreadPool.QueueUserWorkItem(delegate {
+            try { voice.SpeakAsyncCancelAll(); voice.Dispose(); } catch { }
+        });
     }
 
     static SpeechRecognitionEngine SpeechEngine(string language) {

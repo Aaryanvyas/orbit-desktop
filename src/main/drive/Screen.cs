@@ -106,7 +106,7 @@ internal static partial class Drive {
     static int pid, framePid;
     static string app, exe;
     static string requestedApp;
-    static bool preview, guideOnly, semanticOnly;
+    static bool preview, guideOnly, semanticOnly, guideVoice;
     static readonly List<GuideFrame> guideFrames = new List<GuideFrame>();
 
     static void Require(bool ok) {
@@ -410,6 +410,7 @@ internal static partial class Drive {
         var items = Inspect();
         Require(Fingerprint(items) == snapshot);
         var positions = new List<Rectangle[]>();
+        var named = new List<Target>();
         foreach (var mark in marks) {
             Require(mark.Index < items.Count);
             var t = items[mark.Index];
@@ -420,6 +421,7 @@ internal static partial class Drive {
                 Require(!bounds[0].IntersectsWith(other[0]) && !bounds[0].IntersectsWith(other[1])
                     && !bounds[1].IntersectsWith(other[0]) && !bounds[1].IntersectsWith(other[1]));
             positions.Add(bounds);
+            named.Add(t);
         }
         CheckWindow();
         indicator.Invoke((Action)delegate {
@@ -434,7 +436,11 @@ internal static partial class Drive {
             }
         });
         snapshot = null;
-        Emit(new { pointed = true }, true);
+        if (guideVoice) {
+            bool voice = false;
+            indicator.Invoke((Action)delegate { if (!paused && GetForegroundWindow() == window) voice = SpeakGuide(named); });
+            Emit(new { pointed = true, voice }, true);
+        } else Emit(new { pointed = true }, true);
     }
     // Pause must also interrupt a blocking F8 review. Never let a resume overtake
     // the worker that is unwinding a previous reading or pending input.
@@ -486,9 +492,10 @@ internal static partial class Drive {
                 return;
             }
             Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
-                && (args[2] == "preview" || args[2] == "guide" || args[2] == "input" || args[2] == "semantic"));
+                && (args[2] == "preview" || args[2] == "guide" || args[2] == "input" || args[2] == "semantic" || args[2] == "guide-voice"));
             requestedApp = args[1];
-            guideOnly = args[2] == "guide";
+            guideVoice = args[2] == "guide-voice";
+            guideOnly = args[2] == "guide" || guideVoice;
             semanticOnly = args[2] == "semantic";
             preview = args[2] == "preview" || guideOnly;
             Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
