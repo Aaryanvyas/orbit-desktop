@@ -1,4 +1,5 @@
 import type { DictationEvent } from './dictation-types';
+import type { DriveView } from './drive-types';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { Orbit, StreamEvent, Thread } from './shared';
 
@@ -6,6 +7,12 @@ const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
+  driveCompanionHover: over => ipcRenderer.invoke('orbit:driveCompanionHover', over),
+  onDriveView(listener) {
+    const handler = (_event: unknown, view: DriveView, look: { theme: string; accent?: string }) => listener(view, look);
+    ipcRenderer.on('orbit:driveView', handler);
+    return () => ipcRenderer.removeListener('orbit:driveView', handler);
+  },
   driveApps: apps => ipcRenderer.invoke('orbit:driveApps', apps),
   driveTasks: value => ipcRenderer.invoke('orbit:driveTasks', value),
   driveVoice: (action, model) => ipcRenderer.invoke('orbit:driveVoice', action, model),

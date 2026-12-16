@@ -23,6 +23,7 @@ import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from '.
 import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
+import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
 import { checkGoal } from './drive/planner';
 import { PushToTalk } from './drive/voice';
@@ -132,7 +133,8 @@ let quickNotice: string | undefined;
 let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
-const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps));
+const companion = new DriveCompanion(origin, () => ({ theme: state.theme, accent: state.accent }));
+const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), view => companion.update(view));
 const talk = new PushToTalk();
 function disableDrive() {
   talk.discard();
@@ -1152,11 +1154,12 @@ function requireFleet(): FleetService {
   return fleet;
 }
 
-function channel(channelName: string, handle: (...args: unknown[]) => unknown, use: 'main' | 'quick' | 'either' = 'main') {
+function channel(channelName: string, handle: (...args: unknown[]) => unknown, use: 'main' | 'quick' | 'either' | 'drive' | 'companion' = 'main') {
   ipcMain.handle('orbit:' + channelName, async (event: IpcMainInvokeEvent, ...args: unknown[]): Promise<Reply<unknown>> => {
     const sender = event.senderFrame;
-    const trusted = (use !== 'quick' && window?.webContents === event.sender)
-      || (use !== 'main' && quickWindow.controlled(event.sender));
+    const trusted = (use !== 'quick' && use !== 'companion' && window?.webContents === event.sender)
+      || ((use === 'quick' || use === 'either') && quickWindow.controlled(event.sender))
+      || ((use === 'drive' || use === 'companion') && companion.controlled(event.sender));
     if (!trusted || !sender || sender !== event.sender.mainFrame || !sender.url.startsWith(origin + '/')) {
       return { ok: false, error: 'Orbit rejected this request.' };
     }
@@ -1175,7 +1178,8 @@ function handleIpc() {
     if (value === true) drive.enable(true);
     else disableDrive();
   });
-  channel('driveStop', () => { talk.discard(); drive.stop(); });
+  channel('driveStop', () => { talk.discard(); drive.stop(); }, 'drive');
+  channel('driveCompanionHover', over => companion.hover(over === true), 'companion');
   channel('driveTasks', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     if (value && process.platform !== 'win32') throw new Error('Drive needs Windows.');
@@ -2789,7 +2793,7 @@ async function ready() {
   if (fixtureMode) await screenshots();
   else {
     window = makeWindow();
-    window.once('closed', () => { window = undefined; quickWindow.close(); app.quit(); });
+    window.once('closed', () => { window = undefined; quickWindow.close(); companion.close(); app.quit(); });
     const options = state.quickAsk ?? quickDefault;
     if (!quickHotkey.apply(options)) {
       state.quickAsk = { ...options, enabled: false };
@@ -2878,6 +2882,7 @@ if (headless) {
     void bridge?.close().catch(() => undefined);
     quickHotkey.close();
     quickWindow.close();
+    companion.close();
     if (!uploads || closingUploads) return;
     event.preventDefault();
     closingUploads = true;

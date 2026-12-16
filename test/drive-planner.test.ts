@@ -35,7 +35,7 @@ function provider(delta: object) {
 it('plans through a local provider without touching saved keys', async () => {
   const read = vi.fn();
   const fetcher = provider({ content: 'click 1' });
-  const action = await plan(local, read, 'Click plus', screen, [], AbortSignal.timeout(1000));
+  const action = await plan(local, read, 'Add two and three', screen, [], AbortSignal.timeout(1000));
   expect(action).toEqual({ op: 'click', id: 1 });
   expect(read).not.toHaveBeenCalled();
   expect(fetcher.mock.calls[0][1]?.headers).not.toHaveProperty('Authorization');
@@ -46,7 +46,7 @@ it('looks up a bound saved key only at use time and honours cancellation during 
   const controller = new AbortController();
   const read = vi.fn(async () => { controller.abort(); return ''; });
   const send = provider({ content: 'done' });
-  await expect(plan(connection, read, 'Click plus', screen, [], controller.signal)).rejects.toThrow();
+  await expect(plan(connection, read, 'Add two and three', screen, [], controller.signal)).rejects.toThrow();
   expect(read).toHaveBeenCalledWith(connection.id, providerBinding(connection));
   expect(send).not.toHaveBeenCalled();
 });
@@ -55,7 +55,7 @@ it('rejects missing targets, invented text, extra lines and provider tool calls'
   for (const delta of [{ content: 'click 2' }, { content: 'type 1 "unrelated"' }, { content: 'click 1\ndone' },
     { content: 'done', tool_calls: [{ index: 0, id: 'bad' }] }]) {
     const send = provider(delta);
-    await expect(plan(local, vi.fn(), 'Click plus', screen, [], AbortSignal.timeout(1000))).rejects.toThrow();
+    await expect(plan(local, vi.fn(), 'Add two and three', screen, [], AbortSignal.timeout(1000))).rejects.toThrow();
     send.mockRestore();
   }
 });

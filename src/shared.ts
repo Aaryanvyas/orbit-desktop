@@ -1,6 +1,7 @@
 import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
+import type { DriveView } from './drive-types';
 import type { FleetSchedule, FleetSnapshot, FleetTask, ScheduleRepeat } from './fleet-types';
 import type { McpServerStatus, McpStatus } from './main/mcp/registry';
 import type { FontPrefs } from './preferences';
@@ -313,6 +314,8 @@ export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
+  driveCompanionHover(over: boolean): Promise<Reply<void>>;
+  onDriveView(listener: (view: DriveView, look: { theme: string; accent?: string }) => void): () => void;
   driveApps(apps: import('./drive-types').DriveApps): Promise<Reply<import('./drive-types').DriveApps>>;
   driveTasks(value: boolean): Promise<Reply<void>>;
   driveVoice(action: 'hold' | 'release' | 'discard' | 'send', model?: string): Promise<Reply<string>>;

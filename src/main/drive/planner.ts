@@ -1,6 +1,7 @@
 import { isLocalProvider, requiresProviderKey, type Connection } from '../../shared';
 import { providerBinding } from '../provider';
 import { screenTurn } from './context';
+import { fastAction } from './fast';
 import type { Reading } from './screen';
 
 export type Action =
@@ -75,17 +76,28 @@ const rules = [
 
 export type KeyReader = (id: string, binding: string) => Promise<string>;
 
+/** Text the model has sent so far for this step, for the companion window. Never executed. */
+export type PlanProgress = (text: string) => void;
+
 export async function plan(connection: Connection, readKey: KeyReader, goal: string, reading: Reading,
-  completed: readonly Action[], signal: AbortSignal) {
+  completed: readonly Action[], signal: AbortSignal, progress: PlanProgress = () => {}) {
   signal.throwIfAborted();
   const request = checkGoal(goal);
-  if (!connection.model.trim() || completed.length >= driveLimits.steps) throw refused();
+  if (completed.length >= driveLimits.steps) throw refused();
+  // A request that names one visible control, a scroll or quoted text needs no model.
+  const fast = fastAction(request, reading, completed);
+  if (fast) return fast;
+  if (!connection.model.trim()) throw refused();
   const key = !isLocalProvider(connection.kind) && connection.keyMask
     ? await readKey(connection.id, providerBinding(connection)) : undefined;
   signal.throwIfAborted();
   if (requiresProviderKey(connection.kind) && !key) throw refused();
+  let streamed = '';
   const result = await screenTurn(reading, connection, key, signal, rules + '\n'
-    + JSON.stringify({ goal: request, completed: completed.map(describe) }));
+    + JSON.stringify({ goal: request, completed: completed.map(describe) }), delta => {
+    streamed = (streamed + delta).slice(0, 128);
+    progress(streamed);
+  });
   signal.throwIfAborted();
   if (result.calls.length) throw refused();
   const action = parseAction(result.content);

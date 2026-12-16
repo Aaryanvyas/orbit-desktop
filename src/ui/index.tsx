@@ -67,6 +67,7 @@ function ToolOutput({ step, text }: { step?: ToolStep; text: string }) {
 }
 
 const QuickPanel = lazy(() => import('./quick-panel'));
+const DriveCompanion = lazy(() => import('./drive-companion'));
 const ComparisonView = lazy(() => import('./comparison-view').then(({ ComparisonView }) => ({ default: ComparisonView })));
 const ChangesPanel = lazy(() => import('./changes-panel').then(({ ChangesPanel }) => ({ default: ChangesPanel })));
 const Settings = lazy(() => import('./settings'));
@@ -1664,5 +1665,7 @@ function App() {
   </div>;
 }
 
-createRoot(document.getElementById('root')!).render(<ErrorBoundary>{new URLSearchParams(location.search).has('quick-ask')
-  ? <Suspense fallback={null}><QuickPanel/></Suspense> : <App/>}</ErrorBoundary>);
+const route = new URLSearchParams(location.search);
+createRoot(document.getElementById('root')!).render(<ErrorBoundary>{route.has('quick-ask')
+  ? <Suspense fallback={null}><QuickPanel/></Suspense>
+  : route.has('drive-companion') ? <Suspense fallback={null}><DriveCompanion/></Suspense> : <App/>}</ErrorBoundary>);

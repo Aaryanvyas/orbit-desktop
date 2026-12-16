@@ -1271,3 +1271,25 @@ input[type=checkbox]:focus-visible { outline:2px solid var(--accent); outline-of
 @media (forced-colors: active) {
   .primary:disabled:not(.destructive) { background:Canvas; color:GrayText; border-color:GrayText; }
 }
+
+.drive-companion { box-sizing:border-box; height:100vh; display:flex; flex-direction:column; gap:4px; padding:12px 14px;
+  border:1px solid var(--line); border-radius:14px; background:var(--surface); color:var(--text); font-size:13px;
+  overflow:hidden; animation:drive-companion-in var(--motion-panel) var(--easing); }
+.drive-companion header { display:flex; align-items:center; gap:8px; min-width:0; }
+.drive-companion header strong { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
+.drive-companion-badge { padding:1px 7px; border-radius:999px; background:var(--accent-soft); color:var(--accent); font-size:12px; }
+.drive-companion-stop { display:inline-flex; align-items:center; gap:5px; padding:3px 10px; border-radius:8px;
+  border:1px solid var(--line); background:var(--raised); color:var(--text); font:inherit; cursor:pointer; }
+.drive-companion-stop:hover, .drive-companion-stop:focus-visible { border-color:var(--negative); color:var(--negative); }
+.drive-companion-heading { margin:2px 0 0; color:var(--muted); }
+.drive-companion.confirm .drive-companion-heading { color:var(--accent); font-weight:600; }
+.drive-companion.finished .drive-companion-heading { color:var(--positive); }
+.drive-companion-next { margin:0; overflow:hidden; text-overflow:ellipsis; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical;
+  animation:drive-companion-step var(--motion-enter) var(--easing); }
+.drive-companion-steps { margin:0; padding:0; list-style:none; color:var(--faint); font-size:12px; }
+.drive-companion-steps li { overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.drive-companion-steps li::before { content:"✓ "; color:var(--positive); }
+.drive-companion-hint { margin:auto 0 0; color:var(--faint); font-size:12px; }
+@keyframes drive-companion-in { from { opacity:0; transform:translateY(8px); } }
+@keyframes drive-companion-step { from { opacity:0; transform:translateY(3px); } }
+@media (prefers-reduced-motion: reduce) { .drive-companion, .drive-companion-next { animation:none; } }
