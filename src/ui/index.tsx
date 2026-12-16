@@ -769,8 +769,13 @@ function App() {
     setProjectDialog(undefined);
   }
   async function changeChatFlags(item: Thread, action: 'pin' | 'archive' | 'project', value: boolean | string | null) {
-    const result = await window.orbit.updateChat(item.id, action, value);
-    if (!result.ok) { setStatus(result.error); return; }
+    const result = await window.orbit.updateChat(item.id, action, value)
+      .catch(() => ({ ok: false as const, error: 'The chat did not update. Try again.' }));
+    if (!result.ok) {
+      if (view === 'settings' && action === 'archive' && !value) return result.error;
+      setStatus(result.error);
+      return;
+    }
     record(result.value);
     if (action === 'archive' && value === true) {
       if (active === item.id) { switchDraft(); setActive(undefined); uploadDraft.clear(true); }
@@ -1397,7 +1402,7 @@ function App() {
               update={next => setData(current => ({ ...next, threads: current.threads }))}
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
-          unarchive={item => void changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
+          unarchive={item => changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
           view === 'library' ? <Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : fixture === 'plugins' ? 'plugins' : 'prompts'} reviewPlugin={fixture === 'plugins'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
           view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
           view === 'fleet' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading fleet…</div></section>}><Fleet policy={data.externalPolicy} browsePages={Boolean(data.browsePages)} change={(key, permission) => setData(old => ({ ...old,
