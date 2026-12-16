@@ -563,6 +563,13 @@ The manifest, bundled Markdown and installed index are read through bounded, ide
 workspace snapshots. Installation reads the files again and checks their digest against the
 owner's review. A failed check leaves the plugin unavailable.
 
+### Connection reliability
+
+See the [ranked checks](docs/AUDIT-1.0.md). Stop drops buffered reply data and cancels the
+final local model check. A silent download offers an explicit retry after two minutes.
+On Windows, test Stop during a long local answer, then start a fresh chat. Check that
+no old reply text arrives and that canceling a transfer clears the progress indicator.
+
 ### Connection boundaries
 
 Installed programs and their helpers search explicit absolute locations, not project launchers.

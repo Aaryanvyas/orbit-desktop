@@ -1,4 +1,5 @@
 import { recommendedOllamaModel, type OllamaProgress, type OllamaStatus } from '../shared';
+import { responseReader } from './response-reader';
 import { installedCli } from './installed-cli';
 import { probeLocalModels } from './provider';
 
@@ -12,11 +13,9 @@ const failed = 'Ollama couldn’t download the model. Check your connection and 
 const incomplete = 'Ollama didn’t finish the download. Try again to resume.';
 
 /** Ollama sends NDJSON; network chunks need not end at a record or even a code point. */
-async function readProgress(body: ReadableStream<Uint8Array>, report: (value: OllamaProgress) => void, signal: AbortSignal) {
+async function readProgress(body: ReadableStream<Uint8Array>, report: (value: OllamaProgress) => void, signal: AbortSignal, activity: () => void) {
   const layers = new Map<string, { total: number; completed: number }>();
-  const reader = body.getReader();
-  const abort = () => { void reader.cancel().catch(() => undefined); };
-  signal.addEventListener('abort', abort, { once: true });
+  const reader = responseReader(body, signal);
   const decoder = new TextDecoder();
   let pending = '';
   let previous = -1;
@@ -27,6 +26,7 @@ async function readProgress(body: ReadableStream<Uint8Array>, report: (value: Ol
     if (line.length > 65536) throw new Error(incomplete);
     const row = JSON.parse(line);
     if (done || !row || row.error || typeof row.status !== 'string') throw new Error(failed);
+    activity();
     if (row.status === 'success') { done = true; return; }
     if (/^(verifying|writing|removing)/.test(row.status)) { report({ phase: 'verifying' }); return; }
     if (!Number.isSafeInteger(row.total) || row.total <= 0 || typeof row.digest !== 'string') return;
@@ -41,9 +41,7 @@ async function readProgress(body: ReadableStream<Uint8Array>, report: (value: Ol
   }
   try {
     for (;;) {
-      signal.throwIfAborted();
       const part = await reader.read();
-      signal.throwIfAborted();
       pending += decoder.decode(part.value, { stream: !part.done });
       const lines = pending.split('\n');
       pending = lines.pop() ?? '';
@@ -53,9 +51,7 @@ async function readProgress(body: ReadableStream<Uint8Array>, report: (value: Ol
     }
     if (!done) throw new Error(incomplete);
   } finally {
-    signal.removeEventListener('abort', abort);
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    reader.close();
   }
 }
 
@@ -65,20 +61,23 @@ export function cancelOllamaPull() { active?.abort(); }
 /** One user-initiated, fixed-model transfer. The renderer never supplies a URL or request body. */
 export async function pullOllama(report: (value: OllamaProgress) => void, fetcher = fetch): Promise<OllamaStatus> {
   if (active) throw new Error('An Ollama download is already in progress.');
-  active = new AbortController();
-  const signal = AbortSignal.any([active.signal, AbortSignal.timeout(2 * 60 * 60_000)]);
+  const transfer = active = new AbortController();
+  const signal = AbortSignal.any([transfer.signal, AbortSignal.timeout(2 * 60 * 60_000)]);
+  // Slow transfers can continue, but a stalled manifest or layer shouldn't hold
+  // the only download slot until the two-hour hard limit.
+  const idle = setTimeout(() => transfer.abort(new DOMException('No progress', 'TimeoutError')), 120_000);
   try {
     const response = await fetcher('http://127.0.0.1:11434/api/pull', {
       method: 'POST', redirect: 'error', signal, headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ model: recommendedOllamaModel, stream: true }),
     });
     if (!response.ok || !response.body) {
-      await response.body?.cancel();
+      void response.body?.cancel().catch(() => undefined);
       throw new Error(failed);
     }
-    await readProgress(response.body, report, signal);
+    await readProgress(response.body, report, signal, () => idle.refresh());
     signal.throwIfAborted();
-    const models = await probeLocalModels('ollama', fetcher);
+    const models = await probeLocalModels('ollama', fetcher, signal);
     signal.throwIfAborted();
     if (!models.includes(recommendedOllamaModel)) throw new Error(incomplete);
     report({ phase: 'ready', percent: 100 });
@@ -87,5 +86,5 @@ export async function pullOllama(report: (value: OllamaProgress) => void, fetche
     if (signal.aborted) throw new Error(signal.reason?.name === 'TimeoutError' ? incomplete : 'Download canceled.');
     // Don't pass through arbitrary server text or transport errors.
     throw new Error(error instanceof Error && error.message === incomplete ? incomplete : failed);
-  } finally { active = undefined; }
+  } finally { clearTimeout(idle); active = undefined; }
 }

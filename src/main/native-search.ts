@@ -1,3 +1,4 @@
+import { responseReader } from './response-reader';
 import type { Connection } from '../shared';
 
 /**
@@ -128,8 +129,8 @@ export function geminiEvent(data: Event, sink: Sink) {
 }
 
 /** Reads a server-sent event stream and hands each JSON payload to the reader. */
-export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: Event) => boolean | void) {
-  const reader = body.getReader();
+export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: Event) => boolean | void, signal?: AbortSignal) {
+  const reader = responseReader(body, signal);
   const decoder = new TextDecoder();
   let buffer = '';
   const frame = (text: string) => {
@@ -153,7 +154,6 @@ export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: 
       if (part.done) { if (buffer.trim()) frame(buffer.replace(/\r\n/g, '\n')); return; }
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    reader.close();
   }
 }
