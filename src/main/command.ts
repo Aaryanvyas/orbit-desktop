@@ -1,5 +1,5 @@
-import { spawn } from 'node:child_process';
-import { resolve } from 'node:path';
+import { createHash } from 'node:crypto';
+import { EOL } from 'node:os';
 import type { Workspace } from './workspace';
 
 type Operation = 'list' | 'content' | 'search' | 'hash';
@@ -46,50 +46,25 @@ export function reviewCommand(source: string): CommandReview {
   return { command: { operation, path: file ?? '.', ...(count ? { count: Number(count) } : {}), ...(pattern ? { pattern } : {}) } };
 }
 
-// The reader uses no cmdlets. The first cmdlet would make PowerShell search every installed module, which takes
-// tens of seconds on a machine with many modules, and would let modules the owner installed load into an inspection.
-const script = `
-$ErrorActionPreference = 'Stop'
-$PSModuleAutoLoadingPreference = 'None'
-[Console]::InputEncoding = [Text.UTF8Encoding]::new($false)
-[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
-$null = [Reflection.Assembly]::Load('System.Web.Extensions, Version=4.0.0.0, Culture=neutral, PublicKeyToken=31bf3856ad364e35')
-$json = [Web.Script.Serialization.JavaScriptSerializer]::new()
-$json.MaxJsonLength = [int]::MaxValue
-$record = $json.DeserializeObject([Console]::In.ReadToEnd())
-switch ($record.operation) {
-  'list' {
-    foreach ($entry in $record.entries) { [Console]::WriteLine([string]$entry) }
-  }
-  'content' {
-    $lines = ([string]$record.text) -split "\\r?\\n"
-    for ($i=0; $i -lt [Math]::Min($lines.Length, [int]$record.count); $i++) {
-      [Console]::WriteLine([string]$lines[$i])
+// Interpret the four read-only verbs directly. All inputs come from a bounded,
+// identity-checked workspace snapshot. Nothing is passed to a shell or interpreter.
+async function inspection(workspace: Workspace, command: Command): Promise<string[]> {
+  switch (command.operation) {
+    case 'list':
+      return (await workspace.list(command.path, 200)).map(entry => entry.kind + '  ' + entry.path);
+    case 'hash':
+      return [createHash('sha256').update(await workspace.bytes(command.path)).digest('hex')];
+    case 'content':
+      return (await workspace.text(command.path, 128_000)).split(/\r?\n/, command.count ?? 2000);
+    case 'search': {
+      const needle = command.pattern?.toLowerCase();
+      if (!needle) throw new Error('Choose a search pattern.');
+      return (await workspace.text(command.path, 128_000)).split(/\r?\n/)
+        .flatMap((line, index) => line.toLowerCase().includes(needle) ? [(index + 1) + ': ' + line] : []);
     }
+    default:
+      throw new Error('Unsupported inspection.');
   }
-  'search' {
-    $lines = ([string]$record.text) -split "\\r?\\n"
-    for ($i=0; $i -lt $lines.Length; $i++) {
-      if ($lines[$i].IndexOf([string]$record.pattern, [StringComparison]::OrdinalIgnoreCase) -ge 0) {
-        [Console]::WriteLine(("{0}: {1}" -f ($i+1), $lines[$i]))
-      }
-    }
-  }
-  'hash' {
-    $digest = [Security.Cryptography.SHA256]::Create()
-    try { [Console]::WriteLine([BitConverter]::ToString($digest.ComputeHash([Convert]::FromBase64String([string]$record.bytes))).Replace('-','').ToLowerInvariant()) }
-    finally { $digest.Dispose() }
-  }
-  default { exit 2 }
-}
-`;
-const encoded = Buffer.from(script, 'utf16le').toString('base64');
-
-async function makePayload(workspace: Workspace, command: Command) {
-  if (command.operation === 'list') return { operation: 'list', entries: (await workspace.list(command.path, 200)).map(entry => entry.kind + '  ' + entry.path) };
-  if (command.operation === 'hash') return { operation: 'hash', bytes: (await workspace.bytes(command.path)).toString('base64') };
-  const text = await workspace.text(command.path, 128_000);
-  return { ...command, text, count: command.count ?? 2000 };
 }
 
 export interface CommandResult { state: 'completed' | 'stopped' | 'timed-out' | 'failed'; output: string; truncated: boolean }
@@ -98,38 +73,37 @@ export async function runApprovedCommand(
   workspace: Workspace, command: Command, signal: AbortSignal, onOutput: (delta: string) => void,
   timeoutMs = 600_000, outputCap = 32_768,
 ): Promise<CommandResult> {
-  if (signal.aborted) return { state: 'stopped', output: '', truncated: false };
-  const data = await makePayload(workspace, command);
-  if (signal.aborted) return { state: 'stopped', output: '', truncated: false };
-  const root = process.env.SystemRoot ?? 'C:\\Windows';
-  const executable = resolve(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-  return new Promise((done, fail) => {
-    const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
-      cwd: workspace.directory, shell: false, windowsHide: true,
-      env: { SystemRoot: root, WINDIR: root, PATH: resolve(root, 'System32') },
-      stdio: ['pipe', 'pipe', 'pipe'],
-    });
-    let output = '';
-    let truncated = false;
-    let forced: 'stopped' | 'timed-out' | undefined;
-    const abort = () => { forced ??= 'stopped'; child.kill(); };
-    const timeout = setTimeout(() => { forced ??= 'timed-out'; child.kill(); }, timeoutMs);
-    signal.addEventListener('abort', abort, { once: true });
-    if (signal.aborted) abort();
-    const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); };
-    const buffer = (chunk: string) => {
-      const allowed = chunk.slice(0, Math.max(0, outputCap - output.length));
-      if (allowed.length < chunk.length) truncated = true;
-      if (allowed) { output += allowed; onOutput(allowed); }
-    };
-    child.stdout.setEncoding('utf8').on('data', buffer);
-    child.stderr.setEncoding('utf8').on('data', () => {});
-    child.stdin.on('error', () => undefined);
-    child.once('error', () => { cleanup(); fail(new Error('Windows PowerShell could not start.')); });
-    child.once('close', code => {
-      cleanup();
-      done({ state: forced ?? (code === 0 ? 'completed' : 'failed'), output, truncated });
-    });
-    child.stdin.end(JSON.stringify(data), 'utf8');
+  let output = '';
+  let truncated = false;
+  const result = (state: CommandResult['state']): CommandResult => ({ state, output, truncated });
+  if (signal.aborted) return result('stopped');
+  if (timeoutMs <= 0) return result('timed-out');
+  const deadline = performance.now() + timeoutMs;
+  // A filesystem read may still be pending when the owner stops. Race only
+  // the snapshot, never the writer: late reads cannot emit any more output.
+  let stop!: () => void;
+  let timeout!: NodeJS.Timeout;
+  const interrupted = new Promise<'stopped' | 'timed-out'>(resolve => {
+    stop = () => resolve('stopped');
+    timeout = setTimeout(() => resolve('timed-out'), timeoutMs);
+    signal.addEventListener('abort', stop, { once: true });
   });
+  try {
+    const lines = await Promise.race([inspection(workspace, command), interrupted]);
+    if (typeof lines === 'string') return result(lines);
+    const text = lines.length ? lines.join(EOL) + EOL : '';
+    const limit = Math.min(text.length, Math.max(0, outputCap));
+    truncated = text.length > limit;
+    for (let i = 0; i < limit; i += 4096) {
+      if (signal.aborted) return result('stopped');
+      if (performance.now() >= deadline) return result('timed-out');
+      const chunk = text.slice(i, Math.min(i + 4096, limit));
+      output += chunk;
+      onOutput(chunk);
+    }
+    return result(signal.aborted ? 'stopped' : performance.now() >= deadline ? 'timed-out' : 'completed');
+  } finally {
+    clearTimeout(timeout);
+    signal.removeEventListener('abort', stop);
+  }
 }

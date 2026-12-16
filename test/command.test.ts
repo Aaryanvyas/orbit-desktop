@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import { afterEach, expect, it } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
 import { reviewCommand, runApprovedCommand } from '../src/main/command';
 import { Workspace } from '../src/main/workspace';
 
@@ -28,7 +28,7 @@ it('parses apostrophes and treats quoted pattern punctuation as literal data', (
     operation: 'search', path: "it's.txt", pattern: 'abc | line',
   });
 });
-it('runs the fixed PowerShell reader and streams bounded output', async () => {
+it('reads a workspace snapshot and streams bounded output', async () => {
   const workspace = await fixture();
   const seen: string[] = [];
   const result = await runApprovedCommand(workspace, allowed("Get-Content -LiteralPath 'notes with space.txt' -TotalCount 2"), new AbortController().signal, data => seen.push(data));
@@ -47,11 +47,48 @@ it('uses a scoped snapshot for hashing and rejects outside or secret paths', asy
     await expect(runApprovedCommand(workspace, allowed(value), signal, () => {})).rejects.toThrow();
   }
 });
-it('honors a stop before work and a timeout of a started process', async () => {
+it('returns case-insensitive literal matches with line numbers', async () => {
+  const workspace = await fixture('one\ntwo.three\nTWOther\nTWO.THREE');
+  const command = allowed("Select-String -LiteralPath 'notes with space.txt' -SimpleMatch -Pattern 'two.three'");
+  const result = await runApprovedCommand(workspace, command, new AbortController().signal, () => {});
+  expect(result.output.trim().split(/\r?\n/)).toEqual(['2: two.three', '4: TWO.THREE']);
+});
+
+it('omits sign-in records from the reader and directory listings', async () => {
+  const workspace = await fixture();
+  await writeFile(path.join(workspace.directory, 'auth.json'), '{}');
+  const signal = new AbortController().signal;
+  const list = await runApprovedCommand(workspace, allowed('Get-ChildItem'), signal, () => {});
+  expect(list.output.trim()).toBe('file  notes with space.txt');
+  await expect(workspace.resolve('auth.json')).rejects.toThrow(/secret/);
+});
+
+it('stops before work or between output chunks', async () => {
+  const workspace = await fixture('a'.repeat(8192));
+  const command = allowed("Get-Content -LiteralPath 'notes with space.txt'");
+  const abort = new AbortController();
+  const first = await runApprovedCommand(workspace, command, abort.signal, () => abort.abort());
+  expect(first.state).toBe('stopped');
+  expect(first.output.length).toBe(4096);
+  expect((await runApprovedCommand(workspace, command, abort.signal, () => {})).state).toBe('stopped');
+});
+
+it.each(['timeout', 'stop'])('settles during a stalled read on %s and ignores late output', async mode => {
   const workspace = await fixture();
   const command = allowed('Get-ChildItem');
   const abort = new AbortController();
-  abort.abort();
-  expect((await runApprovedCommand(workspace, command, abort.signal, () => {})).state).toBe('stopped');
-  expect((await runApprovedCommand(workspace, command, new AbortController().signal, () => {}, 1)).state).toBe('timed-out');
+  let finish!: (value: Awaited<ReturnType<Workspace['list']>>) => void;
+  vi.spyOn(workspace, 'list').mockReturnValue(new Promise(resolve => { finish = resolve; }));
+  const output = vi.fn();
+  vi.useFakeTimers();
+  try {
+    const run = runApprovedCommand(workspace, command, abort.signal, output, 1000);
+    if (mode === 'stop') abort.abort(); else await vi.advanceTimersByTimeAsync(1000);
+    expect((await run).state).toBe(mode === 'stop' ? 'stopped' : 'timed-out');
+    finish([{ path: 'late.txt', kind: 'file' }]);
+    await vi.runAllTimersAsync();
+    expect(output).not.toHaveBeenCalled();
+  } finally {
+    vi.useRealTimers();
+  }
 });
