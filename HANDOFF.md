@@ -2,6 +2,12 @@
 
 ## Fleet and continuity
 
+### A provider that stops responding
+
+Stopping a task or detecting a stall releases its Fleet slot even if a provider
+doesn't acknowledge cancellation. Late replies and progress are ignored. Once
+an action has started, Orbit still waits for real cleanup before releasing it.
+
 ### Answer a terminal task
 
 `--task` can take `--interactive` for one explicit answer per question in a
