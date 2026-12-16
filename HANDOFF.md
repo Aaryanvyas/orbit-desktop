@@ -135,6 +135,8 @@ a click-through outline and caption for up to eight seconds. Moving the pointer 
 No control is clicked, and tasks cannot request this mode. Guide can now show up to three numbered
 boxes, rings or arrows with an ordered companion list. It plans marks separately from input,
 checks all target identities again and clears all marks on Esc, pointer movement or eight seconds.
+Optionally read the names aloud on the PC. Check that the default is silent, the installed
+voice reads the marks in order and that dismissal stops the narration.
 
 **#115 Companion:** Pause or move the mouse to cancel the current reading, plan or F8 prompt.
 Resume is separate from Pause, stays with the same window and reads it again. Every step
@@ -199,6 +201,10 @@ Use a standard account, disposable windows and demo data only.
 The optional Windows tray and Ctrl + Alt + Shift + D open Drive Settings only. The tray can
 stop a run. Verify both are opt-in, focus the Drive heading, do not start capture and disappear
 when Orbit exits. Test an occupied shortcut without taking it from another app.
+
+The last Drive Settings run exposes aggregate, in-memory phase timings. Planning includes
+provider wait; native action time is not a visual result metric. These timings are not logged
+and include no control names, prompt or screen data.
 
 ### Freefall parity
 

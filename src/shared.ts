@@ -361,6 +361,7 @@ export interface Orbit {
   driveSetup(checkDesktop: boolean): Promise<Reply<import('./drive-types').DriveSetup>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
+  driveTiming(): Promise<Reply<import('./drive-types').DriveTiming | undefined>>;
   drivePresented(id: number): Promise<Reply<void>>;
   driveControl(action: 'pause' | 'resume' | 'reject', controlId: number): Promise<Reply<void>>;
   driveCompanionHover(over: boolean): Promise<Reply<void>>;

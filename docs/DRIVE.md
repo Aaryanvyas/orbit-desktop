@@ -30,7 +30,9 @@ controls; they do not use a model, capture your screen or move the pointer.
 3. Keep **Dry-run** (the default) for one proposed step with no input. **Guide** can mark up to
    three visible controls with boxes, rings or arrows, in the order listed in the companion.
    The click-through marks last up to eight seconds. Esc or moving the mouse dismisses them.
-   Guide never clicks or types.
+   Guide never clicks or types. For spoken guidance, choose **Read the Guide marks aloud on
+   this PC** before you start. This uses an installed Windows voice and no speech provider.
+   It is off by default and silence does not stop the written guide.
 4. **Ask each step** waits for a physical F8 press and release for each step. **Drive** can follow a
    direct, low-risk click or scroll you name in Settings. It briefly shows the target first. Planned
    actions, typing, keystrokes and changes such as Save, Delete, Send and Pay always require F8.
@@ -73,6 +75,14 @@ These run without a model when exactly one visible control matches, and use the 
 - `type "some text"` into the focused field (always asks)
 
 Anything else, or a name that matches more than one control, goes to the planner.
+
+### Review the last session timing
+
+A Settings run has a **Last session timing** panel after it stops. Observation, planning,
+display, local review, action and settle timings help explain where it waited. Planning
+includes any model wait; native execution is not a measure of when the app's pixels change.
+Sessions that stop before a native acknowledgment may not have review or execution timings.
+These are in-memory durations only, not saved logs or a record of window content.
 
 ### From a task
 

@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react';
-import type { DriveApps, DriveLauncherOptions, DriveRequest, DriveSetup } from '../drive-types';
+import type { DriveApps, DriveLauncherOptions, DriveRequest, DriveSetup, DriveTiming } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
 import { DriveDemoPanel } from './drive-demo';
 import { DriveSetupPanel } from './drive-setup';
 import { DriveLauncherPanel } from './drive-launcher';
+import { DriveTimingPanel } from './drive-timing';
 
 const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
 
@@ -40,8 +41,10 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
+  const [timing, setTiming] = useState<DriveTiming>();
   const [mode, setMode] = useState<DriveRequest['mode']>('dry');
   const [vision, setVision] = useState(false);
+  const [speakGuide, setSpeakGuide] = useState(false);
   const [goal, setGoal] = useState('');
   const [speaking, setSpeaking] = useState(false);
   const [setup, setSetup] = useState<{ value: DriveSetup; revision: string }>();
@@ -57,15 +60,22 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
     setMode('dry');
     setGoal('');
     setVision(false);
+    setSpeakGuide(false);
     setSpeaking(false);
   }
 
   async function start() {
     setBusy(true);
+    setTiming(undefined);
     setNotice('Screen session active. Move to pause or press Esc twice to stop.');
     try {
-      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision: mode === 'semantic' ? false : vision });
+      setSpeakGuide(false);
+      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision: mode === 'semantic' ? false : vision, ...(mode === 'guide' && speakGuide && { speakGuide: true }) });
       setNotice(result.ok ? result.value : result.error);
+      if (result.ok) {
+        const elapsed = await window.orbit.driveTiming();
+        if (elapsed.ok) setTiming(elapsed.value);
+      }
     } finally { setBusy(false); }
   }
 
@@ -103,6 +113,8 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
       {!busy && <TalkButton connection={connection} setGoal={setGoal} setActive={setSpeaking}/>}
       {mode !== 'semantic' && <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>}
+      {mode === 'guide' && <label className="checkbox"><input type="checkbox" checked={speakGuide} disabled={busy}
+        onChange={event => setSpeakGuide(event.target.checked)}/> Read the Guide marks aloud on this PC</label>}
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
         : mode === 'guide' ? 'Mark up to three controls in order. You do the clicking.'
         : mode === 'semantic' ? 'Name a visible navigation button or tab, such as “Click Back”. F8 uses it without moving the pointer.'
@@ -115,5 +127,6 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
       </div>
     </>}
     {notice && <p className="muted" role="status">{notice}</p>}
+    {timing && <DriveTimingPanel timing={timing}/>}
   </section>;
 }

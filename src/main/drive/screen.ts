@@ -6,6 +6,7 @@ import { appAllowed, neverDriven } from './apps';
 import { review, reviewSemantic } from './gate';
 import { guideTargets, type GuideMark } from './guide';
 import { driveLimits, privateText, type Action } from './planner';
+import { decodeNativeTiming } from './timing';
 
 export interface Control {
   id: number;
@@ -95,9 +96,9 @@ export class ScreenReader {
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
 export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (reason?: 'pause') => void = () => {},
-  app = 'any', dry: boolean | 'guide' | 'semantic' = true, apps: () => DriveApps = () => ({ only: [], never: [] })) {
+  app = 'any', dry: boolean | 'guide' | 'semantic' | 'guide-voice' = true, apps: () => DriveApps = () => ({ only: [], never: [] })) {
   if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
-  const preview = dry === true || dry === 'guide';
+  const preview = dry === true || dry === 'guide' || dry === 'guide-voice';
   const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, typeof dry === 'string' ? dry : dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
   });
@@ -197,19 +198,28 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
       }
     },
     async point(marks: readonly GuideMark[]) {
-      if (dry !== 'guide' || !current || !appAllowed(current, apps())) throw invalid();
+      if ((dry !== 'guide' && dry !== 'guide-voice') || !current || !appAllowed(current, apps())) throw invalid();
       guideTargets(marks, current);
       const line = 'point ' + marks.map(mark => mark.id + ':' + mark.shape).join(' ');
       current = undefined;
       const result = await request(line, 20_000);
-      if (closed || JSON.stringify(result) !== '{"pointed":true}') { close(); throw invalid(); }
+      if (!closed && JSON.stringify(result) === '{"pointed":true}' && dry === 'guide') return;
+      if (!closed && dry === 'guide-voice' && result && typeof result === 'object' && Object.keys(result).length === 2) {
+        const reply = result as { pointed: unknown; voice: unknown };
+        if (reply.pointed === true && typeof reply.voice === 'boolean') return reply.voice;
+      }
+      close();
+      throw invalid();
     },
     async execute(action: Action, askEach: boolean) {
       if (preview || !current || !appAllowed(current, apps()) || action.op === 'done') throw invalid();
       const step = dry === 'semantic' ? reviewSemantic(current, action) : review(current, action, askEach);
       current = undefined;
       const result = await request((step.ask ? 'ask ' : 'auto ') + step.line, 35_000);
-      if (closed || JSON.stringify(result) !== '{"executed":true}') { close(); throw invalid(); }
+      try {
+        if (closed || paused || signal.aborted) throw invalid();
+        return decodeNativeTiming(result);
+      } catch { close(); throw invalid(); }
     },
   };
 }

@@ -3,6 +3,7 @@ export interface DriveRequest {
   mode: 'dry' | 'guide' | 'ask' | 'drive' | 'semantic';
   goal: string;
   vision: boolean;
+  speakGuide?: boolean;
 }
 
 export type DriveVoiceOptions = { source: 'pc'; language: string } | { source: 'service'; model: string };
@@ -34,6 +35,13 @@ export type DriveOverlayPoints = { x: number; y: number } | { x: number; y: numb
 
 export interface DriveLauncherOptions { tray: boolean; shortcut: boolean }
 export const driveShortcut = 'Control+Alt+Shift+D';
+
+export type DriveTimingStage = 'observation' | 'planning' | 'display' | 'approval' | 'execution' | 'settle';
+export interface DriveTiming {
+  stages: Record<DriveTimingStage, number>;
+  total: number;
+  completed: number;
+}
 
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
