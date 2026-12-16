@@ -147,6 +147,31 @@ describe('fleet tasks with a separate copy', () => {
     } finally { await service.dispose(); }
   }, 20000);
 
+  it('can remove one worktree while an unrelated provider call is still pending', async () => {
+    const service = new FleetService({ directory: data, userData: data, secrets });
+    let peer: AbortSignal | undefined;
+    vi.stubGlobal('fetch', (_: string, init: RequestInit) => new Promise((_resolve, reject) => {
+      peer = init.signal!;
+      peer.addEventListener('abort', () => reject(new Error('Stopped')), { once: true });
+    }));
+    try {
+      await service.start();
+      const waiting = await service.createTask({ goal: 'Wait', provider: 'ollama', model: 'demo' });
+      const copy = await service.createTask({ goal: 'Notes', provider: 'any', model: 'demo', workspace: root, separate: true });
+      await vi.waitFor(() => expect(peer).toBeDefined(), { timeout: 5000 });
+      const closing = service.control(copy.id, 'remove');
+      expect(() => service.control(copy.id, 'resume')).toThrow('closing');
+      expect(() => service.control(copy.id, 'remove')).toThrow('closing');
+      await closing;
+      expect(service.snapshot().tasks.map(item => item.id)).toEqual([waiting.id]);
+      expect(peer?.aborted).toBe(false);
+      service.control(waiting.id, 'stop');
+    } finally {
+      await service.dispose();
+      vi.unstubAllGlobals();
+    }
+  }, 20000);
+
   it('refuses a separate copy outside Git without creating a task', async () => {
     const plain = await mkdtemp(join(tmpdir(), 'orbit-plain-'));
     const service = new FleetService({ directory: join(data, 'fleet'), userData: data, secrets });

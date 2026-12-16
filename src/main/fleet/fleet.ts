@@ -41,6 +41,12 @@ export interface FleetOptions {
   clock?: () => number;
 }
 
+/** Observers are optional. Neither a throw nor an async rejection can cancel another task. */
+export function observe(callback: (() => void) | undefined, report: (error: unknown) => void = () => {}) {
+  if (!callback) return;
+  try { void Promise.resolve(callback()).catch(report); } catch (error) { report(error); }
+}
+
 export class StallError extends Error {
   override name = 'StallError';
 }
@@ -120,7 +126,7 @@ export class Fleet {
     this.#persist = options.persist ?? (async () => undefined);
     this.#forget = options.forget ?? (async () => undefined);
     this.#onFinished = options.onFinished;
-    this.#onError = options.onError ?? (() => undefined);
+    this.#onError = error => observe(() => options.onError?.(error));
     this.#stallMs = options.stallMs ?? 120_000;
     this.#maxInterventions = options.maxInterventions ?? 6;
     this.#maxStalls = options.maxStalls ?? 3;
@@ -259,7 +265,7 @@ export class Fleet {
   async remove(id: string) {
     const task = this.require(id);
     this.#controllers.get(id)?.abort(new StopError('removed'));
-    if (this.#flights.has(id)) await this.#flights.get(id);
+    await this.drainTask(id);
     this.#tasks.delete(task.id);
     await this.#forget(task.id).catch(this.#onError);
     this.#notify();
@@ -323,6 +329,11 @@ export class Fleet {
       running += 1;
     }
     this.#notify();
+  }
+
+  /** A folder can close as soon as its own task has released it. */
+  async drainTask(id: string) {
+    await this.#flights.get(id);
   }
 
   /** Wait until every running turn has finished. Used by tests and on shutdown. */
@@ -486,6 +497,7 @@ export class Fleet {
     const task = this.require(id);
     if (!task.approval) throw new Error('Nothing is waiting for approval on this task.');
     if (this.#flights.has(id)) throw new Error('Wait for the active step to finish.');
+    if (this.#controllers.size >= this.#concurrency) throw new Error('All Fleet slots are busy. Review this step again when a slot opens.');
     task.approval = undefined;
     task.status = 'running';
     task.lastActivity = this.#clock();
@@ -604,7 +616,7 @@ export class Fleet {
       task.health = 'finished';
       task.healthNote = 'The goal is complete.';
       task.pendingNudge = '';
-      try { this.#onFinished?.(); } catch (error) { this.#onError(error); }
+      observe(this.#onFinished, this.#onError);
       return;
     }
     // Decide the next instruction before pausing. A tool result can still replace it in #applyOutcome.
@@ -700,11 +712,12 @@ export class Fleet {
 
   #save(task: FleetTask) {
     task.updatedAt = this.#clock();
-    this.#persist(structuredClone(task)).catch(this.#onError);
+    try { this.#persist(structuredClone(task)).catch(this.#onError); }
+    catch (error) { this.#onError(error); }
   }
 
   #notify() {
-    for (const listener of this.#listeners) listener();
+    for (const listener of this.#listeners) observe(listener, this.#onError);
   }
 
   require(id: string): FleetTask {

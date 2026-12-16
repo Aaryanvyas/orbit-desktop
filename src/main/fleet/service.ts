@@ -4,7 +4,7 @@ import { isKeylessProvider, presets, type Connection, type Message, type Provide
 import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
-import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
+import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
 import { FleetStore } from './store';
 import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
@@ -73,6 +73,7 @@ export class FleetService {
   #schedules: FleetSchedule[] = [];
   #scheduleTimer?: ReturnType<typeof setInterval>;
   #checking?: Promise<void>;
+  readonly #closing = new Set<string>();
   readonly #now: () => number;
 
   constructor(options: FleetServiceOptions) {
@@ -81,8 +82,8 @@ export class FleetService {
     this.#browser = options.browser ?? (() => undefined);
     this.#secrets = options.secrets;
     this.#savedKeys = options.savedKeys;
-    this.#onChange = options.onChange ?? (() => undefined);
-    this.#onError = options.onError ?? (() => undefined);
+    this.#onError = error => observe(() => options.onError?.(error));
+    this.#onChange = () => observe(options.onChange, this.#onError);
     this.#now = options.now ?? Date.now;
     this.#fleet = new Fleet({
       pool: this.#pool,
@@ -355,19 +356,42 @@ export class FleetService {
     const task = this.#fleet.require(id);
     if (!task.worktree) throw new Error('This task works in its own folder, not a separate copy.');
     if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') throw new Error('Pause or stop the task first.');
-    const result = await finishWorktree(task.worktree, task.title, mode);
-    this.#fleet.closeWorktree(id, mode === 'keep'
-      ? `Work kept on branch ${result.branch}${result.committed ? ', with the last changes committed' : ''}. The separate copy was removed.`
-      : 'The separate copy and its branch were discarded.');
-    return result;
+    const copy = task.worktree;
+    return this.#closeTask(id, async () => {
+      const result = await finishWorktree(copy, task.title, mode);
+      this.#fleet.closeWorktree(id, mode === 'keep'
+        ? `Work kept on branch ${result.branch}${result.committed ? ', with the last changes committed' : ''}. The separate copy was removed.`
+        : 'The separate copy and its branch were discarded.');
+      return result;
+    });
   }
 
-  answer(id: string, value: string, revision?: string) { this.#fleet.answer(id, value, revision); }
+  #checkOpen(id: string) {
+    if (this.#closing.has(id)) throw new Error('This task is closing. Wait for it to finish.');
+  }
 
-  steer(id: string, value: string) { this.#fleet.steer(id, value); }
+  async #closeTask<T>(id: string, work: () => Promise<T>) {
+    this.#checkOpen(id);
+    this.#closing.add(id);
+    try {
+      await this.#fleet.drainTask(id);
+      return await work();
+    } finally { this.#closing.delete(id); }
+  }
+
+  answer(id: string, value: string, revision?: string) {
+    this.#checkOpen(id);
+    this.#fleet.answer(id, value, revision);
+  }
+
+  steer(id: string, value: string) {
+    this.#checkOpen(id);
+    this.#fleet.steer(id, value);
+  }
 
   control(id: unknown, action: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
+    if (action !== 'stop') this.#checkOpen(id);
     switch (action) {
       case 'pause': return this.#fleet.pause(id);
       case 'resume': return this.#fleet.resume(id);
@@ -380,12 +404,11 @@ export class FleetService {
   /** A task with a separate copy keeps its work on its branch before it leaves the fleet. */
   async #removeTask(id: string) {
     const task = this.#fleet.require(id);
-    if (task.worktree) {
-      if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
-      await this.#fleet.drain().catch(() => undefined);
-      await finishWorktree(task.worktree, task.title, 'keep');
-    }
-    return this.#fleet.remove(id);
+    if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
+    return this.#closeTask(id, async () => {
+      if (task.worktree) await finishWorktree(task.worktree, task.title, 'keep');
+      await this.#fleet.remove(id);
+    });
   }
 
   setConcurrency(value: unknown) {
@@ -449,6 +472,7 @@ export class FleetService {
   /** Answers the change or command waiting on a task. Approved steps run in the background. */
   approve(id: unknown, approvalId: unknown, approved: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
+    this.#checkOpen(id);
     const approval = this.#fleet.approvalOf(id);
     if (!approval || approval.id !== approvalId) throw new Error('Nothing is waiting for approval on that task.');
     if (approved !== true) {

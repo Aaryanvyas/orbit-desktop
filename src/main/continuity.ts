@@ -40,8 +40,8 @@ export function continuityOptions(value: unknown): ContinuitySettings | undefine
 }
 
 /** The text of the latest user message, which is the goal a run is judged against. */
-export function lastGoal(messages: readonly { role: string; text: string }[]): string {
-  return messages.filter(message => message.role === 'user').at(-1)?.text ?? '';
+export function lastGoal(messages: readonly { role: string; text: string; displayOnly?: boolean }[]): string {
+  return messages.filter(message => message.role === 'user' && !message.displayOnly).at(-1)?.text ?? '';
 }
 
 export interface ContinuationInput {
