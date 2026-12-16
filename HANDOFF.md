@@ -29,6 +29,11 @@ pauses Drive, Esc twice stops it and F8 allows one asked step.
 a click-through outline and caption for up to eight seconds. Moving the pointer dismisses it.
 No control is clicked, and tasks cannot request this mode.
 
+**Companion:** Pause or move the mouse to cancel the current reading, plan or F8 prompt.
+Resume is separate from Pause, stays with the same window and reads it again. Every step
+after Resume asks for F8. The last three completed steps stay visible. Stop and the original
+two-minute limit keep working while paused. Previews and Guide dismiss on takeover.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.

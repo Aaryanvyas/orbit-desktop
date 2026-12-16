@@ -1,4 +1,7 @@
 import { expect, it, vi } from 'vitest';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { DrivePanel } from '../src/ui/drive-companion';
 import { companionText, type DriveView } from '../src/drive-types';
 import { fastAction } from '../src/main/drive/fast';
 import { plan, type Action } from '../src/main/drive/planner';
@@ -52,7 +55,7 @@ it('words the companion from the view and shows only allowed step text while the
 });
 
 it('tells the companion each stage of a run without screen text', async () => {
-  const port = { close: vi.fn(), point: vi.fn(), execute: vi.fn(), read: vi.fn().mockResolvedValue(explorer) };
+  const port = { close: vi.fn(), pause: vi.fn(), resume: vi.fn(), point: vi.fn(), execute: vi.fn(), read: vi.fn().mockResolvedValue(explorer) };
   const next = vi.fn(async (_c: unknown, _k: unknown, _g: unknown, _r: unknown, completed: readonly Action[], _s: unknown,
     progress: (text: string) => void) => { progress('click'); progress('click 1'); return completed.length ? { op: 'done' } : { op: 'click', id: 1 }; });
   const views: DriveView[] = [];
@@ -65,4 +68,77 @@ it('tells the companion each stage of a run without screen text', async () => {
   expect(views[4]).toMatchObject({ app: 'File Explorer', next: 'Back · click 1' });
   expect(views.at(-1)).toMatchObject({ steps: ['Back · click 1'], message: expect.stringContaining('Finished') });
   expect(JSON.stringify(views)).not.toContain('Learn more');
+});
+
+it('keeps pause and resume in different places, and shows the last three completed steps', () => {
+  const view: DriveView = { state: 'planning', app: 'Calculator', preview: false, controlId: 4,
+    next: '', steps: ['Oldest', 'Second', 'Third', 'Latest'], message: '' };
+  const panel = (changes: Partial<DriveView>) => renderToStaticMarkup(createElement(DrivePanel, { view: { ...view, ...changes } }));
+  expect(panel({})).toContain('>Pause<');
+  const paused = panel({ state: 'paused' });
+  expect(paused).toMatch(/Paused<.*Stop.*<footer>.*>Resume</);
+  expect(paused).toMatch(/Second.*Third.*Latest/);
+  expect(paused).not.toContain('Oldest');
+  expect(panel({ preview: true })).not.toContain('>Pause<');
+  expect(panel({ state: 'finished' })).not.toContain('<button');
+});
+
+function pauseFixture() {
+  const views: DriveView[] = [];
+  let notify!: (reason?: 'pause') => void;
+  const port = { close: vi.fn(), pause: vi.fn(), resume: vi.fn(), point: vi.fn(), execute: vi.fn(),
+    read: vi.fn().mockResolvedValue(explorer) };
+  const next = vi.fn();
+  const session = new DriveSession((_enabled, _signal, interrupt) => {
+    notify = interrupt!;
+    return port;
+  }, next, undefined, view => views.push(view));
+  session.enable(true);
+  const request = { goal: 'Click Back', mode: 'drive', vision: false };
+  const run = () => session.run(request, local, vi.fn(), vi.fn());
+  return { session, run, next, port, views, movement: () => notify('pause'), id: () => views.at(-1)!.controlId! };
+}
+
+it('cancels an unfinished plan on manual pause and never treats resume as approval', async () => {
+  const { session, run, next, port, views, movement, id } = pauseFixture();
+  port.pause.mockImplementation(movement);
+  next.mockImplementationOnce(async (_c, _k, _g, _r, _done, signal: AbortSignal, progress) => {
+    const before = id();
+    session.control('pause', before);
+    expect(signal.aborted).toBe(true);
+    progress('click 4');
+    expect(views.at(-1)?.state).toBe('paused');
+    session.control('resume', before);
+    expect(port.resume).not.toHaveBeenCalled();
+    return { op: 'click', id: 4 };
+  }).mockResolvedValueOnce({ op: 'click', id: 1 }).mockResolvedValueOnce({ op: 'done' });
+  const pending = run();
+  await vi.waitFor(() => expect(views.at(-1)?.state).toBe('paused'));
+  expect(session.busy).toBe(true);
+  expect(port.pause).toHaveBeenCalledOnce();
+  expect(port.execute).not.toHaveBeenCalled();
+  const version = id();
+  session.control('resume', version);
+  session.control('resume', version);
+  expect(await pending).toContain('Finished');
+  expect(port.resume).toHaveBeenCalledOnce();
+  expect(port.read).toHaveBeenCalledTimes(3);
+  expect(port.execute).toHaveBeenCalledExactlyOnceWith({ op: 'click', id: 1 }, true);
+  expect(views.at(-1)?.steps).toEqual(['Back · click 1']);
+});
+
+it('mouse takeover cancels an active review and Stop ends the paused session without replaying it', async () => {
+  const { session, run, next, port, views, movement, id } = pauseFixture();
+  next.mockResolvedValueOnce({ op: 'click', id: 1 }).mockResolvedValueOnce({ op: 'click', id: 4 });
+  port.execute.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { movement(); throw new Error(); });
+  const pending = run();
+  await vi.waitFor(() => expect(views.at(-1)?.state).toBe('paused'), { timeout: 3000 });
+  expect(views.at(-1)?.steps).toEqual(['Back · click 1']);
+  const version = id();
+  session.stop();
+  session.control('resume', version);
+  expect(await pending).toContain('Done before that: Back · click 1.');
+  expect(port.resume).not.toHaveBeenCalled();
+  expect(port.close).toHaveBeenCalledOnce();
+  expect(session.available).toBe(true);
 });

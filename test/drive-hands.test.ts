@@ -30,12 +30,12 @@ it('only skips review for narrowly classified controls and refuses credential fi
   expect(() => review({ ...reading, controls: [{ ...button, hidden: true }] }, click, false)).toThrow();
 });
 
-async function fixture() {
+async function fixture(takeover?: (reason?: 'pause') => void) {
   vi.useFakeTimers();
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
   const controller = new AbortController();
-  const port = openScreen(true, controller.signal, () => controller.abort(), 'Calculator', false);
+  const port = openScreen(true, controller.signal, takeover ?? (() => controller.abort()), 'Calculator', false);
   const read = port.read(false);
   const { id: _id, ...item } = button;
   child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item],
@@ -82,5 +82,22 @@ it.runIf(process.platform === 'win32')('only points once at an inspected target 
   child.stdout.write('{"pointed":true}\n');
   await shown;
   await expect(port.point(click)).rejects.toThrow();
+  port.close();
+});
+
+it.runIf(process.platform === 'win32')('requires a pause acknowledgement and new observation after Resume', async () => {
+  const pause = vi.fn();
+  const { port, child } = await fixture(pause);
+  const pending = port.execute(click, true);
+  port.pause();
+  await expect(port.resume()).rejects.toThrow();
+  child.stdout.write('{"paused":true}\n');
+  await expect(pending).rejects.toThrow();
+  expect(pause).toHaveBeenCalledWith('pause');
+  const resumed = port.resume();
+  child.stdout.write('{"resumed":true}\n');
+  await resumed;
+  await expect(port.execute(click, false)).rejects.toThrow();
+  expect(child.stdin.read().toString()).toBe('read\nask click 1\npause\nresume\n');
   port.close();
 });

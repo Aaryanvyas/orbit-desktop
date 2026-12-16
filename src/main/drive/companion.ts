@@ -3,11 +3,11 @@ import { join } from 'node:path';
 import type { DriveView } from '../../drive-types';
 
 const width = 340;
-const height = 148;
+const height = 210;
 
 /**
  * A small always-on-top Orbit window that shows what Drive is doing. It never takes focus, is left out of
- * screen captures, and lets clicks through except over its Stop button, so Drive reads and acts on the
+ * screen captures, and lets clicks through except over its buttons, so Drive reads and acts on the
  * app behind it as if it were not there. Any real mouse movement pauses Drive anyway.
  */
 export class DriveCompanion {
@@ -56,15 +56,23 @@ export class DriveCompanion {
     const window = this.window && !this.window.isDestroyed() ? this.window : this.create();
     void this.loading?.then(() => {
       if (window.isDestroyed() || this.latest !== view) return;
+      if (view.state === 'finished' || view.state === 'stopped') this.hover(false);
       if (!window.isVisible()) { this.place(window); window.showInactive(); }
       window.webContents.send('orbit:driveView', view, this.look());
     }).catch(() => undefined);
     if (view.state === 'finished' || view.state === 'stopped') this.hideTimer = setTimeout(() => this.close(), 6000);
   }
 
+  /** Replay after the lazy renderer has subscribed, even if the first view arrived during loading. */
+  ready() {
+    if (this.latest && this.window && !this.window.isDestroyed())
+      this.window.webContents.send('orbit:driveView', this.latest, this.look());
+  }
+
   /** Clicks reach the window only while the pointer is over its buttons. */
   hover(over: boolean) {
-    this.window?.setIgnoreMouseEvents(!over, { forward: true });
+    const ended = this.latest?.state === 'finished' || this.latest?.state === 'stopped';
+    this.window?.setIgnoreMouseEvents(ended || !over, { forward: true });
   }
 
   close() {

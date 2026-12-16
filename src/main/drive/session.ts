@@ -23,6 +23,13 @@ export type DriveWatcher = (view: DriveView) => void;
 export class DriveSession {
   private enabled = false;
   private active?: AbortController;
+  private serial = 0;
+  private handleControl?: (action: unknown, id: unknown) => void;
+
+  control(action: unknown, id: unknown) {
+    this.handleControl?.(action, id);
+  }
+
   constructor(private readonly open = openScreen, private readonly next = plan,
     private readonly apps: () => DriveApps = () => ({ only: [], never: [] }),
     private readonly watch: DriveWatcher = () => {}) {}
@@ -62,60 +69,111 @@ export class DriveSession {
     const steps = () => done.length ? ': ' + done.join('; ') + '.' : '.';
     let app = '', exe = '';
     let pointing = false;
+    const interactive = mode === 'drive' || mode === 'ask';
+    let controlId = ++this.serial;
+    let interrupted = false;
+    let phase = new AbortController();
+    let waiting: Promise<void> | undefined;
+    let resume: (() => void) | undefined;
+    let acknowledged = false;
     const show = (state: DriveView['state'], next = '', message = '') => {
-      try { this.watch({ state, app, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }); } catch { /* display only */ }
+      try { this.watch({ state, app, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }); } catch { /* display only */ }
     };
     const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
+    // A pause invalidates the reading, plan and any native F8 review. Stop and
+    // the original deadline stay live while we wait for the owner to resume.
+    const pause = (native: boolean) => {
+      if (!interactive || signal.aborted) return controller.abort();
+      if (!waiting) {
+        controlId = ++this.serial;
+        interrupted = true;
+        waiting = new Promise<void>(resolve => {
+          signal.addEventListener('abort', resolveOnStop, { once: true });
+          function resolveOnStop() { resolve(); }
+          resume = () => { signal.removeEventListener('abort', resolveOnStop); resolve(); };
+        });
+        phase.abort();
+      }
+      if (native) {
+        acknowledged = true;
+        show('paused');
+      } else {
+        try { port?.pause(); } catch { controller.abort(); }
+      }
+    };
+    this.handleControl = (action, id) => {
+      if (signal.aborted || !interactive || id !== controlId) return;
+      if (action === 'pause' && !waiting) pause(false);
+      else if (action === 'resume' && waiting && acknowledged && resume) {
+        controlId = ++this.serial;
+        resume();
+        resume = undefined;
+      }
+    };
     try {
       begin();
       signal.throwIfAborted();
-      port = this.open(true, signal, () => controller.abort(), 'any', mode === 'guide' ? 'guide' : mode === 'dry');
+      port = this.open(true, signal, reason => reason === 'pause' ? pause(true) : controller.abort(), 'any', mode === 'guide' ? 'guide' : mode === 'dry');
       const completed: Action[] = [];
       while (completed.length < driveLimits.steps) {
         signal.throwIfAborted();
-        show('reading');
-        signal.throwIfAborted();
-        const reading = await port.read(vision);
-        // The display name alone does not identify the window's program. Recheck
-        // owner policy on each reading, and after any time spent planning.
-        const check = () => {
+        if (waiting) {
+          await waiting;
           signal.throwIfAborted();
-          if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
-          if (app && (reading.app !== app || reading.exe !== exe)) throw new Error();
-        };
-        check();
-        app = reading.app;
-        exe = reading.exe;
-        show('planning');
-        check();
-        const action = await this.next(connection, readKey, goal, reading, completed, signal,
-          text => show('planning', streamedStep(text)));
-        check();
-        // Only the owner's direct one-step Settings request can name a click.
-        // Screen text, task goals and planned input never count as that consent.
-        const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
-        const namedClick = action.op === 'click' && direct?.op === 'click' && direct.id === action.id;
-        const input = action.op === 'type' || action.op === 'press' || (action.op === 'click' && !namedClick);
-        const step = review(reading, action, mode === 'ask' || input);
-        const label = step.summary.split(' · ').slice(1).join(' · ');
-        if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
-        if (mode === 'guide') {
-          if (action.op !== 'click') return end('finished', 'Guide found no single control to point out. No input sent.');
-          await port.point(action);
-          check();
-          pointing = true;
-          show('guiding', label);
-          await sleep(8000, undefined, { signal });
-          return end('finished', 'Guide ended. No input sent.');
+          await port.resume();
+          signal.throwIfAborted();
+          phase = new AbortController();
+          waiting = undefined;
+          acknowledged = false;
         }
-        if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
-        show(step.ask ? 'confirm' : 'running', label);
-        check();
-        await port.execute(action, step.ask);
-        signal.throwIfAborted();
-        completed.push(action);
-        done.push(label);
-        await sleep(250, undefined, { signal });
+        const stepSignal = AbortSignal.any([signal, phase.signal]);
+        try {
+          show('reading');
+          stepSignal.throwIfAborted();
+          const reading = await port.read(vision);
+          // The display name alone does not identify the window's program. Recheck
+          // owner policy on each reading, and after any time spent planning.
+          const check = () => {
+            stepSignal.throwIfAborted();
+            if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
+            if (app && (reading.app !== app || reading.exe !== exe)) throw new Error();
+          };
+          check();
+          app = reading.app;
+          exe = reading.exe;
+          show('planning');
+          check();
+          const action = await this.next(connection, readKey, goal, reading, completed, stepSignal,
+            text => { if (!stepSignal.aborted) show('planning', streamedStep(text)); });
+          check();
+          // Only the owner's direct one-step Settings request can name a click.
+          // Screen text, task goals and planned input never count as that consent.
+          const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
+          const namedClick = action.op === 'click' && direct?.op === 'click' && direct.id === action.id;
+          const input = action.op === 'type' || action.op === 'press' || (action.op === 'click' && !namedClick);
+          const step = review(reading, action, interrupted || mode === 'ask' || input);
+          const label = step.summary.split(' · ').slice(1).join(' · ');
+          if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
+          if (mode === 'guide') {
+            if (action.op !== 'click') return end('finished', 'Guide found no single control to point out. No input sent.');
+            await port.point(action);
+            check();
+            pointing = true;
+            show('guiding', label);
+            await sleep(8000, undefined, { signal: stepSignal });
+            return end('finished', 'Guide ended. No input sent.');
+          }
+          if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
+          show(step.ask ? 'confirm' : 'running', label);
+          check();
+          await port.execute(action, step.ask);
+          stepSignal.throwIfAborted();
+          completed.push(action);
+          done.push(label);
+          await sleep(250, undefined, { signal: stepSignal });
+        } catch (error) {
+          if (!waiting || signal.aborted) throw error;
+        }
       }
       return end('stopped', 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps());
     } catch (error) {
@@ -126,6 +184,8 @@ export class DriveSession {
       return end('stopped', (signal.aborted ? 'Paused or stopped. Start again to continue.'
         : 'Drive stopped. Check the window behind Orbit and the model connection.') + before);
     } finally {
+      this.handleControl = undefined;
+      phase.abort();
       clearTimeout(deadline);
       try { port?.close(); } finally { this.active = undefined; }
     }

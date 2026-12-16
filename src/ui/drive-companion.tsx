@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useState } from 'react';
 import { companionText, type DriveView } from '../drive-types';
 import { Icon, Mark } from './visuals';
+import './drive-companion.css';
 
 export default function DriveCompanion() {
   const [view, setView] = useState<DriveView>();
@@ -11,23 +12,36 @@ export default function DriveCompanion() {
     document.documentElement.dataset.theme = look.theme;
     document.documentElement.dataset.accent = look.accent ?? 'sun';
   }, [look]);
-  if (!view) return null;
+  return view ? <DrivePanel view={view}/> : null;
+}
+
+export function DrivePanel({ view }: { view: DriveView }) {
+  const id = view.controlId;
+  const paused = view.state === 'paused';
   const text = companionText(view);
   const hover = (over: boolean) => void window.orbit.driveCompanionHover(over);
+  const buttons = { onPointerEnter: () => hover(true), onPointerLeave: () => hover(false) };
   return <section className={'drive-companion ' + view.state} aria-label="Drive">
     <header>
       <Mark size={18} orbiting={text.working}/>
       <strong>{text.title}</strong>
       {view.preview && <span className="drive-companion-badge">Preview</span>}
-      {text.working && <button type="button" className="drive-companion-stop" aria-label="Stop Drive"
-        onPointerEnter={() => hover(true)} onPointerLeave={() => hover(false)}
+      {text.working && !view.preview && id !== undefined &&
+        <button type="button" className="drive-companion-stop hold" {...buttons} aria-disabled={paused}
+          onClick={() => { if (!paused) void window.orbit.driveControl('pause', id); }}>{paused ? 'Paused' : 'Pause'}</button>}
+      {text.working && <button type="button" className="drive-companion-stop" aria-label="Stop Drive" {...buttons}
         onClick={() => void window.orbit.driveStop()}><Icon name="stop" size={14}/>Stop</button>}
     </header>
     <p className="drive-companion-heading" role="status">{text.heading}</p>
     {text.next && <p className="drive-companion-next" key={text.next}>{text.next}</p>}
-    {view.steps.length > 0 && text.working && <ol className="drive-companion-steps">
-      {view.steps.slice(-2).map((step, index) => <li key={index + step}>{step}</li>)}
+    {view.steps.length > 0 && text.working && <ol className="drive-companion-steps" aria-label="Steps completed">
+      {view.steps.slice(-3).map((step, index) => <li key={index + step}>{step}</li>)}
     </ol>}
-    {text.hint && <p className="drive-companion-hint">{text.hint}</p>}
+    {text.hint && <footer>
+      <p className="drive-companion-hint">{text.hint}</p>
+      {/* Mouse movement pauses immediately. Never put Resume under the old Pause button. */}
+      {paused && id !== undefined && <button type="button" {...buttons} className="drive-companion-stop resume"
+        onClick={() => void window.orbit.driveControl('resume', id)}>Resume</button>}
+    </footer>}
   </section>;
 }
