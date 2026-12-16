@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isIP } from 'node:net';
 
 /** Limits for one page read. The model gets at most this much page text and this many links. */
@@ -52,8 +53,10 @@ export function matchOption(options: { label: string; value: string }[], wanted:
   return partial.length === 1 ? partial[0] : undefined;
 }
 
-/** Identifies a control by what it is and says, so an approval can't be spent on a different one. */
-export function controlKey(control: PageControl) { return control.kind + '\u0000' + control.label; }
+/** Bind the review to the current page, control and exact input without saving the full URL. */
+export function controlKey(control: PageControl, url: string, action: BrowserAction, text = '', submit = false) {
+  return createHash('sha256').update(JSON.stringify([url, control.ref, control.kind, control.label, action, text, submit])).digest('hex');
+}
 
 /** One line naming a control, as the model and the approval card see it. */
 export function controlLine(control: PageControl) {

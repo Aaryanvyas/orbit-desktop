@@ -217,6 +217,7 @@ class TaskBrowser {
 class PageSession {
   readonly #window: BrowserWindow;
   #controls: PageControl[] = [];
+  #readUrl = '';
 
   constructor(private readonly browser: TaskBrowser) {
     this.#window = new BrowserWindow({
@@ -296,7 +297,10 @@ class PageSession {
 
   async read(): Promise<PageRead> {
     this.browser.touch();
+    const url = this.url();
     const page = await this.#window.webContents.executeJavaScript(readScript(true), false) as PageRead;
+    if (!url || url !== this.url()) throw new Error('The page changed. Read it again.');
+    this.#readUrl = url;
     this.#controls = Array.isArray(page.controls) ? page.controls.slice(0, browseLimits.controls) : [];
     const tabs = this.browser.list();
     return { url: String(page.url).slice(0, 2048), title: String(page.title ?? ''), text: String(page.text ?? ''),
@@ -304,13 +308,17 @@ class PageSession {
   }
 
   /** The control a number names in the last reading, as the approval card shows it. */
-  control(ref: number) { return this.#controls.find(control => control.ref === ref); }
+  control(ref: number) {
+    if (!Number.isSafeInteger(ref) || ref < 1 || ref > browseLimits.controls || this.url() !== this.#readUrl) return undefined;
+    return this.#controls.find(control => control.ref === ref);
+  }
   url() { return this.#window.isDestroyed() ? '' : this.#window.webContents.getURL(); }
   title() { return this.#window.isDestroyed() ? '' : this.#window.webContents.getTitle(); }
 
   async act(action: BrowserAction, ref: number | undefined, text: string, submit: boolean, expected: string | undefined, signal?: AbortSignal): Promise<PageRead> {
     this.browser.touch();
     const contents = this.#window.webContents;
+    signal?.throwIfAborted();
     if (action === 'wait') {
       // Wait for some words to appear, or a few seconds when none are given, without touching the page.
       const deadline = Date.now() + (text ? browseLimits.waitMs : 3000);
@@ -328,14 +336,21 @@ class PageSession {
     } else {
       const control = ref === undefined ? undefined : this.control(ref);
       // The owner approved this exact control. If the page moved on since, nothing happens.
-      if (!control || (expected !== undefined && controlKey(control) !== expected)) throw new Error('The page changed since it was read. Read it again before acting.');
+      const changed = () => new Error('The page changed since it was read. Read it again before acting.');
+      if (!control || controlKey(control, this.url(), action, text, submit) !== expected) throw changed();
+      const check = () => {
+        signal?.throwIfAborted();
+        if (this.control(control.ref) !== control) throw changed();
+      };
       const problem = actionProblem(action, control);
       if (problem) throw new Error(problem);
       const place = await contents.executeJavaScript(locate(control.ref), false) as { x: number; y: number; reachable: boolean } | undefined;
-      if (!place) throw new Error('The page changed since it was read. Read it again before acting.');
+      check();
+      if (!place) throw changed();
       const target = `document.querySelector('[data-orbit-ref="${control.ref}"]')`;
       if (action === 'select') {
         const options = await contents.executeJavaScript(`[...${target}.options].map(option => ({ label: (option.label || option.innerText || '').trim(), value: option.value, off: option.disabled || option.hidden }))`, false) as { label: string; value: string; off: boolean }[];
+        check();
         const index = matchOption(options.map(option => option.off ? { label: '', value: '' } : option), text);
         if (index === undefined) throw new Error('That menu has no single choice matching "' + text.slice(0, 80) + '". Its choices: ' + options.filter(option => !option.off).map(option => option.label).slice(0, 25).join(', '));
         // Set it the way a person's choice would, so the page's own scripts see the change.
@@ -360,8 +375,10 @@ class PageSession {
       } else {
         await contents.executeJavaScript(`(() => { const element = document.querySelector('[data-orbit-ref="${control.ref}"]');
           element.focus(); if ('value' in element) { element.select?.(); } else { document.execCommand('selectAll'); } })()`, false);
+        check();
         await contents.insertText(text);
         if (submit) {
+          check();
           contents.sendInputEvent({ type: 'keyDown', keyCode: 'Enter' });
           contents.sendInputEvent({ type: 'char', keyCode: '\r' });
           contents.sendInputEvent({ type: 'keyUp', keyCode: 'Enter' });
@@ -408,6 +425,7 @@ export function openedPage(owner: string) {
 /** Acts on the task's current tab and reads it again. Closing the last tab returns undefined. */
 export async function actOnPage(owner: string, action: BrowserAction, ref: number | undefined, text: string, submit: boolean,
   expected: string | undefined, signal?: AbortSignal, tab?: number): Promise<PageRead | undefined> {
+  signal?.throwIfAborted();
   const browser = browsers.get(owner);
   if (!browser || browser.closed || !browser.tab()) throw new Error('No page is open in this task. Open one with browse_page first.');
   browser.touch();

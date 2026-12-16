@@ -136,11 +136,8 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
           return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Review a PowerShell command',
             detail: command, params: { command }, requestedAt: Date.now() } };
         }
-        if (task.autonomy !== 'auto') {
-          return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Run a command', detail: command.slice(0, 800), params, requestedAt: Date.now() } };
-        }
-        const result = await runApprovedCommand(workspace, review.command, context.signal, () => undefined);
-        return { toolResult: 'Command ' + result.state + '.\n' + (result.output || '(No output)') + (result.truncated ? '\n[Output capped]' : '') };
+        return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Run a workspace inspection',
+          detail: command, params, requestedAt: Date.now() } };
       }
       default:
         return { toolResult: 'That tool is not available to Fleet.' };
@@ -181,10 +178,7 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
   return 'Updated ' + String(approval.params.path) + '.';
 }
 
-/**
- * Checks a web step the same way a chat does. It runs now when the owner let the task act on pages without asking, or
- * when it only moves around the page; otherwise it waits for approval, naming the exact page or control.
- */
+/** Opening pages may be automatic. Every interaction with a control waits for review. */
 async function browseStep(task: FleetTask, browser: FleetBrowser, name: 'browse_page' | 'browser_action', params: Record<string, string | number>,
   signal: AbortSignal): Promise<StepOutcome> {
   const ask = task.browse !== 'allow';
@@ -206,9 +200,9 @@ async function browseStep(task: FleetTask, browser: FleetBrowser, name: 'browse_
     const problem = actionProblem(action, control);
     if (problem) return { toolResult: problem };
     // The approval names the exact control, and the step only runs on that same control.
-    step = { ...step, label: controlLine(control), key: controlKey(control) };
+    step = { ...step, label: controlLine(control), key: controlKey(control, open.url(), action, String(params.text ?? ''), params.submit === 'yes') };
   }
-  if (!ask || quietBrowserActions.includes(action)) return { toolResult: await runBrowse(task, browser, name, step, signal) };
+  if (quietBrowserActions.includes(action)) return { toolResult: await runBrowse(task, browser, name, step, signal) };
   const verb = action === 'type' ? 'Type on ' : action === 'select' ? 'Choose on ' : 'Click on ';
   return { approval: { id: randomUUID(), kind: name, summary: verb + step.site, requestedAt: Date.now(), params: step,
     detail: String(step.label) + (action === 'type' || action === 'select' ? '\n' + String(params.text ?? '') : '') + (params.submit === 'yes' ? '\nThen presses Enter.' : '') } };
@@ -218,7 +212,16 @@ async function runBrowse(task: FleetTask, browser: FleetBrowser, name: 'browse_p
   signal.throwIfAborted();
   const owner = browserOwner(task);
   if (name === 'browse_page') return pageForModel(await browser.open(owner, String(params.url), signal, params.new_tab === 'yes'));
-  const page = await browser.act(owner, String(params.action) as BrowserAction, typeof params.element === 'number' ? params.element : undefined,
+  const action = String(params.action) as BrowserAction;
+  if (controlActions.includes(action)) {
+    const open = browser.page(owner);
+    const control = open?.control(Number(params.element));
+    if (!open || !control || params.site !== siteOf(open.url()) || params.label !== controlLine(control) ||
+        params.key !== controlKey(control, open.url(), action, String(params.text ?? ''), params.submit === 'yes')) {
+      throw new Error('This page needs a new review.');
+    }
+  } else if (!quietBrowserActions.includes(action)) throw new Error('Unknown page action.');
+  const page = await browser.act(owner, action, typeof params.element === 'number' ? params.element : undefined,
     String(params.text ?? ''), params.submit === 'yes', typeof params.key === 'string' ? params.key : undefined, signal,
     typeof params.tab === 'number' ? params.tab : undefined);
   return page ? pageForModel(page) : 'Closed the last tab.';

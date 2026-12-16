@@ -52,6 +52,10 @@ describe('optionsFor', () => {
 });
 
 describe('permissionFor', () => {
+  it.each(['run_command', 'browser_action'])('keeps %s review mandatory with older saved options', name => {
+    expect(permissionFor({ policy: { [name]: 'allow' } }, name)).toBe('ask');
+    expect(permissionFor({ policy: { [name]: 'deny' } }, name)).toBe('deny');
+  });
   it('asks by default and allows delegation and reads only when reading is on', () => {
     expect(permissionFor(undefined, 'edit_file')).toBe('ask');
     expect(permissionFor(undefined, 'delegate')).toBe('allow');

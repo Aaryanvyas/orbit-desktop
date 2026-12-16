@@ -7,7 +7,7 @@ import { app } from 'electron';
 import { pageForModel, type BrowserAction, type PageRead } from '../../src/main/browse';
 import { actOnPage, browseTestHooks, closeAllPages, closePages, controlKey, openPage, openedPage } from '../../src/main/browse-window';
 import type { FleetTask } from '../../src/fleet-types';
-import { runStep, type FleetBrowser } from '../../src/main/fleet/steps';
+import { executeApproval, runStep, type FleetBrowser } from '../../src/main/fleet/steps';
 
 const site = 'rentals.sunline.example';
 const folder = app.commandLine.getSwitchValue('site');
@@ -60,7 +60,7 @@ async function act(action: BrowserAction, element?: number, text = '', submit = 
   steps++;
   // As in the app, the approval is for one exact control, and the step only runs on that control.
   const control = element === undefined ? undefined : openedPage(owner)?.control(element);
-  const page = await actOnPage(owner, action, element, text, submit, control ? controlKey(control) : undefined, undefined, tab);
+  const page = await actOnPage(owner, action, element, text, submit, control ? controlKey(control, openedPage(owner)!.url(), action, text, submit) : undefined, undefined, tab);
   reading = page ? pageForModel(page) : '';
   console.log('Step ' + steps + ': ' + action + (element ? ' ' + element : '') + (tab ? ' ' + tab : '') + (text ? ' "' + text + '"' : ''));
   return reading;
@@ -148,7 +148,7 @@ async function run() {
   console.log('Browser end-to-end test passed in ' + steps + ' steps.');
 }
 
-/** Three Fleet tasks, allowed to use pages without asking, search three places at once, each in its own browser. */
+/** Three Fleet tasks, each with explicit input reviews, search three places at once, each in its own browser. */
 async function fleetInParallel() {
   const browser: FleetBrowser = { open: openPage, act: actOnPage, page: openedPage, close: closePages };
   const places = ['Sky Harbor', 'North', 'Tucson'];
@@ -156,17 +156,25 @@ async function fleetInParallel() {
     const task = { id: 'parallel-' + index, title: place, goal: 'Find ' + place, provider: 'openai', model: 'm', autonomy: 'review', browse: 'allow',
       maxTurns: 10, status: 'running', health: 'healthy', healthNote: '', checkpoint: '', turns: [], interventions: 0, stalls: 0,
       consecutiveErrors: 0, pendingNudge: '', createdAt: 1, updatedAt: 1, lastActivity: 1 } satisfies FleetTask;
-    const call = async (name: string, args: Record<string, unknown>) => {
+    const call = async (name: string, args: Record<string, unknown>, review = false) => {
       const outcome = await runStep({ task, text: '', calls: [{ id: 'c', name, arguments: JSON.stringify(args) }], userData: '',
         signal: new AbortController().signal, browser });
-      assert.equal(outcome.approval, undefined, 'Allowed tasks do not wait for approval');
+      if (review) {
+        assert.equal(outcome.approval?.kind, 'browser_action', 'Page input must wait for review');
+        assert.equal(outcome.approval.params.action, args.action);
+        assert.equal(outcome.approval.params.element, args.element);
+        assert.equal(outcome.approval.params.text, args.text);
+        assert.equal(outcome.approval.params.site, site);
+        return executeApproval(task, outcome.approval, '', new AbortController().signal, false, browser);
+      }
+      assert.equal(outcome.approval, undefined);
       return outcome.toolResult ?? outcome.text ?? '';
     };
     let page = await call('browse_page', { url: 'https://' + site + '/' });
-    page = await call('browser_action', { action: 'type', element: pick(page, /combo box "Pick-up location"/), text: place });
-    page = await call('browser_action', { action: 'click', element: pick(page, new RegExp('option "[^"]*' + place)) });
+    page = await call('browser_action', { action: 'type', element: pick(page, /combo box "Pick-up location"/), text: place }, true);
+    page = await call('browser_action', { action: 'click', element: pick(page, new RegExp('option "[^"]*' + place)) }, true);
     const chosen = /combo box "Pick-up location" = "([^"]+)"/.exec(page)?.[1];
-    // A task may not type into a password field even when it acts without asking.
+    // A task may not type into a password field even when it may open pages automatically.
     assert.match(await call('browser_action', { action: 'type', element: pick(page, /password field/), text: 'x' }), /never into password fields/);
     assert.equal(await call('finish', { summary: 'Chose ' + chosen }), 'Chose ' + chosen + '\nSTATUS: DONE');
     assert.equal(openedPage('fleet:' + task.id), undefined, 'Finishing closes the task\'s browser');

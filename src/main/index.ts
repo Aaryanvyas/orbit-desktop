@@ -881,7 +881,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             const control = page.control(Number(step.params.element));
             if (!control) problem = 'There is no control ' + step.params.element + ' in the latest reading. Read the page again.';
             else if (actionProblem(action, control)) problem = actionProblem(action, control)!;
-            else step.params = { ...step.params, label: controlLine(control), key: controlKey(control), site: siteOf(page.url()) };
+            else step.params = { ...step.params, label: controlLine(control), key: controlKey(control, page.url(), action, String(step.params.text ?? ''), step.params.submit === 'yes'), site: siteOf(page.url()) };
           } else if (page) step.params = { ...step.params, site: siteOf(page.url()) };
           if (problem) {
             step.status = 'blocked';
@@ -889,7 +889,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             continue;
           }
           // Scrolling, going back and closing change nothing on the site, so they don't wait for approval.
-          if (policy !== 'allow' && !quietBrowserActions.includes(action)) break;
+          if (!quietBrowserActions.includes(action)) break;
           await completeTool(thread, step, true, '', budget);
           continue;
         }
@@ -920,7 +920,8 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             step.status = 'blocked';
             appendToolResult(thread, step, error instanceof Error && !('code' in error) ? error.message : 'This command’s path is unavailable.');
           }
-          if (step.status !== 'pending') break;
+          // Neither a prior permission nor untrusted content can approve a command.
+          break;
         }
         if (policy !== 'allow') break;
         await completeTool(thread, step, true, '', budget);

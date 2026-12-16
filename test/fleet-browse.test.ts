@@ -71,17 +71,35 @@ describe('fleet tasks on web pages', () => {
     await browser.open('fleet:' + task.id, 'https://rentals.example/', undefined, false);
     const click = await step(task, 'browser_action', { action: 'click', element: 3 }, browser);
     expect(click.approval).toMatchObject({ kind: 'browser_action', summary: 'Click on rentals.example', detail: '[3] button "Search"',
-      params: { action: 'click', element: 3, key: 'button\u0000Search', site: 'rentals.example' } });
+      params: { action: 'click', element: 3, key: expect.stringMatching(/^[a-f0-9]{64}$/), site: 'rentals.example' } });
     const typing = await step(task, 'browser_action', { action: 'type', element: 1, text: 'Phoenix', submit: true }, browser);
     expect(typing.approval?.detail).toBe('[1] combo box "Location"\nPhoenix\nThen presses Enter.');
     expect((await step(task, 'browser_action', { action: 'type', element: 2, text: 'secret' }, browser)).toolResult).toMatch(/never into password fields/);
     expect((await step(task, 'browser_action', { action: 'click', element: 9 }, browser)).toolResult).toMatch(/no control 9/);
     expect((await step(task, 'browser_action', { action: 'scroll_down' }, browser)).toolResult).toContain('Find a car');
     await executeApproval(task, click.approval!, '', new AbortController().signal, false, browser);
-    expect(calls.slice(1)).toEqual(['act fleet:' + task.id + ' scroll_down', 'act fleet:' + task.id + ' click 3 button|Search']);
+    expect(calls.slice(1)).toEqual(['act fleet:' + task.id + ' scroll_down', 'act fleet:' + task.id + ' click 3 ' + click.approval!.params.key]);
   });
 
-  it('acts without asking when the owner allowed it, and closes the browser on finish', async () => {
+  it('allows reading many pages but waits for review before interacting with any control', async () => {
+    const { browser, calls } = fakeBrowser();
+    const task = taskFor('allow');
+    await browser.open('fleet:' + task.id, 'https://rentals.example/', undefined, false);
+    const click = await step(task, 'browser_action', { action: 'click', element: 3 }, browser);
+    const typing = await step(task, 'browser_action', { action: 'type', element: 1, text: 'Phoenix' }, browser);
+    expect(click.approval?.kind).toBe('browser_action');
+    expect(typing.approval?.kind).toBe('browser_action');
+    expect(calls).toHaveLength(1);
+    const reviewed = typing.approval!;
+    const changed = { ...reviewed, params: { ...reviewed.params, text: 'Tucson' } };
+    await expect(executeApproval(task, changed, '', new AbortController().signal, false, browser)).rejects.toThrow('new review');
+    const page = browser.page;
+    browser.page = owner => ({ ...page(owner)!, url: () => 'https://rentals.example/other' });
+    await expect(executeApproval(task, click.approval!, '', new AbortController().signal, false, browser)).rejects.toThrow('new review');
+    expect(calls).toHaveLength(1);
+  });
+
+  it('opens allowed pages, moves between tabs and closes the browser on finish', async () => {
     const { browser, calls } = fakeBrowser();
     const task = taskFor('allow');
     expect((await step(task, 'browse_page', { url: 'https://rentals.example/' }, browser)).toolResult).toContain('[1] combo box "Location"');
