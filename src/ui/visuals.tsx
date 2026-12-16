@@ -7,6 +7,8 @@ import { Syntax } from './syntax';
 import { codeCanvas, codeCanvases, type CanvasItem } from './canvas-content';
 
 const paths = {
+  fleet: 'M8 9l4-3m4 1 1 6m-3 3-6-3M9 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0M18 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M21 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
+  controls: 'M3 7h4m5 0h9M3 17h9m5 0h4M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
   sidebar: 'M3 5h18v14H3zM9 5v14M6 9v6', left: 'm14 6-6 6 6 6', right: 'm10 6 6 6-6 6',
   share: 'M13 3h8v8m0-8L10 14m8-1v8H3V6h8', canvas: 'M3 5h18v14H3zM14 5v14',
   temporary: 'M10 3.2a9 9 0 0 1 4 0m2.4 1a9 9 0 0 1 2.9 2.9m1 2.4a9 9 0 0 1 0 4.9m-1 2.4a9 9 0 0 1-2.9 2.9m-2.4 1a9 9 0 0 1-4 0m-2.4-1a9 9 0 0 1-2.9-2.9m-1-2.4a9 9 0 0 1 0-4.9m1-2.4a9 9 0 0 1 2.9-2.9',
@@ -151,7 +153,7 @@ export function ThoughtLine({ text, milliseconds, running }: { text?: string; mi
   const seconds = Math.round((milliseconds ?? 0) / 1000);
   return <div className="thought-line" style={{ display: 'block' }}>
     <button type="button" style={thoughtToggle} aria-expanded={open} aria-controls={panel} onClick={() => setOpen(value => !value)}>
-      <Mark size={14}/>{(milliseconds ?? 0) < 2000 ? 'Thought for a moment' : 'Thought for ' + seconds + ' seconds'}
+      {(milliseconds ?? 0) < 2000 ? 'Thought for a moment' : 'Thought for ' + seconds + ' seconds'}
       <Icon name="down" size={14}/></button>
     <div id={panel} className="thought-text scroll" hidden={!open}>{text}</div>
   </div>;

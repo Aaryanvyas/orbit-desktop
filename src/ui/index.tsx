@@ -1271,11 +1271,12 @@ function App() {
         onClick={() => setNarrowSidebar(false)}/>}
       {!sidebarHidden && <aside className="sidebar"
         style={{ '--sidebar-sized': (sidebarWidth ?? data.sidebarWidth ?? SIDEBAR_DEFAULT) + 'px' } as CSSProperties}>
-        <div className="sidebar-brand"><div className="title-brand"><Mark/><strong>Orbit</strong></div>
+        <div className="sidebar-brand"><div className="title-brand"><Mark size={26}/><strong>Orbit</strong></div>
           <button className="icon-plain" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)" onClick={() => void toggleSidebar()}><Icon name="sidebar" size={18}/></button>
         </div>
         <div className="sidebar-top">
-          <button className="sidebar-row" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/><span>New chat</span><kbd>Ctrl N</kbd></button>
+          <button className="sidebar-row new-chat" onClick={() => void newThread('chat')}><Icon name="plus" size={18}/><span>New chat</span><kbd>Ctrl N</kbd></button>
+          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => navigate('fleet')}><Icon name="fleet" size={18}/><span>Task fleet</span></button>
           <button className="sidebar-row" onClick={() => setPaletteOpen(true)}><Icon name="search" size={18}/><span>Search</span><kbd>Ctrl K</kbd></button>
           <button className={'sidebar-row' + (view === 'library' ? ' active' : '')} aria-current={view === 'library' ? 'page' : undefined} onClick={() => navigate('library')}><Icon name="book" size={18}/><span>Library</span></button>
         </div>
@@ -1323,7 +1324,6 @@ function App() {
           </section>)}
         </nav>
         <div className="sidebar-foot">
-          <button className={'sidebar-row' + (view === 'fleet' ? ' active' : '')} aria-current={view === 'fleet' ? 'page' : undefined} onClick={() => navigate('fleet')}><Icon name="bolt" size={18}/><span>Task fleet</span></button>
           <button className={'sidebar-row' + (view === 'phone' ? ' active' : '')} aria-current={view === 'phone' ? 'page' : undefined} onClick={() => navigate('phone')}><Icon name="phone" size={18}/><span>Phone</span><i className={phoneHealth?.status === 'paired' ? 'phone-dot paired' : 'phone-dot'}/></button>
           <div className="profile-row"><span className="profile-letter">{(data.personal?.name || 'Orbit')[0].toUpperCase()}</span>
             <span>{data.personal?.name || 'Orbit'}</span>
@@ -1373,13 +1373,13 @@ function App() {
             notify={text => setToast({ text })}/>
           {view === 'thread' && <div className="header-actions">
             <button type="button" className="icon-plain" disabled={Boolean(pending || approval)}
-              aria-label="Task controls" title="Models and permissions" onClick={() => void runCommand('controls', '')}><Icon name="gear" size={18}/></button>
+              aria-label="Task controls" title="Models and permissions" onClick={() => void runCommand('controls', '')}><Icon name="controls" size={18}/></button>
             <button type="button" className={'icon-plain' + (thread?.temporary ? ' active' : '')}
               aria-label="Temporary chat" title="Temporary chat (Ctrl+Shift+T)"
               aria-pressed={Boolean(thread?.temporary)} onClick={toggleTemporary}><Icon name="temporary" size={18}/></button>
-            <button type="button" className={'icon-plain' + (canvas ? ' active' : '')}
+            {(canvas || currentCanvas) && <button type="button" className={'icon-plain' + (canvas ? ' active' : '')}
               aria-label="Canvas" aria-pressed={Boolean(canvas)} title="Canvas (Ctrl+.)"
-              disabled={!canvas && !currentCanvas} onClick={toggleCanvas}><Icon name="canvas" size={18}/></button>
+              onClick={toggleCanvas}><Icon name="canvas" size={18}/></button>}
             {thread && !thread.temporary && <details className="share-menu">
               <summary className="icon-plain" aria-label="Share" title="Share"><Icon name="share" size={18}/></summary>
               <div className="flyout">
