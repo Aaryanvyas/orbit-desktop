@@ -341,14 +341,15 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
     const signal = commands.get(thread.id)?.signal;
     run.throwIfAborted();
-    return pageForModel(await openPage(thread.id, String(step.params.url), signal));
+    return pageForModel(await openPage(thread.id, String(step.params.url), signal, step.params.new_tab === 'yes'));
   }
   if (step.name === 'browser_action') {
     if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
     run.throwIfAborted();
     const element = typeof step.params.element === 'number' ? step.params.element : undefined;
     const page = await actOnPage(thread.id, String(step.params.action) as BrowserAction, element, String(step.params.text ?? ''),
-      step.params.submit === 'yes', typeof step.params.key === 'string' ? step.params.key : undefined, commands.get(thread.id)?.signal);
+      step.params.submit === 'yes', typeof step.params.key === 'string' ? step.params.key : undefined, commands.get(thread.id)?.signal,
+      typeof step.params.tab === 'number' ? step.params.tab : undefined);
     return page ? pageForModel(page) : 'Closed the page.';
   }
   if (step.name.startsWith('mcp__')) {
@@ -819,7 +820,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
             appendToolResult(thread, step, checked.error);
             continue;
           }
-          step.params = { url: checked.url };
+          step.params = { url: checked.url, ...(step.params.new_tab === 'yes' ? { new_tab: 'yes' } : {}) };
           if (policy !== 'allow') break;
           await completeTool(thread, step, true, '', budget);
           continue;

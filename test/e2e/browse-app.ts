@@ -37,9 +37,10 @@ async function serve(request: Request) {
     const total = daily * days(query) + (query.get('miles') === 'true' ? 25 : 0);
     const body = `<!doctype html><title>Your quote</title><main><h1>Your quote</h1><p>${name} at ${query.get('place')}</p>`
       + `<p>${query.get('pickup')} to ${query.get('back')}, ${query.get('pay') === 'later' ? 'pay at the counter' : 'pay now'}</p>`
-      + `<p>Total: $${total.toFixed(2)}</p><button>Reserve</button></main>`;
+      + `<p>Total: $${total.toFixed(2)}</p><p><a href="/terms" target="_blank">Rental terms</a></p><button>Reserve</button></main>`;
     return new Response(body, { headers: { 'content-type': 'text/html' } });
   }
+  if (url.pathname === '/terms') return new Response('<!doctype html><title>Rental terms</title><main><h1>Rental terms</h1><p>Drivers must hold a valid licence.</p></main>', { headers: { 'content-type': 'text/html' } });
   return new Response('Not found', { status: 404 });
 }
 
@@ -53,13 +54,13 @@ function pick(page: string, pattern: RegExp) {
 const owner = 'browse-test';
 let reading = '';
 let steps = 0;
-async function act(action: BrowserAction, element?: number, text = '', submit = false) {
+async function act(action: BrowserAction, element?: number, text = '', submit = false, tab?: number) {
   steps++;
   // As in the app, the approval is for one exact control, and the step only runs on that control.
   const control = element === undefined ? undefined : openedPage(owner)?.control(element);
-  const page = await actOnPage(owner, action, element, text, submit, control ? controlKey(control) : undefined);
+  const page = await actOnPage(owner, action, element, text, submit, control ? controlKey(control) : undefined, undefined, tab);
   reading = page ? pageForModel(page) : '';
-  console.log('Step ' + steps + ': ' + action + (element ? ' ' + element : '') + (text ? ' "' + text + '"' : ''));
+  console.log('Step ' + steps + ': ' + action + (element ? ' ' + element : '') + (tab ? ' ' + tab : '') + (text ? ' "' + text + '"' : ''));
   return reading;
 }
 
@@ -113,6 +114,29 @@ async function run() {
   assert.match(reading, /Standard SUV at Phoenix Downtown/);
   assert.match(reading, /2027-01-08 to 2027-01-12, pay at the counter/);
   assert.match(reading, /Total: \$310\.00/, 'Four days at $71.25 and unlimited miles');
+
+  // A link that opens a new window opens a tab beside the quote, and the quote stays in view.
+  await act('click', pick(reading, /link "Rental terms"/));
+  assert.match(reading, /Total: \$310\.00/);
+  assert.match(reading, /Open tabs[^\n]*\n\[1\] Your quote - rentals\.sunline\.example \(this tab\)\n\[2\] /);
+  await act('switch_tab', undefined, '', false, 2);
+  assert.match(reading, /Drivers must hold a valid licence/);
+  assert.match(reading, /\[2\] Rental terms - rentals\.sunline\.example \(this tab\)/);
+  await act('close');
+  assert.match(reading, /Total: \$310\.00/);
+  assert.doesNotMatch(reading, /Open tabs/);
+
+  // The model opens a second search in its own tab to compare, then closes it.
+  reading = pageForModel(await openPage(owner, 'https://' + site + '/', undefined, true));
+  assert.match(reading, /\[2\] Sunline Rentals: find a car - rentals\.sunline\.example \(this tab\)/);
+  await act('type', pick(reading, /combo box "Pick-up location"/), 'Tucson');
+  assert.match(reading, /option "Tucson Airport \(TUS\)"/);
+  await act('switch_tab', undefined, '', false, 1);
+  assert.match(reading, /Total: \$310\.00/);
+  await act('switch_tab', undefined, '', false, 2);
+  assert.match(reading, /combo box "Pick-up location" = "Tucson"/, 'Each tab keeps its own state');
+  await assert.rejects(act('switch_tab', undefined, '', false, 3), /There is no tab 3/);
+  await act('close');
 
   await act('back');
   assert.match(reading, /Find a car/);
