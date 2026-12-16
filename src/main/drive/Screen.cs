@@ -29,7 +29,7 @@ internal sealed class Indicator : Form {
         BackColor = Color.DarkSlateGray;
         ForeColor = Color.White;
         StartPosition = FormStartPosition.Manual;
-        Bounds = new Rectangle(Screen.PrimaryScreen.WorkingArea.Right - 340, 8, 330, 54);
+        Bounds = new Rectangle(Screen.PrimaryScreen.WorkingArea.Right - 430, 8, 420, 92);
         Controls.Add(Status);
     }
 }
@@ -86,6 +86,7 @@ internal static partial class Drive {
         throw new InvalidOperationException();
     }
     static void CheckWindow() {
+        Require(!paused);
         Desktop();
         uint affinity;
         int current;
@@ -209,7 +210,7 @@ internal static partial class Drive {
         var items = Inspect();
         string before = Fingerprint(items);
         string png = Frame(items, Screen.FromHandle(window).Bounds, Sample);
-        Require(before == Fingerprint(Inspect()));
+        Require(before == Fingerprint(Inspect()) && !paused);
         snapshot = before;
         Emit(new { app, items, png });
     }
@@ -219,10 +220,14 @@ internal static partial class Drive {
     static void Work() {
         try {
             for (string line; (line = Console.ReadLine()) != null;) {
-                Require(line == "read");
-                ReadScreen();
+                Require(!paused);
+                if (line == "read") ReadScreen();
+                else Execute(line);
             }
-        } catch { Emit(new { error = true }); }
+        } catch {
+            if (paused) Thread.Sleep(1100);
+            else Emit(new { error = true });
+        }
         finally { Environment.Exit(0); }
     }
     [STAThread]
@@ -233,11 +238,24 @@ internal static partial class Drive {
             Desktop();
             Require(SetProcessDpiAwarenessContext(new IntPtr(-4)));
             indicator = new Indicator();
+            var watch = new System.Windows.Forms.Timer { Interval = 150 };
+            watch.Tick += delegate {
+                if (paused) return;
+                try {
+                    Desktop();
+                    Require(indicator.Visible && indicator.WindowState != FormWindowState.Minimized
+                        && (window == IntPtr.Zero || window == GetForegroundWindow()));
+                } catch { Interrupt(false); }
+            };
             indicator.Shown += delegate {
                 indicator.Refresh();
+                Listen();
+                watch.Start();
                 new Thread(Work) { IsBackground = true }.Start();
             };
             Application.Run(indicator);
+            watch.Dispose();
+            StopListening();
         } catch { Environment.Exit(1); }
     }
 }

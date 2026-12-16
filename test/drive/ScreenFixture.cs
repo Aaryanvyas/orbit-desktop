@@ -44,6 +44,22 @@ internal static partial class Drive {
         string state = Fingerprint(items);
         items[0].identity = "changed";
         Check(state != Fingerprint(items));
-        Console.WriteLine("Screen masking and target identity checks passed.");
+        Check(!DoubleEscape(true, 2000) && !DoubleEscape(false, 2010) && DoubleEscape(true, 2120));
+        Check(!DoubleEscape(true, 3020));
+        reviewing = true;
+        Check(!ApprovalKey(119, false, true) && !ApprovalKey(119, true, false));
+        Check(ApprovalKey(119, false, false) && !approved);
+        Check(ApprovalKey(119, true, false) && approved && !reviewing);
+        Check(!ApprovalKey(119, false, false));
+        app = "Calculator";
+        Check(Automatic("click", items[1]));
+        foreach (string label in new [] { "Pay", "Send", "Delete", "Sign in", "Password", "Unknown" }) {
+            items[1].label = label;
+            Check(!Automatic("click", items[1]));
+        }
+        paused = true;
+        reviewing = true;
+        Check(!ApprovalKey(119, false, false));
+        Console.WriteLine("Screen masking, identity, confirmation and stop checks passed.");
     }
 }

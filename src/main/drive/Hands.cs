@@ -1,0 +1,207 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Runtime.InteropServices;
+using System.Text.RegularExpressions;
+using System.Threading;
+using System.Windows.Automation;
+using System.Windows.Forms;
+
+internal static partial class Drive {
+    // The message pump owns the two hooks. No input text or pointer coordinates
+    // are kept. Only our own tagged injected events are exempt from takeover.
+    delegate IntPtr Hook(int code, IntPtr message, IntPtr data);
+    [DllImport("user32")] static extern IntPtr SetWindowsHookEx(int id, Hook callback, IntPtr module, uint thread);
+    [DllImport("user32")] static extern IntPtr CallNextHookEx(IntPtr hook, int code, IntPtr message, IntPtr data);
+    [DllImport("user32")] static extern bool UnhookWindowsHookEx(IntPtr hook);
+    [DllImport("kernel32")] static extern IntPtr GetModuleHandle(string name);
+    [DllImport("user32")] static extern short GetAsyncKeyState(int key);
+    [DllImport("user32")] static extern uint SendInput(uint count, Input[] input, int size);
+    [DllImport("user32")] static extern bool GetCursorPos(out Point point);
+    [StructLayout(LayoutKind.Explicit, Size = 40)]
+    struct Input {
+        [FieldOffset(0)] public uint type;
+        [FieldOffset(8)] public int x;
+        [FieldOffset(12)] public int y;
+        [FieldOffset(16)] public int wheel;
+        [FieldOffset(20)] public uint mouseFlags;
+        [FieldOffset(32)] public IntPtr mouseTag;
+        [FieldOffset(8)] public ushort key;
+        [FieldOffset(10)] public ushort scan;
+        [FieldOffset(12)] public uint keyFlags;
+        [FieldOffset(24)] public IntPtr keyTag;
+    }
+    static readonly IntPtr Tag = new IntPtr(BitConverter.ToInt64(Guid.NewGuid().ToByteArray(), 0));
+    static readonly ManualResetEventSlim Answer = new ManualResetEventSlim();
+    static readonly Hook Mouse = MouseHook, Keyboard = KeyHook;
+    static IntPtr mouseHook, keyHook;
+    static volatile bool paused, reviewing, confirming, approved;
+    static bool escHeld;
+    static readonly Stopwatch Clock = Stopwatch.StartNew();
+    static long lastEscape = -2000;
+    static void Listen() {
+        IntPtr module = GetModuleHandle(null);
+        mouseHook = SetWindowsHookEx(14, Mouse, module, 0);
+        keyHook = SetWindowsHookEx(13, Keyboard, module, 0);
+        Require(mouseHook != IntPtr.Zero && keyHook != IntPtr.Zero);
+    }
+    static void StopListening() {
+        if (mouseHook != IntPtr.Zero) UnhookWindowsHookEx(mouseHook);
+        if (keyHook != IntPtr.Zero) UnhookWindowsHookEx(keyHook);
+    }
+    static IntPtr MouseHook(int code, IntPtr message, IntPtr data) {
+        if (code >= 0 && ((Marshal.ReadInt32(data, 12) & 1) == 0 || Marshal.ReadIntPtr(data, 24) != Tag))
+            Interrupt(false);
+        return CallNextHookEx(IntPtr.Zero, code, message, data);
+    }
+    static IntPtr KeyHook(int code, IntPtr message, IntPtr data) {
+        if (code >= 0) {
+            bool injected = (Marshal.ReadInt32(data, 8) & 16) != 0;
+            if (!injected || Marshal.ReadIntPtr(data, 16) != Tag) {
+                int vk = Marshal.ReadInt32(data);
+                bool up = (Marshal.ReadInt32(data, 8) & 128) != 0;
+                if (ApprovalKey(vk, up, injected)) return new IntPtr(1);
+                bool escape = vk == 27 && !up && !escHeld;
+                if (vk == 27) escHeld = !up;
+                Interrupt(escape);
+            }
+        }
+        return CallNextHookEx(IntPtr.Zero, code, message, data);
+    }
+    // F8 is a dedicated local confirmation only while the exact step is visible.
+    // The step stays suspended until release. Any intervening input invalidates it.
+    static bool ApprovalKey(int vk, bool up, bool injected) {
+        if (vk != 119 || !reviewing || paused || injected) return false;
+        if (!up) confirming = true;
+        else if (confirming) {
+            confirming = reviewing = false;
+            approved = true;
+            Answer.Set();
+        } else return false;
+        return true;
+    }
+    static bool DoubleEscape(bool escape, long now) {
+        if (!escape) return false;
+        bool stop = now - lastEscape <= 800;
+        lastEscape = now;
+        return stop;
+    }
+    static void Interrupt(bool escape) {
+        if (DoubleEscape(escape, Clock.ElapsedMilliseconds)) {
+            Environment.Exit(0);
+            return;
+        }
+        if (paused) return;
+        paused = true;
+        reviewing = confirming = approved = false;
+        Answer.Set();
+        ThreadPool.QueueUserWorkItem(delegate {
+            Emit(new { paused = true });
+            Show("Paused - restart in Orbit");
+            Thread.Sleep(1000);
+            Environment.Exit(0);
+        });
+    }
+    static void Show(string text) {
+        indicator.Invoke((Action)delegate {
+            indicator.Status.Text = "Orbit Drive   /   " + text;
+            indicator.Refresh();
+        });
+    }
+    static void Ready() {
+        Require(!paused && !reviewing && !confirming && keyHook != IntPtr.Zero && mouseHook != IntPtr.Zero);
+        CheckWindow();
+        foreach (int key in new [] { 1, 2, 4, 5, 6, 16, 17, 18, 91, 92, 119 })
+            Require(GetAsyncKeyState(key) >= 0);
+    }
+    static void Review(string text) {
+        Answer.Reset();
+        approved = false;
+        Ready();
+        Show("Screen on   /   Press F8 to approve once\n" + app + " - " + text);
+        Require(GetAsyncKeyState(119) >= 0 && !paused);
+        reviewing = true;
+        Require(Answer.Wait(20000) && approved && !paused);
+        approved = false;
+        Answer.Reset();
+        Show("Screen on");
+    }
+
+    static readonly Dictionary<string, ushort> Navigation = new Dictionary<string, ushort> {
+        {"Left",37}, {"Right",39}, {"Up",38}, {"Down",40}, {"Home",36}, {"End",35}
+    };
+    static bool Automatic(string op, Target t) {
+        if (op == "scroll" || op == "press") return t.kind == "editor" && t.focused && app == "Notepad";
+        return op == "click" && t.kind == "button" && app == "Calculator"
+            && Regex.IsMatch(t.label, "^(Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|Equals|Decimal separator|Percent)$");
+    }
+    static void Hit(Target t, bool focus) {
+        var e = focus ? AutomationElement.FocusedElement
+            : AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y));
+        Require(e != null && e.Current.ProcessId == pid && !e.Current.IsPassword && e.Current.IsEnabled
+            && !e.Current.IsOffscreen && String.Join(",", e.GetRuntimeId()) == t.identity);
+        if (t.kind == "button") Require(e.Current.ControlType == ControlType.Button && e.Current.Name == t.label);
+        else Require(e.Current.ControlType == ControlType.Edit || e.Current.ControlType == ControlType.Document);
+    }
+    static void Inject(Target t, bool focus, params Input[] events) {
+        Require(!paused);
+        Hit(t, focus);
+        Ready();
+        Require(!paused && GetForegroundWindow() == window
+            && SendInput((uint)events.Length, events, 40) == events.Length);
+    }
+    static void KeyPair(Target t, ushort key, ushort scan, uint flags) {
+        var down = new Input { type = 1, key = key, scan = scan, keyFlags = flags, keyTag = Tag };
+        var up = down;
+        up.keyFlags |= 2;
+        Inject(t, true, down, up);
+    }
+    static void Pointer(Target t, int ticks) {
+        var desktop = SystemInformation.VirtualScreen;
+        var p = t.Center;
+        Require(desktop.Contains(p) && Screen.FromHandle(window).Bounds.Contains(p));
+        var move = new Input { mouseFlags = 0xC001, mouseTag = Tag,
+            x = (int)(((long)(p.X - desktop.Left) * 65536 + 32768) / desktop.Width),
+            y = (int)(((long)(p.Y - desktop.Top) * 65536 + 32768) / desktop.Height) };
+        Inject(t, false, move);
+        Point now;
+        Require(GetCursorPos(out now) && now == p && Fingerprint(Inspect()) == snapshot);
+        if (ticks != 0) Inject(t, false, new Input { mouseFlags = 0x800, wheel = ticks * 120, mouseTag = Tag });
+        else Inject(t, false, new Input { mouseFlags = 2, mouseTag = Tag }, new Input { mouseFlags = 4, mouseTag = Tag });
+    }
+    static void Execute(string line) {
+        Require(snapshot != null && !paused && line.Length <= 128);
+        var m = Regex.Match(line, @"^(ask|auto) (click|type|press|scroll|wait) ([1-9]\d{0,3})(?: (.+))?\z");
+        Require(m.Success);
+        bool ask = m.Groups[1].Value == "ask";
+        string op = m.Groups[2].Value, arg = m.Groups[4].Value;
+        int id = Int32.Parse(m.Groups[3].Value);
+        var items = Inspect();
+        Require(Fingerprint(items) == snapshot);
+        if (op == "wait") {
+            Require(id >= 100 && id <= 3000 && arg == "");
+            if (ask) Review("Wait " + id + " ms");
+            Require(Fingerprint(Inspect()) == snapshot);
+            Ready();
+            Require(!Answer.Wait(id) && !paused);
+        } else {
+            Require(id <= items.Count);
+            var item = items[id - 1];
+            bool editor = app == "Notepad" && item.kind == "editor" && item.focused;
+            Require((op == "click" && arg == "") || (editor && (
+                (op == "type" && Regex.IsMatch(arg, "^\"[a-zA-Z0-9 .,?!'()-]{1,64}\"\\z"))
+                || (op == "press" && Navigation.ContainsKey(arg))
+                || (op == "scroll" && Regex.IsMatch(arg, @"^-?[1-5]\z")))));
+            if (ask || !Automatic(op, item)) Review(op + " #" + id + " " + item.label + " " + arg);
+            Require(Fingerprint(Inspect()) == snapshot);
+            if (op == "type") {
+                foreach (char c in arg.Substring(1, arg.Length - 2)) KeyPair(item, 0, c, 4);
+            } else if (op == "press") KeyPair(item, Navigation[arg], 0, 1);
+            else Pointer(item, op == "scroll" ? Int32.Parse(arg) : 0);
+        }
+        snapshot = null;
+        Require(!paused);
+        Emit(new { executed = true });
+    }
+}
