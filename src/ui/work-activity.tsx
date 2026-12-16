@@ -47,7 +47,7 @@ export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
     case 'use_skill': return 'Read the ' + String(params.name) + ' skill';
     case 'browse_page': return 'Opened ' + siteName(params.url) + (params.new_tab === 'yes' ? ' in a new tab' : '');
     case 'browser_action': return browserStepTitle(params);
-    case 'drive_app': return (params.preview === 'yes' ? 'Previewed with Drive: “' : 'Drove the app behind Orbit: “') + short(String(params.goal ?? ''), 40) + '”';
+    case 'drive_app': return (params.preview !== 'no' ? 'Previewed with Drive: “' : 'Drove the app behind Orbit: “') + short(String(params.goal ?? ''), 40) + '”';
     case 'read_file': return path ? 'Read ' + path : 'Read a file';
     case 'list_files': return path && path !== '.' ? 'Listed ' + path : 'Listed the folder';
     case 'search_files': return (params.pattern ? 'Searched for “' + short(params.pattern, 40) + '”' : 'Searched the files') + (path && path !== '.' ? ' in ' + path : '');

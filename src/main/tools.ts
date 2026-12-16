@@ -76,8 +76,8 @@ export const driveTool: ExtraTool = {
   name: 'drive_app',
   description: 'Control the Windows app directly behind Orbit with Drive, for one short goal such as "Open the Downloads folder" or '
     + '"Click the Insert tab". Orbit minimizes, reads the app\'s buttons, links, tabs and fields by name (never their contents), '
-    + 'and takes up to 12 steps toward the goal. Typing only uses words from the goal. Set preview to plan one step without '
-    + 'touching the app. The owner approves each request, and risky clicks, typing and Enter also wait for them on the PC. '
+    + 'and takes up to 12 steps toward the goal. Typing only uses words from the goal. By default, preview one step without '
+    + 'touching the app. Only set preview to false for an explicit action request. The owner approves requests, clicks and keystrokes. '
     + 'Plain letters, numbers and basic punctuation only; never passwords, codes or private details.',
   parameters: { type: 'object', additionalProperties: false, required: ['goal'], properties: {
     goal: { type: 'string', maxLength: 240 }, preview: { type: 'boolean' },
@@ -157,7 +157,7 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
       || typeof args.goal !== 'string' || !args.goal.trim() || args.goal.length > 240 || (args.preview !== undefined && typeof args.preview !== 'boolean')) {
       throw new Error('The drive_app tool needs one short goal.');
     }
-    return { name, params: { goal: args.goal.trim(), ...(args.preview ? { preview: 'yes' } : {}) } };
+    return { name, params: { goal: args.goal.trim(), preview: args.preview === false ? 'no' : 'yes' } };
   }
   if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
     // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.

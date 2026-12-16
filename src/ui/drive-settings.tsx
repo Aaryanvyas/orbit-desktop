@@ -72,7 +72,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
       void window.orbit.driveTasks(value).then(result => result.ok ? onTasks?.(value) : setNotice(result.error));
     }}/> Let tasks use Drive</label>
     <p id="drive-tasks-note" className="muted">In Act, the model can ask to control the app behind Orbit for one short goal.
-      Orbit asks you before every request, uses the task's model and saved key, and keeps the same rules as below.</p>
+      Tasks preview by default. Confirm each request in Orbit and each click or keystroke with F8 on the PC.</p>
     <label className="checkbox"><input type="checkbox" role="switch" checked={enabled}
       onChange={event => void toggle(event.target.checked)}/> Enable Drive until I leave Settings</label>
     {enabled && <>
@@ -90,7 +90,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
       <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
-        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Scrolling, tabs and moving around can run automatically. Typing, Enter and other clicks need F8.'}
+        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Drive can scroll or follow a simple click you name. Confirm planned clicks and all keystrokes with F8.'}
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>

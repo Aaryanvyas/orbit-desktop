@@ -17,10 +17,11 @@ function session(actions: Action[]) {
   return { drive, port, next };
 }
 
-it('offers drive_app with one short goal and an optional preview', () => {
+it('offers drive_app with one short goal and previews by default', () => {
   const spec = toolDefinitions('act', 4, [driveTool]).find(tool => tool.function.name === 'drive_app');
   expect(spec?.function.parameters).toMatchObject({ required: ['goal'] });
-  expect(validateTool('drive_app', { goal: ' Open Downloads ' }, ['drive_app'])).toEqual({ name: 'drive_app', params: { goal: 'Open Downloads' } });
+  expect(validateTool('drive_app', { goal: ' Open Downloads ' }, ['drive_app'])).toEqual({ name: 'drive_app', params: { goal: 'Open Downloads', preview: 'yes' } });
+  expect(validateTool('drive_app', { goal: 'Open Downloads', preview: false }, ['drive_app']).params.preview).toBe('no');
   expect(validateTool('drive_app', { goal: 'Open Downloads', preview: true }, ['drive_app']).params).toEqual({ goal: 'Open Downloads', preview: 'yes' });
   for (const args of [{}, { goal: '' }, { goal: 'x'.repeat(241) }, { goal: 'Go', preview: 'yes' }, { goal: 'Go', app: 'Excel' }, ['Go']])
     expect(() => validateTool('drive_app', args, ['drive_app'])).toThrow();
@@ -31,7 +32,7 @@ it('runs a task request without the Settings switch and reports each step by con
   const { drive, port } = session([{ op: 'click', id: 1 }, { op: 'done' }]);
   const result = await drive.runForTask({ mode: 'drive', goal: 'Open Downloads', vision: false }, local, vi.fn(), vi.fn());
   expect(result).toBe('Finished in File Explorer after 1 steps: Downloads · click 1.');
-  expect(port.execute).toHaveBeenCalledWith({ op: 'click', id: 1 }, false);
+  expect(port.execute).toHaveBeenCalledWith({ op: 'click', id: 1 }, true);
   await expect(drive.run({ mode: 'drive', goal: 'Open Downloads', vision: false }, local, vi.fn(), vi.fn())).rejects.toThrow();
 });
 
@@ -49,7 +50,7 @@ it('refuses a second task request while Drive is working and keeps the steps don
 });
 
 it('names a Drive step by its goal and keeps the task switch a plain on or off', () => {
-  expect(stepTitle({ name: 'drive_app', params: { goal: 'Open Downloads' } })).toBe('Drove the app behind Orbit: “Open Downloads”');
+  expect(stepTitle({ name: 'drive_app', params: { goal: 'Open Downloads', preview: 'no' } })).toBe('Drove the app behind Orbit: “Open Downloads”');
   expect(stepTitle({ name: 'drive_app', params: { goal: 'Open Downloads', preview: 'yes' } })).toBe('Previewed with Drive: “Open Downloads”');
   expect(decodeHistory(JSON.stringify({ driveTasks: true })).data.driveTasks).toBe(true);
   const reset = decodeHistory(JSON.stringify({ driveTasks: 'yes', driveApps: { only: ['Paint', 7], never: 'Outlook' } }));

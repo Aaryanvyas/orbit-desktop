@@ -4,6 +4,7 @@ import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
 import { openScreen } from './screen';
 import { review } from './gate';
+import { fastAction } from './fast';
 import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './planner';
 
 function validate(raw: unknown): DriveRequest {
@@ -39,16 +40,17 @@ export class DriveSession {
   /** A start from Settings > Drive for Windows, which turns Drive on only while that page is open. */
   async run(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
     if (!this.available) throw new Error('Enable Drive in Settings and finish any active session.');
-    return this.start(validate(raw), connection, readKey, begin);
+    return this.start(validate(raw), connection, readKey, begin, 'settings');
   }
 
   /** A start from a task, after the owner approved the drive_app step and with Drive turned on for tasks. */
   async runForTask(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
     if (this.active) throw new Error('Drive is already working. Wait for it to finish or stop it.');
-    return this.start(validate(raw), connection, readKey, begin);
+    return this.start(validate(raw), connection, readKey, begin, 'task');
   }
 
-  private async start({ mode, goal, vision }: DriveRequest, connection: Connection, readKey: KeyReader, begin: () => void) {
+  private async start({ mode, goal, vision }: DriveRequest, connection: Connection, readKey: KeyReader, begin: () => void,
+    source: 'settings' | 'task') {
     const controller = this.active = new AbortController();
     const signal = controller.signal;
     const deadline = setTimeout(() => controller.abort(), 120_000);
@@ -56,35 +58,48 @@ export class DriveSession {
     // Each executed step, by control and action, for the reply. Never screen text beyond control names.
     const done: string[] = [];
     const steps = () => done.length ? ': ' + done.join('; ') + '.' : '.';
-    let app = '';
+    let app = '', exe = '';
     const show = (state: DriveView['state'], next = '', message = '') => {
       try { this.watch({ state, app, preview: mode === 'dry', next, steps: done.slice(-4), message }); } catch { /* display only */ }
     };
     const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
     try {
       begin();
+      signal.throwIfAborted();
       port = this.open(true, signal, () => controller.abort(), 'any', mode === 'dry');
       const completed: Action[] = [];
       while (completed.length < driveLimits.steps) {
         signal.throwIfAborted();
         show('reading');
-        const reading = await port.read(vision);
-        if (!app) {
-          // The helper names the window behind Orbit. The app lists decide before anything reaches the model.
-          if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
-          app = reading.app;
-        } else if (reading.app !== app) throw new Error();
         signal.throwIfAborted();
+        const reading = await port.read(vision);
+        // The display name alone does not identify the window's program. Recheck
+        // owner policy on each reading, and after any time spent planning.
+        const check = () => {
+          signal.throwIfAborted();
+          if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
+          if (app && (reading.app !== app || reading.exe !== exe)) throw new Error();
+        };
+        check();
+        app = reading.app;
+        exe = reading.exe;
         show('planning');
+        check();
         const action = await this.next(connection, readKey, goal, reading, completed, signal,
           text => show('planning', streamedStep(text)));
-        signal.throwIfAborted();
-        const step = review(reading, action, mode === 'ask');
+        check();
+        // Only the owner's direct one-step Settings request can name a click.
+        // Screen text, task goals and planned input never count as that consent.
+        const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
+        const namedClick = action.op === 'click' && direct?.op === 'click' && direct.id === action.id;
+        const input = action.op === 'type' || action.op === 'press' || (action.op === 'click' && !namedClick);
+        const step = review(reading, action, mode === 'ask' || input);
         const label = step.summary.split(' · ').slice(1).join(' · ');
         if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
         if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
         show(step.ask ? 'confirm' : 'running', label);
-        await port.execute(action, mode === 'ask');
+        check();
+        await port.execute(action, step.ask);
         signal.throwIfAborted();
         completed.push(action);
         done.push(label);
@@ -99,8 +114,7 @@ export class DriveSession {
         : 'Drive stopped. Check the window behind Orbit and the model connection.') + before);
     } finally {
       clearTimeout(deadline);
-      port?.close();
-      this.active = undefined;
+      try { port?.close(); } finally { this.active = undefined; }
     }
   }
 }
