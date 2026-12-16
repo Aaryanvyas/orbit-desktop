@@ -282,8 +282,6 @@ export interface AppData {
   approveReads?: boolean;
   /** Let tasks offer the model a tool that opens public web pages in a private, hidden browser. Off by default. */
   browsePages?: boolean;
-  /** Run approved PowerShell commands under a write-restricted token that can only write in the task folder. Off by default. */
-  sandboxCommands?: boolean;
   /** Apps Drive may use from Settings and from tasks. Shells, sign-in prompts and password managers are always refused. */
   driveApps?: import('./drive-types').DriveApps;
   /** Let tasks in Act offer the model drive_app, which controls the app behind Orbit after each approval. Windows only, off by default. */
@@ -426,7 +424,6 @@ export interface Orbit {
   installPlugin(digest: string): Promise<Reply<PluginInfo[]>>;
   pluginEnabled(name: string, value: boolean): Promise<Reply<PluginInfo[]>>;
   removePlugin(name: string): Promise<Reply<PluginInfo[]>>;
-  sandboxCommands(value: boolean): Promise<Reply<void>>;
   spellcheck(value: boolean): Promise<Reply<void>>;
   vimKeys(value: boolean): Promise<Reply<void>>;
   /** Save the follow-ups waiting in a chat, oldest first. */

@@ -11,6 +11,8 @@ const blockedRules: Rule[] = [
   { test: /\brunas\b|-verb\s+['"]?runas|\bsudo\b|\bgsudo\b/i, reason: 'Blocked. Orbit never runs commands as administrator.' },
 ];
 
+const secretRisk = 'Touches a file that may hold secrets';
+const outsideRisk = 'Uses paths outside the workspace';
 const riskRules: Rule[] = [
   { test: /\b(?:remove-item|rm|ri|del|erase|rmdir|rd)\b[^;|&\n]*\s-(?:r|recurse|rf|fr)\b/i, reason: 'Deletes folders and everything inside them' },
   { test: /\b(?:rmdir|rd)\b[^;|&\n]*\/s\b|\bdel\b[^;|&\n]*\/s\b/i, reason: 'Deletes folders and everything inside them' },
@@ -28,7 +30,7 @@ const riskRules: Rule[] = [
   { test: /\b(?:stop-process|taskkill|kill)\b/i, reason: 'Stops other programs' },
   { test: /0\.0\.0\.0|--host(?:=|\s+)(?:0\.0\.0\.0|::)/i, reason: 'Opens a port other devices can reach' },
   { test: /(?:^|[^\d])1234(?:[^\d]|$)/, reason: 'Touches port 1234, which LM Studio uses' },
-  { test: /\.env\b|id_rsa|\.pem\b|\.key\b|\.keystore\b|\.jks\b|\.p12\b|\.pfx\b|credentials|local\.properties|\.claude\.json/i, reason: 'Touches a file that may hold secrets' },
+  { test: /\.env\b|id_rsa|\.pem\b|\.key\b|\.keystore\b|\.jks\b|\.p12\b|\.pfx\b|credentials|\bauth\.json\b|local\.properties|\.claude\.json/i, reason: secretRisk },
 ];
 
 function outsideWorkspace(source: string, workspace: string, api = path.win32) {
@@ -49,8 +51,17 @@ export function reviewShellCommand(source: string, workspace: string): ShellRevi
   if (/[\r\n\u0000]/.test(source)) return { blocked: 'Blocked. Send one command on a single line.' };
   for (const rule of blockedRules) if (rule.test.test(source)) return { blocked: rule.reason };
   const risks = [...new Set(riskRules.filter(rule => rule.test.test(source)).map(rule => rule.reason))];
-  if (outsideWorkspace(source, workspace)) risks.push('Uses paths outside the workspace');
+  if (outsideWorkspace(source, workspace)) risks.push(outsideRisk);
   return { risks };
+}
+
+/** Task commands must stay inside the chosen folder and away from credential files. */
+export function reviewTaskCommand(source: string, directory: string): ShellReview {
+  const review = reviewShellCommand(source, directory);
+  if (review.risks?.some(item => item === secretRisk || item === outsideRisk)) {
+    return { blocked: 'Blocked. Choose a non-sensitive path in the task folder.' };
+  }
+  return review;
 }
 
 /**
@@ -116,7 +127,7 @@ export async function runShellCommand(
   const executable = path.win32.resolve(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   const encoded = Buffer.from(wrapper(command), 'utf16le').toString('base64');
   // In the sandbox, a normal PowerShell starts the command's PowerShell under the write-restricted token.
-  const launch = sandbox ? Buffer.from(launcherScript(), 'utf16le').toString('base64') : encoded;
+  const launch = sandbox ? Buffer.from(launcherScript(sandbox.sid), 'utf16le').toString('base64') : encoded;
   const env = sandbox ? sandboxEnvironment(commandEnvironment(), sandbox, encoded) : commandEnvironment();
   return new Promise((done, fail) => {
     const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', launch], {
@@ -124,20 +135,31 @@ export async function runShellCommand(
     });
     let output = '';
     let truncated = false;
-    let forced: 'stopped' | 'timed-out' | undefined;
-    const killTree = () => stopCommandTree(child);
-    const abort = () => { forced ??= 'stopped'; killTree(); };
-    const timeout = setTimeout(() => { forced ??= 'timed-out'; killTree(); }, timeoutMs);
+    let forced: 'stopped' | 'timed-out' | 'failed' | undefined;
+    let finished = false;
+    const interrupt = (reason: NonNullable<typeof forced>) => {
+      if (forced || finished) return;
+      forced = reason;
+      stopCommandTree(child);
+    };
+    const abort = () => interrupt('stopped');
+    const timeout = setTimeout(() => interrupt('timed-out'), timeoutMs);
     signal.addEventListener('abort', abort, { once: true });
-    const cleanup = () => { clearTimeout(timeout); signal.removeEventListener('abort', abort); };
+    const cleanup = () => { finished = true; clearTimeout(timeout); signal.removeEventListener('abort', abort); };
     const buffer = (chunk: string) => {
+      if (forced || finished) return;
       const allowed = chunk.slice(0, Math.max(0, outputCap - output.length));
       if (allowed.length < chunk.length) truncated = true;
-      if (allowed) { output += allowed; onOutput(allowed); }
+      if (allowed) {
+        output += allowed;
+        try { onOutput(allowed); } catch { interrupt('failed'); }
+      }
     };
-    child.stdout.setEncoding('utf8').on('data', buffer);
-    child.stderr.setEncoding('utf8').on('data', buffer);
-    child.once('error', () => { cleanup(); fail(new Error('Windows PowerShell could not start.')); });
+    for (const pipe of [child.stdout, child.stderr]) {
+      pipe.setEncoding('utf8').on('error', () => interrupt('failed')).on('data', buffer);
+    }
+    child.on('error', () => { cleanup(); fail(new Error('Windows PowerShell could not start.')); });
+    if (signal.aborted) abort();
     child.once('close', code => {
       cleanup();
       done({ state: forced ?? (code === 0 ? 'completed' : 'failed'), output, truncated, ...(code === null ? {} : { exitCode: code }) });

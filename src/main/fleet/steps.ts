@@ -5,7 +5,7 @@ import { actionProblem, checkBrowseUrl, controlActions, controlKey, controlLine,
   type BrowserAction, type PageControl, type PageRead } from '../browse';
 import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
-import { reviewShellCommand, runShellCommand, outputForModel } from '../shell';
+import { reviewTaskCommand, runShellCommand, outputForModel } from '../shell';
 import { prepareSandbox } from '../sandbox';
 import { parseTool } from '../tools';
 import { requiresReview, Workspace } from '../workspace';
@@ -131,7 +131,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
         const command = String(params.command);
         const review = reviewCommand(command);
         if (!review.command) {
-          const shell = reviewShellCommand(command, workspace.directory);
+          const shell = reviewTaskCommand(command, workspace.directory);
           if (shell.blocked || shell.risks?.length) return { toolResult: 'Fleet cannot run that command. ' + (shell.blocked || shell.risks?.join('. ')) };
           return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Review a PowerShell command',
             detail: command, params: { command }, requestedAt: Date.now() } };
@@ -148,7 +148,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 }
 
 /** Carries out a step the owner approved. The result goes back to the model. */
-export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal, sandboxed = false,
+export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal,
   browser?: FleetBrowser): Promise<string> {
   if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
     if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
@@ -162,9 +162,9 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
     const review = reviewCommand(String(approval.params.command));
     if (!review.command) {
       const command = String(approval.params.command);
-      const shell = reviewShellCommand(command, workspace.directory);
+      const shell = reviewTaskCommand(command, workspace.directory);
       if (command !== approval.detail || shell.blocked || shell.risks?.length) throw new Error('This command needs a new review.');
-      const sandbox = sandboxed ? await prepareSandbox(userData, workspace.directory) : undefined;
+      const sandbox = await prepareSandbox(userData, workspace.directory, workspace.id);
       const result = await runShellCommand(workspace.directory, command, signal, () => {}, undefined, undefined, sandbox);
       return 'Command ' + result.state + '.\n' + outputForModel(result.output);
     }

@@ -211,11 +211,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setNotice(result.error));
         }}/> Let tasks open public web pages</label>
         <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins, and the task can click and type on them. You can allow page opens in Task controls. Confirm every click, entry or menu choice. Password fields and local addresses are off limits.</p>
-        <label className="checkbox"><input type="checkbox" checked={Boolean(data.sandboxCommands)} aria-describedby="sandbox-note" onChange={event => {
-          const value = event.target.checked;
-          void window.orbit.sandboxCommands(value).then(result => result.ok ? update({ ...data, sandboxCommands: value }) : setNotice(result.error));
-        }}/> Run commands in a sandbox</label>
-        <p id="sandbox-note" className="muted">Approved PowerShell commands can still read files and use the network, but they can only change files in the task folder. Tools that write caches or settings elsewhere may fail.</p>
+        <p id="sandbox-note" className="muted">Approved PowerShell commands run in a separate write sandbox for each folder.
+          They can still read files and use the network. Temporary files and caches go in that folder's sandbox.</p>
       </section>
       <section className="setting-card continuity" role="group" aria-labelledby="settings-continuity">
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-continuity">Keep work going</h2><p>Retry silent replies and continue interrupted chats when Orbit opens. Each retry sends a request to the same provider and may use credits.</p></div></div>

@@ -251,3 +251,9 @@ the input handoff. The direct Settings shortcut still handles a simple named con
 Allowing page opens does not authorize input. Chat and Fleet require a separate review of each
 click, entry, menu choice and command. A review belongs to one URL, control and input. The browser
 checks for Stop after asynchronous lookups and before sending input.
+
+### Windows command scope
+
+Approved task and Fleet shell commands require the Windows write sandbox. A verified task folder
+gets its own write scope and temporary cache. Explicit outside paths and credential files are
+refused before review. The built-in file inspections do not start a shell.

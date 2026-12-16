@@ -58,7 +58,7 @@ import { agentInstructions, parseTool, repeatsRejected, toolDefinitions, toolNam
 import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
 import { reviewCommand, runApprovedCommand } from './command';
-import { outputForModel, reviewShellCommand, runShellCommand } from './shell';
+import { outputForModel, reviewTaskCommand, runShellCommand } from './shell';
 import { prepareSandbox } from './sandbox';
 import { customCommands, discoverRules, projectNotes } from './commands';
 import { personalSkillProblem } from './skills';
@@ -401,12 +401,12 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
   run.throwIfAborted();
   if (step.name === 'run_command' && step.shell) {
     const source = String(step.params.command);
-    const review = reviewShellCommand(source, scope.directory);
+    const review = reviewTaskCommand(source, scope.directory);
     if (thread.mode !== 'act' || review.blocked) throw new Error('This command is blocked.');
     if ((review.risks ?? []).some(risk => !step.risks?.includes(risk))) throw new Error('This command changed after review.');
     const controller = commands.get(thread.id);
     if (!controller) throw new Error('A command approval is required.');
-    const sandbox = state.sandboxCommands ? await prepareSandbox(app.getPath('userData'), scope.directory) : undefined;
+    const sandbox = await prepareSandbox(app.getPath('userData'), scope.directory, scope.id);
     const result = await runShellCommand(scope.directory, source, controller.signal, delta => emitCommand(thread.id, delta), undefined, undefined, sandbox);
     step.commandState = result.state;
     if (result.exitCode !== undefined) step.exitCode = result.exitCode;
@@ -909,7 +909,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           const review = reviewCommand(String(step.params.command));
           try {
             if (!review.command) {
-              const shell = reviewShellCommand(String(step.params.command), (await taskWorkspace(thread)).directory);
+              const shell = reviewTaskCommand(String(step.params.command), (await taskWorkspace(thread)).directory);
               if (shell.blocked) throw new Error(shell.blocked);
               step.shell = true;
               step.risks = shell.risks;
@@ -1811,7 +1811,7 @@ function handleIpc() {
     if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish the current step first.');
     const scope = await taskWorkspace(thread);
-    const review = reviewShellCommand(command, scope.directory);
+    const review = reviewTaskCommand(command, scope.directory);
     if (review.blocked) throw new Error(review.blocked);
     if (permissionFor(thread.options, 'run_command') === 'deny') throw new Error('Commands are disabled for this task.');
     await runHooks(scope, thread.options?.trusted, 'PreToolUse', { tool: 'run_command', input: { command } });
@@ -1867,12 +1867,6 @@ function handleIpc() {
   channel('browsePages', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.browsePages = value;
-    await persist();
-  });
-  channel('sandboxCommands', async value => {
-    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
-    if (value && process.platform !== 'win32') throw new Error('The command sandbox needs Windows.');
-    state.sandboxCommands = value;
     await persist();
   });
   channel('startAct', id => startAct(findThread(id)));
@@ -2809,7 +2803,6 @@ async function ready() {
     onFinished: () => notify('A fleet task finished.'),
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
-    sandbox: () => Boolean(state.sandboxCommands),
     // Fleet tasks share the chat browser and its guards, and only while web pages are on in Settings.
     browser: () => state.browsePages ? { open: openPage, act: actOnPage, page: openedPage, close: closePages } : undefined,
     secrets: {
