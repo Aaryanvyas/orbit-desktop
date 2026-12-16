@@ -84,6 +84,9 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 - Fleet shows live capacity, queue and ready keys first. Usage, concurrency and optional task settings
   stay in named disclosures. The readout differentiates a pending first poll from a failed refresh;
   retained values carry a last-update notice. Task reviews, questions and Stop remain visible.
+- Library leads with reusable prompts and persona selection. Import and session migration remain
+  in named disclosures; plugin review still comes before any install. Phone shows its connection
+  check, pairing, and paired devices before optional network and folder access.
 
 ### Motion, icon and continuity
 

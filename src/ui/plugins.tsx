@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { PluginInfo, PluginReview } from '../shared';
 import { Icon } from './visuals';
+import { ErrorNote } from './error-note';
 
 const count = (value: number, one: string, many: string) => value + ' ' + (value === 1 ? one : many);
 const statusText: Record<PluginInfo['status'], string> = {
@@ -20,13 +21,29 @@ export function Plugins({ note, initialReview = false }: { note: (text: string, 
   const [plugins, setPlugins] = useState<PluginInfo[]>();
   const [review, setReview] = useState<PluginReview>();
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    void window.orbit.plugins().then(result => result.ok ? setPlugins(result.value) : note(result.error, true));
-    if (initialReview) void window.orbit.reviewPlugin().then(result => result.ok && setReview(result.value));
-  }, []);
+    let active = true;
+    void window.orbit.plugins().then(result => {
+      if (!active) return;
+      if (result.ok) setPlugins(result.value);
+      else setLoadError(result.error);
+    }).catch(() => { if (active) setLoadError('The plugin list could not open. Try again.'); });
+    return () => { active = false; };
+  }, [attempt]);
+  useEffect(() => {
+    let active = true;
+    if (initialReview) void window.orbit.reviewPlugin().then(result => {
+      if (!active) return;
+      if (result.ok) setReview(result.value);
+      else note(result.error, true);
+    }).catch(() => { if (active) note('Choose the plugin folder again to review it.', true); });
+    return () => { active = false; };
+  }, [initialReview]);
   async function act(run: () => Promise<{ ok: true; value: PluginInfo[] } | { ok: false; error: string }>, done: string) {
     setBusy(true);
-    const result = await run();
+    const result = await run().catch(() => ({ ok: false as const, error: 'That plugin change did not finish. Check the list and try again.' }));
     setBusy(false);
     if (!result.ok) { note(result.error, true); return false; }
     setPlugins(result.value);
@@ -36,7 +53,8 @@ export function Plugins({ note, initialReview = false }: { note: (text: string, 
   async function choose() {
     setBusy(true);
     note('Choose a plugin folder…');
-    const result = await window.orbit.reviewPlugin();
+    const result = await window.orbit.reviewPlugin()
+      .catch(() => ({ ok: false as const, error: 'Orbit could not open that folder. Choose it again to review the plugin.' }));
     setBusy(false);
     if (!result.ok) { note(result.error, true); return; }
     note('');
@@ -52,13 +70,17 @@ export function Plugins({ note, initialReview = false }: { note: (text: string, 
         <Contents plugin={review}/>
         <p className="muted">Orbit copies these files into its data folder and checks them each time. {review.skipped ? count(review.skipped, 'other file stays', 'other files stay') + ' behind. ' : ''}Read the instructions before you install: a model follows them in your tasks.</p>
         <div className="form-actions"><button className="secondary" disabled={busy} onClick={() => setReview(undefined)}>Cancel</button>
-          <button className="primary" disabled={busy} onClick={() => void act(() => window.orbit.installPlugin(review.digest), (review.replaces ? 'Updated ' : 'Installed ') + review.name + '.').then(ok => ok && setReview(undefined))}>{review.replaces ? 'Update' : 'Install'}</button></div>
-      </div> : <button className="secondary" disabled={busy} onClick={() => void choose()}>Add a plugin folder</button>}
+          <button className="primary" disabled={busy || !plugins} onClick={() => void act(() => window.orbit.installPlugin(review.digest), (review.replaces ? 'Updated ' : 'Installed ') + review.name + '.').then(ok => ok && setReview(undefined))}>{review.replaces ? 'Update' : 'Install'}</button></div>
+      </div> : <button className="secondary" disabled={busy || !plugins} onClick={() => void choose()}>Add a plugin folder</button>}
     </section>
     <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="book"/></span><div><h2>Installed plugins</h2>
         <p>Your own skills and sub-agents win over a plugin's with the same name, and a project's win over both.</p></div></div>
-      {!plugins ? <p className="muted" role="status">Loading plugins…</p> : !plugins.length ? <p className="muted">No plugins yet.</p> :
+      {loadError ? <div className="plugin-retry">
+        <ErrorNote error={loadError}/>
+        <button type="button" className="secondary" onClick={() => { setLoadError(''); setAttempt(value => value + 1); }}>Try again</button>
+      </div> : !plugins ? <p className="muted" role="status">Loading plugins…</p>
+        : !plugins.length ? <p className="muted">No plugins yet. Choose Add a plugin folder to review one.</p> :
         <div className="saved-list">{plugins.map(plugin => <article className="plugin-card" key={plugin.name}>
           <header><div><strong>{plugin.name}</strong> <span className="muted">{plugin.version}{plugin.publisher ? ' · ' + plugin.publisher : ''}</span></div>
             <div className="plugin-actions">

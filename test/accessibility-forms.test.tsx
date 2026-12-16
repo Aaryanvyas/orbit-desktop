@@ -72,11 +72,12 @@ describe('disabled buttons explain why', () => {
     }
   });
 
-  it('points Show pairing code at the note that phone access is off', () => {
+  it('announces the phone status check without treating unloaded lists as empty', () => {
     const html = renderToStaticMarkup(<Phone close={noop}/>);
-    expect(html).toMatch(/disabled="" aria-describedby="pair-reason">Show pairing code/);
-    expect(html).toContain('<p id="pair-reason" class="muted">Turn on Let paired phones connect to show a pairing code.</p>');
-    expect(html.split('Turn on Let paired phones connect').length - 1).toBe(1);
+    expect(html).toContain('role="status">Checking phone access…');
+    expect(html).not.toContain('Show pairing code');
+    expect(html).not.toContain('No phones are paired.');
+    expect(html).not.toContain('No folders yet.');
   });
 });
 
