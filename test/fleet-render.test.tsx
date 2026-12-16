@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -101,7 +101,42 @@ describe('fleet totals', () => {
     const html = render({});
     expect(html).toContain('<span>Running</span><strong>…</strong>');
     expect(html).toContain('<span>Keys ready</span><strong>…</strong>');
-    expect(html).toContain('<span>Queued</span><strong>0</strong>');
+    expect(html).toContain('<span>Queued</span><strong>…</strong>');
+    expect(html).not.toContain('No tasks yet');
+    expect(html).not.toContain('Choose New task to use');
+    expect(html).not.toContain('class="fleet-track"');
+  });
+
+  it('shows a real capacity track without a decorative zero or excess arc', () => {
+    const quarter = render({ snapshot: snapshot() });
+    expect(quarter).toContain('stroke-dasharray="25 100"');
+    expect(quarter).toContain('<summary>Usage and rate limits</summary>');
+    const noCapacity = render({ snapshot: snapshot({ concurrency: 0 }) });
+    expect(noCapacity).not.toMatch(/NaN|Infinity|pathLength="100"/);
+    const full = render({ snapshot: snapshot({ totals: { ...snapshot().totals, running: 8 } }) });
+    expect(full).toContain('stroke-dasharray="100 100"');
+    expect(full).toContain('<strong>8 of 4</strong>');
+  });
+
+  it('does not treat a failed initial request as an empty list or a live count', () => {
+    const html = render({ loadError: 'Could not connect.' });
+    expect(html).toContain('<span>Queued</span><strong>Unknown</strong>');
+    expect(html).not.toContain('No tasks yet');
+    expect(html).toContain('>Try again</button>');
+    expect(render({ snapshot: snapshot(), loadError: 'Retrying.' })).toContain('Showing the last update.');
+    const servers = render({ section: 'mcp', serverError: 'Offline' });
+    expect(servers).not.toContain('Loading MCP servers');
+    expect(servers).toContain('>Try again</button>');
+  });
+
+  it('puts task intent before optional controls and keeps limits readable when collapsed', () => {
+    const html = render({ section: 'create', maxTurns: 8, repeat: 'daily', time: '17:30', budgetHours: '2' });
+    expect(html).not.toContain('class="fleet-summary"');
+    const disclosure = html.indexOf('<summary>Title, limits and schedule');
+    expect(disclosure).toBeGreaterThan(html.indexOf('class="fleet-goal"'));
+    expect(html.indexOf('Turn limit')).toBeGreaterThan(disclosure);
+    expect(html).toContain('8 turns · 2 h · Every day at 17:30');
+    expect(render({ section: 'create', budgetHours: '-1' })).toContain('Check the time budget');
   });
 
   it('shows running, queued, key and usage totals in short numbers', () => {

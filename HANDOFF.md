@@ -65,6 +65,10 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
   canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
   when changing the shell.
 
+- Fleet shows live capacity, queue and ready keys first. Usage, concurrency and optional task settings
+  stay in named disclosures. The readout differentiates a pending first poll from a failed refresh;
+  retained values carry a last-update notice. Task reviews, questions and Stop remain visible.
+
 ### Motion, icon and continuity
 
 | PR | What it did |
