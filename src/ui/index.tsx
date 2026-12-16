@@ -14,7 +14,6 @@ import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttac
 import { copyWith } from './copy-status';
 import { BranchArrows, CopyMessage, RetryMenu, RewindMenu } from './message-actions';
 import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } from '../rewind';
-import { ComparisonView } from './comparison-view';
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
@@ -46,7 +45,6 @@ function ReplyWatch({ message, settings, retryAt }: { message: Partial<Message>;
 import { ProjectColors, ProjectPage } from './projects';
 import { ContextRing, StepStatus } from './utility-panels';
 import { WorkActivity, siteName, stepTitle } from './work-activity';
-import { ChangesPanel } from './changes-panel';
 import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasItem } from './canvas-content';
 import { ChangePreview } from './diff';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
@@ -69,6 +67,8 @@ function ToolOutput({ step, text }: { step?: ToolStep; text: string }) {
 }
 
 const QuickPanel = lazy(() => import('./quick-panel'));
+const ComparisonView = lazy(() => import('./comparison-view').then(({ ComparisonView }) => ({ default: ComparisonView })));
+const ChangesPanel = lazy(() => import('./changes-panel').then(({ ChangesPanel }) => ({ default: ChangesPanel })));
 const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
@@ -1403,8 +1403,8 @@ function App() {
           </div>}
           {thread && thread.mode !== 'chat' && <TodoPanel todos={thread.todos}/>}
           {thread && thread.mode !== 'chat' && !!thread.steps?.length && <WorkActivity steps={thread.steps}/>}
-          {thread && thread.mode !== 'chat' && thread.workspace && <ChangesPanel onReview={() => void reviewChanges()} threadId={thread.id} busy={Boolean(visiblePending)}
-            refresh={(thread.steps ?? []).map(step => step.status).join() + (visiblePending ? ' working' : '')}/>}
+          {thread && thread.mode !== 'chat' && thread.workspace && <Suspense fallback={null}><ChangesPanel onReview={() => void reviewChanges()} threadId={thread.id} busy={Boolean(visiblePending)}
+            refresh={(thread.steps ?? []).map(step => step.status).join() + (visiblePending ? ' working' : '')}/></Suspense>}
           <div className="thread scroll" ref={log} onScroll={event => {
             const element = event.currentTarget;
             setShowJumpToLatest(!following.current && shouldShowJumpToLatest(element, Boolean(visibleMessages.length || visiblePending)));
@@ -1451,14 +1451,14 @@ function App() {
                     </div>
                   </>}
                 </div>
-                : openComparison?.originalId === message.id ? <ComparisonView key={openComparison.originalId}
+                : openComparison?.originalId === message.id ? <Suspense key={openComparison.originalId} fallback={null}><ComparisonView
                   original={{ model: message.model ?? thread?.model ?? connection?.model ?? 'Model', reply: message }}
                   candidate={{ model: openComparison.model, error: openComparison.error, streaming: comparing === openComparison.threadId, waiting: waitingForModel,
                     reply: candidate ?? (comparing === openComparison.threadId
                       ? { id: '', role: 'assistant', text: streamText, thinking: streamThinking, status: 'streaming' }
                       : openComparison.error ? undefined : { id: '', role: 'assistant', text: '', status: 'cancelled' }) }}
                   keep={choice => void keepComparison(choice)} keeping={keeping} close={closeComparison}
-                  stop={() => void window.orbit.stop(openComparison.threadId)} save={text => void saveCode(text)} canvas={openCanvas}/>
+                  stop={() => void window.orbit.stop(openComparison.threadId)} save={text => void saveCode(text)} canvas={openCanvas}/></Suspense>
                 : message.text || message.thinking || message.status === 'cancelled' || message.status === 'error' || message.status === 'streaming'
                   ? <div key={message.id} data-message-id={message.id} tabIndex={-1} className={'assistant-row' + (message.id === lastReply ? ' last-reply' : message.toolCalls?.length ? ' step-note' : '')}
                       title={message.model} role="article" aria-label={message.model ?? thread?.model ?? connection?.model ?? 'Orbit'}>
