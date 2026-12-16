@@ -21,17 +21,17 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
 const count = (html: string, needle: string) => html.split(needle).length - 1;
 
-function render(state: Partial<Record<StateName, unknown>>, policy?: Record<string, Permission>) {
+function render(state: Partial<Record<StateName, unknown>>, policy?: Record<string, Permission>, browsePages?: boolean) {
   seeds.values.clear();
   seeds.next = 0;
   for (const [name, value] of Object.entries(state)) seeds.values.set(stateOrder.indexOf(name as StateName), value);
-  try { return renderToStaticMarkup(<Fleet close={noop} policy={policy} change={noop}/>); }
+  try { return renderToStaticMarkup(<Fleet close={noop} policy={policy} change={noop} browsePages={browsePages}/>); }
   finally { seeds.values.clear(); seeds.next = 0; }
 }
 
@@ -64,6 +64,17 @@ describe('fleet state seeding', () => {
     const source = readFileSync(resolve(__dirname, '..', 'src', 'ui', 'fleet.tsx'), 'utf8').replace(/\r\n/g, '\n');
     const body = source.slice(source.indexOf('export function Fleet('));
     expect([...body.matchAll(/const \[(\w+), \w+\] = useState/g)].map(match => match[1])).toEqual([...stateOrder]);
+  });
+});
+
+describe('fleet web pages', () => {
+  it('offers web pages for a new task only while they are on in Settings', () => {
+    expect(render({ snapshot: snapshot(), section: 'create' })).not.toContain('name="browse"');
+    const html = render({ snapshot: snapshot(), section: 'create', browse: 'ask' }, undefined, true);
+    expect(html).toContain('<legend>Web pages</legend>');
+    expect(count(html, 'name="browse"')).toBe(3);
+    expect(html).toContain('Open pages, ask me first');
+    expect(render({ snapshot: snapshot(), section: 'create', repeat: 'daily' }, undefined, true)).not.toContain('name="browse"');
   });
 });
 

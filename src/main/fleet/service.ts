@@ -1,4 +1,4 @@
-import { toolDefinitions } from '../tools';
+import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { isLocalProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
@@ -7,7 +7,8 @@ import { maskKey } from '../storage';
 import { Fleet, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
 import { FleetStore } from './store';
-import { autonomyOf, executeApproval, fleetTools, fleetToolRules, runStep } from './steps';
+import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
+import { browseNote } from '../browse';
 import { Workspace } from '../workspace';
 import { createWorktree, finishWorktree } from './worktree';
 import { createSchedule, dueAction, maxSchedules, nextRun, readRepeat, recordRun, type ScheduleInput } from './schedules';
@@ -36,6 +37,8 @@ export interface FleetServiceOptions {
   savedKeys?: SavedKeys;
   /** Whether approved PowerShell commands run in the write-restricted sandbox, read when each command starts. */
   sandbox?: () => boolean;
+  /** The private browser, while web pages are on in Settings. Tasks use it only when the owner let them. */
+  browser?: () => FleetBrowser | undefined;
 }
 
 export interface SavedKeys {
@@ -62,6 +65,7 @@ export class FleetService {
   readonly #store: FleetStore;
   readonly #userData: string;
   readonly #sandbox: () => boolean;
+  readonly #browser: () => FleetBrowser | undefined;
   readonly #secrets: SecretStore;
   readonly #savedKeys?: SavedKeys;
   readonly #pool = new KeyPool();
@@ -78,6 +82,7 @@ export class FleetService {
     this.#store = new FleetStore(options.directory);
     this.#userData = options.userData;
     this.#sandbox = options.sandbox ?? (() => false);
+    this.#browser = options.browser ?? (() => undefined);
     this.#secrets = options.secrets;
     this.#savedKeys = options.savedKeys;
     this.#onChange = options.onChange ?? (() => undefined);
@@ -301,7 +306,7 @@ export class FleetService {
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
-    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown }): Promise<FleetTask> {
+    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown; browse?: unknown }): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
     const provider = taskProvider(input.provider);
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
@@ -329,6 +334,7 @@ export class FleetService {
       provider,
       model: input.model,
       autonomy: workspace ? autonomyOf(input.autonomy) : 'review',
+      ...(input.browse === 'ask' || input.browse === 'allow' ? { browse: input.browse } : {}),
       ...(workspace ? { workspace: workspace.directory, workspaceId: workspace.id } : {}),
       ...(copy ? { worktree: copy.worktree } : {}),
       ...(typeof input.title === 'string' ? { title: input.title } : {}),
@@ -419,15 +425,23 @@ export class FleetService {
       : key.connectionId ? await this.#readSavedKey(key.connectionId)
       : await this.#secrets.read(secretName(key.id), providerBinding(connection));
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
-    const native = task.workspace && connection.toolProtocol === 'native';
-    const tools = native ? toolDefinitions('act', 5).filter(tool => fleetTools.some(name => name === tool.function.name)) : undefined;
-    const system = native ? request.system + '\nCall one tool per turn. Wait for the result before continuing.' : task.workspace ? request.system + '\n\n' + fleetToolRules : request.system;
+    const browser = this.#browserFor(task);
+    const allowed = fleetToolNames(task, Boolean(browser));
+    const native = allowed.length > 0 && connection.toolProtocol === 'native';
+    const tools = native ? toolDefinitions('act', 5, browser ? [browseTool, browserActionTool] : []).filter(tool => allowed.some(name => name === tool.function.name)) : undefined;
+    const rules = native ? ['Call one tool per turn. Wait for the result before continuing.'] : fleetRules(task, Boolean(browser));
+    const system = [request.system, ...rules, ...(browser ? [browseNote] : [])].join('\n\n');
     const result = await streamChat(connection, secret, messages, request.signal,
       () => request.onProgress(), system, tools, () => request.onProgress());
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
-    const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal });
+    const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal, browser });
     return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
+  }
+
+  /** The browser, for a task the owner let open web pages, while web pages are on in Settings. */
+  #browserFor(task: FleetTask) {
+    return task.browse ? this.#browser() : undefined;
   }
 
   async #readSavedKey(connectionId: string) {
@@ -448,7 +462,7 @@ export class FleetService {
     const task = this.#fleet.task(id);
     if (!task) throw new Error('That task is no longer in the fleet.');
     const snapshot = { ...task, approval };
-    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, this.#sandbox()));
+    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, this.#sandbox(), this.#browserFor(task)));
   }
 
   #savePool() {

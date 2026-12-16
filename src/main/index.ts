@@ -14,7 +14,7 @@ import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, browserActionTool, delegateTool } from './tools';
 import { actionProblem, browseNote, checkBrowseUrl, controlActions, controlLine, pageForModel, quietBrowserActions, siteOf, type BrowserAction } from './browse';
-import { actOnPage, closeAllPages, controlKey, openPage, openedPage } from './browse-window';
+import { actOnPage, closeAllPages, closePages, controlKey, openPage, openedPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
 import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswer, subAgentNote, subAgentReadTools, type SubAgent } from './subagents';
 import { verifyJumpToLatest } from './scroll-fixture';
@@ -2675,6 +2675,8 @@ async function ready() {
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
     sandbox: () => Boolean(state.sandboxCommands),
+    // Fleet tasks share the chat browser and its guards, and only while web pages are on in Settings.
+    browser: () => state.browsePages ? { open: openPage, act: actOnPage, page: openedPage, close: closePages } : undefined,
     secrets: {
       store: (id, secret, binding) => storage.storeKey(id, secret, binding),
       read: (id, binding) => storage.key(id, binding),
