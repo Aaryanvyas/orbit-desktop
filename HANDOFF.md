@@ -2,6 +2,14 @@
 
 ## Fleet and continuity
 
+### Answer a terminal task
+
+`--task` can take `--interactive` for one explicit answer per question in a
+connected terminal. Typeahead between questions is discarded. Check a real
+Windows console and redirected input. Without
+a terminal, with empty input or on any approval, expect exit code 2. Providing a
+value for `--auto` or `--interactive` is refused.
+
 ### One start per schedule
 
 Run now and the timer share a single start. Orbit saves the run id before

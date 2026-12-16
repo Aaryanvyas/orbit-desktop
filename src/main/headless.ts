@@ -1,5 +1,7 @@
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
+import { createInterface } from 'node:readline';
+import { PassThrough } from 'node:stream';
 import { join, resolve } from 'node:path';
 import type { FleetSnapshot, FleetTask } from '../fleet-types';
 import { isKeylessProvider } from '../shared';
@@ -16,6 +18,7 @@ export interface HeadlessArgs {
   auto: boolean;
   readPage?: string;
   allowOrigin?: string;
+  interactive?: boolean;
 }
 
 export const headlessHelp = [
@@ -29,6 +32,7 @@ export const headlessHelp = [
   '  --auto               Apply changes in the folder without asking; other commands still wait for approval',
   '  --read-page <url>    Read one public https page, without a folder or interactive controls',
   '  --allow-origin <url> Confirm its exact https origin once. Requires --read-page and a specific --provider.',
+  '  --interactive        Answer task questions in an attached terminal, never approvals',
   '  --turns <n>          Turn limit (default 40)',
   '  --hours <n>          Time budget in hours',
   '  --output <file>      Also write the result to this file',
@@ -47,12 +51,20 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
   if (index < 0) return undefined;
   const values: Record<string, string> = {};
   let auto = false;
+  let interactive = false;
   for (let i = index; i < argv.length; i++) {
     const arg = argv[i];
     const match = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(arg);
     if (!match) continue;
     const [, name, inline] = match;
-    if (name === 'auto') { auto = true; continue; }
+    if (name === 'auto' || name === 'interactive') {
+      if (inline !== undefined || (argv[i + 1] !== undefined && !argv[i + 1].startsWith('--'))) {
+        return { error: '--' + name + ' does not take a value.' };
+      }
+      if (name === 'auto') auto = true;
+      else interactive = true;
+      continue;
+    }
     if (name !== 'task' && !(valueFlags as readonly string[]).includes(name)) continue;
     const value = inline ?? argv[i + 1];
     if (inline === undefined) i++;
@@ -78,6 +90,7 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
     if (auto && !values.folder) return { error: '--auto needs a --folder to work in.' };
     return {
       goal, model: values.model.trim(), auto, ...page,
+      ...(interactive ? { interactive: true } : {}),
       ...(values.provider ? { provider: values.provider.trim().toLowerCase() } : {}),
       ...(values.folder ? { folder: resolve(cwd, values.folder) } : {}),
       ...(turns ? { turns: Math.floor(turns) } : {}),
@@ -106,6 +119,7 @@ export interface HeadlessFleet {
   createTask(input: Record<string, unknown>): Promise<FleetTask>;
   approve?(id: string, approvalId: string, approved: boolean): void;
   useSavedKey(connectionId: string): Promise<void>;
+  answer?(id: string, text: string, revision: string): void;
 }
 
 export interface HeadlessDeps {
@@ -114,6 +128,53 @@ export interface HeadlessDeps {
   write(text: string): void;
   error(text: string): void;
   pollMs?: number;
+  terminal?: { input: NodeJS.ReadableStream & { isTTY?: boolean; isRaw?: boolean; setRawMode?(raw: boolean): unknown }; output: NodeJS.WritableStream & { isTTY?: boolean } };
+}
+
+/** Never let model output issue terminal control sequences or spoof a separate prompt. */
+function terminalText(text: string) {
+  return text.replace(/\r\n/g, '\n').replace(/[\p{Cf}\x00-\x08\x0B-\x1F\x7F-\x9F\u2028\u2029]/gu, ' ');
+}
+
+/** Drain typeahead while an opted-in terminal is idle. Each visible question gets
+ * its own line decoder, so an earlier paste or partial line cannot answer it. */
+function openTerminal(terminal: HeadlessDeps['terminal']) {
+  const input = terminal?.input ?? process.stdin;
+  const output = terminal?.output ?? process.stderr;
+  if (input.isTTY !== true || output.isTTY !== true || !input.setRawMode) return;
+  const wasRaw = input.isRaw === true;
+  try { input.setRawMode(true); } catch { return; }
+  let active: { stream: PassThrough; cancel(): void } | undefined;
+  let closed = false;
+  function end() { closed = true; active?.cancel(); }
+  function receive(data: Buffer | string) {
+    if (active) active.stream.write(data);
+    else if (data.includes('\x03') || data.includes('\x04')) end();
+  }
+  input.on('data', receive).once('end', end).once('error', end);
+  return {
+    get closed() { return closed; },
+    async ask(question: string): Promise<string | undefined> {
+      if (closed || terminalText(question) !== question.replace(/\r\n/g, '\n')) return;
+      const stream = new PassThrough();
+      const prompt = createInterface({ input: stream, output, terminal: true, historySize: 0 });
+      try {
+        return await new Promise<string | undefined>(resolve => {
+          const cancel = () => resolve(undefined);
+          prompt.once('close', cancel);
+          prompt.once('SIGINT', cancel);
+          prompt.once('error', cancel);
+          prompt.question('Fleet question: ' + JSON.stringify(question) + '\nReply to task (no secrets; Enter to stop): ', resolve);
+          active = { stream, cancel };
+        });
+      } finally { active = undefined; prompt.close(); stream.destroy(); }
+    },
+    close() {
+      input.off('data', receive).off('end', end).off('error', end);
+      input.pause();
+      try { input.setRawMode?.(wasRaw); } catch { /* The console was closed. */ }
+    },
+  };
 }
 
 /** Whether a task needs nothing more from Orbit: finished, or waiting for the owner. */
@@ -152,8 +213,10 @@ function answerOf(text: string) {
 export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promise<number> {
   const directory = await mkdtemp(join(tmpdir(), 'orbit-task-'));
   let fleet: HeadlessFleet | undefined;
+  let terminal: ReturnType<typeof openTerminal>;
   try {
     const page = scopedPage(args);
+    if (!page && args.interactive) terminal = openTerminal(deps.terminal);
     await mkdir(join(directory, 'fleet'), { recursive: true });
     // A profile with no fleet keys yet can still run on the keys saved in Settings.
     await copyFile(join(deps.userData, 'fleet', 'pool.json'), join(directory, 'fleet', 'pool.json')).catch(() => undefined);
@@ -188,23 +251,41 @@ export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promi
           !matchesPageReview(task, task.approval, page.readPage)) throw new Error('The task did not match the page you approved.');
       fleet.approve(task.id, task.approval.id, true);
     }
-    deps.error(`Running "${task.title}" with ${args.model}…\n`);
+    const asked = new Set<string>();
+    deps.error(terminalText(`Running "${task.title}" with ${args.model}…`).replace(/\n/g, ' ') + '\n');
     for (;;) {
       await new Promise(done => setTimeout(done, deps.pollMs ?? 500));
+      if (terminal?.closed) { deps.error('Interactive input closed. No reply was sent.\n'); return 2; }
       const current = fleet.snapshot().tasks.find(item => item.id === task.id);
       if (!current) { deps.error('The task left the fleet.\n'); return 1; }
       const outcome = headlessOutcome(current);
       if (!outcome) continue;
+      const revision = current.questionRevision;
+      if (terminal && current.status === 'needs-attention' && !current.approval && current.question
+          && revision && !asked.has(revision) && fleet.answer) {
+        asked.add(revision);
+        const answer = await terminal.ask(current.question);
+        if (answer?.trim() && answer.length <= 4000) {
+          try { fleet.answer(current.id, answer, revision); }
+          catch {
+            deps.error('The question changed. Your reply was not sent.\n');
+            return 2;
+          }
+          continue;
+        }
+        if (answer && answer.length > 4000) deps.error('Your reply was over 4000 characters and was not sent.\n');
+      }
       const result = headlessResult(current);
-      if (outcome.code !== 1) deps.write(result + '\n');
+      if (outcome.code !== 1) deps.write(terminalText(result) + '\n');
       if (args.output) await writeFile(args.output, result + '\n', 'utf8');
-      if (outcome.note) deps.error(outcome.note + '\n');
+      if (outcome.note) deps.error(terminalText(outcome.note) + '\n');
       return outcome.code;
     }
   } catch (error) {
-    deps.error((error instanceof Error ? error.message : 'The task could not start.') + '\n');
+    deps.error(terminalText(error instanceof Error ? error.message : 'The task could not start.') + '\n');
     return 1;
   } finally {
+    terminal?.close();
     await fleet?.dispose().catch(() => undefined);
     await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
   }
