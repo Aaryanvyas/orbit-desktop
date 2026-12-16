@@ -17,7 +17,7 @@ using System.Windows.Forms;
 internal sealed class Indicator : Form {
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams {
-        get { var p = base.CreateParams; p.ExStyle |= 0x08000000; return p; }
+        get { var p = base.CreateParams; p.ExStyle |= 0x08080020; return p; }
     }
     internal readonly Label Status = new Label {
         Text = "Orbit Drive   /   Screen on", Dock = DockStyle.Fill,
@@ -27,6 +27,7 @@ internal sealed class Indicator : Form {
         TopMost = true;
         ShowInTaskbar = false;
         FormBorderStyle = FormBorderStyle.None;
+        Opacity = 0.98;
         BackColor = Color.DarkSlateGray;
         ForeColor = Color.White;
         StartPosition = FormStartPosition.Manual;
@@ -152,6 +153,7 @@ internal static partial class Drive {
     }
     static void CheckWindow() {
         Require(!paused && IsWindowVisible(indicatorHandle));
+        if (layout != null) Require(SameDisplays(layout, Displays()));
         Desktop();
         uint affinity;
         int current;
@@ -205,7 +207,8 @@ internal static partial class Drive {
                 var target = new Target { kind = kind, label = Label(current.Name), type = type.ProgrammaticName,
                     x = (int)r.X, y = (int)r.Y, width = (int)r.Width, height = (int)r.Height,
                     focused = current.HasKeyboardFocus, identity = String.Join(",", e.GetRuntimeId()) };
-                if (GetAncestor(WindowFromPoint(target.Center), 2) == window) items.Add(target);
+                if (OnDisplay(target.Center, layout) && GetAncestor(WindowFromPoint(target.Center), 2) == window)
+                    items.Add(target);
             }
         }
         // Lists, trees, menus, tabs, panes and documents (web pages) hold more controls. Other controls are leaves.
@@ -246,7 +249,7 @@ internal static partial class Drive {
         int x = t.Center.X - w / 2, y = t.Center.Y - h / 2;
         foreach (var p in new [] { t.Center, new Point(x,y), new Point(x+w-1,y),
                                    new Point(x,y+h-1), new Point(x+w-1,y+h-1) })
-            Require(GetAncestor(WindowFromPoint(p), 2) == window);
+            Require(OnDisplay(p, layout) && GetAncestor(WindowFromPoint(p), 2) == window);
         var hit = Owner(AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y)), t.identity);
         Require(hit != null && !hit.Current.IsPassword && hit.Current.ProcessId == pid
             && String.Join(",", hit.GetRuntimeId()) == t.identity);
@@ -288,10 +291,41 @@ internal static partial class Drive {
             return Convert.ToBase64String(stream.ToArray());
         }
     }
+    // The helper is per-monitor-v2 aware. UI Automation, screenshots, hit
+    // testing and the virtual desktop all use physical pixels, not Electron DIPs.
+    static Rectangle[] Displays() {
+        var screens = Screen.AllScreens;
+        var result = new Rectangle[screens.Length];
+        for (int i = 0; i < screens.Length; i++) result[i] = screens[i].Bounds;
+        return result;
+    }
+    static bool OnDisplay(Point point, Rectangle[] displays) {
+        foreach (var display in displays) if (display.Contains(point)) return true;
+        return false;
+    }
+    static bool SameDisplays(Rectangle[] a, Rectangle[] b) {
+        if (a.Length == 0 || a.Length != b.Length) return false;
+        for (int i = 0; i < a.Length; i++) if (a[i] != b[i]) return false;
+        return true;
+    }
+    static Rectangle Overview(List<Target> items, Rectangle[] displays) {
+        Rectangle area = Rectangle.Empty;
+        foreach (var item in items) {
+            Require(OnDisplay(item.Center, displays));
+            foreach (var display in displays) {
+                if (!display.IntersectsWith(new Rectangle(item.x, item.y, item.width, item.height))) continue;
+                area = area.IsEmpty ? display : Rectangle.Union(area, display);
+            }
+        }
+        Require(area.Width > 0 && area.Height > 0);
+        return area;
+    }
+    static Rectangle[] layout;
     static string snapshot;
     static void ReadScreen(bool image) {
         if (window == IntPtr.Zero) {
             Desktop();
+            layout = Displays();
             window = GetForegroundWindow();
             Require(window != IntPtr.Zero && GetWindowThreadProcessId(window, out framePid) != 0);
             pid = ContentProcess(window, framePid);
@@ -303,7 +337,7 @@ internal static partial class Drive {
         }
         var items = Inspect();
         string before = Fingerprint(items);
-        string png = image ? Frame(items, Screen.FromHandle(window).Bounds, Sample) : "";
+        string png = image ? Frame(items, Overview(items, layout), Sample) : "";
         Require(before == Fingerprint(Inspect()) && !paused);
         snapshot = before;
         Emit(new { app, exe, items, png });

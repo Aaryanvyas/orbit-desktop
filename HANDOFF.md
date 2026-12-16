@@ -34,6 +34,11 @@ Resume is separate from Pause, stays with the same window and reads it again. Ev
 after Resume asks for F8. The last three completed steps stay visible. Stop and the original
 two-minute limit keep working while paused. Previews and Guide dismiss on takeover.
 
+**Multiple displays:** Window inspection, Guide and pointer input use physical coordinates.
+Only the companion converts a target to display-independent units to move clear. A change
+in monitor bounds ends the current run. The Windows fixture covers 125%, 150% and 200%,
+a negative origin, a seam, gaps and a window spanning two displays.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.
@@ -65,7 +70,12 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
   canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
   when changing the shell.
 
-- Library leads with reusable prompts and persona selection. Import and session migration remain in named disclosures; plugin review still comes before any install. Phone shows its connection check, pairing, and paired devices before optional network and folder access.
+- Fleet shows live capacity, queue and ready keys first. Usage, concurrency and optional task settings
+  stay in named disclosures. The readout differentiates a pending first poll from a failed refresh;
+  retained values carry a last-update notice. Task reviews, questions and Stop remain visible.
+- Library leads with reusable prompts and persona selection. Import and session migration remain
+  in named disclosures; plugin review still comes before any install. Phone shows its connection
+  check, pairing, and paired devices before optional network and folder access.
 
 ### Motion, icon and continuity
 
@@ -249,6 +259,9 @@ workflow has read-only repository access. It cannot tag, draft or publish a rele
   with a higher version for updates. No publishing or tag creation is part of this workflow.
 
 ### December 16: desktop connections and updates
+
+- First run uses a two-step solar track. On compact windows the same controls stack in reading order;
+  Back, Skip setup, test feedback and the editable example follow the same paths as before.
 
 - **ChatGPT plan connection:** choose the signed-in CLI in Settings or first-run setup. Use
   `default` for the plan's default model or enter a supported model ID. The same provider

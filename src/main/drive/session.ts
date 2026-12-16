@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
-import { openScreen } from './screen';
+import { openScreen, type Control } from './screen';
 import { review } from './gate';
 import { fastAction } from './fast';
 import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './planner';
@@ -18,7 +18,7 @@ function validate(raw: unknown): DriveRequest {
 
 class Refused extends Error {}
 
-export type DriveWatcher = (view: DriveView) => void;
+export type DriveWatcher = (view: DriveView, avoid?: { x: number; y: number }) => void;
 
 export class DriveSession {
   private enabled = false;
@@ -76,8 +76,9 @@ export class DriveSession {
     let waiting: Promise<void> | undefined;
     let resume: (() => void) | undefined;
     let acknowledged = false;
-    const show = (state: DriveView['state'], next = '', message = '') => {
-      try { this.watch({ state, app, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }); } catch { /* display only */ }
+    const show = (state: DriveView['state'], next = '', message = '', target?: Control) => {
+      const avoid = target ? { x: target.x + Math.floor(target.width / 2), y: target.y + Math.floor(target.height / 2) } : undefined;
+      try { this.watch({ state, app, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }, avoid); } catch { /* display only */ }
     };
     const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
     // A pause invalidates the reading, plan and any native F8 review. Stop and
@@ -154,17 +155,19 @@ export class DriveSession {
           const step = review(reading, action, interrupted || mode === 'ask' || input);
           const label = step.summary.split(' · ').slice(1).join(' · ');
           if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
+          const pointer = action.op === 'click' || action.op === 'scroll'
+            ? reading.controls.find(item => item.id === action.id) : undefined;
           if (mode === 'guide') {
             if (action.op !== 'click') return end('finished', 'Guide found no single control to point out. No input sent.');
             await port.point(action);
             check();
             pointing = true;
-            show('guiding', label);
+            show('guiding', label, '', pointer);
             await sleep(8000, undefined, { signal: stepSignal });
             return end('finished', 'Guide ended. No input sent.');
           }
           if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
-          show(step.ask ? 'confirm' : 'running', label);
+          show(step.ask ? 'confirm' : 'running', label, '', pointer);
           check();
           await port.execute(action, step.ask);
           stepSignal.throwIfAborted();

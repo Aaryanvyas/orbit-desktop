@@ -7,6 +7,8 @@ import { Syntax } from './syntax';
 import { codeCanvas, codeCanvases, type CanvasItem } from './canvas-content';
 
 const paths = {
+  key: 'M13 6a5 5 0 1 1 2 8l-2 2H9v3H6v2H3v-4l9-9a5 5 0 0 1 1-2M17 8h.01',
+  desktop: 'M3 4h18v13H3zM12 17v3m-5 0h10',
   fleet: 'M8 9l4-3m4 1 1 6m-3 3-6-3M9 11a3 3 0 1 1-6 0 3 3 0 0 1 6 0M18 5a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M21 17a3 3 0 1 1-6 0 3 3 0 0 1 6 0',
   controls: 'M3 7h4m5 0h9M3 17h9m5 0h4M12 7a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0M17 17a2.5 2.5 0 1 1-5 0 2.5 2.5 0 1 1 5 0',
   sidebar: 'M3 5h18v14H3zM9 5v14M6 9v6', left: 'm14 6-6 6 6 6', right: 'm10 6 6 6-6 6',

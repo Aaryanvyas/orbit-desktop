@@ -12,6 +12,39 @@ internal static partial class Drive {
     static void Check(bool ok, [System.Runtime.CompilerServices.CallerLineNumber] int line = 0) {
         if (!ok) throw new InvalidOperationException("Screen fixture line " + line);
     }
+    // UIA supplies physical coordinates already. Simulate a left and right
+    // monitor, including negative Y, a seam, a gap and three Windows scales.
+    static void VerifyDisplays(List<Target> items) {
+        foreach (int scale in new [] { 125, 150, 200 }) {
+            int w = 1600 * scale / 100, h = 900 * scale / 100;
+            var left = new Rectangle(-w, -180, w, h);
+            var right = new Rectangle(0, 0, 1920, 1080);
+            var displays = new [] { left, right };
+            var desktop = Rectangle.Union(left, right);
+            Check(Overview(items, displays) == desktop);
+            Check(SameDisplays(displays, new [] { left, right }));
+            Check(!SameDisplays(displays, new [] { right }) && !SameDisplays(displays, new [] { new Rectangle(-1600, 0, 1600, 900), right }));
+            var button = new Target { x = left.X + 250 * scale / 100, y = left.Y + 120 * scale / 100,
+                width = 80 * scale / 100, height = 32 * scale / 100 };
+            foreach (var p in new [] { button.Center, left.Location, new Point(-1, 0), right.Location,
+                    new Point(right.Right - 1, right.Bottom - 1), new Point(-1, left.Bottom - 1) }) {
+                var move = PointerMove(p, desktop, displays);
+                Check(move.mouseFlags == 0xC001 && move.mouseTag == Tag);
+                Check((long)move.x * desktop.Width / 65536 + desktop.Left == p.X);
+                Check((long)move.y * desktop.Height / 65536 + desktop.Top == p.Y);
+            }
+            foreach (var p in new [] { new Point(1, -1), new Point(1920, 0), new Point(-w - 1, 0) }) {
+                bool gap = false;
+                try { PointerMove(p, desktop, displays); } catch (InvalidOperationException) { gap = true; }
+                Check(gap);
+            }
+        }
+        foreach (int span in new [] { 1, 1366, 3440, 5120, 65535, 65536 })
+            for (int i = 0; i < span; i++) Check((long)Normalize(i - 3000, -3000, span) * span / 65536 == i);
+        bool unsupported = false;
+        try { Normalize(0, 0, 65537); } catch (InvalidOperationException) { unsupported = true; }
+        Check(unsupported);
+    }
     internal static void TestScreen() {
         Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(WaveHeader)) == 48);
         Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(WaveFormat)) == 18);
@@ -22,6 +55,7 @@ internal static partial class Drive {
             new Target { kind = "button", label = "Minus", x = 100, y = 50, width = 60, height = 80 }
         };
         var bounds = new Rectangle(-1600, 0, 1600, 900);
+        VerifyDisplays(items);
         var marker = GuideBounds(items[1], bounds);
         Check(marker[0].Contains(items[1].Center) && bounds.Contains(marker[1]));
         Check(!marker[0].IntersectsWith(marker[1]));
