@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { DriveApps, DriveRequest } from '../drive-types';
+import type { DriveApps, DriveRequest, DriveSetup } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
 import { DriveDemoPanel } from './drive-demo';
+import { DriveSetupPanel } from './drive-setup';
 
 const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
 
@@ -41,6 +42,9 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
   const [vision, setVision] = useState(false);
   const [goal, setGoal] = useState('');
   const [speaking, setSpeaking] = useState(false);
+  const [setup, setSetup] = useState<{ value: DriveSetup; revision: string }>();
+  const connectionRevision = JSON.stringify([connection?.id, connection?.kind, connection?.model, connection?.url, Boolean(connection?.keyMask)]);
+  const recipient = setup?.revision === connectionRevision ? setup.value.recipient : undefined;
 
   useEffect(() => () => { void window.orbit.driveEnable(false); }, []);
 
@@ -68,6 +72,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
       <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
     </div>
     <DriveDemoPanel/>
+    <DriveSetupPanel revision={connectionRevision} onChange={(value, revision) => setSetup({ value, revision })}/>
     <DriveAppLists apps={apps} onSaved={onApps}/>
     <label className="checkbox"><input type="checkbox" checked={Boolean(tasks)} aria-describedby="drive-tasks-note" onChange={event => {
       const value = event.target.checked;
@@ -83,6 +88,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
           : ' Your request and the window’s numbered controls (never their contents) go to '
             + (connection ? connection.name + ' · ' + connection.model : 'the selected model') + '.'}
         {' '}Never include passwords or private information.</p>
+      {mode !== 'semantic' && recipient && <p className="muted">Request destination: <strong>{recipient}</strong></p>}
       <div className="form-grid">
         <label>Mode<select disabled={busy} value={mode} onChange={event => setMode(event.target.value as DriveRequest['mode'])}>
           <option value="dry">Dry-run</option><option value="guide">Guide</option><option value="ask">Ask each step</option><option value="drive">Drive</option>
