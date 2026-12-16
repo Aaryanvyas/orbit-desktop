@@ -45,7 +45,7 @@ it('closes the preview before sending only masked pixels and public control text
   const { ask, send, access, open, port, restore, planner, readKey } = fixture();
   expect(await ask()).toBe('Calculator has a Plus button.');
   expect(access.consent).toHaveBeenCalledWith('fixture at http://127.0.0.1:11434');
-  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', true);
+  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', true, expect.any(Function));
   expect(port.read).toHaveBeenCalledExactlyOnceWith(true);
   expect(port.close).toHaveBeenCalledBefore(restore);
   expect(restore).toHaveBeenCalledBefore(send);

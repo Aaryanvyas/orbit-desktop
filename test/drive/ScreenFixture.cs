@@ -55,6 +55,9 @@ internal static partial class Drive {
             new Target { kind = "button", label = "Minus", x = 100, y = 50, width = 60, height = 80 }
         };
         var bounds = new Rectangle(-1600, 0, 1600, 900);
+        bool unverified = false;
+        try { ReadScreen(true); } catch (InvalidOperationException) { unverified = true; }
+        Check(unverified);
         VerifyDisplays(items);
         var marker = GuideBounds(items[1], bounds);
         Check(marker[0].Contains(items[1].Center) && bounds.Contains(marker[1]));
@@ -126,12 +129,16 @@ internal static partial class Drive {
             && Kind(System.Windows.Automation.ControlType.Edit) == "text field"
             && Kind(System.Windows.Automation.ControlType.Pane) == null);
         Check(SafeName("Google Chrome\u00ae") == "Google Chrome" && SafeName(null) == "");
+        Check(Label("Lin\u200be\tTwo") == "Line Two");
         Check(Label("  Save\n as ") == "Save as" && Label(new string('a', 140)).Length == 100);
         Check(Never.Contains("powershell") && Never.Contains("ORBIT") && !Never.Contains("notepad"));
         reviewing = true;
         Check(ApprovalKey(119, false, false));
         CancelApproval();
         Check(paused && !confirming && !reviewing && !approved && Answer.IsSet);
+        bool late = false;
+        try { Emit(new { executed = true }, true); } catch (InvalidOperationException) { late = true; }
+        Check(late);
         Check(!ApprovalKey(119, true, false) && !ApprovalKey(119, false, false));
         preview = true;
         bool readOnly = false;

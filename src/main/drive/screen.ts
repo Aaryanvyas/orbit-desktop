@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
-import { driveKinds, isEditor, type DriveKind } from '../../drive-types';
-import { neverDriven } from './apps';
+import { driveKinds, isEditor, type DriveApps, type DriveKind } from '../../drive-types';
+import { appAllowed, neverDriven } from './apps';
 import { review } from './gate';
 import { driveLimits, privateText, type Action } from './planner';
 
@@ -30,7 +30,7 @@ const invalid = () => new Error('Drive could not verify the foreground window.')
 
 /** A control name as the model sees it, or undefined when it should stay on this PC. */
 export function cleanLabel(raw: string) {
-  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+  const text = raw.replace(/\p{Cf}/gu, '').replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ').trim();
   if (!text || privateText.test(text) || /@|https?:|www\.|\\\\/i.test(text)) return undefined;
   return text.length > 60 ? text.slice(0, 59).trimEnd() + '…' : text;
@@ -40,8 +40,19 @@ function appName(value: unknown) {
   return typeof value === 'string' && /^[\p{L}\p{N} _.()&+-]{1,60}$/u.test(value) ? value : undefined;
 }
 
+export class RefusedWindow extends Error {}
+
 export class ScreenReader {
   private previous?: string;
+
+  identify(raw: unknown, apps: DriveApps) {
+    if (!raw || typeof raw !== 'object' || Object.keys(raw).length !== 2) throw invalid();
+    const record = raw as Record<string, unknown>;
+    const app = appName(record.app), exe = appName(record.exe);
+    if (!app || !exe || !/\.exe$/i.test(exe)) throw invalid();
+    if (!appAllowed({ app, exe }, apps)) throw new RefusedWindow(app);
+    return { app, exe };
+  }
 
   decode(raw: unknown, vision: boolean): Reading {
     if (!raw || typeof raw !== 'object') throw invalid();
@@ -61,8 +72,11 @@ export class ScreenReader {
       const control: Control = { id: index + 1, kind, label: '', x, y, width, height, focused };
       const text = cleanLabel(label);
       // Text fields and documents keep only a short, plain name such as "Search". Their contents are never read.
-      if (isEditor({ kind })) control.label = text && text.length <= 40 && !/\d/.test(text) ? text : kind;
-      else if (text) control.label = text;
+      if (isEditor({ kind })) {
+        control.label = text && text.length <= 40 && !/\d/.test(text) ? text : kind;
+        // Do not turn a private editor name into an ordinary, actionable field.
+        if (!text && label.trim()) control.hidden = true;
+      } else if (text) control.label = text;
       else { control.label = kind; control.hidden = true; }
       return control;
     });
@@ -80,7 +94,7 @@ export class ScreenReader {
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
 export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (reason?: 'pause') => void = () => {},
-  app = 'any', dry: boolean | 'guide' = true) {
+  app = 'any', dry: boolean | 'guide' = true, apps: () => DriveApps = () => ({ only: [], never: [] })) {
   if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
   const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry === 'guide' ? 'guide' : dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
@@ -165,22 +179,29 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
     async read(vision: boolean) {
       current = undefined;
       try {
+        const identity = reader.identify(await request('identify', 10_000), apps());
+        if (closed || paused || signal.aborted) throw invalid();
         // Large windows such as web pages can take a few seconds to read twice.
         const raw = await request(vision ? 'read-image' : 'read', 20_000);
         if (closed || paused) throw invalid();
         current = reader.decode(raw, vision);
+        if (identity.app !== current.app || identity.exe !== current.exe || !appAllowed(current, apps())) throw invalid();
         return current;
-      } catch { if (!paused) close(); throw invalid(); }
+      } catch (error) {
+        if (!paused) close();
+        if (error instanceof RefusedWindow) throw error;
+        throw invalid();
+      }
     },
     async point(action: Action) {
-      if (dry !== 'guide' || !current || action.op !== 'click') throw invalid();
+      if (dry !== 'guide' || !current || !appAllowed(current, apps()) || action.op !== 'click') throw invalid();
       review(current, action, true);
       current = undefined;
       const result = await request('point ' + action.id, 20_000);
       if (closed || JSON.stringify(result) !== '{"pointed":true}') { close(); throw invalid(); }
     },
     async execute(action: Action, askEach: boolean) {
-      if (dry || !current || action.op === 'done') throw invalid();
+      if (dry || !current || !appAllowed(current, apps()) || action.op === 'done') throw invalid();
       const step = review(current, action, askEach);
       current = undefined;
       const result = await request((step.ask ? 'ask ' : 'auto ') + step.line, 35_000);
