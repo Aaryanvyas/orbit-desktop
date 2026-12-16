@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BrowserWindow, session } from 'electron';
 import { BrowserPreview, frameLimit } from './browser-vision';
-import { actionProblem, browseLimits, controlKey, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
+import { actionProblem, allowsTabImage, browseLimits, controlKey, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
 
 /**
  * For the browser's end-to-end test only: answer name lookups and serve a made-up public site from memory, so the test
@@ -154,10 +154,9 @@ class TaskBrowser {
     this.profile.on('will-download', event => event.preventDefault());
     this.profile.webRequest.onBeforeRequest((details, decide) => {
       const inline = details.url.startsWith('data:') || details.url.startsWith('blob:');
-      const publicUrl = !('error' in checkBrowseUrl(details.url));
-      // Only render pictures from the page's own origin. No new third-party image requests.
-      const allowed = inline || (publicUrl && (details.resourceType !== 'image' ||
-        details.webContents?.getURL().startsWith(new URL(details.url).origin + '/') === true));
+      const allowed = inline || (details.resourceType === 'image'
+        ? allowsTabImage(details, this.tabs.some(tab => tab.owns(details.webContents)))
+        : !('error' in checkBrowseUrl(details.url)));
       if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:') && details.webContentsId !== undefined) {
         const pending = this.#pending.get(details.webContentsId) ?? new Set();
         pending.add(details.id);
@@ -225,6 +224,10 @@ class PageSession {
   #readUrl = '';
   #revision = '';
   readonly preview = new BrowserPreview();
+
+  owns(contents: Electron.WebContents | undefined) {
+    return !this.#window.isDestroyed() && this.#window.webContents === contents;
+  }
 
   revision() {
     return this.browser.tab() === this && this.url() === this.#readUrl ? this.#revision : '';
