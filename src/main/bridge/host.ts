@@ -78,11 +78,17 @@ function phonePatch({ path, before, after }: WorkspaceChange) {
   }] : [] });
 }
 
+/** A phone can approve only the same complete, unambiguous preview that it can display. */
 function visibleReview(view: StepView) {
-  if (view.diffTruncated || !['run_command', 'write_file', 'edit_file'].includes(view.kind)) return false;
-  if (view.kind === 'run_command' ? !view.command?.trim() || view.command.length > 16000 : !view.diff?.trim()) return false;
+  if (view.status !== 'pending' || view.diffTruncated || view.risks?.some(value => !value.trim())) return false;
+  if (view.kind === 'run_command') {
+    if (view.diff !== undefined || !view.command?.trim() || view.command.length > 16_000) return false;
+  } else if (view.kind === 'write_file' || view.kind === 'edit_file') {
+    if (view.command !== undefined || !view.diff?.trim() || view.diff.length > diffLimit ||
+        !view.diff.includes('--- ') || !view.diff.includes('\n+++ ') || !view.diff.includes('\n@@ ')) return false;
+  } else return false;
   return [view.title, view.command, view.diff, ...(view.risks ?? [])].every(value =>
-    !value || (!/[\p{Cf}\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]|\r(?!\n)/u.test(value) && phoneText(value) === value));
+    !value || (!/[\p{Cf}\x00-\x08\x0B\x0C\x0E-\x1F\x7F-\x9F]|\r(?!\n)|\[(?:hidden|pairing code)\]/u.test(value) && phoneText(value) === value));
 }
 
 export function stepView(step: ToolStep): StepView {
@@ -152,7 +158,8 @@ export class PhoneHost implements DeskHost {
 
   /** Only tasks inside a shared folder are visible to phones. Chats never are. */
   private visible(id: string) {
-    const thread = this.deps.threads().find(item => item.id === id);
+    const matches = this.deps.threads().filter(item => item.id === id);
+    const thread = matches.length === 1 ? matches[0] : undefined;
     if (!thread || thread.mode === 'chat' || thread.temporary || !this.deps.allows(thread.workspace)) throw new ProtocolError('not-found', 'This task is not available on your phone.');
     return thread;
   }
@@ -199,7 +206,8 @@ export class PhoneHost implements DeskHost {
 
   async decide(id: string, stepId: string, approve: boolean, note: string, confirmRisk: boolean) {
     const thread = this.visible(id);
-    const step = thread.steps?.find(item => item.id === stepId);
+    const matches = thread.steps?.filter(item => item.id === stepId);
+    const step = matches?.length === 1 ? matches[0] : undefined;
     if (!step || step.status !== 'pending') throw new ProtocolError('denied', 'This approval is no longer pending.');
     if (this.deps.busy(thread)) throw new ProtocolError('busy', 'Wait for the current response.');
     if (approve && step.name.startsWith('mcp__')) throw new ProtocolError('denied', 'Review the external tool arguments on the desktop.');

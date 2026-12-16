@@ -240,6 +240,11 @@ The four built-in read operations run directly on bounded workspace snapshots, w
 Stop and deadlines discard late results. Directory results are sorted, and sign-in records stay out of
 workspace listings and reads. Reviewed scripts still use the separate Windows command runner.
 
+### Phone decision scope
+
+Phone reviews require one unambiguous pending step and the same complete preview as on the phone.
+Drive, browser input and external tool decisions stay on the PC.
+
 ### Desktop input review
 
 Task requests preview by default. For live input, confirm task clicks and keyboard actions with F8
