@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef } from 'react';
+import './review-compact.css';
 
 /** A pending decision stays separate from the transcript and preserves both stages of a risky approval. */
 export function ApprovalActions({ feedback, setFeedback, confirming, setConfirming, requiresConfirmation, decide }: {
