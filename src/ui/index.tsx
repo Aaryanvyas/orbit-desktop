@@ -7,6 +7,7 @@ import { groupChats } from './groups';
 import { ModelMenu } from './model-menu';
 import { EmptyChat, EmptyTask } from './empty-chat';
 import { useChatFollow } from './use-chat-follow';
+import { useMessageEntry } from './use-message-entry';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { UpdateAction } from './update-action';
@@ -271,6 +272,12 @@ function App() {
   }, [chatMenu, sidebarHidden]);
   const saveReplyCode = useCallback((text: string) => void saveCode(text), []);
   const showReplyCanvas = useCallback((item: CanvasItem) => openCanvas(item), []);
+  const tail = visibleMessages.at(-1);
+  const { sentEntry, replyEntry } = useMessageEntry(log, {
+    thread: view === 'thread' ? active : undefined, pending: pendingAction,
+    sending: Boolean(outgoing || outgoingFiles.length), streaming: Boolean(streamText),
+    reply: tail?.role === 'assistant' && tail.text ? tail.id : undefined,
+  });
   const following = useChatFollow(log, active, view, visibleMessages.length > 0 || pending === active && !!pending);
   function jumpToLatest() {
     const element = log.current;
@@ -1591,7 +1598,7 @@ function App() {
                       </div>
                     </div>
                   </div> : null)}
-              {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div className="user-row" role="article" aria-label="You">
+              {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div ref={sentEntry} className="user-row" role="article" aria-label="You">
                 <SentAttachments files={outgoingFiles} open={file => void showUpload(file)}/>
                 {outgoing && <div className="user-bubble">{outgoing}</div>}
               </div>}{runningCommand && <section className="approval" aria-labelledby="command-output-title"><div className="section-label"><StepStatus state="running"/><div><h2 id="command-output-title">Command output</h2><p className="path-text">{approval?.params.command}</p></div></div>{commandOutput ? <pre className="command-console scroll">{commandOutput}</pre> : <p className="muted" role="status">Waiting for command output…</p>}</section>}
@@ -1603,8 +1610,8 @@ function App() {
                   {!streamText && !watch?.retryAt && <ThoughtLine running/>}
                   {waitingForModel && <p className="muted" role="status">Still waiting for the model.</p>}
                   {destination?.webSearch
-                    ? streamText ? <div className="web-answer-text">{streamText}</div> : <p role="status">Waiting for search results…</p>
-                    : streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText} streaming/></div></>}
+                    ? streamText ? <div ref={replyEntry} className="web-answer-text">{streamText}</div> : <p role="status">Waiting for search results…</p>
+                    : streamText && <><ThoughtLine text={streamThinking}/><div ref={replyEntry} className="markdown"><RenderMessage text={streamText} streaming/></div></>}
                   <div className="message-actions" aria-hidden="true"/>
                 </div>
               </div> : null}</>}
