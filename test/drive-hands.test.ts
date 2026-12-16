@@ -33,7 +33,7 @@ async function fixture() {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
   const controller = new AbortController();
-  const port = openScreen(true, controller.signal, () => controller.abort());
+  const port = openScreen(true, controller.signal, () => controller.abort(), 'Calculator', false);
   const read = port.read(false);
   const { id: _id, ...item } = button;
   child.stdout.write(JSON.stringify({ app: 'Calculator', items: [item],

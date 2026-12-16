@@ -56,9 +56,10 @@ export class ScreenReader {
 }
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
-export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {}) {
+export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {},
+  app: Reading['app'] = 'Calculator', dry = true) {
   if (!enabled || signal.aborted || process.platform !== 'win32') throw invalid();
-  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session'], {
+  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
   });
   const reader = new ScreenReader();
@@ -125,7 +126,7 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
       } catch { close(); throw invalid(); }
     },
     async execute(action: Action, askEach: boolean) {
-      if (!current || action.op === 'done') throw invalid();
+      if (dry || !current || action.op === 'done') throw invalid();
       const step = review(current, action, askEach);
       current = undefined;
       const result = await request((step.ask ? 'ask ' : 'auto ') + step.line, 35_000);

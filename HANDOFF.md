@@ -9,11 +9,6 @@
    content and titles are excluded. Text-only mode omits images and repeated frames stay local.
    Build with `npm run build` on Windows. Run the fixture tests with `npm test -- drive`.
    The provider adapter accepts a single in-memory reading with no tools, web search or history.
-   No user entry point is enabled at this stage.
-
-Local verification on Windows included the dependency audit, typecheck, lint, build, 1,788 passing tests
-(27 skipped), continuity and browser checks. The native fixture exercises the mask with synthetic pixels.
-The provider test intercepts requests. Live desktop capture and hosted providers were not exercised.
 
 2. Planner uses the active connection and its bound Settings key, or a keyless local provider.
    Each observation accepts one complete action line. Ambiguous replies, extra lines, chords, tool
@@ -24,6 +19,14 @@ The provider test intercepts requests. Live desktop capture and hosted providers
    one visible prompt. Typing always asks. Password controls stop the session. Other input cancels
    pending work and pauses until a new start. Two Esc presses within 800 ms stop the helper.
    Native tests use synthetic targets without installing hooks or injecting input.
+
+4. Settings > Drive for Windows is off by default and resets when leaving Settings. Select an app
+   directly behind Orbit and start a session. Dry-run returns a preview without input. Ask each step
+   prompts for every operation. Drive still gates risky steps. Masked images are opt-in. Each start
+   lasts up to two minutes or 12 steps. A mismatch or interruption requires a new explicit start.
+
+Local Windows checks use synthetic pixels, actions and provider responses. Live desktop input, capture
+and hosted providers have not been exercised.
 
 Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
 after the previous PR passes CI and merges.

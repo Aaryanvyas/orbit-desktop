@@ -38,8 +38,8 @@ function pressed(html: string, group: string) {
 describe('settings sections', () => {
   it('shows every section heading in order', () => {
     const html = render(defaultData());
-    const headings = [...html.matchAll(/<h2>([^<]*)<\/h2>/g)].map(match => match[1]);
-    expect(headings).toEqual(['General', 'Model connection', 'Workspace approvals', 'Keep work going', 'Appearance', 'Personal', 'Memory', 'Archived chats']);
+    const headings = [...html.matchAll(/<h2(?: [^>]*)?>([^<]*)<\/h2>/g)].map(match => match[1]);
+    expect(headings).toEqual(['General', 'Model connection', 'Drive for Windows', 'Workspace approvals', 'Keep work going', 'Appearance', 'Personal', 'Memory', 'Archived chats']);
   });
 
   it('lists every provider in the provider picker and every quick ask shortcut', () => {

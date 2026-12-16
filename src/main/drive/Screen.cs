@@ -53,6 +53,8 @@ internal static partial class Drive {
     static IntPtr window;
     static int pid;
     static string app;
+    static string requestedApp;
+    static bool preview;
 
     static void Require(bool ok) {
         if (!ok) throw new InvalidOperationException();
@@ -206,6 +208,7 @@ internal static partial class Drive {
             window = GetForegroundWindow();
             Require(GetWindowThreadProcessId(window, out pid) != 0);
             app = Identify(pid);
+            Require(app == requestedApp);
         }
         var items = Inspect();
         string before = Fingerprint(items);
@@ -222,7 +225,7 @@ internal static partial class Drive {
             for (string line; (line = Console.ReadLine()) != null;) {
                 Require(!paused);
                 if (line == "read") ReadScreen();
-                else Execute(line);
+                else { Require(!preview); Execute(line); }
             }
         } catch {
             if (paused) Thread.Sleep(1100);
@@ -233,11 +236,16 @@ internal static partial class Drive {
     [STAThread]
     static void Main(string[] args) {
         try {
-            Require(args.Length == 1 && args[0] == "--session" && Console.IsInputRedirected);
+            Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
+                && (args[2] == "preview" || args[2] == "input"));
+            requestedApp = args[1];
+            preview = args[2] == "preview";
             Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
             Desktop();
             Require(SetProcessDpiAwarenessContext(new IntPtr(-4)));
             indicator = new Indicator();
+            indicator.Status.Text = "Orbit Drive   /   Screen on   /   " + requestedApp
+                + (preview ? "   /   Dry-run" : "") + "\nMove to pause   /   Esc twice to stop";
             var watch = new System.Windows.Forms.Timer { Interval = 150 };
             watch.Tick += delegate {
                 if (paused) return;
