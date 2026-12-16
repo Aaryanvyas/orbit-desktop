@@ -59,7 +59,7 @@ function draftConnection(kind: Connection['kind'] = 'lmstudio'): Connection {
 
 export default function Settings({ data, voiceMissing, update, close, runSetup, unarchive, deleteChat, openWhatsNew }: {
   data: AppData; voiceMissing: boolean; update: (next: AppData) => void; close: () => void; runSetup: () => void;
-  unarchive: (chat: Thread) => void; deleteChat: (chat: Thread) => void; openWhatsNew?: () => void;
+  unarchive: (chat: Thread) => void | Promise<string | undefined>; deleteChat: (chat: Thread) => void; openWhatsNew?: () => void;
 }) {
   const [quickBusy, setQuickBusy] = useState(false);
   const quick = data.quickAsk ?? quickDefault;
@@ -69,7 +69,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       const result = await window.orbit.quickPreferences(options);
       if (result.ok) update({ ...data, quickAsk: result.value.options, quickAskNotice: result.value.notice });
       else update({ ...data, quickAskNotice: /available shortcuts/i.test(result.error) ? shortcutMessage('invalid', options.key) : result.error });
-    } finally { setQuickBusy(false); }
+    } catch { update({ ...data, quickAskNotice: 'Quick ask could not save that shortcut. Try again.' }); }
+    finally { setQuickBusy(false); }
   }
   const quickNotice = data.quickAskNotice === quickConflict ? shortcutMessage('taken', quick.key) : data.quickAskNotice;
   const [edit, setEdit] = useState(() => data.connections.find(item => item.id === data.activeConnection) ?? draftConnection());
@@ -81,7 +82,14 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
   const failed = bad && !busy && Boolean(notice);
+  const [preferenceError, setPreferenceError] = useState('');
+  const preferenceFailed = () => setPreferenceError('That setting did not save. Try again.');
+  const connectionFailed = () => {
+    setBusy(false); setBad(true);
+    setNotice('Orbit could not confirm this connection. Check the provider and try again.');
+  };
   async function connect() {
+    if (busy || disabled) return;
     setBusy(true); setBad(false); setNotice('');
     const provider = edit.kind === 'custom' ? edit.name.trim() || 'Your server' : presets[edit.kind].label;
     const model = edit.model.trim();
@@ -111,30 +119,36 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     close();
   }
   async function theme(value: Theme) {
+    setPreferenceError('');
     const result = await window.orbit.setTheme(value);
     if (result.ok) update({ ...data, theme: value });
-    else { setBad(true); setNotice(result.error); }
+    else setPreferenceError(result.error);
   }
   async function accent(value: Accent) {
+    setPreferenceError('');
     const result = await window.orbit.setAccent(value);
     if (result.ok) update({ ...data, accent: value });
-    else { setBad(true); setNotice(result.error); }
+    else setPreferenceError(result.error);
   }
   async function readingFont(value: ReadingFont) {
+    setPreferenceError('');
     const result = await window.orbit.setReadingFont(value);
     if (result.ok) update({ ...data, readingFont: value });
-    else { setBad(true); setNotice(result.error); }
+    else setPreferenceError(result.error);
   }
   const fonts = data.fonts ?? {};
   async function setFonts(next: FontPrefs) {
-    const result = await window.orbit.setFonts(next);
+    setPreferenceError('');
+    const result = await window.orbit.setFonts(next).catch(() => undefined);
+    if (!result) return 'The font could not be saved. Try again.';
     if (result.ok) { update({ ...data, fonts: result.value }); return undefined; }
     return result.error;
   }
   async function zoom(value: Zoom) {
+    setPreferenceError('');
     const result = await window.orbit.setZoom(value);
     if (result.ok) update({ ...data, zoom: value });
-    else { setBad(true); setNotice(result.error); }
+    else setPreferenceError(result.error);
   }
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => {
@@ -147,6 +161,10 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       <div className="page-heading"><div><h1 id="settings-heading" tabIndex={-1} ref={heading}>Settings</h1><p>Manage your model connections and Orbit’s appearance.</p></div>
         <button className="icon-plain" aria-label="Close settings" title="Close settings" onClick={close}><Icon name="close"/></button>
       </div>
+      {preferenceError && <div className="preference-error">
+        <ErrorNote error={preferenceError}/>
+        <button type="button" className="secondary" onClick={() => setPreferenceError('')}>Dismiss</button>
+      </div>}
       <section className="setting-card general-settings" role="group" aria-labelledby="settings-general">
         <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2 id="settings-general">General</h2></div></div>
         <div className="quick-settings" role="group" aria-label="Quick ask">
@@ -165,8 +183,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       </section>
       <section className="setting-card" role="group" aria-labelledby="settings-connection">
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-connection">Model connection</h2><p>Connect to a model you already use.</p></div></div>
-        <form onSubmit={save}>
-          <div className="form-grid" role="group" aria-label="Connection details">
+        <form onSubmit={event => void save(event).catch(connectionFailed)} onChange={() => setNotice('')}>
+          <div className="form-grid" role="group" aria-label="Connection details" aria-busy={busy}>
             <label>Provider<select disabled={busy} value={edit.kind} onChange={event => { setEdit(draftConnection(event.target.value as Connection['kind'])); setKey(''); setSignedIn(false); setModels([]); setNotice(''); }}>
               {Object.entries(presets).map(([kind, spec]) => <option key={kind} value={kind}>{spec.label}</option>)}
             </select></label>
@@ -188,14 +206,19 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
             {edit.kind === 'codex' ? <p className="muted">Use default to let the CLI choose, or enter a model ID.</p> : <label>API key <span className="muted">{requiresProviderKey(edit.kind) ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off"
               aria-required={requiresProviderKey(edit.kind) && !edit.keyMask} aria-describedby={failed ? 'connection-notice' : undefined} maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>}
             </>}
-            <label>Context length (tokens)<input type="number" min={1} max={1000000000} step={1} value={edit.contextTokens ?? ''}
-              onChange={event => setEdit({ ...edit, contextTokens: event.target.value ? Number(event.target.value) : undefined })}/></label>
-            {edit.kind !== 'codex' && <label>Agent tool protocol<select value={edit.toolProtocol ?? 'native'} onChange={event => setEdit({ ...edit, toolProtocol: event.target.value as Connection['toolProtocol'] })}><option value="native">Native tool calling</option><option value="text">Text block fallback</option></select></label>}
+            <details className="wide settings-options" onInvalid={event => { event.currentTarget.open = true; }}>
+              <summary>Advanced connection settings</summary>
+              <div className="form-grid">
+                <label>Context length (tokens)<input type="number" min={1} max={1000000000} step={1} value={edit.contextTokens ?? ''}
+                  onChange={event => setEdit({ ...edit, contextTokens: event.target.value ? Number(event.target.value) : undefined })}/></label>
+                {edit.kind !== 'codex' && <label>Agent tool protocol<select value={edit.toolProtocol ?? 'native'} onChange={event => setEdit({ ...edit, toolProtocol: event.target.value as Connection['toolProtocol'] })}><option value="native">Native tool calling</option><option value="text">Text block fallback</option></select></label>}
+              </div>
+            </details>
           </div>
           {(notice || busy) && <p id="connection-notice" className={failed ? 'error' : 'muted'} role={failed ? 'alert' : 'status'}>{busy ? 'Working with the model connection…' : notice}</p>}
-          <div className="form-actions"><button type="button" disabled={busy || disabled} onClick={() => void connect()} className="secondary"><Icon name="bolt" size={16}/> Test connection</button><button className="primary" disabled={busy || disabled}>Save connection</button></div>
+          <div className="form-actions"><button type="button" disabled={busy || disabled} onClick={() => void connect().catch(connectionFailed)} className="secondary"><Icon name="bolt" size={16}/> Test connection</button><button className="primary" disabled={busy || disabled}>Save connection</button></div>
         </form>
-        <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>
+        <button className="setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
       <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}
         apps={data.driveApps} onApps={driveApps => update({ ...data, driveApps })}
@@ -204,11 +227,11 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Choose which edits can proceed in Task controls. Commands always wait for approval.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {
           const value = event.target.checked;
-          void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
+          void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setPreferenceError(result.error)).catch(preferenceFailed);
         }}/> Allow read-only tools inside the chosen workspace without asking</label>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.browsePages)} aria-describedby="browse-pages-note" onChange={event => {
           const value = event.target.checked;
-          void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setNotice(result.error));
+          void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setPreferenceError(result.error)).catch(preferenceFailed);
         }}/> Let tasks open public web pages</label>
         <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins, and the task can click and type on them. You can allow page opens in Task controls. Confirm every click, entry or menu choice. Password fields and local addresses are off limits.</p>
         <p id="sandbox-note" className="muted">Approved PowerShell commands run in a separate write sandbox for each folder.
@@ -218,56 +241,59 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-continuity">Keep work going</h2><p>Retry silent replies and continue interrupted chats when Orbit opens. Each retry sends a request to the same provider and may use credits.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), autoContinue: event.target.checked };
-          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
+          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setPreferenceError(result.error)).catch(preferenceFailed);
         }}/> Keep work going on its own</label>
         <label className="field-inline">Restart a silent reply after <select disabled={!(data.continuity ?? defaultContinuity).autoContinue} value={(data.continuity ?? defaultContinuity).stallSeconds} onChange={event => {
           const next = { ...(data.continuity ?? defaultContinuity), stallSeconds: Number(event.target.value) };
-          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setNotice(result.error));
+          void window.orbit.continuity(next).then(result => result.ok ? update({ ...data, continuity: next }) : setPreferenceError(result.error)).catch(preferenceFailed);
         }}>{stallChoices.map(seconds => <option key={seconds} value={seconds}>{seconds < 120 ? seconds + ' seconds' : seconds / 60 + ' minutes'}</option>)}</select></label>
       </section>
       <section className="setting-card appearance" role="group" aria-labelledby="settings-appearance">
         <div className="section-label"><span className="section-icon"><Icon name="sun"/></span><div><h2 id="settings-appearance">Appearance</h2></div></div>
         <div className="appearance-row"><strong>Theme</strong><div className="segment" role="group" aria-label="Theme">
-          {(Object.keys(themeNames) as Theme[]).map(value => <button key={value} onClick={() => void theme(value)} aria-pressed={data.theme === value} className={data.theme === value ? 'selected' : ''}>{themeNames[value]}</button>)}
+          {(Object.keys(themeNames) as Theme[]).map(value => <button key={value} onClick={() => void theme(value).catch(preferenceFailed)} aria-pressed={data.theme === value} className={data.theme === value ? 'selected' : ''}>{themeNames[value]}</button>)}
         </div></div>
         <div className="appearance-row"><strong>Accent</strong><div className="accent-choices" role="group" aria-label="Accent">
-          {(Object.keys(accentNames) as Accent[]).map(value => <button key={value} data-swatch={value} onClick={() => void accent(value)} aria-pressed={(data.accent ?? 'sun') === value}>
+          {(Object.keys(accentNames) as Accent[]).map(value => <button key={value} data-swatch={value} onClick={() => void accent(value).catch(preferenceFailed)} aria-pressed={(data.accent ?? 'sun') === value}>
             <i aria-hidden="true"/>{accentNames[value]}
           </button>)}
         </div></div>
         <div className="appearance-row"><strong>Reading font</strong><div className="segment" role="group" aria-label="Reading font">
-          {(Object.keys(readingFontNames) as ReadingFont[]).map(value => <button key={value} onClick={() => void readingFont(value)} aria-pressed={(data.readingFont ?? 'sans') === value} className={(data.readingFont ?? 'sans') === value ? 'selected' : ''}>{readingFontNames[value]}</button>)}
+          {(Object.keys(readingFontNames) as ReadingFont[]).map(value => <button key={value} onClick={() => void readingFont(value).catch(preferenceFailed)} aria-pressed={(data.readingFont ?? 'sans') === value} className={(data.readingFont ?? 'sans') === value ? 'selected' : ''}>{readingFontNames[value]}</button>)}
         </div></div>
-        <FontPicker label="Interface font" value={fonts.ui} choices={interfaceFonts} save={name => setFonts({ ...fonts, ui: name })}/>
-        <FontPicker label="Code font" value={fonts.code} choices={codeFonts} save={name => setFonts({ ...fonts, code: name })}/>
-        <div className="appearance-row"><strong><label htmlFor="code-size">Code size</label></strong>
-          <select id="code-size" value={fonts.codeSize ?? ''} onChange={event => {
-            const size = codeSizes.find(item => String(item) === event.target.value);
-            void setFonts({ ...fonts, codeSize: size }).then(error => { if (error) { setBad(true); setNotice(error); } });
-          }}>
-            <option value="">Default</option>
-            {codeSizes.map(size => <option key={size} value={size}>{size} px</option>)}
-          </select>
-        </div>
-        <p className="muted font-note">Orbit uses the font only if it is installed. If it is missing, the default font shows instead.</p>
         <div className="appearance-row"><strong>Text size</strong><div className="segment" role="group" aria-label="Text size">
-          {zoomLevels.map(value => <button key={value} onClick={() => void zoom(value)} aria-pressed={(data.zoom ?? 1) === value}
+          {zoomLevels.map(value => <button key={value} onClick={() => void zoom(value).catch(preferenceFailed)} aria-pressed={(data.zoom ?? 1) === value}
             className={(data.zoom ?? 1) === value ? 'selected' : ''}>{value * 100}%</button>)}
         </div></div>
-        <div className="settings-toggle">
-          <label className="checkbox"><input type="checkbox" checked={Boolean(data.spellcheck)} onChange={event => {
-            const value = event.target.checked;
-            void window.orbit.spellcheck(value).then(result => result.ok ? update({ ...data, spellcheck: value }) : setNotice(result.error));
-          }}/> Check spelling as I type</label>
-          <p className="muted font-note">Uses the Windows spell checker on this computer. Right-click an underlined word for suggestions.</p>
-        </div>
-        <div className="settings-toggle">
-          <label className="checkbox"><input type="checkbox" checked={Boolean(data.vimKeys)} onChange={event => {
-            const value = event.target.checked;
-            void window.orbit.vimKeys(value).then(result => result.ok ? update({ ...data, vimKeys: value }) : setNotice(result.error));
-          }}/> Vim keys in the message box</label>
-          <p className="muted font-note">Escape switches to Normal mode for moving and editing with keys such as h, j, k, l, w, b, x and dd. Press i to type again.</p>
-        </div>
+        <details className="settings-options">
+          <summary>Fonts and typing</summary>
+          <FontPicker label="Interface font" value={fonts.ui} choices={interfaceFonts} save={name => setFonts({ ...fonts, ui: name })}/>
+          <FontPicker label="Code font" value={fonts.code} choices={codeFonts} save={name => setFonts({ ...fonts, code: name })}/>
+          <div className="appearance-row"><strong><label htmlFor="code-size">Code size</label></strong>
+            <select id="code-size" value={fonts.codeSize ?? ''} onChange={event => {
+              const size = codeSizes.find(item => String(item) === event.target.value);
+              void setFonts({ ...fonts, codeSize: size }).then(error => { if (error) setPreferenceError(error); });
+            }}>
+              <option value="">Default</option>
+              {codeSizes.map(size => <option key={size} value={size}>{size} px</option>)}
+            </select>
+          </div>
+          <p className="muted font-note">Orbit uses the font only if it is installed. If it is missing, the default font shows instead.</p>
+          <div className="settings-toggle">
+            <label className="checkbox"><input type="checkbox" checked={Boolean(data.spellcheck)} onChange={event => {
+              const value = event.target.checked;
+              void window.orbit.spellcheck(value).then(result => result.ok ? update({ ...data, spellcheck: value }) : setPreferenceError(result.error)).catch(preferenceFailed);
+            }}/> Check spelling as I type</label>
+            <p className="muted font-note">Uses the Windows spell checker on this computer. Right-click an underlined word for suggestions.</p>
+          </div>
+          <div className="settings-toggle">
+            <label className="checkbox"><input type="checkbox" checked={Boolean(data.vimKeys)} onChange={event => {
+              const value = event.target.checked;
+              void window.orbit.vimKeys(value).then(result => result.ok ? update({ ...data, vimKeys: value }) : setPreferenceError(result.error)).catch(preferenceFailed);
+            }}/> Vim keys in the message box</label>
+            <p className="muted font-note">Escape switches to Normal mode for moving and editing with keys such as h, j, k, l, w, b, x and dd. Press i to type again.</p>
+          </div>
+        </details>
       </section>
       <Personal data={data} update={update}/>
       <Memory data={data} update={update}/>

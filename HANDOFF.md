@@ -184,6 +184,10 @@ Notes from the run:
 
 ### Polish after the live run
 
+- Settings keeps model choice, destination, test, appearance and text size visible. Use Advanced
+  connection settings for context and tool protocol, or Fonts and typing for editor preferences.
+  Failed preference and restore actions are reported on the page where they were requested.
+
 | PR | What |
 |---|---|
 | #63 | Each tool step is named by what it touched (the file, folder or command) instead of the tool's name. |

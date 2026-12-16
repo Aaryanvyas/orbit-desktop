@@ -76,6 +76,20 @@ describe('settings sections', () => {
 });
 
 describe('settings model connection', () => {
+  it('keeps the main fields and text size outside advanced controls', () => {
+    const html = render(defaultData());
+    const connection = html.indexOf('<summary>Advanced connection settings</summary>');
+    expect(connection).toBeGreaterThan(html.indexOf('name="provider-pass"'));
+    expect(connection).toBeLessThan(html.indexOf('Context length (tokens)'));
+    expect(html.indexOf('aria-label="Text size"')).toBeLessThan(html.indexOf('<summary>Fonts and typing</summary>'));
+    expect(html.indexOf('Interface font')).toBeGreaterThan(html.indexOf('<summary>Fonts and typing</summary>'));
+    for (const name of ['profile', 'memory', 'archive']) {
+      expect(html).toContain('role="group" aria-labelledby="settings-' + name + '"');
+    }
+    expect(html).toContain('class="memory-list" aria-busy="false"');
+    expect(html).not.toContain('Restoring chat…');
+  });
+
   it('starts a new LM Studio draft when there is no active connection', () => {
     const html = render(defaultData());
     expect(selectedOption(html, '<label>Provider<select')).toBe('LM Studio');
