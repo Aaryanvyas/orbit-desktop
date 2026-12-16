@@ -1,0 +1,77 @@
+import { describe, expect, it, vi } from 'vitest';
+import { cancelOllamaPull, ollamaStatus, pullOllama } from '../src/main/ollama-setup';
+import { recommendedOllamaModel as model, type OllamaProgress } from '../src/shared';
+
+const tags = (...names: string[]) => Response.json({ models: names.map(name => ({ name })) });
+const offline = async () => { throw new Error('offline'); };
+function feed(lines: unknown[]) {
+  const bytes = new TextEncoder().encode(lines.map(row => JSON.stringify(row)).join('\r\n'));
+  return new Response(new ReadableStream({
+    start(controller) {
+      for (let offset = 0; offset < bytes.length; offset += 3) controller.enqueue(bytes.slice(offset, offset + 3));
+      controller.close();
+    },
+  }));
+}
+
+describe('Ollama setup', () => {
+  it('distinguishes a missing program, a stopped server, and a GUI install outside PATH', async () => {
+    expect(await ollamaStatus(offline, async () => undefined)).toEqual({ state: 'missing', models: [] });
+    const find = vi.fn(async () => ({ executable: 'ollama', prefix: [] }));
+    expect(await ollamaStatus(offline, find)).toEqual({ state: 'stopped', models: [] });
+    expect(find).toHaveBeenCalledWith('ollama');
+    find.mockClear();
+    expect(await ollamaStatus(async () => tags(), find)).toEqual({ state: 'running', models: [] });
+    expect(await ollamaStatus(async () => tags('small', model, 'small'), find))
+      .toEqual({ state: 'running', models: ['small', model] });
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  it('reads split UTF-8, replaces layer totals, verifies completion, and uses only fixed keyless loopback requests', async () => {
+    const report: OllamaProgress[] = [];
+    const fetcher = vi.fn(async (url: string | URL | Request, init?: RequestInit) => {
+      expect(init?.redirect).toBe('error');
+      expect(new Headers(init?.headers).has('authorization')).toBe(false);
+      if (init?.method === 'GET') {
+        expect(url).toBe('http://127.0.0.1:11434/api/tags');
+        expect(report.some(value => value.percent === 100)).toBe(false);
+        return tags('existing', model);
+      }
+      expect(init?.method).toBe('POST');
+      expect(url).toBe('http://127.0.0.1:11434/api/pull');
+      expect(JSON.parse(String(init?.body))).toEqual({ model: 'llama3.2:3b', stream: true });
+      return feed([
+        { status: 'pulling manifest…' },
+        { status: 'pulling', digest: 'a', completed: 2, total: 8 },
+        { status: 'pulling', digest: 'a', completed: 4, total: 8 },
+        { status: 'pulling', digest: 'b', completed: 2, total: 2 },
+        { status: 'pulling', digest: 'a', completed: 8, total: 8 },
+        { status: 'verifying sha256 digest' }, { status: 'success' },
+      ]);
+    });
+    expect(await pullOllama(value => report.push(value), fetcher)).toEqual({ state: 'running', models: ['existing', model] });
+    expect(report.map(value => value.percent)).toEqual([25, 50, 60, 99, undefined, 100]);
+    expect(report.at(-2)?.phase).toBe('verifying');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    () => new Response(null, { status: 500 }), () => new Response('not json'),
+    () => new Response('x'.repeat(70000)), () => feed([{ error: 'unexpected private server text' }]),
+    () => feed([{ status: 'pulling' }]), () => feed([{ status: 'success' }]),
+  ])('does not report success for an error, a broken stream or a missing model', async make => {
+    const report = vi.fn();
+    await expect(pullOllama(report, async (_url, init) => init?.method === 'GET' ? tags() : make())).rejects.toThrow(/^Ollama (couldn’t|didn’t)/);
+    expect(report).not.toHaveBeenCalledWith({ phase: 'ready', percent: 100 });
+  });
+
+  it('blocks overlapping pulls and aborts the request when canceled, allowing a retry', async () => {
+    const pending = pullOllama(() => {}, (_url, init) => new Promise<Response>((_resolve, reject) =>
+      init!.signal!.addEventListener('abort', () => reject(init!.signal!.reason))));
+    await expect(pullOllama(() => {}, offline)).rejects.toThrow('already in progress');
+    cancelOllamaPull();
+    await expect(pending).rejects.toThrow('canceled');
+    await expect(pullOllama(() => {}, async (_url, init) => init?.method === 'GET' ? tags(model) : feed([{ status: 'success' }])))
+      .resolves.toEqual({ state: 'running', models: [model] });
+  });
+});

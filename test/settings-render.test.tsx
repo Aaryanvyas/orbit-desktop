@@ -124,6 +124,16 @@ describe('settings model connection', () => {
     expect(html).toContain('Base URL<input placeholder="http://localhost:8000/v1" value="http://localhost:8000/v1"/>');
   });
 
+  it('checks Ollama and offers an installed-model picker without an API key field', () => {
+    const local = connection('ollama');
+    const html = render({ ...defaultData(), connections: [local], activeConnection: local.id });
+    expect(html).toContain('Checking for Ollama');
+    expect(html).toContain('Installed model<select disabled=""');
+    expect(html).toContain('Refresh models');
+    expect(html).not.toContain('name="provider-pass"');
+    expect(html).toMatch(/disabled="">Save connection/);
+  });
+
   it('keeps the chosen tool protocol and context length', () => {
     const local = connection('ollama', { toolProtocol: 'text', contextTokens: 32768 });
     const html = render({ ...defaultData(), connections: [local], activeConnection: local.id });

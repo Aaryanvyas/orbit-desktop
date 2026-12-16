@@ -18,6 +18,8 @@ export async function installedCli(name: 'codex' | 'ollama'): Promise<InstalledC
   const windows = process.platform === 'win32';
   const directories = (process.env.PATH ?? process.env.Path ?? '').split(delimiter)
     .map(dir => dir.replace(/^"|"$/g, '')).filter(dir => isAbsolute(dir) && resolve(dir) !== process.cwd());
+  const local = process.env.LOCALAPPDATA;
+  if (windows && name === 'ollama' && local && isAbsolute(local)) directories.push(join(local, 'Programs', 'Ollama'));
   for (const directory of directories) {
     const file = join(directory, name + (windows ? '.exe' : ''));
     if (await executable(file)) return { executable: file, prefix: [] };

@@ -23,6 +23,9 @@ export type KeylessProviderKind = LocalProviderKind | 'codex';
 export function isKeylessProvider(value: unknown): value is KeylessProviderKind {
   return value === 'codex' || isLocalProvider(value);
 }
+export const recommendedOllamaModel = 'llama3.2:3b';
+export type OllamaStatus = { state: 'missing' | 'stopped' | 'running'; models: string[] };
+export type OllamaProgress = { phase: 'pulling' | 'verifying' | 'ready'; percent?: number };
 export type CodexStatus = 'missing' | 'signed-out' | 'signed-in' | 'other-login' | 'unknown';
 
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
@@ -374,6 +377,11 @@ export interface Orbit {
   models(connection: Connection, key?: string): Promise<Reply<string[]>>;
   codexStatus(): Promise<Reply<CodexStatus>>;
   codexLogin(): Promise<Reply<CodexStatus>>;
+  ollamaStatus(): Promise<Reply<OllamaStatus>>;
+  ollamaPull(): Promise<Reply<OllamaStatus>>;
+  ollamaCancel(): Promise<Reply<void>>;
+  ollamaDownload(): Promise<Reply<void>>;
+  onOllamaProgress(listener: (event: OllamaProgress) => void): () => void;
   probeLocal(kind: LocalProviderKind): Promise<Reply<string[]>>;
   testConnection(connection: Connection, key: string): Promise<Reply<string>>;
   dismissSetup(): Promise<Reply<void>>;
