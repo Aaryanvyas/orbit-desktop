@@ -214,3 +214,8 @@ Live checks:
   Text and document attachments are supported; images require another connection.
   Fake-process tests cover sign-in states, Stop, streaming, approvals and headless use.
   No live account was used.
+- **Local setup:** Settings and first-run setup check Ollama on the fixed loopback endpoint.
+  Open Ollama if stopped, or use the official Windows download link if missing. Choose
+  an installed model or explicitly get llama3.2:3b (about 2 GB). The progress bar tracks
+  streamed layer bytes and verifies the installed list; leaving setup cancels the pull.
+  The test suite simulates the service without installing or downloading a model.

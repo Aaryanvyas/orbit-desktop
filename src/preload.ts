@@ -1,7 +1,7 @@
 import type { DictationEvent } from './dictation-types';
 import type { DriveView } from './drive-types';
 import { contextBridge, ipcRenderer } from 'electron';
-import type { Orbit, StreamEvent, Thread } from './shared';
+import type { OllamaProgress, Orbit, StreamEvent, Thread } from './shared';
 
 const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
@@ -79,6 +79,15 @@ const orbit: Orbit = {
   models: (connection, key) => ipcRenderer.invoke('orbit:models', connection, key),
   codexStatus: () => ipcRenderer.invoke('orbit:codexStatus'),
   codexLogin: () => ipcRenderer.invoke('orbit:codexLogin'),
+  ollamaStatus: () => ipcRenderer.invoke('orbit:ollamaStatus'),
+  ollamaPull: () => ipcRenderer.invoke('orbit:ollamaPull'),
+  ollamaCancel: () => ipcRenderer.invoke('orbit:ollamaCancel'),
+  ollamaDownload: () => ipcRenderer.invoke('orbit:ollamaDownload'),
+  onOllamaProgress(listener) {
+    const handler = (_event: unknown, progress: OllamaProgress) => listener(progress);
+    ipcRenderer.on('orbit:ollamaProgress', handler);
+    return () => ipcRenderer.removeListener('orbit:ollamaProgress', handler);
+  },
   probeLocal: kind => ipcRenderer.invoke('orbit:probeLocal', kind),
   testConnection: (connection, key) => ipcRenderer.invoke('orbit:testConnection', connection, key),
   dismissSetup: () => ipcRenderer.invoke('orbit:dismissSetup'),

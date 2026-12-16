@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { presets, requiresProviderKey, type Connection, type LocalProviderKind, type ProviderKind } from '../shared';
+import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
 import { Icon, Mark, type IconName } from './visuals';
 
@@ -97,7 +98,7 @@ export function Onboarding({ connections, onFinish, onSkip }: {
     setError('');
     setInvalid(undefined);
     setStep(2);
-    if (isLocal(kind)) void detect(picked);
+    if (kind === 'lmstudio') void detect(picked);
   }
 
   function advance(event: FormEvent) {
@@ -175,6 +176,10 @@ export function Onboarding({ connections, onFinish, onSkip }: {
           {connection.kind === 'custom' && <label className="wide">Base URL<input type="url" required maxLength={2048}
             placeholder="http://localhost:8000/v1" value={connection.url} disabled={Boolean(busy)} ref={urlField} {...problemProps('url')}
             onChange={event => { setConnection({ ...connection, url: event.target.value }); setModels([]); setError(''); setInvalid(undefined); }}/></label>}
+          {kind === 'ollama' && <OllamaSetup disabled={Boolean(busy)} onModels={(list, preferred) => {
+            setModels(list); setInvalid(undefined); setError('');
+            if (list.length) setConnection(current => current && ({ ...current, model: preferred ?? (list.includes(current.model) ? current.model : list[0]) }));
+          }}/>}
           {local ? <label className="wide">Model<select value={loaded ? connection.model : ''} disabled={Boolean(busy) || !models.length} ref={modelSelect} {...problemProps('model')}
             aria-describedby={invalid === 'model' && error ? 'onboard-error' : models.length || busy ? undefined : 'onboard-models-reason'}
             onChange={event => { setConnection({ ...connection, model: event.target.value }); setInvalid(undefined); setError(''); }}>
@@ -193,9 +198,9 @@ export function Onboarding({ connections, onFinish, onSkip }: {
         </div>
         {local && <p className="onboard-endpoint">{connection.url}</p>}
         {local && !models.length && !busy && <p id="onboard-models-reason" className="visually-hidden">The model list is empty until {name} answers. Choose Refresh models.</p>}
-        <div className="form-actions onboard-controls">{kind !== 'codex' && <button className="secondary" type="button" disabled={Boolean(busy)}
+        <div className="form-actions onboard-controls">{kind !== 'codex' && kind !== 'ollama' && <button className="secondary" type="button" disabled={Boolean(busy)}
           onClick={() => void detect(connection)}>{local ? 'Refresh models' : 'Load models'}</button>}
-          {kind === 'codex' ? <button className="primary" data-next disabled={!signedIn || Boolean(busy)}>Continue</button>
+          {kind === 'codex' || kind === 'ollama' ? <button className="primary" data-next disabled={(kind === 'codex' ? !signedIn : !loaded) || Boolean(busy)}>Continue</button>
             : <button className="primary" data-next disabled={Boolean(busy)}>Continue</button>}</div>
       </form>}
       {step === 3 && connection && <section className="onboard-panel">

@@ -9,7 +9,7 @@ import { QuickWindow } from './quick-window';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
-import { defaultContinuity, maxQueued } from '../shared';
+import { defaultContinuity, maxQueued, recommendedOllamaModel } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, browserActionTool, delegateTool, driveTool } from './tools';
@@ -50,6 +50,7 @@ import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
+import { cancelOllamaPull, ollamaStatus, pullOllama } from './ollama-setup';
 import { codexLogin, codexStatus, stopCli } from './codex-provider';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, repeatsRejected, toolDefinitions, toolNames } from './tools';
@@ -1500,9 +1501,24 @@ function handleIpc() {
   });
   channel('codexStatus', () => fixtureMode ? 'signed-out' : codexStatus());
   channel('codexLogin', () => fixtureMode ? 'signed-in' : codexLogin());
+  const fixtureLocalModels: string[] = [];
+  channel('ollamaStatus', () => fixtureMode ? { state: 'running', models: fixtureLocalModels } : ollamaStatus());
+  channel('ollamaPull', () => {
+    if (fixtureMode) {
+      fixtureLocalModels.splice(0, fixtureLocalModels.length, recommendedOllamaModel);
+      return { state: 'running', models: fixtureLocalModels };
+    }
+    return pullOllama(progress => {
+      if (window && !window.isDestroyed()) window.webContents.send('orbit:ollamaProgress', progress);
+    });
+  });
+  channel('ollamaCancel', cancelOllamaPull);
+  channel('ollamaDownload', () => {
+    if (!fixtureMode && window?.isFocused()) return shell.openExternal('https://ollama.com/download/windows');
+  });
   channel('probeLocal', kind => {
     if (kind !== 'lmstudio' && kind !== 'ollama') throw new Error('Choose LM Studio or Ollama.');
-    if (fixtureMode) return kind === 'lmstudio' ? ['gemma-orbit', 'local-coder'] : [];
+    if (fixtureMode) return kind === 'lmstudio' ? ['gemma-orbit', 'local-coder'] : fixtureLocalModels;
     return probeLocalModels(kind);
   });
   channel('testConnection', async (value, secret) => {
@@ -2884,6 +2900,7 @@ if (headless) {
     closeAllPages();
     dictation.close();
     stopCli();
+    cancelOllamaPull();
     mcp?.dispose();
     for (const command of commands.values()) command.abort();
     void bridge?.close().catch(() => undefined);

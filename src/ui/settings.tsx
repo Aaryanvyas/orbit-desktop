@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
 import { rememberOpener } from './focus-return';
 import { ErrorNote } from './error-note';
@@ -74,8 +75,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   const [edit, setEdit] = useState(() => data.connections.find(item => item.id === data.activeConnection) ?? draftConnection());
   const [key, setKey] = useState('');
   const [signedIn, setSignedIn] = useState(false);
-  const disabled = edit.kind === 'codex' && !signedIn;
   const [models, setModels] = useState<string[]>([]);
+  const disabled = edit.kind === 'codex' ? !signedIn : edit.kind === 'ollama' && !models.includes(edit.model);
   const [notice, setNotice] = useState('');
   const [bad, setBad] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -85,9 +86,10 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     const provider = edit.kind === 'custom' ? edit.name.trim() || 'Your server' : presets[edit.kind].label;
     const model = edit.model.trim();
     const fail = (error: string) => { setBusy(false); setBad(true); setNotice(edit.kind === 'codex' ? error : connectionTestMessage(error, provider, model)); };
-    const result = await window.orbit.models(edit, key);
+    const result = edit.kind === 'ollama' ? await window.orbit.probeLocal('ollama') : await window.orbit.models(edit, key);
     if (!result.ok) return fail(result.error);
     setModels(result.value);
+    if (edit.kind === 'ollama' && !result.value.length) return fail('model not found');
     if (model && result.value.length && !result.value.includes(model)) return fail('model not found');
     if (model) {
       const reply = await window.orbit.testConnection(edit, key);
@@ -98,6 +100,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   }
   async function save(event: FormEvent) {
     event.preventDefault();
+    if (busy || disabled) return;
     setBusy(true);
     const result = await window.orbit.saveConnection(edit, key);
     setBusy(false);
@@ -164,14 +167,27 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-connection">Model connection</h2><p>Connect to a model you already use.</p></div></div>
         <form onSubmit={save}>
           <div className="form-grid" role="group" aria-label="Connection details">
-            <label>Provider<select value={edit.kind} onChange={event => { setEdit(draftConnection(event.target.value as Connection['kind'])); setKey(''); setSignedIn(false); setModels([]); setNotice(''); }}>
+            <label>Provider<select disabled={busy} value={edit.kind} onChange={event => { setEdit(draftConnection(event.target.value as Connection['kind'])); setKey(''); setSignedIn(false); setModels([]); setNotice(''); }}>
               {Object.entries(presets).map(([kind, spec]) => <option key={kind} value={kind}>{spec.label}</option>)}
             </select></label>
             <label>Connection name<input value={edit.name} maxLength={80} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
             {edit.kind === 'codex' ? <CodexSignIn onReady={setSignedIn}/> : <label className="wide">Base URL<input value={edit.url} aria-describedby={failed ? 'connection-notice' : undefined} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>}
+            {edit.kind === 'ollama' ? <>
+              <OllamaSetup disabled={busy} onModels={(list, preferred) => {
+                setModels(list); setNotice('');
+                if (list.length) setEdit(current => ({ ...current, model: preferred ?? (list.includes(current.model) ? current.model : list[0]) }));
+              }}/>
+              <label className="wide">Installed model<select disabled={busy || !models.length}
+                value={models.includes(edit.model) ? edit.model : ''}
+                onChange={event => { setEdit({ ...edit, model: event.target.value }); setNotice(''); }}>
+                <option value="" disabled>Choose a model</option>
+                {models.map(model => <option key={model} value={model}>{model}</option>)}
+              </select></label>
+            </> : <>
             <label>Model<input value={edit.model} aria-describedby={failed ? 'connection-notice' : undefined} list="available-models" placeholder="Enter a model ID" maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
             {edit.kind === 'codex' ? <p className="muted">Use default to let the CLI choose, or enter a model ID.</p> : <label>API key <span className="muted">{requiresProviderKey(edit.kind) ? '(required)' : '(optional)'}</span><input type="password" name="provider-pass" autoComplete="off"
               aria-required={requiresProviderKey(edit.kind) && !edit.keyMask} aria-describedby={failed ? 'connection-notice' : undefined} maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : 'Enter an API key'} onChange={event => setKey(event.target.value)}/></label>}
+            </>}
             <label>Context length (tokens)<input type="number" min={1} max={1000000000} step={1} value={edit.contextTokens ?? ''}
               onChange={event => setEdit({ ...edit, contextTokens: event.target.value ? Number(event.target.value) : undefined })}/></label>
             {edit.kind !== 'codex' && <label>Agent tool protocol<select value={edit.toolProtocol ?? 'native'} onChange={event => setEdit({ ...edit, toolProtocol: event.target.value as Connection['toolProtocol'] })}><option value="native">Native tool calling</option><option value="text">Text block fallback</option></select></label>}
