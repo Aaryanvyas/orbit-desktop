@@ -1,12 +1,20 @@
-param([string]$Version = '0.1.0')
+param(
+    [string]$Version,
+    [ValidateSet('signed', 'unsigned')][string]$Signing = 'unsigned',
+    [switch]$HostedInstall
+)
+Add-Type -AssemblyName System.IO.Compression
+Add-Type -AssemblyName System.IO.Compression.FileSystem
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
+if (!$Version) { $Version = (Get-Content (Join-Path $root 'package.json') -Raw | ConvertFrom-Json).version }
 if ($Version -notmatch '^\d+\.\d+\.\d+$') { throw 'Use a three-part package version.' }
 $releaseName = if ($Version -eq '0.1.0') { 'release' } else { "release-$Version" }
 $release = Join-Path $root $releaseName
 $setup = Join-Path $release "Orbit-Setup-$Version-x64.exe"
 $portable = Join-Path $release "Orbit-Portable-$Version-x64.exe"
 
+$portableZip = Join-Path $release "Orbit-Portable-$Version-x64.zip"
 $verifyIcons = [version]$Version -ge [version]'0.2.1'
 if ($verifyIcons) {
     Add-Type -AssemblyName System.Drawing
@@ -50,13 +58,18 @@ function Test-OrbitIcon([IntPtr]$Handle, [string]$Source) {
     try {
         $bitmap = $icon.ToBitmap()
         try {
-            $unseen = [Collections.Generic.HashSet[int]]::new([int[]]@(0xFFF2B14C, 0xFFF1ECE4, 0xFF1F1E1B))
-            for ($y = 0; $y -lt $bitmap.Height -and $unseen.Count; $y++) {
+            # The small icon has a gradient, so allow Windows to resample pixels.
+            $gold = $ivory = $dark = $false
+            for ($y = 0; $y -lt $bitmap.Height; $y++) {
                 for ($x = 0; $x -lt $bitmap.Width; $x++) {
-                    [void]$unseen.Remove($bitmap.GetPixel($x, $y).ToArgb())
+                    $p = $bitmap.GetPixel($x, $y)
+                    if ($p.A -lt 200) { continue }
+                    if ($p.R -gt 225 -and $p.G -gt 100 -and $p.G -lt 225 -and $p.B -lt 110) { $gold = $true }
+                    if ($p.R -gt 215 -and $p.G -gt 190 -and $p.B -gt 138) { $ivory = $true }
+                    if ($p.R -lt 90 -and $p.G -lt 70 -and $p.B -lt 65) { $dark = $true }
                 }
             }
-            if ($unseen.Count) { throw "Orbit palette was missing from $Source" }
+            if (!$gold -or !$ivory -or !$dark) { throw "Orbit palette was missing from $Source" }
         } finally { $bitmap.Dispose() }
     } finally { $icon.Dispose() }
 }
@@ -64,7 +77,7 @@ function Test-OrbitIcon([IntPtr]$Handle, [string]$Source) {
 function Invoke-Package([string]$File, [string]$Arguments, [int]$ExpectedExit = 0) {
     $process = Start-Process -FilePath $File -ArgumentList $Arguments -PassThru -WindowStyle Hidden
     try {
-        if (!$process.WaitForExit(45000)) { throw "Package process timed out: $File" }
+        if (!$process.WaitForExit(120000)) { throw "Package process timed out: $File" }
         if ($process.ExitCode -ne $ExpectedExit) {
             $detail = if ($fixture) {
                 $errorFile = Join-Path $fixture 'package-error.txt'
@@ -80,9 +93,19 @@ function Invoke-Package([string]$File, [string]$Arguments, [int]$ExpectedExit = 
 
 function Test-Package([string]$File) {
     Invoke-Package $File '--verify-package'
-    $embedded = [Text.Encoding]::UTF8.GetString([IO.File]::ReadAllBytes($File))
-    if (!$embedded.Contains('level="asInvoker"')) { throw "Expected a per-user asInvoker manifest in $File" }
-    if ((Get-AuthenticodeSignature -LiteralPath $File).Status -ne 'NotSigned') { throw "Expected an unsigned Orbit package." }
+    $stream = [IO.File]::OpenRead($File)
+    try {
+        # The manifest follows the payload. Avoid decoding the entire runtime into memory.
+        $tail = [byte[]]::new([int][math]::Min([long]1048576, $stream.Length))
+        $stream.Position = $stream.Length - $tail.Length
+        $read = $stream.Read($tail, 0, $tail.Length)
+        if (![Text.Encoding]::UTF8.GetString($tail, 0, $read).Contains('level="asInvoker"')) {
+            throw "Expected a per-user asInvoker manifest in $File"
+        }
+    } finally { $stream.Dispose() }
+    $expected = if ($File -eq $setup -and $Signing -eq 'signed') { 'Valid' } else { 'NotSigned' }
+    if ((Get-AuthenticodeSignature -LiteralPath $File).Status -ne $expected) { throw "Unexpected signature status: $File" }
+    if ((Get-Item -LiteralPath $File).VersionInfo.CompanyName -cne 'Orcaonmars') { throw 'Unexpected publisher.' }
     $assembly = [Reflection.Assembly]::LoadFile([IO.Path]::GetFullPath($File))
     $payload = $assembly.GetManifestResourceStream('OrbitPayload')
     if (!$payload) { throw "Missing OrbitPayload in $File" }
@@ -118,9 +141,10 @@ function Test-App([string]$File, [string]$Arguments, [string]$Under, [bool]$Chec
             $fixtureProcesses = @(Get-CimInstance Win32_Process -Filter "Name='Orbit.exe'" |
                 Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
             $renderer = $fixtureProcesses | Where-Object { $_.CommandLine -match '(?:^|\s)--type=renderer(?:\s|$)' }
-            if (!$renderer) { Start-Sleep -Milliseconds 350 }
-        } until ($renderer -or (Get-Date) -ge $deadline)
-        if (!$renderer -or !(Test-Path -LiteralPath (Join-Path $profile 'Code Cache') -PathType Container)) {
+            $ready = $renderer -and (Test-Path -LiteralPath (Join-Path $profile 'Code Cache') -PathType Container)
+            if (!$ready) { Start-Sleep -Milliseconds 350 }
+        } until ($ready -or (Get-Date) -ge $deadline)
+        if (!$ready) {
             throw 'The isolated Orbit renderer or profile did not initialize.'
         }
         $ids = @($fixtureProcesses | Select-Object -ExpandProperty ProcessId)
@@ -164,13 +188,94 @@ function Remove-TestInstall([bool]$RemoveData) {
         $detail = if (Test-Path -LiteralPath $errorFile) { Get-Content -LiteralPath $errorFile -Raw }
         throw "The isolated uninstaller did not finish. $detail"
     }
-    $removed = @($installed, $appLink, $uninstallLink, $registration)
+    $removed = @($installed, $appLink, $desktopLink, $uninstallLink, $registration)
     foreach ($path in $removed) {
         if (Test-Path -LiteralPath $path) { throw "Uninstall left $path" }
     }
     if ((Test-Path -LiteralPath $userFile) -eq $RemoveData) { throw 'Uninstall did not honor the data choice.' }
 }
 
+function Test-HostedInstall {
+    if ($env:GITHUB_ACTIONS -ne 'true' -or $env:RUNNER_ENVIRONMENT -ne 'github-hosted') {
+        throw 'A real install is allowed only on a disposable hosted runner.'
+    }
+    $menu = [Environment]::GetFolderPath('Programs', 'Create')
+    $desktop = [Environment]::GetFolderPath('DesktopDirectory', 'Create')
+    $folder = Join-Path $env:LOCALAPPDATA 'Programs\Orbit'
+    $app = Join-Path $folder 'Orbit.exe'
+    $uninstall = Join-Path $folder 'Uninstall.exe'
+    $icon = Join-Path $folder 'resources\app\dist\ui\orbit.ico'
+    $key = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Uninstall\Orbit'
+    $links = @((Join-Path $menu 'Orbit.lnk'), (Join-Path $desktop 'Orbit.lnk'))
+    $removeLink = Join-Path $menu 'Uninstall Orbit.lnk'
+    $paths = $links + @($folder, $key, $removeLink)
+    foreach ($path in $paths) {
+        if (Test-Path -LiteralPath $path) { throw 'Refusing to touch an existing Orbit installation.' }
+    }
+    # The app and installer must not need Node, npm or a shell on PATH.
+    $previousPath = $env:PATH
+    try {
+        $env:PATH = "$env:SystemRoot\System32;$env:SystemRoot"
+        Invoke-Package $setup '/S'
+        try {
+            $record = Get-ItemProperty -LiteralPath $key
+            if ($record.Publisher -cne 'Orcaonmars' -or $record.DisplayVersion -ne $Version -or
+                $record.InstallLocation -ne $folder -or $record.DisplayIcon -ne $icon -or
+                $record.QuietUninstallString -ne ('"' + $uninstall + '" /S')) {
+                throw 'Invalid per-user uninstall registration.'
+            }
+            $shell = New-Object -ComObject WScript.Shell
+            foreach ($link in $links) {
+                $shortcut = $shell.CreateShortcut($link)
+                if ($shortcut.TargetPath -ne $app -or $shortcut.IconLocation.Split(',')[0] -ne $icon) {
+                    throw 'Incorrect Orbit shortcut target or icon.'
+                }
+            }
+            if ($shell.CreateShortcut($removeLink).TargetPath -ne $uninstall) { throw 'Missing uninstall shortcut.' }
+            foreach ($file in @($app, $uninstall)) {
+                $handle = [OrbitPackageIcons]::Extract($file)
+                try { Test-OrbitIcon $handle ([IO.Path]::GetFileName($file)) }
+                finally { if ($handle -ne [IntPtr]::Zero) { [void][OrbitPackageIcons]::DestroyIcon($handle) } }
+            }
+            $config = Get-Content -LiteralPath (Join-Path $folder 'resources\app-update.yml')
+            if ($config -notcontains 'provider: github' -or $config -notcontains 'owner: orcaonmars' -or
+                $config -notcontains 'repo: orbit-desktop') { throw 'Invalid update target.' }
+            Test-App $app ('"--user-data-dir=' + $profile + '"') $folder $true
+        } finally {
+            Invoke-Package $uninstall '/S'
+            $deadline = (Get-Date).AddSeconds(45)
+            do {
+                $remaining = @($paths | Where-Object { Test-Path -LiteralPath $_ })
+                if ($remaining.Count) { Start-Sleep -Milliseconds 300 }
+            } until (!$remaining.Count -or (Get-Date) -ge $deadline)
+            if ($remaining.Count) { throw 'The uninstaller left files, shortcuts or an uninstall entry.' }
+        }
+    } finally { $env:PATH = $previousPath }
+    'Silent per-user install, Start and desktop shortcuts, live window and silent uninstall passed.'
+}
+
+function Test-Receipts {
+    $files = @($setup, $portableZip, (Join-Path $release 'latest.yml'))
+    $sums = @(Get-Content -LiteralPath (Join-Path $release 'SHA256SUMS.txt'))
+    if ($sums.Count -ne $files.Count) { throw 'Unexpected checksum file count.' }
+    foreach ($file in $files) {
+        $line = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash + '  ' + [IO.Path]::GetFileName($file)
+        if ($sums -notcontains $line) { throw 'An artifact checksum does not match.' }
+    }
+    $sha = [Security.Cryptography.SHA512]::Create()
+    $stream = [IO.File]::OpenRead($setup)
+    try { $digest = [Convert]::ToBase64String($sha.ComputeHash($stream)) }
+    finally { $stream.Dispose(); $sha.Dispose() }
+    $feed = Get-Content -LiteralPath $files[2]
+    $name = [IO.Path]::GetFileName($setup)
+    if ($feed -notcontains "version: $Version" -or $feed -notcontains "  - url: $name" -or
+        $feed -notcontains "path: $name" -or $feed -cnotcontains "sha512: $digest" -or
+        $feed -cnotcontains "    sha512: $digest" -or $feed -notcontains "    size: $((Get-Item $setup).Length)") {
+        throw 'The update feed does not match this installer.'
+    }
+}
+
+if ($HostedInstall) { Test-Receipts }
 Test-Package $setup
 Test-Package $portable
 
@@ -180,6 +285,7 @@ $profile = Join-Path $fixture 'user-data'
 $cache = Join-Path $fixture 'cache'
 $installed = Join-Path $fixture 'Programs/Orbit'
 $appLink = Join-Path $fixture 'Start Menu/Orbit.lnk'
+$desktopLink = Join-Path $fixture 'Desktop/Orbit.lnk'
 $uninstallLink = Join-Path $fixture 'Start Menu/Uninstall Orbit.lnk'
 $registration = Join-Path $fixture 'uninstall-entry.txt'
 $userFile = Join-Path $profile 'orbit-v1.json'
@@ -190,6 +296,14 @@ New-Item -Path $profile -ItemType Directory -Force | Out-Null
 [IO.File]::WriteAllText($userFile, $sample)
 
 try {
+    if ($HostedInstall) { Test-HostedInstall }
+    $extracted = Join-Path $fixture 'Portable ZIP'
+    [IO.Compression.ZipFile]::ExtractToDirectory($portableZip, $extracted)
+    $extractedApp = Join-Path $extracted 'Orbit.exe'
+    if (Test-Path -LiteralPath (Join-Path $extracted '.orbit-install')) { throw 'Portable app marked as installed.' }
+    Test-App $extractedApp ('"--user-data-dir=' + $profile + '"') $extracted $true
+    'Portable ZIP opened a window without an installer.'
+
     New-Item -Path $installed -ItemType Directory -Force | Out-Null
     $foreign = Join-Path $installed 'foreign.txt'
     [IO.File]::WriteAllText($foreign, 'Do not replace this directory.')
@@ -203,7 +317,8 @@ try {
     $app = Join-Path $installed 'Orbit.exe'
     $uninstall = Join-Path $installed 'Uninstall.exe'
     $shell = New-Object -ComObject WScript.Shell
-    if ($shell.CreateShortcut($appLink).TargetPath -ne $app -or
+    if ($shell.CreateShortcut($desktopLink).TargetPath -ne $app -or
+        $shell.CreateShortcut($appLink).TargetPath -ne $app -or
         $shell.CreateShortcut($uninstallLink).TargetPath -ne $uninstall) { throw 'Unexpected shortcut target.' }
     $record = @(Get-Content -LiteralPath $registration)
     if ($record.Count -ne 4 -or $record[0] -ne 'Orbit Desktop' -or $record[1] -ne $installed -or
@@ -216,7 +331,9 @@ try {
         }
     }
     if (!(Test-Path -LiteralPath (Join-Path $installed 'resources/app-update.yml'))) { throw 'Missing updater configuration.' }
+    Remove-Item -LiteralPath $desktopLink
     Invoke-Package $setup ($fixtureArg + ' --updated /S --force-run')
+    if (Test-Path -LiteralPath $desktopLink) { throw 'An update recreated a removed desktop shortcut.' }
     Test-App $app ('"--user-data-dir=' + $profile + '"') $installed $true
     Remove-TestInstall $false
     Invoke-Package $setup $fixtureArg

@@ -49,7 +49,7 @@ CI compiles the helper and runs synthetic fixtures only. None of this has run on
     watch the companion stream the step.
 11. Two monitors or 150% scaling: check clicks land on the right control.
 
-Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is built locally only. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
+Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is available as a verified Windows package workflow artifact. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
 
 ## Merged
 
@@ -207,6 +207,31 @@ Live checks:
 
 `feat/burst-staging` and `orbit/burst-skills` hold nothing that is not already on main.
 
+### Windows x64 package and first release (owner only)
+
+**Actions → Windows package** builds every push to `main`, or choose **Run workflow → main**.
+Pull requests that change packaging run the same smoke tests without secrets or uploads. The
+workflow has read-only repository access. It cannot tag, draft or publish a release.
+
+- Optional signing: in **Settings → Secrets and variables → Actions**, set the repository secrets
+  `ORBIT_WINDOWS_PFX_BASE64` (base64 PKCS#12 for a trusted Windows code-signing identity with
+  publisher `Orcaonmars`) and `ORBIT_WINDOWS_PFX_PASSWORD` together. Neither set means unsigned;
+  partial, invalid, untrusted or mismatched input fails the build. Only the main signing step sees
+  them. The private key stays in memory. A signed installer necessarily identifies its public signer.
+- Set `package.json` to the intended stable version `X.Y.Z` through a reviewed change if needed.
+  Wait for **CI** and **Windows package** to pass for the same `main` commit. Record that commit SHA
+  and check the signing step's status. The job installs with `/S` on a fresh hosted Windows runner,
+  checks the shortcuts, window and uninstaller, tests the portable ZIP and verifies the update feed.
+- Download the **Orbit-Windows-x64-X.Y.Z** artifact from that run within 14 days. Extract its outer
+  archive. Compare `certutil -hashfile <filename> SHA256` for each of the three files against
+  `SHA256SUMS.txt`. Do not re-sign or rename anything: `latest.yml` hashes the final installer.
+- When ready, the owner opens **Releases → Draft a new release**, creates tag `vX.Y.Z` targeting
+  that **exact commit** (not a newer branch tip) and titles it **Orbit Desktop X.Y.Z**. Attach
+  `Orbit-Setup-X.Y.Z-x64.exe`, `Orbit-Portable-X.Y.Z-x64.zip`, `latest.yml` and `SHA256SUMS.txt`
+  individually, not the outer archive. Adapt `docs/RELEASE-NOTES.md` and state if unsigned. Leave
+  pre-release off, select latest, check the four names, then choose **Publish release**. Repeat
+  with a higher version for updates. No publishing or tag creation is part of this workflow.
+
 ### December 16: desktop connections and updates
 
 - **ChatGPT plan connection:** choose the signed-in CLI in Settings or first-run setup. Use
@@ -233,8 +258,8 @@ Live checks:
   checks its size and SHA-512 again before an explicit Restart to update. Ordinary exit
   does not install anything. Portable, dev, headless and isolated test profiles opt out.
   Build packaging writes resources/app-update.yml and a latest.yml for the setup EXE;
-  a future release needs the matching installer and latest.yml together. These builds
-  remain unsigned: checksums catch corruption, not a compromised release account.
+  a future release needs the matching installer and latest.yml together. Without configured signing secrets,
+  installers remain unsigned: checksums catch corruption, not a compromised release account.
   Tests mock the feed and exercise the per-user installer in a Windows-only fixture.
   No release, tag, live update request or production install is part of this work.
 

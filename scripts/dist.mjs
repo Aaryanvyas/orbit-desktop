@@ -1,6 +1,7 @@
+import { windowsPackage } from './windows-artifacts.mjs';
 import { copyReleaseNotices } from './release-notices.mjs';
 import { spawnSync } from 'node:child_process';
-import { installerName, updateConfig, writeUpdateFeed } from './update-feed.mjs';
+import { updateConfig, writeUpdateFeed } from './update-feed.mjs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
 import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 
@@ -14,7 +15,7 @@ function checked(executable, args, options = {}) {
 if (process.platform !== 'win32' || process.arch !== 'x64') throw new Error('Orbit distribution currently targets Windows x64.');
 const version = JSON.parse(await readFile('package.json', 'utf8')).version;
 if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Expected a three-part Windows package version.');
-const releaseName = version === '0.1.0' ? 'release' : 'release-' + version;
+const { directory: releaseName, setup, zip } = windowsPackage(version);
 const requested = process.argv.slice(2);
 if (requested.length > 1 || (requested.length === 1 && requested[0] !== '--output=' + releaseName)) {
   throw new Error('The package output must be ' + releaseName + '.');
@@ -25,7 +26,7 @@ await mkdir(cache, { recursive: true });
 const stage = await mkdtemp(join(cache, 'dist-'));
 const unpacked = join(stage, 'app');
 const payload = join(stage, 'payload.zip');
-const outputs = [{ name: installerName(version), setup: true },
+const outputs = [{ name: setup, setup: true },
   { name: 'Orbit-Portable-' + version + '-x64.exe', setup: false }];
 const excludeFromPayload = new Set(['.cache', 'default_app.asar']);
 const includeInPayload = source => !excludeFromPayload.has(basename(source).toLowerCase());
@@ -43,13 +44,16 @@ try {
   }));
 
   const windows = process.env.SystemRoot ?? 'C:\\Windows';
+  const compiler = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+  const brand = join(stage, 'Brand.exe');
+  checked(compiler, ['/nologo', '/platform:x64', '/out:' + brand, resolve('packaging/Brand.cs')]);
+  checked(brand, [join(unpacked, 'Orbit.exe'), resolve('.cache/build/orbit.ico')]);
   const zipScript = 'Add-Type -AssemblyName System.IO.Compression.FileSystem; [System.IO.Compression.ZipFile]::CreateFromDirectory($env:ORBIT_PACK_STAGE, $env:ORBIT_PACK_PAYLOAD, [System.IO.Compression.CompressionLevel]::Optimal, $false)';
   const powershell = join(windows, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
   checked(powershell, ['-NoProfile', '-NonInteractive', '-EncodedCommand', Buffer.from(zipScript, 'utf16le').toString('base64')], {
     env: { ...process.env, ORBIT_PACK_STAGE: unpacked, ORBIT_PACK_PAYLOAD: payload },
   });
 
-  const compiler = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
   const versionSource = join(stage, 'Version.cs');
   await writeFile(versionSource, '[assembly: System.Reflection.AssemblyVersion("' + version + '.0")]\n');
   const compilerOptions = ['/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/codepage:65001',
@@ -64,6 +68,8 @@ try {
       ...(output.setup ? ['/define:SETUP', '/resource:' + uninstall + ',OrbitUninstaller'] : []), ...sources]);
     checked(executable, ['--verify-package']);
   }
+  // The payload is a complete, directly runnable runtime, not a compressed installer.
+  await rename(payload, join(stage, zip));
   await writeUpdateFeed(stage, version);
   const release = resolve(releaseName);
   await mkdir(release, { recursive: true });
@@ -72,7 +78,7 @@ try {
       || relative(await realpath('.'), await realpath(release)) !== releaseName) {
     throw new Error('The package output must be a local release directory.');
   }
-  for (const output of [...outputs, { name: 'latest.yml' }]) {
+  for (const output of [...outputs, { name: zip }, { name: 'latest.yml' }]) {
     await rename(join(stage, output.name), join(release, output.name));
     process.stdout.write(relative(process.cwd(), join(release, output.name)) + '\n');
   }
