@@ -99,6 +99,14 @@ describe('fleet steps', () => {
     expect(await readFile(join(root, 'a.txt'), 'utf8')).toBe('alpha\nbeta\n');
   });
 
+  it('keeps inspection commands behind an approval in automatic mode', async () => {
+    const task = taskFor('auto');
+    const { approval, toolResult } = await step(task, block('run_command', { command: 'Get-ChildItem' }));
+    expect(toolResult).toBeUndefined();
+    expect(approval?.kind).toBe('run_command');
+    expect(await executeApproval(task, approval!, userData, new AbortController().signal)).toContain('a.txt');
+  });
+
   it('waits for review of a general shell command even in automatic mode', async () => {
     const task = taskFor('auto');
     const outcome = await runStep({ task, userData, text: '', signal: new AbortController().signal,

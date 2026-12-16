@@ -71,11 +71,12 @@ export function TaskControls({ thread, connection, close, save, reads }: {
       <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
     {task && <>
       <h3>Tool permissions</h3>
-      <small>Allow skips routine reviews. PowerShell scripts and sensitive file changes always need approval.</small>
+      <small>Allow skips routine reviews. Commands, page input and sensitive file changes always need approval.</small>
       {Object.entries(tools).map(([name, label]) => <label key={name}>{label}
         <select value={permissionFor(value, name, reads)} onChange={event => set({ ...value,
           policy: { ...value.policy, [name]: event.target.value as typeof permissions[number] } })}>
-          {permissions.filter(mode => name !== 'use_skill' || mode !== 'ask').map(mode => <option value={mode} key={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
+          {permissions.filter(mode => (name !== 'use_skill' || mode !== 'ask')
+            && (mode !== 'allow' || (name !== 'browser_action' && name !== 'run_command'))).map(mode => <option value={mode} key={mode}>{mode[0].toUpperCase() + mode.slice(1)}</option>)}
         </select></label>)}
       <h3>Instructions</h3>
       {info && !info.rules.length && <small>Add ORBIT.md to the project to share instructions.</small>}

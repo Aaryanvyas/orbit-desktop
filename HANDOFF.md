@@ -245,3 +245,9 @@ workspace listings and reads. Reviewed scripts still use the separate Windows co
 Task requests preview by default. For live input, confirm task clicks and keyboard actions with F8
 on the PC. Drive checks both the program and the app lists after planning, and honors Stop up to
 the input handoff. The direct Settings shortcut still handles a simple named control.
+
+### Browser and command review
+
+Allowing page opens does not authorize input. Chat and Fleet require a separate review of each
+click, entry, menu choice and command. A review belongs to one URL, control and input. The browser
+checks for Stop after asynchronous lookups and before sending input.

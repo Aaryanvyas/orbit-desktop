@@ -47,7 +47,10 @@ export function optionsFor(input: unknown): Options {
 
 export function permissionFor(options: Options | undefined, tool: string, reads = false): Permission {
   const policy = options?.policy;
-  if (policy && Object.hasOwn(policy, tool)) return policy[tool];
+  if (policy && Object.hasOwn(policy, tool)) {
+    if ((tool === 'browser_action' || tool === 'run_command') && policy[tool] === 'allow') return 'ask';
+    return policy[tool];
+  }
   return tool === 'delegate' || tool === 'use_skill' || (reads && ['list_files','read_file','search_files'].includes(tool)) ? 'allow' : 'ask';
 }
 

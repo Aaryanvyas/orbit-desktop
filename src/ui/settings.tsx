@@ -201,7 +201,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         apps={data.driveApps} onApps={driveApps => update({ ...data, driveApps })}
         tasks={data.driveTasks} onTasks={driveTasks => update({ ...data, driveTasks })}/>
       <section className="setting-card" role="group" aria-labelledby="settings-approvals">
-        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
+        <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Choose which edits can proceed in Task controls. Commands always wait for approval.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {
           const value = event.target.checked;
           void window.orbit.approveReads(value).then(result => result.ok ? update({ ...data, approveReads: value }) : setNotice(result.error));
@@ -210,7 +210,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           const value = event.target.checked;
           void window.orbit.browsePages(value).then(result => result.ok ? update({ ...data, browsePages: value }) : setNotice(result.error));
         }}/> Let tasks open public web pages</label>
-        <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins, and the task can click and type on them. Orbit asks before each page, click and typed text unless you allow it in Task controls, never types into password fields, and never opens pages on this computer or your local network.</p>
+        <p id="browse-pages-note" className="muted">Pages open in a private, hidden window with no saved sign-ins, and the task can click and type on them. You can allow page opens in Task controls. Confirm every click, entry or menu choice. Password fields and local addresses are off limits.</p>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.sandboxCommands)} aria-describedby="sandbox-note" onChange={event => {
           const value = event.target.checked;
           void window.orbit.sandboxCommands(value).then(result => result.ok ? update({ ...data, sandboxCommands: value }) : setNotice(result.error));
