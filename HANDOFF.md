@@ -1,5 +1,15 @@
 # Handoff
 
+## Sessions and review
+
+### File checkpoints
+
+Each approved edit saves a versioned receipt before changing files. Undo prepares a review,
+not a write. It checks the task, folder, step, file history and current text. Older receipts
+still work. Choose a more recent checkpoint for long histories: one review covers up to
+128 steps and 128 files, 8 MiB per receipt and 32 MiB of checkpoint input. Undo itself
+saves a checkpoint, so reviewing the latest restore can bring the changes back.
+
 ## Task engine
 
 ### Planning stays read-only
