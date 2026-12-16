@@ -2,39 +2,48 @@
 
 ## Drive for Windows
 
-1. Screen adds a session-scoped Windows helper, a visible indicator and a numbered UI Automation reading.
-   Supported foreground apps are Windows Calculator, Notepad and Paint. Unknown apps, dialogs, protected
-   windows, elevated sessions and non-default desktops fail closed. The optional image is a masked overview
-   up to 800 px. Only reduced button brightness and numbered rectangles survive. Edit values, document
-   content and titles are excluded. Text-only mode omits images and repeated frames stay local.
-   Build with `npm run build` on Windows. Run the fixture tests with `npm test -- drive`.
-   The provider adapter accepts a single in-memory reading with no tools, web search or history.
+Drive reads the window behind Orbit through UI Automation and acts on it with gated mouse and keyboard
+input. The first five stages (#90 to #94) built the helper, planner, hands, modes and push-to-talk for
+Calculator, Notepad and Paint. The next three made it part of Orbit:
 
-2. Planner uses the active connection and its bound Settings key, or a keyless local provider.
-   Each observation accepts one complete action line. Ambiguous replies, extra lines, chords, tool
-   calls, sensitive requests and unknown controls are refused. See [Drive priorities](docs/DRIVE.md).
+- **#96 Any app the lists allow.** Settings > Drive for Windows has "Only these apps" and "Never these
+  apps" lists. Terminals, Registry Editor, Task Manager, password managers, remote desktop, sign-in and
+  UAC screens and Orbit itself are always refused. The helper names the app from its process (UWP apps
+  through ApplicationFrameHost), shares up to 150 controls by kind and short name, and hides names that
+  look private. Risky words (send, delete, pay, sign in, save, close and more) always ask, in both the
+  TypeScript gate and the C# helper. Mocked trees for Chrome, File Explorer, Word and Settings are in
+  `test/drive-apps.test.ts`.
+- **#97 Drive from a task.** With "Let tasks use Drive" on (off by default), an Act task can call the
+  `drive_app` tool. It always shows an approval card, uses the chat's provider and key, and stopping the
+  task stops Drive. Preview keeps it a dry run.
+- **#98 Companion and fast commands.** A small always-on-top Orbit window shows the app, what Drive is
+  doing, the step the model is writing as it streams, the step about to run and a Stop button. It never
+  takes focus, is left out of screen captures and lets clicks through except over Stop. Requests like
+  "click Back", "open the Home tab", "scroll down 2" or `type "budget"` skip the model when exactly one
+  visible control matches, and still pass the same gate and confirmations.
 
-3. Hands rechecks the foreground window, desktop, numbered controls and hit target before input.
-   Only plain Notepad editor navigation and Calculator arithmetic can run automatically. F8 confirms
-   one visible prompt. Typing always asks. Password controls stop the session. Other input cancels
-   pending work and pauses until a new start. Two Esc presses within 800 ms stop the helper.
-   Native tests use synthetic targets without installing hooks or injecting input.
+Dry-run stays the default. Each start lasts up to two minutes or 12 steps. Any real mouse or key input
+pauses Drive, Esc twice stops it and F8 allows one asked step.
 
-4. Settings > Drive for Windows is off by default and resets when leaving Settings. Select an app
-   directly behind Orbit and start a session. Dry-run returns a preview without input. Ask each step
-   prompts for every operation. Drive still gates risky steps. Masked images are opt-in. Each start
-   lasts up to two minutes or 12 steps. A mismatch or interruption requires a new explicit start.
+### Live checks for a Windows PC session
 
-5. Push-to-talk in Drive uses Windows speech recognition to check a single short phrase locally.
-   Hold the button or Space, release, review, then explicitly send audio to the configured transcription
-   endpoint. The result is editable and requires a separate Start. No automatic provider fallback.
-   Text-only screen sessions skip pixel sampling. See [Drive usage and gaps](docs/DRIVE.md).
+CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.
 
-Local Windows checks use synthetic pixels, actions, microphone events and provider responses. Live
-desktop input, screen capture, microphone hardware and hosted providers have not been exercised.
-
-Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
-after the previous PR passes CI and merges.
+1. `npm run build`, start Orbit, open Settings > Drive for Windows, enable Drive.
+2. Calculator (UWP): "Click plus" dry-run names Calculator; Drive mode presses it without F8.
+3. File Explorer: "open Downloads" with Ask each step. Check the companion shows "Press F8", F8 runs it,
+   and moving the mouse instead pauses it.
+4. Chrome or Edge: a goal that needs Back and a tab. "Close tab" must ask. Check the companion does not
+   block clicks or show up in the read.
+5. Word or Notepad: click the document, then `type "hello"`. Typing must ask.
+6. Settings app: "open Bluetooth". Put Settings in "Never these apps" and check it is refused.
+7. Open Windows Terminal behind Orbit and check Drive refuses it.
+8. In a chat, turn on "Let tasks use Drive", ask an Act task to use Drive in File Explorer, approve the
+   card, then stop the task midway.
+9. Push-to-talk with the real microphone: hold Space, say "click plus", send to transcription.
+10. Repeat one planned (not fast) goal with a hosted provider, such as the OpenRouter DeepSeek key, and
+    watch the companion stream the step.
+11. Two monitors or 150% scaling: check clicks land on the right control.
 
 Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is built locally only. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
 

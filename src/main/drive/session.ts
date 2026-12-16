@@ -1,5 +1,5 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { DriveApps, DriveRequest } from '../../drive-types';
+import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
 import { openScreen } from './screen';
@@ -17,11 +17,14 @@ function validate(raw: unknown): DriveRequest {
 
 class Refused extends Error {}
 
+export type DriveWatcher = (view: DriveView) => void;
+
 export class DriveSession {
   private enabled = false;
   private active?: AbortController;
   constructor(private readonly open = openScreen, private readonly next = plan,
-    private readonly apps: () => DriveApps = () => ({ only: [], never: [] })) {}
+    private readonly apps: () => DriveApps = () => ({ only: [], never: [] }),
+    private readonly watch: DriveWatcher = () => {}) {}
 
   get available() { return this.enabled && !this.active; }
   get busy() { return Boolean(this.active); }
@@ -53,42 +56,60 @@ export class DriveSession {
     // Each executed step, by control and action, for the reply. Never screen text beyond control names.
     const done: string[] = [];
     const steps = () => done.length ? ': ' + done.join('; ') + '.' : '.';
+    let app = '';
+    const show = (state: DriveView['state'], next = '', message = '') => {
+      try { this.watch({ state, app, preview: mode === 'dry', next, steps: done.slice(-4), message }); } catch { /* display only */ }
+    };
+    const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
     try {
       begin();
       port = this.open(true, signal, () => controller.abort(), 'any', mode === 'dry');
       const completed: Action[] = [];
-      let app: string | undefined;
       while (completed.length < driveLimits.steps) {
         signal.throwIfAborted();
+        show('reading');
         const reading = await port.read(vision);
-        if (app === undefined) {
+        if (!app) {
           // The helper names the window behind Orbit. The app lists decide before anything reaches the model.
           if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
           app = reading.app;
         } else if (reading.app !== app) throw new Error();
         signal.throwIfAborted();
-        const action = await this.next(connection, readKey, goal, reading, completed, signal);
+        show('planning');
+        const action = await this.next(connection, readKey, goal, reading, completed, signal,
+          text => show('planning', streamedStep(text)));
         signal.throwIfAborted();
         const step = review(reading, action, mode === 'ask');
-        if (mode === 'dry') return 'Dry-run · ' + step.summary + ' · No input sent.';
-        if (action.op === 'done') return 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps();
+        const label = step.summary.split(' · ').slice(1).join(' · ');
+        if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
+        if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
+        show(step.ask ? 'confirm' : 'running', label);
         await port.execute(action, mode === 'ask');
         signal.throwIfAborted();
         completed.push(action);
-        done.push(step.summary.split(' · ').slice(1).join(' · '));
+        done.push(label);
         await sleep(250, undefined, { signal });
       }
-      return 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps();
+      return end('stopped', 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps());
     } catch (error) {
       // Do not surface provider responses, native diagnostics, screen text or request contents.
-      if (error instanceof Refused) return 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.';
+      if (error instanceof Refused) return end('stopped', 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.');
       const before = done.length ? ' Done before that' + steps() : '';
-      return (signal.aborted ? 'Paused or stopped. Start again to continue.'
-        : 'Drive stopped. Check the window behind Orbit and the model connection.') + before;
+      return end('stopped', (signal.aborted ? 'Paused or stopped. Start again to continue.'
+        : 'Drive stopped. Check the window behind Orbit and the model connection.') + before);
     } finally {
       clearTimeout(deadline);
       port?.close();
       this.active = undefined;
     }
   }
+}
+
+/**
+ * The planner's partial reply, as one short line for the companion. Only the action words the planner
+ * allows are shown, so a model that writes anything else shows as "Choosing the next step".
+ */
+export function streamedStep(text: string) {
+  const line = text.trim().split('\n')[0].replace(/^`+|`+$/g, '').trim();
+  return /^(click|type|press|scroll|wait|done)\b[\w "'.,:-]{0,60}$/i.test(line) ? line : 'Choosing the next step';
 }

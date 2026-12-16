@@ -1,0 +1,61 @@
+import { isEditor, type DriveKind } from '../../drive-types';
+import type { Action } from './planner';
+import type { Control, Reading } from './screen';
+
+// One-step requests that need no model: the request names a visible control, a scroll or text to type.
+// They go through the same review, helper checks and confirmations as a planned step.
+const hints: Record<string, DriveKind[]> = {
+  button: ['button'], link: ['link'], tab: ['tab'], menu: ['menu item'], item: ['list item', 'tree item', 'menu item'],
+  folder: ['tree item', 'list item'], checkbox: ['checkbox'], option: ['radio button', 'list item'],
+};
+
+function visible(reading: Reading) {
+  return reading.controls.filter(control => !control.hidden);
+}
+
+function named(reading: Reading, name: string, hint?: string) {
+  const wanted = name.trim().toLowerCase();
+  const kinds = hint ? hints[hint] : undefined;
+  const matches = visible(reading).filter(control => control.label.toLowerCase() === wanted
+    && !isEditor(control) && (!kinds || kinds.includes(control.kind)));
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+// Scroll the focused control, or the one large document, list or page in the window.
+function scrollTarget(reading: Reading): Control | undefined {
+  const controls = visible(reading);
+  const focused = controls.filter(control => control.focused);
+  if (focused.length === 1) return focused[0];
+  const documents = controls.filter(control => control.kind === 'document');
+  if (documents.length === 1) return documents[0];
+  return undefined;
+}
+
+/**
+ * The action for a request Drive can do without asking the model, or undefined. A fast command is a
+ * single step, so after it has run the answer is done.
+ */
+export function fastAction(goal: string, reading: Reading, completed: readonly Action[]): Action | undefined {
+  const text = goal.trim().replace(/[.!]+$/, '');
+  let action: Action | undefined;
+  const scroll = /^scroll (up|down)(?: (\d))?$/i.exec(text);
+  const back = /^(?:go )?back$/i.test(text);
+  const typed = /^type "([a-zA-Z0-9 .,?!'()-]{1,64})"$/i.exec(text);
+  const click = /^(?:click|press|open|select|choose|switch to)(?: on)?(?: the)? (.+?)(?: (button|link|tab|menu|item|folder|checkbox|option))?$/i.exec(text);
+  if (scroll) {
+    const target = scrollTarget(reading);
+    const ticks = Math.min(5, Math.max(1, Number(scroll[2] ?? 3)));
+    if (target) action = { op: 'scroll', id: target.id, ticks: scroll[1].toLowerCase() === 'up' ? ticks : -ticks };
+  } else if (back) {
+    const target = named(reading, 'Back', 'button');
+    if (target) action = { op: 'click', id: target.id };
+  } else if (typed) {
+    const fields = visible(reading).filter(control => isEditor(control) && control.focused);
+    if (fields.length === 1) action = { op: 'type', id: fields[0].id, text: typed[1] };
+  } else if (click) {
+    const target = named(reading, click[1], click[2]?.toLowerCase()) ?? (click[2] ? named(reading, click[1] + ' ' + click[2]) : undefined);
+    if (target) action = { op: 'click', id: target.id };
+  }
+  if (!action) return undefined;
+  return completed.length ? { op: 'done' } : action;
+}

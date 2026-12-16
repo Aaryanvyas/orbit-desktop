@@ -19,3 +19,32 @@ export type DriveKind = typeof driveKinds[number];
 const editorKinds: readonly DriveKind[] = ['text field', 'document'];
 /** Text fields and documents: the only controls that take typing and keys. */
 export const isEditor = (control: { kind: DriveKind }) => editorKinds.includes(control.kind);
+
+/** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
+export interface DriveView {
+  state: 'reading' | 'planning' | 'confirm' | 'running' | 'finished' | 'stopped';
+  app: string;
+  preview: boolean;
+  /** The step the model is writing, as it streams in, or the step about to run. */
+  next: string;
+  steps: string[];
+  message: string;
+}
+
+const headings: Record<DriveView['state'], string> = {
+  reading: 'Reading the window', planning: 'Choosing the next step', confirm: 'Press F8 to allow this step',
+  running: 'Working', finished: 'Finished', stopped: 'Stopped',
+};
+
+/** The companion's wording for a view, kept here so it can be tested without a window. */
+export function companionText(view: DriveView) {
+  const where = view.app ? (view.preview ? 'Previewing ' : 'Driving ') + view.app : 'Drive';
+  const ended = view.state === 'finished' || view.state === 'stopped';
+  return {
+    title: where,
+    heading: headings[view.state],
+    next: ended ? view.message : view.next,
+    hint: ended ? '' : view.state === 'confirm' ? 'Move the mouse or press Esc twice to skip it.' : 'Move the mouse or press Esc twice to stop.',
+    working: !ended,
+  };
+}

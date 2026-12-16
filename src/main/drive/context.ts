@@ -6,7 +6,7 @@ import type { Reading } from './screen';
 // The provider's attachment adapter can use this one image for this turn only.
 // No disk-backed uploads, host tools, search, or conversation history.
 export function screenTurn(reading: Reading, connection: Connection, key: string | undefined,
-  signal: AbortSignal, instructions: string) {
+  signal: AbortSignal, instructions: string, onDelta: (text: string) => void = () => {}) {
   signal.throwIfAborted();
   const { frame, app, controls } = reading;
   const message: Message = {
@@ -27,6 +27,6 @@ export function screenTurn(reading: Reading, connection: Connection, key: string
       },
     };
   }
-  return streamChat({ ...connection, webSearch: false }, key, [message], signal, () => {},
+  return streamChat({ ...connection, webSearch: false }, key, [message], signal, onDelta,
     instructions, undefined, undefined, reader);
 }
