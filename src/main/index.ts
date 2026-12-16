@@ -24,6 +24,7 @@ import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from '.
 import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
+import { isScreenQuestion, questionAllowed, screenMessages } from './drive/question';
 import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
 import { checkGoal } from './drive/planner';
@@ -2161,10 +2162,42 @@ function handleIpc() {
     saveProposals.set(proposal, { path: result.filePath, text: data });
     return { id: proposal, path: result.filePath };
   });
-  channel('send', (id, input, value) => sendMessage(findThread(id), input, value));
+  channel('send', (id, input, value) => sendMessage(findThread(id), input, value, 'desktop'));
 }
 
-async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
+async function describeWindow(thread: Thread, message: Message, connection: Connection) {
+  const owner = window;
+  if (fixtureMode || process.platform !== 'win32' || !owner?.isFocused() || talk.busy || drive.busy || dictationSession !== undefined)
+    throw new Error('Ask from the active Windows chat after stopping voice typing and Drive.');
+  const controller = new AbortController();
+  streams.set(thread.id, controller);
+  try {
+    const answer = await drive.answer(connection, (id, binding) => storage.key(id, binding), controller.signal, {
+      async consent(recipient) {
+        const choice = await dialog.showMessageBox(owner, {
+          type: 'question', title: 'Ask about this window', message: 'Share the window behind Orbit once?',
+          detail: 'This sends a masked screenshot and short control labels to ' + recipient +
+            '. No typing or clicking. Only the question and answer are saved in this chat.',
+          buttons: ['Cancel', 'Share once'], defaultId: 0, cancelId: 0,
+        });
+        return choice.response === 1;
+      },
+      hide() {
+        if (owner.isDestroyed() || !owner.isFocused() || talk.busy || dictationSession !== undefined) throw new Error();
+        owner.minimize();
+        return () => { if (!owner.isDestroyed() && owner.isMinimized()) owner.restore(); };
+      },
+    });
+    if (!thread.messages.length) thread.title = message.text;
+    for (const turn of screenMessages(message, answer, connection.model, controller.signal.aborted)) appendTurn(thread, turn);
+    thread.updated = Date.now();
+    thread.connectionId = connection.id;
+    await persist();
+    return thread;
+  } finally { streams.delete(thread.id); }
+}
+
+async function sendMessage(thread: Thread, input: unknown, value?: unknown, source: 'desktop' | 'phone' = 'phone') {
   const text = expectText(input, 64_000, true).trim();
   if (replyBusy(thread)
       || thread.steps?.some(step => step.status === 'pending' || step.status === 'running')) {
@@ -2205,6 +2238,11 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown) {
     if (!text && !attachments.length) throw new Error('Write a message or add a file.');
     const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
       status: 'done', ...(attachments.length ? { attachments } : {}) };
+    if (isScreenQuestion(text)) {
+      if (!questionAllowed(source, thread.mode, options?.fromQueue, attachments.length + files.length))
+        throw new Error('Ask about the screen directly in Windows Chat, without attachments.');
+      return await describeWindow(thread, message, connection);
+    }
     checkUploadBudget([...thread.messages, message]);
     if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
     uploads.commit(attachments);
