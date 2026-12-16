@@ -53,6 +53,13 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 
 ## Merged
 
+### Observatory desktop interface
+
+- [Design guide](docs/DESIGN.md): the shared type, spacing, shape and signal tokens live in
+  `src/ui/theme.css`. The chat horizon follows local time. Fleet is next to New chat and the
+  canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
+  when changing the shell.
+
 ### Motion, icon and continuity
 
 | PR | What it did |

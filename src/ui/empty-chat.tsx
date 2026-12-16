@@ -9,9 +9,9 @@ const sublines = [
 ];
 
 const defaults: { icon: IconName; title: string; hint: string; prompt: string; attachment?: boolean }[] = [
-  { icon: 'bulb', title: 'Explain something', hint: 'A concept, a word, or how something works', prompt: 'Explain ' },
+  { icon: 'bulb', title: 'Explain something', hint: 'A term or how something works', prompt: 'Explain ' },
   { icon: 'edit', title: 'Help me write', hint: 'An email, a message, or a cover letter', prompt: 'Help me write ' },
-  { icon: 'file', title: 'Look at a file', hint: 'Summarize, check or pull out the key points', prompt: '', attachment: true },
+  { icon: 'file', title: 'Look at a file', hint: 'Summarize or find the key points', prompt: '', attachment: true },
   { icon: 'task', title: 'Make a plan', hint: 'A trip, a study week, or a project', prompt: 'Make a plan for ' },
 ];
 
@@ -39,9 +39,15 @@ export function EmptyChat({ persona, name, projectName, setPrompt, attach }: {
   })) : defaults;
   return <div className="welcome empty-chat">
     <svg className="horizon" viewBox="0 0 320 70" aria-hidden="true">
-      <path d="M4 65 A156 61 0 0 1 316 65" fill="none" stroke="var(--line)" strokeWidth="1.5"/>
-      <circle className="horizon-dot" cx={dot.x} cy={dot.y} r="4"
-        fill={dot.moon ? 'var(--bg)' : 'var(--accent)'} stroke={dot.moon ? 'var(--muted)' : 'none'} strokeWidth="1.5"/>
+      <g fill="none" stroke="currentColor">
+        <path d="M4 65a156 61 0 0 1 312 0M40 65a120 47 0 0 1 240 0"/>
+        <path d="M70 65a90 35 0 0 1 180 0" strokeDasharray="1 4" strokeWidth="2"/>
+        <path d="M0 65h320M40 61v8m60-8v8m120-8v8m60-8v8"/>
+        <path d="M128 65a32 32 0 0 1 64 0z" stroke="var(--accent)" fill="var(--accent-soft)"/>
+        <path d="M137 57h46m-40-7h34m-28-7h22" stroke="var(--accent)"/>
+      </g>
+      <circle className="horizon-dot" cx={dot.x} cy={dot.y} r="5"
+        fill={dot.moon ? 'var(--bg)' : 'var(--accent)'} stroke="var(--accent)" strokeWidth="2"/>
     </svg>
     <h1>{projectName ?? greeting(date, name)}</h1>
     <p>{projectName ? "Chats here use this project's instructions and files." : subline}</p>

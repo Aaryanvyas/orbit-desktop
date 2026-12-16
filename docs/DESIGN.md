@@ -1,0 +1,36 @@
+# Orbit Desktop · Observatory
+
+A graphite desk with a single warm signal. The active thread gets a short
+amber line. On an empty desk a point on the horizon follows local time.
+In Fleet, the same arc belongs to the work. No wallpaper, neon wash,
+stock dashboards or ornamental animation.
+
+## The scale
+
+Set values once in [theme.css](../src/ui/theme.css), never in a panel.
+
+| Role | Token and use |
+| --- | --- |
+| Depth | Night: `--bg` #16181A, `--sidebar` #191B1E, `--surface` #222428. Use `--inset` for a quiet row and `--raised` for the editor. Thin `--rule` lines beat nested cards. |
+| Signal | Sun `--accent` #DDA77F for selection, progress and the main action. Pair `--accent-fill` with `--on-accent`. One accent at a time. Saved appearance choices remap roles, never stack colors. |
+| Meaning | Warm white text, muted support, faint labels. Positive and negative colors only reinforce words. Syntax, diffs, user swatches and attachments retain their own meaning. |
+| Type | Segoe UI Variable Text / Display or the selected face. `--type-*`: label 12, note 13, UI 14, reading 16, title 18, number 24, heading 32. Use sentence case, 400 for body and 600–650 for headings. Tabular digits for changing values. |
+| Space | `--space-1/2/3/4/5/6/8`: 4, 8, 12, 16, 20, 24, 32 px. Pair a close label with its field; leave more room between groups. |
+| Shape | `--radius-small/control/card/panel`: 6, 10, 16, 20 px. Circles for the mark, status dots and send. |
+| Icons | Use [Icon](../src/ui/visuals.tsx) paths on a 24-unit grid with 1.75-unit rounded strokes. Use currentColor. No emoji. Decorative drawings are hidden from speech; icon-only controls have a name and a tooltip. |
+
+## Behavior
+
+- Lead with one next action. Keep the model, destination, safety choices, Stop and any pending decision in view. Put infrequent settings in named disclosures, never behind hover alone.
+- A list can be waiting, empty, ready or unavailable. Announce a wait politely, say what belongs in an empty list and how to start, and offer a concrete recovery on failure. Never turn a failed fetch into a count of zero. For local lists the parent owns loading and errors.
+- Keep focus visible. Let controls wrap, long text break, and dialogs scroll within the window. Preserve keyboard order and usable controls at 150% and 200%. Test forced colors and reduced motion.
+- Use the existing `--easing` and `--motion-*` tokens: tap 100 ms, follow 128 ms, enter 150 ms, panel 200 ms. Only ongoing work repeats (cycle 1200 ms). Reduced motion shows a stable state with a text equivalent.
+
+## Visual review
+
+Build and run the packaged renderer with the isolated demo fixtures. Check
+the dark view at 1280 × 800, the compact and zoomed views, then a saved
+light appearance. Compare the same route before and after. Look for
+duplicate marks, orphaned words, hidden recovery actions, offscreen
+menus and any loss of focus. Never use a signed-in profile, a live pairing
+code or a real conversation for review captures.
