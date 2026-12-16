@@ -16,8 +16,8 @@ beforeEach(async () => {
   folder = join(root, 'app');
   await mkdir(join(folder, 'src'), { recursive: true });
   git('init', '--quiet', '--initial-branch=main');
-  git('config', 'user.name', 'Orbit Test');
-  git('config', 'user.email', 'test@example.com');
+  git('config', 'user.name', 'Orcaonmars');
+  git('config', 'user.email', '338427511+orcaonmars@users.noreply.github.com');
   git('config', 'core.autocrlf', 'false');
   await writeFile(join(folder, 'src', 'kept.ts'), 'export const kept = 1;\n');
   await writeFile(join(folder, 'old.txt'), 'old\n');

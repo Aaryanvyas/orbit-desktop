@@ -59,7 +59,7 @@ describe('Drive screen boundary', () => {
   });
 
   it('hides private-looking names but keeps their numbers so the helper and Orbit agree', () => {
-    const names = ['Password', 'Card number 4111 1111', 'me@example.com', 'https://bank.example', '', '\u200b'];
+    const names = ['Password', 'Card number 4111 1111', '338427511+orcaonmars@users.noreply.github.com', 'https://bank.example', '', '\u200b'];
     const items = [...names.map(label => ({ ...item, label })), { ...item, label: 'Equals' }];
     const reading = new ScreenReader().decode({ ...raw, items, png: '' }, false);
     expect(reading.controls.slice(0, names.length).every(control => control.hidden)).toBe(true);

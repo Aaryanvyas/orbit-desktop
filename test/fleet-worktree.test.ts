@@ -18,8 +18,8 @@ beforeEach(async () => {
   data = await mkdtemp(join(tmpdir(), 'orbit-data-'));
   await mkdir(join(root, 'app'));
   git(root, 'init', '--quiet', '--initial-branch=main');
-  git(root, 'config', 'user.name', 'Orbit Test');
-  git(root, 'config', 'user.email', 'test@example.com');
+  git(root, 'config', 'user.name', 'Orcaonmars');
+  git(root, 'config', 'user.email', '338427511+orcaonmars@users.noreply.github.com');
   git(root, 'config', 'core.autocrlf', 'false');
   await writeFile(join(root, 'app', 'notes.md'), 'committed\n');
   git(root, 'add', '-A');
