@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { AppData, Project } from '../src/shared';
-import { keepsTextKey, nextIndex } from '../src/ui/keyboard';
+import { keepDialogFocus, keepsTextKey, nextIndex } from '../src/ui/keyboard';
 import { Palette } from '../src/ui/palette';
 import { ProjectPage } from '../src/ui/projects';
 import Settings from '../src/ui/settings';
@@ -135,5 +135,33 @@ describe('error and status announcements', () => {
   it('turns off animation for people who ask for reduced motion', () => {
     const css = source('theme.css');
     expect(css).toMatch(/@media \(prefers-reduced-motion: reduce\) \{\s*\*,\*::before,\*::after \{ animation:none!important; transition:none!important;/);
+  });
+});
+
+describe('modal focus boundary', () => {
+  function fixture() {
+    const control = (visible = true) => ({ tabIndex: 0, getClientRects: () => ({ length: visible ? 1 : 0 }),
+      closest: () => null, focus: vi.fn() });
+    const first = control(), middle = control(), last = control(), hidden = control(false);
+    const currentTarget = { querySelector: () => null, querySelectorAll: () => [first, middle, last, hidden] } as unknown as HTMLElement;
+    const send = (target: ReturnType<typeof control>, shiftKey: boolean, key = 'Tab') => {
+      const preventDefault = vi.fn();
+      keepDialogFocus({ key, shiftKey, currentTarget, target: target as unknown as EventTarget, preventDefault });
+      return preventDefault;
+    };
+    return { first, middle, last, hidden, send };
+  }
+  it('wraps Tab and Shift+Tab around visible controls', () => {
+    const { first, last, hidden, send } = fixture();
+    expect(send(last, false)).toHaveBeenCalledOnce();
+    expect(first.focus).toHaveBeenCalledOnce();
+    expect(send(first, true)).toHaveBeenCalledOnce();
+    expect(last.focus).toHaveBeenCalledOnce();
+    expect(hidden.focus).not.toHaveBeenCalled();
+  });
+  it('does not take central Tab or arrow keys away from the browser', () => {
+    const { middle, first, send } = fixture();
+    expect(send(middle, false)).not.toHaveBeenCalled();
+    expect(send(first, true, 'ArrowDown')).not.toHaveBeenCalled();
   });
 });

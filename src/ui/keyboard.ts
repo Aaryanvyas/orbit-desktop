@@ -40,3 +40,19 @@ export function moveFocus(event: KeyboardEvent<HTMLElement>, orientation: ListOr
   event.preventDefault();
   items[next]?.focus();
 }
+
+/** Keep Tab inside a modal without taking arrow keys from text fields or native controls. */
+export function keepDialogFocus(event: { key: string; shiftKey: boolean; currentTarget: HTMLElement;
+  target: EventTarget | null; preventDefault(): void }) {
+  if (event.key !== 'Tab') return;
+  const modal = event.currentTarget.querySelector<HTMLElement>('[aria-modal="true"]') ?? event.currentTarget;
+  const items = [...modal.querySelectorAll<HTMLElement>(
+    'button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), a[href], summary, [tabindex]',
+  )].filter(item => item.tabIndex >= 0 && item.getClientRects().length && !item.closest('[inert]'));
+  if (!items.length) return;
+  const first = items[0], last = items[items.length - 1];
+  if (event.shiftKey ? event.target === first : event.target === last) {
+    event.preventDefault();
+    (event.shiftKey ? last : first).focus();
+  }
+}
