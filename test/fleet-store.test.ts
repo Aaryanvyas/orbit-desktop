@@ -1,10 +1,13 @@
 import { mkdtemp, readdir, readFile, rm, writeFile, mkdir } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { spawnSync } from 'node:child_process';
+import { createRequire } from 'node:module';
+import { dirname, join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FleetTask } from '../src/fleet-types';
 import { FleetStore } from '../src/main/fleet/store';
-import { fingerprintOf } from '../src/main/fleet/keys';
+import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
+import { Fleet } from '../src/main/fleet/fleet';
 
 let dir: string;
 
@@ -60,6 +63,71 @@ describe('fleet store', () => {
     await new FleetStore(dir).saveTask(task({ status: 'queued' }));
     const [kept] = await new FleetStore(dir).loadTasks();
     expect(kept.status).toBe('paused');
+  });
+
+  it('restores the actual on-disk checkpoint taken before execution without replaying the approval', async () => {
+    const store = new FleetStore(dir);
+    const waiting = task({ status: 'needs-attention', workspace: dir, workspaceId: '12:34', autonomy: 'auto', browse: 'allow',
+      approval: { kind: 'edit_file', id: 'review', detail: 'preview', summary: 'Edit', params: {}, requestedAt: 1 } });
+    await store.saveTask(waiting);
+    let writes = Promise.resolve();
+    let count = 0;
+    const options = { pool: new KeyPool(), persist: (record: FleetTask) => writes = writes.then(() => store.saveTask(record)),
+      runTurn: async () => { count++; return { text: 'Done', tokens: 1 }; } };
+    const fleet = new Fleet(options);
+    fleet.load([waiting]);
+    let loaded: FleetTask[] = [];
+    fleet.runApprovedStep(waiting.id, async () => {
+      // A second store sees the precise disk state at the action boundary, with no shutdown flush.
+      loaded = await new FleetStore(dir).loadTasks();
+      return 'Complete';
+    });
+    await fleet.drain();
+    await writes;
+    expect(loaded[0]).toMatchObject({ status: 'needs-attention', autonomy: 'review', browse: 'ask', checkpoint: waiting.checkpoint });
+    expect(loaded[0].approval).toBeUndefined();
+    const restarted = new Fleet(options);
+    restarted.load(loaded);
+    restarted.tick();
+    await restarted.drain();
+    expect(count).toBe(0);
+    expect(restarted.task(waiting.id)?.healthNote).toContain('interrupted');
+    expect((await store.loadTasks())[0].pendingNudge).toContain('Complete');
+  });
+
+  it('does not repeat a step across an actual process exit without cleanup', async () => {
+    const store = new FleetStore(dir);
+    await store.saveTask(task({ status: 'needs-attention', approval: {
+      kind: 'edit_file', id: 'review', detail: 'preview', summary: 'Edit', params: {}, requestedAt: 1,
+    } }));
+    await store.saveTask(task({ id: 'unrelated', provider: 'ollama', status: 'running' }));
+    const runner = join(dirname(createRequire(import.meta.url).resolve('vite-node/package.json')), 'vite-node.mjs');
+    const exit = spawnSync(process.execPath, [runner, join(__dirname, 'fixtures', 'fleet-quit.ts'), dir],
+      { windowsHide: true, timeout: 15_000, stdio: 'ignore' });
+    expect(exit.status).toBe(42);
+    const calls: string[] = [];
+    const restarted = new Fleet({ pool: new KeyPool(), runTurn: async ({ task }) => {
+      calls.push(task.id);
+      return { text: 'STATUS: DONE', tokens: 1 };
+    } });
+    restarted.load(await new FleetStore(dir).loadTasks());
+    restarted.tick();
+    await restarted.drain();
+    expect(calls).toEqual(['unrelated']);
+    expect(restarted.task('task-1')?.status).toBe('needs-attention');
+    expect(restarted.task('task-1')?.approval).toBeUndefined();
+    expect(await readFile(join(dir, 'receipt.txt'), 'utf8')).toBe('once');
+  }, 20_000);
+
+  it('handles older automatic tasks conservatively while fresh provider-only checkpoints can restart', async () => {
+    const store = new FleetStore(dir);
+    const automatic = task({ status: 'running', workspace: dir, workspaceId: '12:34', autonomy: 'auto' });
+    await store.saveTask(automatic);
+    expect((await store.loadTasks())[0]).toMatchObject({ status: 'needs-attention', autonomy: 'review' });
+    await store.saveTask({ ...automatic, effectInFlight: false });
+    expect((await store.loadTasks())[0]).toMatchObject({ status: 'queued', autonomy: 'auto' });
+    await store.saveTask(task({ status: 'running', healthNote: 'Running the approved step.' }));
+    expect((await store.loadTasks())[0].status).toBe('needs-attention');
   });
 
   it('skips damaged files and keeps the rest of the fleet', async () => {

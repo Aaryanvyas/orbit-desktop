@@ -2,6 +2,14 @@
 
 ## Fleet and continuity
 
+### Recover after interruption
+
+Fleet writes a checkpoint before an approved step, automatic edit or automatic
+page open. When the outcome is uncertain, inspect the result before Resume.
+Automatic file and page permissions fall back to review. A request waiting only
+for a provider can still continue from its checkpoint. Test with a disposable
+folder: end the app mid-step, reopen, and confirm no pending action repeats.
+
 ### Keep tasks independent
 
 A review only starts when a Fleet slot is free. If all slots are busy, the

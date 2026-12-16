@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isKeylessProvider, presets, type KeylessProviderKind, type ProviderKind } from '../../shared';
 import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
-import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
+import { assess, extractCheckpoint, interruptionNote, interruptionNudge, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
 import { friendlyError } from '../../friendly-error';
 
@@ -15,6 +15,8 @@ export interface TurnRequest {
   signal: AbortSignal;
   /** Call when any output arrives, so the monitor knows the request is alive. */
   onProgress: () => void;
+  /** Write a recovery marker before entering an automatic side effect. */
+  beforeEffect: () => Promise<void>;
 }
 
 export interface TurnResult extends TurnOutcome {
@@ -403,6 +405,7 @@ export class Fleet {
 
   #start(task: FleetTask, source: Lease | KeylessProviderKind, now: number) {
     task.status = 'running';
+    task.effectInFlight = false;
     task.retryAt = undefined;
     task.lastActivity = now;
     task.healthNote = '';
@@ -432,6 +435,7 @@ export class Fleet {
         history: history(task, sent),
         signal,
         onProgress: () => { task.lastActivity = this.#clock(); },
+        beforeEffect: () => this.#beforeEffect(task, controller),
       });
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
@@ -455,8 +459,12 @@ export class Fleet {
       this.#completeTurn(task, sent, keyLabel, result);
       this.#applyOutcome(task, result);
     } catch (error) {
-      this.#handleFailure(task, lease, nudge, keyLabel, controller, error);
+      if (task.effectInFlight) {
+        this.#pool.settle(lease, { kind: 'released' });
+        this.#interruptEffect(task);
+      } else this.#handleFailure(task, lease, nudge, keyLabel, controller, error);
     } finally {
+      delete task.effectInFlight;
       this.#save(task);
     }
   }
@@ -492,6 +500,38 @@ export class Fleet {
     return this.require(id).approval;
   }
 
+  /** A crash after this write can never be mistaken for a safe provider retry. */
+  async #beforeEffect(task: FleetTask, controller: AbortController) {
+    controller.signal.throwIfAborted();
+    task.effectInFlight = true;
+    task.updatedAt = this.#clock();
+    try {
+      await this.#persist(structuredClone(task));
+    } catch (error) {
+      delete task.effectInFlight;
+      if (task.status === 'running') {
+        task.status = 'needs-attention';
+        task.healthNote = 'Orbit could not save the checkpoint. The step did not run.';
+        controller.abort(new PauseError('checkpoint'));
+      }
+      this.#onError(error);
+      throw new PauseError('checkpoint');
+    }
+    controller.signal.throwIfAborted();
+  }
+
+  #interruptEffect(task: FleetTask) {
+    delete task.effectInFlight;
+    task.autonomy = 'review';
+    if (task.browse) task.browse = 'ask';
+    if (task.status === 'running') {
+      task.status = 'needs-attention';
+      task.health = 'stalled';
+    }
+    task.pendingNudge = interruptionNudge;
+    if (task.status !== 'stopped') task.healthNote = interruptionNote;
+  }
+
   /** An approved step has no key lease. Stop, removal and shutdown still own its lifetime. */
   runApprovedStep(id: string, execute: (signal: AbortSignal) => Promise<string>) {
     const task = this.require(id);
@@ -503,26 +543,25 @@ export class Fleet {
     task.lastActivity = this.#clock();
     const controller = new AbortController();
     this.#controllers.set(id, controller);
-    const flight = Promise.resolve().then(() => {
+    task.health = 'healthy';
+    task.healthNote = 'Running the approved step.';
+    const flight = this.#beforeEffect(task, controller).then(() => {
       controller.signal.throwIfAborted();
       return execute(controller.signal);
-    }).catch(error => 'That step could not be completed: ' +
-      (error instanceof Error ? error.message.slice(0, 500) : 'unknown error.')).then(result => {
-      if (controller.signal.reason instanceof StallError) {
-        task.status = 'needs-attention';
-        task.health = 'stalled';
-        task.healthNote = 'The approved step timed out. Check the workspace before resuming.';
-        this.#save(task);
-      } else if (!controller.signal.aborted) this.continueWith(id, result);
+    }).then(result => {
+      controller.signal.throwIfAborted();
+      delete task.effectInFlight;
+      this.continueWith(id, result);
+    }).catch(() => {
+      // A failed operation might already have changed the folder or page.
+      if (task.effectInFlight) this.#interruptEffect(task);
+      this.#save(task);
     }).finally(() => {
       this.#controllers.delete(id);
       this.#flights.delete(id);
       this.#notify();
     });
     this.#flights.set(id, flight);
-    task.health = 'healthy';
-    task.healthNote = 'Running the approved step.';
-    this.#save(task);
     this.#notify();
   }
 

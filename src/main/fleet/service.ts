@@ -454,7 +454,8 @@ export class FleetService {
       () => request.onProgress(), system, tools, () => request.onProgress());
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
-    const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal, browser });
+    const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal, browser,
+      beforeEffect: request.beforeEffect });
     return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
   }
 

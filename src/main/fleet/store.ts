@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
 import { fleetLimits, steerLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
 import type { PoolRecord } from './keys';
+import { interruptionNote, interruptionNudge } from './monitor';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
 const healthValues: FleetHealth[] = ['healthy', 'stalled', 'drifting', 'looping', 'finished'];
@@ -173,14 +174,17 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
   if (typeof task.id !== 'string' || !idPattern.test(task.id)) return undefined;
   if (!providerValues.includes(task.provider as ProviderKind | 'any')) return undefined;
   const status = taskStatuses.includes(task.status as FleetTaskStatus) ? task.status as FleetTaskStatus : 'paused';
-  // A task that was running when Orbit closed continues on the next launch from its checkpoint.
-  // Tasks that were only queued or waiting for a key stay paused, so the owner decides when they start.
-  const approval = status === 'done' || status === 'stopped' ? undefined : sanitizeApproval(task.approval);
-  const question = !approval && status !== 'done' && status !== 'stopped' ? text(task.question, 2000) : '';
+  // Only safe provider requests can resume automatically. Outstanding reviews stay pending.
+  // Older records have no phase. Do not guess whether an automatic or approved step ran.
+  const uncertain = task.effectInFlight === true || (task.effectInFlight !== false && !task.approval && !task.question && status === 'running' &&
+    (task.healthNote === 'Running the approved step.' || task.autonomy === 'auto' || task.browse === 'allow'));
+  const canWait = !uncertain && status !== 'done' && status !== 'stopped';
+  const approval = canWait ? sanitizeApproval(task.approval) : undefined;
+  const question = !approval && canWait ? text(task.question, 2000) : '';
   const waiting = Boolean(approval || question.trim());
-  const resumes = !waiting && status === 'running';
+  const resumes = !uncertain && !waiting && status === 'running';
   const interrupted = !waiting && (status === 'queued' || status === 'waiting-key');
-  const note = resumes
+  const note = uncertain && status !== 'stopped' ? interruptionNote : resumes
     ? 'Orbit closed while this task was running. Continuing from its checkpoint.'
     : interrupted ? 'Paused when Orbit closed. Resume to continue.' : undefined;
   return {
@@ -192,13 +196,13 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     ...(typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? { workspaceId: task.workspaceId } : {}),
     ...(typeof task.workspace === 'string' && task.workspace ? { workspace: text(task.workspace, 1024) } : {}),
     ...(typeof task.workspace === 'string' && task.workspace && worktreeOf(task.worktree) ? { worktree: worktreeOf(task.worktree) } : {}),
-    autonomy: task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
-    ...(task.browse === 'ask' || task.browse === 'allow' ? { browse: task.browse } : {}),
+    autonomy: !uncertain && task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
+    ...(task.browse === 'ask' || task.browse === 'allow' ? { browse: uncertain ? 'ask' as const : task.browse } : {}),
     ...(approval ? { approval } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
     ...(count(task.turnGrant) > 0 ? { turnGrant: Math.min(count(task.turnGrant), 200) } : {}),
     ...budgetOf(task),
-    status: waiting ? 'needs-attention' : resumes ? 'queued' : interrupted ? 'paused' : status,
+    status: waiting || (uncertain && status !== 'stopped') ? 'needs-attention' : resumes ? 'queued' : interrupted ? 'paused' : status,
     health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',
     healthNote: note ?? text(task.healthNote, 300),
     checkpoint: text(task.checkpoint, 4000),
@@ -206,7 +210,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     interventions: count(task.interventions),
     stalls: count(task.stalls),
     consecutiveErrors: count(task.consecutiveErrors),
-    pendingNudge: text(task.pendingNudge, 8200),
+    pendingNudge: uncertain ? interruptionNudge : text(task.pendingNudge, 8200),
     ...notes(task.guidance, steerLimits.pending, 'guidance'),
     ...notes(task.steered, steerLimits.kept, 'steered'),
     ...(question.trim() ? { question, questionRevision: typeof task.questionRevision === 'string' &&

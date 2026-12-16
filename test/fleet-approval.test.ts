@@ -103,18 +103,71 @@ describe('fleet approvals and tool results', () => {
     const { fleet } = setup();
     const task = fleet.create({ goal: 'Check notes', provider: 'openai', model: 'm' });
     task.approval = approval;
-    let active: AbortSignal | undefined;
-    fleet.runApprovedStep(task.id, signal => new Promise(resolve => {
-      active = signal;
-      signal.addEventListener('abort', () => resolve('late result'));
-    }));
-    await Promise.resolve();
-    expect(active?.aborted).toBe(false);
+    const entered = new Promise<AbortSignal>(ready => {
+      fleet.runApprovedStep(task.id, signal => new Promise(resolve => {
+        ready(signal);
+        signal.addEventListener('abort', () => resolve('late result'));
+      }));
+    });
+    const active = await entered;
+    expect(active.aborted).toBe(false);
     expect(() => fleet.resume(task.id)).toThrow();
     await fleet[action](task.id);
     await fleet.drain();
     expect(active?.aborted).toBe(true);
     expect(fleet.task(task.id)?.status).toBe(action === 'remove' ? undefined : action === 'dispose' ? 'paused' : 'stopped');
+  });
+
+  it('does not begin an approved step when its checkpoint cannot be saved', async () => {
+    const fleet = new Fleet({ pool: new KeyPool(), runTurn: async () => ({ text: 'Done', tokens: 1 }),
+      persist: async task => { if (task.effectInFlight) throw new Error('No space'); } });
+    const task = fleet.create({ goal: 'Review', provider: 'ollama', model: 'm' });
+    task.approval = approval;
+    let ran = false;
+    fleet.runApprovedStep(task.id, async () => { ran = true; return 'done'; });
+    await fleet.drain();
+    expect(ran).toBe(false);
+    expect(task).toMatchObject({ status: 'needs-attention', healthNote: expect.stringContaining('did not run') });
+    expect(task.approval).toBeUndefined();
+    expect(fleet.snapshot().totals.running).toBe(0);
+  });
+
+  it('waits for review when an approved operation exits before confirming its result', async () => {
+    const { fleet } = setup();
+    const task = fleet.create({ goal: 'Review', provider: 'ollama', model: 'm', autonomy: 'auto' });
+    task.approval = approval;
+    let calls = 0;
+    fleet.runApprovedStep(task.id, async () => { calls++; throw new Error('No receipt'); });
+    await fleet.drain();
+    fleet.tick();
+    expect(calls).toBe(1);
+    expect(task).toMatchObject({ status: 'needs-attention', autonomy: 'review' });
+    expect(task.approval).toBeUndefined();
+    expect(task.healthNote).toContain('interrupted');
+    expect(task.pendingNudge).not.toContain('No receipt');
+  });
+
+  it('never retries a stalled action automatically and restores review for the next step', async () => {
+    let now = 1;
+    let entered!: () => void;
+    const ready = new Promise<void>(resolve => { entered = resolve; });
+    const fleet = new Fleet({ pool: new KeyPool(), clock: () => now, stallMs: 10,
+      runTurn: async ({ beforeEffect, signal }) => {
+        await beforeEffect();
+        entered();
+        return new Promise((_resolve, reject) => signal.addEventListener('abort', () => reject(signal.reason)));
+      } });
+    const task = fleet.create({ goal: 'Review', provider: 'ollama', model: 'm', autonomy: 'auto', browse: 'allow' });
+    fleet.tick();
+    await ready;
+    now += 100;
+    fleet.tick();
+    await fleet.drain();
+    now += 600_000;
+    fleet.tick();
+    expect(task).toMatchObject({ status: 'needs-attention', autonomy: 'review', browse: 'ask' });
+    expect(task.healthNote).toContain('interrupted');
+    expect(task.retryAt).toBeUndefined();
   });
 
   it('notifies once on completion and never when checking finished tasks', async () => {

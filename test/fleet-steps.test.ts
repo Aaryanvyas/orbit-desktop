@@ -67,6 +67,14 @@ describe('fleet steps', () => {
     expect(await readFile(join(root, 'notes.md'), 'utf8')).toBe('new text here\n');
   });
 
+  it('guards automatic writes even when Stop arrives during checkpoint storage', async () => {
+    const controller = new AbortController();
+    const text = block('edit_file', { path: 'notes.md', find: 'old text', replace: 'new text' });
+    await runStep({ task: taskFor('auto'), text, userData, signal: controller.signal,
+      beforeEffect: async () => controller.abort() });
+    expect(await readFile(join(root, 'notes.md'), 'utf8')).toBe('old text here\n');
+  });
+
   it('runs an approved change later, from the saved request', async () => {
     const task = taskFor('review');
     const outcome = await step(task, block('write_file', { path: 'report.md', text: '# Findings\n' }));
