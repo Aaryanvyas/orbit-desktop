@@ -23,11 +23,15 @@ function byteStream(value: string) {
 }
 it.each([
   ['lmstudio', '', true],
+  ['openai', '', true],
   ['custom', 'http://127.0.0.1:1234/v1/', true],
   ['custom', 'http://127.0.0.1:1234/other', false],
   ['custom', 'https://example.test/v1', false],
-  ['ollama', '', false],
-] as const)('requests stream usage only at the LM Studio endpoint (%s %s)', async (kind, url, enabled) => {
+  ['google', '', true],
+  ['anthropic', '', true],
+  ['ollama', '', true],
+  ['openrouter', '', false],
+] as const)('requests stream usage only at known compatible endpoints (%s %s)', async (kind, url, enabled) => {
   const connection: Connection = { id: 'local', kind, name: 'Test', url, model: 'local' };
   const send = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_, init) => {
     const body = JSON.parse(String(init?.body));

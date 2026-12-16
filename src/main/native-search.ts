@@ -71,7 +71,7 @@ export function nativeSearchHeaders(kind: NativeKind, key: string | undefined): 
   return kind === 'anthropic' ? { 'x-api-key': key, 'anthropic-version': '2023-06-01' } : { 'x-goog-api-key': key };
 }
 
-type Sink = { text: (text: string) => void; thinking: (text: string) => void; source: (url: unknown, title: unknown) => void; tokens: (count: number, part: 'input' | 'output' | 'total') => void; end: () => void };
+type Sink = { text: (text: string) => void; thinking: (text: string) => void; source: (url: unknown, title: unknown) => void; usage: (value: unknown) => void; end: () => void };
 type Event = Record<string, unknown> | undefined;
 const object = (value: unknown) => value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : undefined;
 const list = (value: unknown) => Array.isArray(value) ? value.slice(0, 100) : [];
@@ -84,8 +84,7 @@ export function anthropicEvent(data: Event, sink: Sink, fallback: (url: unknown,
   const type = data?.type;
   if (type === 'error') throw new Error('The server reported an error during streaming.');
   if (type === 'message_start') {
-    const usage = object(object(data?.message)?.usage);
-    if (typeof usage?.input_tokens === 'number') sink.tokens(usage.input_tokens, 'input');
+    sink.usage(object(data?.message)?.usage);
   }
   if (type === 'content_block_start') {
     const block = object(data?.content_block);
@@ -101,8 +100,7 @@ export function anthropicEvent(data: Event, sink: Sink, fallback: (url: unknown,
     }
   }
   if (type === 'message_delta') {
-    const usage = object(data?.usage);
-    if (typeof usage?.output_tokens === 'number') sink.tokens(usage.output_tokens, 'output');
+    sink.usage(data?.usage);
     if (object(data?.delta)?.stop_reason === 'refusal') throw new Error('Anthropic declined to answer this request.');
   }
   if (type === 'message_stop') sink.end();
@@ -122,8 +120,7 @@ export function geminiEvent(data: Event, sink: Sink) {
     const web = object(object(chunk)?.web);
     sink.source(web?.uri, web?.title);
   }
-  const total = object(data?.usageMetadata)?.totalTokenCount;
-  if (typeof total === 'number') sink.tokens(total, 'total');
+  sink.usage(data?.usageMetadata);
   if (typeof candidate?.finishReason === 'string') {
     if (['SAFETY', 'PROHIBITED_CONTENT', 'BLOCKLIST', 'SPII'].includes(candidate.finishReason)) throw new Error('Gemini declined to answer this request.');
     sink.end();

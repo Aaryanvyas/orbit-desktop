@@ -3,6 +3,8 @@ import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
 import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
 import { reachErrorMessage, replyCutOffMessage, statusMessage } from '../friendly-error';
+import { UsageMeter } from './usage-meter';
+import type { ReplyUsage } from '../shared';
 import { addSource, reportSources, type ReportSources } from './search-sources';
 import { presets, requiresWebSearch, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
@@ -175,14 +177,13 @@ export async function sendSetupTest(connection: Connection, key?: string): Promi
 }
 
 export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources) {
+  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources, meter = new UsageMeter()) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const calls = new Map<number, ToolCall>();
   let buffer = '';
   let content = '';
   let thinking = '';
-  let tokens: number | undefined;
   let finished = false;
   let terminalPacket = false;
   const sources = new Map<string, string>();
@@ -210,7 +211,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     let data: Packet;
     try { data = JSON.parse(value) as Packet; } catch { throw new Error('The server sent an invalid streaming response.'); }
     if (!data || typeof data !== 'object' || data.error) throw new Error('The server reported an error during streaming.');
-    if (Number.isSafeInteger(data.usage?.total_tokens)) tokens = data.usage?.total_tokens;
+    if (data.usage) meter.read(data.usage);
     const choice = data.choices?.[0];
     if (typeof choice?.finish_reason === 'string' && choice.finish_reason) terminalPacket = true;
     const delta = choice?.delta;
@@ -256,20 +257,20 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     content += list;
     onDelta(list);
   }
-  return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens };
+  return { content, ...(thinking ? { thinking } : {}), calls: [...calls.entries()].sort(([a], [b]) => a - b).map(([, call]) => call), tokens: meter.snapshot().total };
 }
 
 /** Reads a searched reply from Anthropic's or Gemini's own API, with the cited pages listed after it. */
 export async function consumeNativeStream(kind: NativeKind, body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, report?: ReportSources) {
-  let content = '', thinking = '', ended = false, input = 0, output = 0, total: number | undefined;
+  onThinking: (text: string) => void = () => {}, report?: ReportSources, meter = new UsageMeter(kind)) {
+  let content = '', thinking = '', ended = false;
   const sources = new Map<string, string>(), found = new Map<string, string>();
   const add = (into: Map<string, string>) => (url: unknown, title: unknown) => addSource(into, url, title);
   const sink = {
     text: (text: string) => { content += text; check(); onDelta(text); },
     thinking: (text: string) => { thinking += text; check(); onThinking(text); },
     source: add(sources),
-    tokens: (count: number, part: 'input' | 'output' | 'total') => { if (part === 'input') input = count; else if (part === 'output') output = count; else total = count; },
+    usage: (value: unknown) => meter.read(value),
     end: () => { ended = true; },
   };
   function check() { if (content.length + thinking.length > 1_000_000) throw new Error('The streamed reply exceeded the size limit.'); }
@@ -286,8 +287,7 @@ export async function consumeNativeStream(kind: NativeKind, body: ReadableStream
     content += listed;
     onDelta(listed);
   }
-  const tokens = total ?? (input + output || undefined);
-  return { content, ...(thinking ? { thinking } : {}), calls: [] as ToolCall[], tokens };
+  return { content, ...(thinking ? { thinking } : {}), calls: [] as ToolCall[], tokens: meter.snapshot().total };
 }
 
 /** The web pages a searched reply cited, as a Markdown list after the reply. */
@@ -318,7 +318,7 @@ export function reasoning(connection: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void }) {
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
   if (!connection.webSearch && requiresWebSearch(connection.kind, connection.model)) {
     throw new Error('This model always searches the web. Turn on web search or choose a different model.');
@@ -365,7 +365,11 @@ export async function streamChat(connection: Connection, key: string | undefined
   const search = webSearchFields(connection);
   const native = usesNativeSearch(connection) ? connection.kind : undefined;
   try {
-    if (connection.kind === 'codex') return await streamCodex(connection.model, turns, signal, progress(onDelta), system, tools);
+    if (connection.kind === 'codex') {
+      const plan = await streamCodex(connection.model, turns, signal, progress(onDelta), system, tools);
+      wait?.usage?.({ total: plan.tokens });
+      return plan;
+    }
     const response = native
       ? await requestAt(nativeSearchUrl(native, providerUrl(connection.kind, connection.url), connection.model), key, signal,
         native === 'anthropic' ? anthropicBody(connection, nativeTurns(visible, content), system) : geminiBody(nativeTurns(visible, content), system),
@@ -373,7 +377,9 @@ export async function streamChat(connection: Connection, key: string | undefined
       : await request(connection, 'chat/completions', key, signal, {
         model: connection.model, stream: true, ...reasoning(connection), ...search,
         // Fleet can reach the same LM Studio endpoint through a custom connection.
-        ...(providerUrl(connection.kind, connection.url) === presets.lmstudio.url ? { stream_options: { include_usage: true } } : {}),
+        ...(['openai', 'google', 'anthropic', 'ollama'].includes(connection.kind)
+          || providerUrl(connection.kind, connection.url) === presets.lmstudio.url
+          ? { stream_options: { include_usage: true } } : {}),
         messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
         // A search can never run a task tool, even through a general model gateway.
         ...(tools?.length && !connection.webSearch ? { tools } : {}),
@@ -383,8 +389,10 @@ export async function streamChat(connection: Connection, key: string | undefined
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
     try {
-      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources)
-        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources);
+      const meter = new UsageMeter(native);
+      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter)
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter);
+      wait?.usage?.(meter.snapshot(connection));
       return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
     } catch (error) {
       if (signal.aborted) {

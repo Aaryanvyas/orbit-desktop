@@ -21,10 +21,10 @@ export const summaryTurnId = 'orbit-summary';
 
 /** Messages the model still sees after a summary: the summary, then everything after the cut. */
 export function contextTurns(messages: readonly Message[], summary?: TaskSummary): Message[] {
-  if (!summary) return [...messages];
-  const cut = messages.findIndex(message => message.id === summary.upTo);
-  if (cut < 0) return [...messages];
-  const rest = messages.slice(cut + 1);
+  // Exclude passive cards before estimating tokens or taking the last 48 provider turns.
+  const cut = summary ? messages.findIndex(message => message.id === summary.upTo) : -1;
+  if (!summary || cut < 0) return messages.filter(message => !message.displayOnly);
+  const rest = messages.slice(cut + 1).filter(message => !message.displayOnly);
   while (rest[0]?.role === 'tool') rest.shift();
   return [{ id: summaryTurnId, role: 'user', status: 'done',
     text: 'Summary of the earlier part of this task, written by Orbit to save context:\n\n' + summary.text }, ...rest];
@@ -36,11 +36,15 @@ export function contextTurns(messages: readonly Message[], summary?: TaskSummary
  */
 export function compactionCut(messages: readonly Message[], summary?: TaskSummary, keep = 6) {
   const start = summary ? messages.findIndex(message => message.id === summary.upTo) + 1 : 0;
-  let end = messages.length - keep;
+  // Reserve the latest real turns, but return indices in the unchanged transcript.
+  const turns: number[] = [];
+  for (let i = start; i < messages.length; i++) if (!messages[i].displayOnly) turns.push(i);
+  let count = turns.length - keep;
   // Never cut between a tool request and its result.
-  while (end > start && messages[end]?.role === 'tool') end--;
-  if (end - start < 4) return undefined;
-  return { from: start, to: end, upTo: messages[end - 1].id };
+  while (count > 0 && messages[turns[count]]?.role === 'tool') count--;
+  if (count < 4) return undefined;
+  const last = turns[count - 1];
+  return { from: start, to: last + 1, upTo: messages[last].id };
 }
 
 export function transcriptForSummary(messages: readonly Message[], previous?: TaskSummary, limit = 120_000) {
