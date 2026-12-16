@@ -167,6 +167,8 @@ export const defaultContinuity: ContinuitySettings = { autoContinue: true, stall
 
 export interface Message {
   id: string;
+  /** Context from another session, not a proposal to act in this one. */
+  inherited?: boolean;
   role: 'user' | 'assistant' | 'tool';
   text: string;
   attachments?: Attachment[];
@@ -437,6 +439,7 @@ export interface Orbit {
   preferences(id: string, value: import('./preferences').Options): Promise<Reply<Thread>>;
   externalPolicy(key: string, permission: import('./preferences').Permission): Promise<Reply<void>>;
   fork(id: string): Promise<Reply<Thread>>;
+  branch(id: string, title: string): Promise<Reply<Thread>>;
   aside(id: string, question: string): Promise<Reply<string>>;
   command(id: string, source: string): Promise<Reply<Thread>>;
   fleetAnswer(id: string, answer: string): Promise<Reply<void>>;
@@ -503,7 +506,7 @@ export function currentPlan(thread: Thread): string | undefined {
   let end = messages.length - 1;
   while (messages[end]?.displayOnly) end--;
   const complete = (message?: Message) => message?.role === 'assistant' && message.status === 'done'
-    && !message.pausedAtLimit && !message.budgetReached && !message.displayOnly && !message.toolCalls?.length;
+    && !message.inherited && !message.pausedAtLimit && !message.budgetReached && !message.displayOnly && !message.toolCalls?.length;
   if (!complete(messages[end])) return;
   let start = end;
   while (messages[start].continuation && complete(messages[start - 1])) start--;
