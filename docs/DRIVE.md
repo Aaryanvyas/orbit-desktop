@@ -84,6 +84,24 @@ includes any model wait; native execution is not a measure of when the app's pix
 Sessions that stop before a native acknowledgment may not have review or execution timings.
 These are in-memory durations only, not saved logs or a record of window content.
 
+### Notes for one app
+
+In Drive Settings, save a short, non-sensitive preference for the app's exact program filename.
+For example, write “Prefer the Home tab” for an editor that has one. Choose **Share the matching
+app note for this request** before a run if you want the selected model to see it. Orbit
+shares only the matched program's note, only when it needs a model, and resets the choice
+after you start. Notes never change approvals and cannot be used by a phone, a task, or a
+one-time screen question. Edit or remove the note from Settings.
+
+### Reuse a dry-run draft
+
+In **Saved dry runs**, give your short request a name and choose **Save current request**.
+Do not save private details. Load it any time as a fresh Dry-run with images off. Orbit
+doesn't save past screen contents, coordinates, recorded steps or approvals in a draft.
+Check the app behind Orbit and press Start to preview it. Model-free phrases include
+“zoom in” or “next tab” for an exactly named visible button, and “scroll down a little”.
+These phrases still ask when acting.
+
 ### From a task
 
 Turn on **Let tasks use Drive** in the same Settings page. An Act task can then call `drive_app` with a

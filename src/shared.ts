@@ -320,6 +320,8 @@ export interface AppData {
   /** Apps Drive may use from Settings and from tasks. Shells, sign-in prompts and password managers are always refused. */
   driveApps?: import('./drive-types').DriveApps;
   driveLauncher?: import('./drive-types').DriveLauncherOptions;
+  driveAppNotes?: import('./drive-types').DriveAppNote[];
+  driveDrafts?: import('./drive-types').DriveDraft[];
   /** Let tasks in Act offer the model drive_app, which controls the app behind Orbit after each approval. Windows only, off by default. */
   driveTasks?: boolean;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
@@ -372,6 +374,8 @@ export interface Orbit {
     options: import('./drive-types').DriveLauncherOptions; notice: string;
   }>>;
   onDriveSettings(listener: () => void): () => void;
+  driveAppNotes(value: import('./drive-types').DriveAppNote[]): Promise<Reply<import('./drive-types').DriveAppNote[]>>;
+  driveDrafts(value: import('./drive-types').DriveDraft[]): Promise<Reply<import('./drive-types').DriveDraft[]>>;
   driveVoice(action: 'hold' | 'release' | 'discard' | 'use' | 'send', options?: import('./drive-types').DriveVoiceOptions): Promise<Reply<string>>;
   driveSpeechLanguages(): Promise<Reply<string[]>>;
   showHistoryFile(): Promise<Reply<void>>;

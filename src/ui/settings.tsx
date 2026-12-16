@@ -228,7 +228,9 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       </section>
       <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}
         apps={data.driveApps} onApps={driveApps => update({ ...data, driveApps })}
+        notes={data.driveAppNotes} onNotes={driveAppNotes => update({ ...data, driveAppNotes })}
         tasks={data.driveTasks} onTasks={driveTasks => update({ ...data, driveTasks })}
+        drafts={data.driveDrafts} onDrafts={driveDrafts => update({ ...data, driveDrafts })}
         launcherOptions={data.driveLauncher} onLauncher={driveLauncher => update({ ...data, driveLauncher })}/>
       <section className="setting-card" role="group" aria-labelledby="settings-approvals">
         <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Choose which edits can proceed in Task controls. Commands always wait for approval.</p></div></div>

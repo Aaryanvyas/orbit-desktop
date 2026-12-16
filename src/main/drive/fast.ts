@@ -35,8 +35,19 @@ function scrollTarget(reading: Reading): Control | undefined {
  * The action for a request Drive can do without asking the model, or undefined. A fast command is a
  * single step, so after it has run the answer is done.
  */
-export function fastAction(goal: string, reading: Reading, completed: readonly Action[]): Action | undefined {
-  const text = goal.trim().replace(/[.!]+$/, '');
+const fixedPhrases: Record<string, string> = {
+  'next tab': 'Click next tab button',
+  'previous tab': 'Click previous tab button',
+  'zoom in': 'Click zoom in button',
+  'zoom out': 'Click zoom out button',
+  'show more': 'Click show more button',
+  'scroll down a little': 'Scroll down 1',
+  'scroll up a little': 'Scroll up 1',
+};
+
+export function fastAction(goal: string, reading: Reading, completed: readonly Action[], phrases = true): Action | undefined {
+  const plain = goal.trim().replace(/[.!]+$/, '');
+  const text = phrases && Object.hasOwn(fixedPhrases, plain.toLowerCase()) ? fixedPhrases[plain.toLowerCase()] : plain;
   let action: Action | undefined;
   const scroll = /^scroll (up|down)(?: (\d))?$/i.exec(text);
   const back = /^(?:go )?back$/i.test(text);

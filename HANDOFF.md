@@ -214,6 +214,14 @@ The last Drive Settings run exposes aggregate, in-memory phase timings. Planning
 provider wait; native action time is not a visual result metric. These timings are not logged
 and include no control names, prompt or screen data.
 
+App notes are local opt-in preferences. Test a note with its exact program filename and then
+with a different window or connection; the other window or new destination should not receive it.
+No note can change Drive policy or task approvals.
+
+Saved dry runs store only a request the owner chose to save. Loading a draft resets to
+Dry-run without images or past approval. Check that it does nothing until Start. Short
+exact navigation phrases do not add new automatic approval paths.
+
 ### Freefall parity
 
 [The feature inventory](docs/DRIVE.md#freefall-parity) pins the upstream revision and separates

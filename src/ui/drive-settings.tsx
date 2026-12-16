@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import type { DriveApps, DriveLauncherOptions, DriveRequest, DriveSetup, DriveTiming } from '../drive-types';
+import type { DriveAppNote, DriveApps, DriveDraft, DriveLauncherOptions, DriveRequest, DriveSetup, DriveTiming } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
@@ -7,6 +7,8 @@ import { DriveDemoPanel } from './drive-demo';
 import { DriveSetupPanel } from './drive-setup';
 import { DriveLauncherPanel } from './drive-launcher';
 import { DriveTimingPanel } from './drive-timing';
+import { DriveNotesEditor } from './drive-notes';
+import { DriveDraftsPanel } from './drive-drafts';
 
 const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
 
@@ -35,8 +37,10 @@ export function DriveAppLists({ apps, onSaved }: { apps?: DriveApps; onSaved: (a
   </div>;
 }
 
-export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launcherOptions, onLauncher }: { connection?: Connection; apps?: DriveApps;
+export function DriveSettings({ connection, apps, onApps, tasks, onTasks, notes, onNotes, drafts, onDrafts, launcherOptions, onLauncher }: { connection?: Connection; apps?: DriveApps;
   onApps: (apps: DriveApps) => void; tasks?: boolean; onTasks?: (value: boolean) => void;
+  notes?: DriveAppNote[]; onNotes?: (notes: DriveAppNote[]) => void;
+  drafts?: DriveDraft[]; onDrafts?: (values: DriveDraft[]) => void;
   launcherOptions?: DriveLauncherOptions; onLauncher?: (value: DriveLauncherOptions) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -45,6 +49,9 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
   const [mode, setMode] = useState<DriveRequest['mode']>('dry');
   const [vision, setVision] = useState(false);
   const [speakGuide, setSpeakGuide] = useState(false);
+  const [noteConsent, setNoteConsent] = useState('');
+  const notesScope = JSON.stringify([connection?.id, connection?.kind, connection?.model, connection?.url, notes]);
+  const useNotes = noteConsent === notesScope;
   const [goal, setGoal] = useState('');
   const [speaking, setSpeaking] = useState(false);
   const [setup, setSetup] = useState<{ value: DriveSetup; revision: string }>();
@@ -58,9 +65,10 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
     setEnabled(result.ok && value);
     setNotice(result.ok ? '' : result.error);
     setMode('dry');
-    setGoal('');
+    if (!value) setGoal('');
     setVision(false);
     setSpeakGuide(false);
+    setNoteConsent('');
     setSpeaking(false);
   }
 
@@ -70,7 +78,8 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
     setNotice('Screen session active. Move to pause or press Esc twice to stop.');
     try {
       setSpeakGuide(false);
-      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision: mode === 'semantic' ? false : vision, ...(mode === 'guide' && speakGuide && { speakGuide: true }) });
+      setNoteConsent('');
+      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision: mode === 'semantic' ? false : vision, ...(mode !== 'semantic' && useNotes && { useNotes: true }), ...(mode === 'guide' && speakGuide && { speakGuide: true }) });
       setNotice(result.ok ? result.value : result.error);
       if (result.ok) {
         const elapsed = await window.orbit.driveTiming();
@@ -86,7 +95,16 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
     <DriveDemoPanel/>
     <DriveSetupPanel revision={connectionRevision} onChange={(value, revision) => setSetup({ value, revision })}/>
     <DriveLauncherPanel value={launcherOptions} onSaved={onLauncher}/>
+    <DriveDraftsPanel values={drafts} draft={goal} busy={busy || speaking} onSaved={onDrafts} onLoad={text => {
+      setMode('dry');
+      setVision(false);
+      setSpeakGuide(false);
+      setNoteConsent('');
+      setGoal(text);
+      setNotice('Loaded as a dry run. Review the request before starting.');
+    }}/>
     <DriveAppLists apps={apps} onSaved={onApps}/>
+    <DriveNotesEditor notes={notes} onSaved={onNotes}/>
     <label className="checkbox"><input type="checkbox" checked={Boolean(tasks)} aria-describedby="drive-tasks-note" onChange={event => {
       const value = event.target.checked;
       void window.orbit.driveTasks(value).then(result => result.ok ? onTasks?.(value) : setNotice(result.error));
@@ -111,6 +129,8 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launch
           maxLength={240} placeholder="Click plus" onChange={event => setGoal(event.target.value)}/></label>
       </div>
       {!busy && <TalkButton connection={connection} setGoal={setGoal} setActive={setSpeaking}/>}
+      {mode !== 'semantic' && Boolean(notes?.length) && <label className="checkbox"><input type="checkbox" checked={useNotes} disabled={busy}
+        onChange={event => setNoteConsent(event.target.checked ? notesScope : '')}/> Share the matching app note for this request</label>}
       {mode !== 'semantic' && <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>}
       {mode === 'guide' && <label className="checkbox"><input type="checkbox" checked={speakGuide} disabled={busy}

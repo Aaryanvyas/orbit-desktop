@@ -31,9 +31,11 @@ import { isScreenQuestion, questionAllowed, screenMessages } from './drive/quest
 import { DriveCompanion } from './drive/companion';
 import { DriveLauncher, launcherOptions } from './drive/launcher';
 import { driveApps } from './drive/apps';
+import { driveDrafts } from './drive/drafts';
 import { driveDemo } from './drive/demo';
 import { driveSetup } from './drive/setup';
 import { checkGoal } from './drive/planner';
+import { editAppNotes, notesForProgram } from './drive/notes';
 import { PushToTalk, speechLanguages } from './drive/voice';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
@@ -179,7 +181,7 @@ const drive = new DriveSession(undefined, undefined, () => driveApps(state.drive
   driveLauncher.update(view.state);
   companion.update(view, avoid);
 },
-  (id, signal) => companion.presented(id, signal));
+  (id, signal) => companion.presented(id, signal), undefined, exe => notesForProgram(state.driveAppNotes, exe));
 const talk = new PushToTalk();
 function disableDrive() {
   talk.discard();
@@ -1322,6 +1324,21 @@ function handleIpc() {
     if (fixtureMode || process.platform !== 'win32' || !drive.available || !window?.isFocused() || talk.busy)
       throw new Error('Open Drive Settings to check speech languages.');
     return speechLanguages();
+  });
+  channel('driveAppNotes', async value => {
+    if (!window?.isFocused()) throw new Error('Open Drive Settings to edit app notes.');
+    const notes = editAppNotes(value), before = state.driveAppNotes;
+    drive.stop();
+    state.driveAppNotes = notes;
+    try { await persist(); } catch (error) { if (state.driveAppNotes === notes) state.driveAppNotes = before; throw error; }
+    return notes;
+  });
+  channel('driveDrafts', async value => {
+    if (!window?.isFocused()) throw new Error('Open Drive Settings to change saved dry runs.');
+    const drafts = driveDrafts(value), before = state.driveDrafts;
+    state.driveDrafts = drafts;
+    try { await persist(); } catch (error) { if (state.driveDrafts === drafts) state.driveDrafts = before; throw error; }
+    return drafts;
   });
   channel('driveVoice', async (action, options) => {
     if (action === 'discard') { talk.discard(); return ''; }

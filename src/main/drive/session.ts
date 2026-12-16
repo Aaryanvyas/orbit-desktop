@@ -12,13 +12,14 @@ import { DriveTimer } from './timing';
 
 function validate(raw: unknown): DriveRequest {
   if (raw && typeof raw === 'object') {
-    const { mode, goal, vision, speakGuide } = raw as DriveRequest;
+    const { mode, goal, vision, speakGuide, useNotes } = raw as DriveRequest;
     const keys = Object.keys(raw);
-    if ((keys.length === 3 || keys.length === 4) && ['mode', 'goal', 'vision'].every(key => Object.hasOwn(raw, key))
-        && keys.every(key => ['mode', 'goal', 'vision', 'speakGuide'].includes(key))
+    if (['mode', 'goal', 'vision'].every(key => Object.hasOwn(raw, key))
+        && keys.every(key => ['mode', 'goal', 'vision', 'speakGuide', 'useNotes'].includes(key))
         && (mode === 'dry' || mode === 'guide' || mode === 'ask' || mode === 'drive' || mode === 'semantic') && typeof vision === 'boolean' && (mode !== 'semantic' || !vision)
-        && (speakGuide === undefined || (mode === 'guide' && typeof speakGuide === 'boolean')))
-      return { mode, goal: checkGoal(goal), vision, speakGuide };
+        && (speakGuide === undefined || (mode === 'guide' && typeof speakGuide === 'boolean'))
+        && (useNotes === undefined || (mode !== 'semantic' && typeof useNotes === 'boolean')))
+      return { mode, goal: checkGoal(goal), vision, speakGuide, useNotes };
   }
   throw new Error('Choose a Drive mode and a short request.');
 }
@@ -56,7 +57,8 @@ export class DriveSession {
     private readonly apps: () => DriveApps = () => ({ only: [], never: [] }),
     private readonly watch: DriveWatcher = () => {},
     private readonly presented: (id: number, signal: AbortSignal) => Promise<void> = async () => {},
-    private readonly guide = planGuide) {}
+    private readonly guide = planGuide,
+    private readonly appNotes: (exe: string) => readonly string[] = () => []) {}
 
   get available() { return this.enabled && !this.active; }
   get busy() { return Boolean(this.active); }
@@ -99,11 +101,11 @@ export class DriveSession {
   async runForTask(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
     if (this.active) throw new Error('Drive is already working. Wait for it to finish or stop it.');
     const request = validate(raw);
-    if (request.mode === 'guide' || request.mode === 'semantic') throw new Error('Choose this mode directly in Settings.');
+    if (request.mode === 'guide' || request.mode === 'semantic' || request.useNotes) throw new Error('Choose this mode directly in Settings.');
     return this.start(request, connection, readKey, begin, 'task');
   }
 
-  private async start({ mode, goal, vision, speakGuide }: DriveRequest, connection: Connection | undefined, readKey: KeyReader, begin: () => void,
+  private async start({ mode, goal, vision, speakGuide, useNotes }: DriveRequest, connection: Connection | undefined, readKey: KeyReader, begin: () => void,
     source: 'settings' | 'task') {
     const controller = this.active = new AbortController();
     this.taskActive = source === 'task';
@@ -208,10 +210,11 @@ export class DriveSession {
           proposalId = interactive ? ++this.serial : undefined;
           show('planning');
           check();
+          const notes = useNotes && source === 'settings' ? this.appNotes(reading.exe) : [];
           if (mode === 'guide') {
             if (!connection) throw new Error();
             // Guide makes a separate, read-only proposal. It never obtains an input action.
-            const marks = await timer.measure('planning', () => untilStop(this.guide(connection, readKey, goal, reading, stepSignal), stepSignal));
+            const marks = await timer.measure('planning', () => untilStop(this.guide(connection, readKey, goal, reading, stepSignal, notes), stepSignal));
             check();
             if (!marks.length) return end('finished', 'Guide couldn’t find a control to point out. No input sent.');
             const targets = guideTargets(marks, reading);
@@ -229,7 +232,7 @@ export class DriveSession {
             text => {
               streamed = true;
               if (planning && !stepSignal.aborted) show('planning', streamedStep(text, reading));
-            }), stepSignal));
+            }, notes), stepSignal));
           planning = false;
           check();
           if (!action) return end('stopped', 'Name one visible navigation button or tab. No input sent.');
@@ -238,7 +241,7 @@ export class DriveSession {
           if (action.op === 'type' && !goal.includes(action.text)) throw new Error();
           // Only the owner's direct one-step Settings request can name a click.
           // Screen text, task goals and planned input never count as that consent.
-          const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
+          const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed, false) : undefined;
           const namedClick = action.op === 'click' && direct?.op === 'click' && direct.id === action.id;
           const namedScroll = action.op === 'scroll' && direct?.op === 'scroll' && direct.id === action.id && direct.ticks === action.ticks;
           // All planned actions, including waits and scrolling, need local review.
