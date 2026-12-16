@@ -4,7 +4,8 @@ import { defaultData } from '../src/main/history-codec';
 import type { AppData, Message } from '../src/shared';
 import { ComparisonView } from '../src/ui/comparison-view';
 import { Plugins } from '../src/ui/plugins';
-import { Library, phoneDot } from '../src/ui/library';
+import { Library } from '../src/ui/library';
+import { phoneDot } from '../src/ui/phone-health';
 
 const nothing = () => {};
 const count = (html: string, needle: string) => html.split(needle).length - 1;

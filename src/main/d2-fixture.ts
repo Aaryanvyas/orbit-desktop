@@ -59,8 +59,8 @@ export async function verifyD2Work(contents: WebContents) {
 export async function verifyD2Search(contents: WebContents) {
   await waitFor(contents, "Boolean(document.querySelector('.sidebar'))");
   await contents.executeJavaScript("window.dispatchEvent(new KeyboardEvent('keydown', { key: 'k', ctrlKey: true, bubbles: true, cancelable: true }))");
-  await waitFor(contents, "Boolean(document.querySelector('input[aria-label=\"Find an action\"]'))");
-  await contents.executeJavaScript("document.querySelector('input[aria-label=\"Find an action\"]').focus()");
+  await waitFor(contents, "Boolean(document.querySelector('input[role=\"combobox\"][aria-controls=\"palette-list\"]'))");
+  await contents.executeJavaScript("document.querySelector('input[role=\"combobox\"][aria-controls=\"palette-list\"]').focus()");
   await contents.insertText('Turn 481');
   await waitFor(contents, "Boolean([...document.querySelectorAll('.palette-list button')].find(b => b.textContent.includes('Large fixture chat')))");
   await contents.executeJavaScript("[...document.querySelectorAll('.palette-list button')].find(b => b.textContent.includes('Large fixture chat')).click()");
