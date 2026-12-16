@@ -12,14 +12,17 @@ const failed = 'Ollama couldn’t download the model. Check your connection and 
 const incomplete = 'Ollama didn’t finish the download. Try again to resume.';
 
 /** Ollama sends NDJSON; network chunks need not end at a record or even a code point. */
-async function readProgress(body: ReadableStream<Uint8Array>, report: (value: OllamaProgress) => void) {
+async function readProgress(body: ReadableStream<Uint8Array>, report: (value: OllamaProgress) => void, signal: AbortSignal) {
   const layers = new Map<string, { total: number; completed: number }>();
   const reader = body.getReader();
+  const abort = () => { void reader.cancel().catch(() => undefined); };
+  signal.addEventListener('abort', abort, { once: true });
   const decoder = new TextDecoder();
   let pending = '';
   let previous = -1;
   let done = false;
   function consume(line: string) {
+    signal.throwIfAborted();
     if (!line.trim()) return;
     if (line.length > 65536) throw new Error(incomplete);
     const row = JSON.parse(line);
@@ -38,7 +41,9 @@ async function readProgress(body: ReadableStream<Uint8Array>, report: (value: Ol
   }
   try {
     for (;;) {
+      signal.throwIfAborted();
       const part = await reader.read();
+      signal.throwIfAborted();
       pending += decoder.decode(part.value, { stream: !part.done });
       const lines = pending.split('\n');
       pending = lines.pop() ?? '';
@@ -48,7 +53,9 @@ async function readProgress(body: ReadableStream<Uint8Array>, report: (value: Ol
     }
     if (!done) throw new Error(incomplete);
   } finally {
+    signal.removeEventListener('abort', abort);
     await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
   }
 }
 
@@ -69,7 +76,7 @@ export async function pullOllama(report: (value: OllamaProgress) => void, fetche
       await response.body?.cancel();
       throw new Error(failed);
     }
-    await readProgress(response.body, report);
+    await readProgress(response.body, report, signal);
     signal.throwIfAborted();
     const models = await probeLocalModels('ollama', fetcher);
     signal.throwIfAborted();

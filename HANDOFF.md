@@ -263,3 +263,9 @@ refused before review. The built-in file inspections do not start a shell.
 The manifest, bundled Markdown and installed index are read through bounded, identity-checked
 workspace snapshots. Installation reads the files again and checks their digest against the
 owner's review. A failed check leaves the plugin unavailable.
+
+### Connection boundaries
+
+Installed programs and their helpers search explicit absolute locations, not project launchers.
+Contradictory sign-in status is not accepted. Model catalogs have a byte limit before parsing,
+and stopping a local pull discards buffered progress. Tests use a fake executable and local streams.

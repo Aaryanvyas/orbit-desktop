@@ -15,6 +15,28 @@ function feed(lines: unknown[]) {
 }
 
 describe('Ollama setup', () => {
+  it('bounds a model list before parsing and discards control characters from names', async () => {
+    const cancel = vi.fn();
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) { controller.enqueue(new Uint8Array(4 * 1024 * 1024 + 1)); },
+      cancel,
+    });
+    const find = async () => ({ executable: 'fixture', prefix: [] });
+    expect((await ollamaStatus(async () => new Response(body), find)).models).toEqual([]);
+    expect(cancel).toHaveBeenCalledOnce();
+    expect((await ollamaStatus(async () => tags('small', 'two\nlines'), find)).models).toEqual(['small']);
+  });
+
+  it('discards progress already buffered when the owner cancels', async () => {
+    const report = vi.fn(() => cancelOllamaPull());
+    const response = () => feed([
+      { status: 'pulling', digest: 'first', total: 4, completed: 1 },
+      { status: 'verifying' }, { status: 'success' },
+    ]);
+    await expect(pullOllama(report, async () => response())).rejects.toThrow('canceled');
+    expect(report).toHaveBeenCalledOnce();
+  });
+
   it('distinguishes a missing program, a stopped server, and a GUI install outside PATH', async () => {
     expect(await ollamaStatus(offline, async () => undefined)).toEqual({ state: 'missing', models: [] });
     const find = vi.fn(async () => ({ executable: 'ollama', prefix: [] }));

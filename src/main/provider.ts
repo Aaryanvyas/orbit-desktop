@@ -114,25 +114,50 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
   return response;
 }
 
+type ModelCatalog = { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
+
+/** Limit the response before parsing, including for a local service with no length header. */
+async function readCatalog(response: Response): Promise<ModelCatalog | undefined> {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const limit = 4 * 1024 * 1024;
+  const decoder = new TextDecoder('utf-8', { fatal: true });
+  let bytes = 0, text = '';
+  try {
+    if (Number(response.headers.get('content-length')) > limit) return;
+    for (;;) {
+      const chunk = await reader.read();
+      if (chunk.done) break;
+      bytes += chunk.value.length;
+      if (bytes > limit) return;
+      text += decoder.decode(chunk.value, { stream: true });
+    }
+    return JSON.parse(text + decoder.decode());
+  } catch {
+    return undefined;
+  } finally {
+    await reader.cancel().catch(() => undefined);
+    reader.releaseLock();
+  }
+}
+
 export async function listModels(connection: Connection, key?: string, timeoutMs = 8000): Promise<string[]> {
   if (connection.kind === 'codex') return [...new Set(['default', connection.model].filter(Boolean))];
   const response = await request(connection, 'models', key, AbortSignal.timeout(timeoutMs));
-  const payload = await response.json().catch(() => undefined) as { data?: { id?: unknown }[] } | undefined;
+  const payload = await readCatalog(response);
   if (!Array.isArray(payload?.data)) throw new Error('The server did not return an OpenAI-compatible model list.');
   return modelNames(payload.data.map(item => item?.id));
 }
 
 function modelNames(names: unknown[]): string[] {
   return [...new Set(names.filter((name): name is string =>
-    typeof name === 'string' && name.trim().length > 0 && name.length <= 256))].slice(0, 200);
+    typeof name === 'string' && name.trim().length > 0 && name.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(name)))].slice(0, 200);
 }
 
 export async function probeLocalModels(kind: LocalProviderKind, fetcher = fetch): Promise<string[]> {
   const endpoint = kind === 'lmstudio' ? 'http://127.0.0.1:1234/v1/models' : 'http://127.0.0.1:11434/api/tags';
   const response = await requestAt(endpoint, undefined, AbortSignal.timeout(1500), undefined, fetcher);
-  const payload = await response.json().catch(() => undefined) as {
-    data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[];
-  } | undefined;
+  const payload = await readCatalog(response);
   if (kind === 'lmstudio' && Array.isArray(payload?.data)) return modelNames(payload.data.map(item => item?.id));
   if (kind === 'ollama' && Array.isArray(payload?.models)) return modelNames(payload.models.map(item => item?.name ?? item?.model));
   throw new Error('The local server returned an unreadable model list. Check that the selected service is running.');

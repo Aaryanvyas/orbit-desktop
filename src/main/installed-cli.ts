@@ -2,7 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { constants } from 'node:fs';
 import { access, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { delimiter, isAbsolute, join, resolve } from 'node:path';
+import { delimiter, isAbsolute, join, relative, resolve } from 'node:path';
 
 export type InstalledCli = { executable: string; prefix: string[] };
 
@@ -13,13 +13,25 @@ async function executable(path: string) {
   } catch { return false; }
 }
 
+/** Apply the same search policy to discovery and any helpers the installed program starts. */
+export function cliSearchPath(value: string, cwd = process.cwd()): string[] {
+  const directories = new Set<string>();
+  for (const part of value.split(delimiter)) {
+    const dir = part.replace(/^"|"$/g, '');
+    if (!isAbsolute(dir) || (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(dir))) continue;
+    const target = resolve(dir);
+    if (!relative(cwd, target) || /[\\/]node_modules[\\/]\.bin$/i.test(target)) continue;
+    directories.add(target);
+  }
+  return [...directories];
+}
+
 /** Search explicit, absolute PATH entries, never the task folder or shell aliases. */
 export async function installedCli(name: 'codex' | 'ollama'): Promise<InstalledCli | undefined> {
   const windows = process.platform === 'win32';
-  const directories = (process.env.PATH ?? process.env.Path ?? '').split(delimiter)
-    .map(dir => dir.replace(/^"|"$/g, '')).filter(dir => isAbsolute(dir) && resolve(dir) !== process.cwd());
+  const directories = cliSearchPath(process.env.PATH ?? process.env.Path ?? '');
   const local = process.env.LOCALAPPDATA;
-  if (windows && name === 'ollama' && local && isAbsolute(local)) directories.push(join(local, 'Programs', 'Ollama'));
+  if (windows && name === 'ollama' && local && isAbsolute(local)) directories.push(...cliSearchPath(join(local, 'Programs', 'Ollama')));
   for (const directory of directories) {
     const file = join(directory, name + (windows ? '.exe' : ''));
     if (await executable(file)) return { executable: file, prefix: [] };
@@ -38,8 +50,8 @@ export async function installedCli(name: 'codex' | 'ollama'): Promise<InstalledC
 
 /** Do not forward provider credentials, interpreter overrides or shell startup hooks. */
 function cliEnvironment() {
-  const env: NodeJS.ProcessEnv = {};
-  for (const name of ['PATH', 'HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
+  const env: NodeJS.ProcessEnv = { PATH: cliSearchPath(process.env.PATH ?? process.env.Path ?? '').join(delimiter) };
+  for (const name of ['HOME', 'USERPROFILE', 'HOMEDRIVE', 'HOMEPATH', 'APPDATA', 'LOCALAPPDATA',
     'SystemRoot', 'WINDIR', 'TEMP', 'TMP', 'TMPDIR', 'PROGRAMFILES', 'PROGRAMDATA', 'LANG', 'LC_ALL',
     'DISPLAY', 'WAYLAND_DISPLAY', 'XDG_RUNTIME_DIR', 'DBUS_SESSION_BUS_ADDRESS', 'CODEX_HOME']) {
     const value = process.env[name];
@@ -71,6 +83,7 @@ export async function runCli(cli: InstalledCli, args: string[], signal: AbortSig
   stderr?: (chunk: string) => void;
 } = {}) {
   if (signal.aborted) throw stopped(signal);
+  if (!isAbsolute(cli.executable) || cli.prefix.some(part => !isAbsolute(part))) throw new Error('Choose an installed program.');
   const directory = await mkdtemp(join(tmpdir(), 'orbit-cli-'));
   try {
     return await new Promise<number | null>((resolve, reject) => {
