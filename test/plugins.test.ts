@@ -1,7 +1,8 @@
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Workspace } from '../src/main/workspace';
 import { installPlugin, listPlugins, pluginContent, readPlugin, removePlugin, reviewPlugin, setPluginEnabled } from '../src/main/plugins';
 import { taskSkills } from '../src/main/skills';
 import { loadSubAgents } from '../src/main/subagents';
@@ -80,6 +81,18 @@ describe('installed plugins', () => {
     const content = await pluginContent(data);
     expect((await taskSkills(data, undefined, content.skills)).map(item => item.name)).toEqual(['tide-log']);
     expect((await loadSubAgents(data, undefined, content.agents)).map(item => item.name)).toEqual(['reviewer']);
+  });
+
+  it('stops installation if a reviewed snapshot cannot be verified again', async () => {
+    const { digest } = await reviewPlugin(data, source);
+    const read = vi.spyOn(Workspace.prototype, 'bytes').mockRejectedValueOnce(new Error('Folder changed.'));
+    try {
+      await expect(installPlugin(data, source, digest)).rejects.toThrow('Folder changed.');
+    } finally {
+      read.mockRestore();
+    }
+    expect(await listPlugins(data)).toEqual([]);
+    expect(await pluginContent(data)).toEqual({ skills: [], agents: [] });
   });
 
   it('installs nothing when the folder changed after review', async () => {

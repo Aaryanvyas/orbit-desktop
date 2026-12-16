@@ -1,8 +1,9 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { lstat, mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import { commandNamePattern, parseSkillFile, skillLimits, type SlashCommand } from '../composer';
 import { parseSubAgent, subAgentBytes, subAgentLimit, type SubAgent } from './subagents';
+import { Workspace } from './workspace';
 import type { PluginInfo, PluginReview } from '../shared';
 
 export type { PluginInfo, PluginReview } from '../shared';
@@ -31,13 +32,6 @@ const plain = (value: unknown, limit: number) => typeof value === 'string' && va
   && !/[\u0000-\u001f\u007f​-‏‪-‮⁠-⁤﻿]/.test(value) ? value.trim() : undefined;
 
 /** Reads a regular file that is not a link and not larger than the limit. */
-async function regularFile(location: string, limit: number) {
-  const info = await lstat(location);
-  if (!info.isFile() || info.isSymbolicLink()) throw new Error(path.basename(location) + ' is not a regular file.');
-  if (info.size > limit) throw new Error(path.basename(location) + ' is too large.');
-  return await readFile(location);
-}
-
 async function realFolder(location: string) {
   try {
     const info = await lstat(location);
@@ -72,8 +66,9 @@ export function pluginDigest(files: readonly { path: string; data: Buffer }[]) {
 /** Reads and checks a plugin folder. Anything that is not a valid manifest, skill or sub-agent is left behind. */
 export async function readPlugin(folder: string): Promise<Bundle> {
   if (!await realFolder(folder)) throw new Error('Choose a plugin folder.');
+  const scope = await Workspace.open(folder);
   let manifestData: Buffer;
-  try { manifestData = await regularFile(path.join(folder, pluginManifestFile), pluginLimits.manifestBytes); }
+  try { manifestData = await scope.bytes(pluginManifestFile, pluginLimits.manifestBytes); }
   catch (error) {
     if ((error as NodeJS.ErrnoException).code === 'ENOENT') throw new Error('This folder has no orbit-plugin.json, so it is not an Orbit plugin.');
     throw error;
@@ -94,7 +89,7 @@ export async function readPlugin(folder: string): Promise<Bundle> {
       if (skills.length >= pluginLimits.skills) throw new Error('A plugin can add up to ' + pluginLimits.skills + ' skills.');
       const relative = 'skills/' + name + '/SKILL.md';
       let data: Buffer;
-      try { data = await regularFile(path.join(skillRoot, name, 'SKILL.md'), skillLimits.bytes); }
+      try { data = await scope.bytes(relative, skillLimits.bytes); }
       catch { throw new Error(relative + ' is missing, too large or not a regular file.'); }
       const skill = parseSkillFile(name, 'personal', data.toString('utf8'));
       if (!skill?.body) throw new Error(relative + ' is not a valid skill. It needs a description and instructions.');
@@ -110,7 +105,7 @@ export async function readPlugin(folder: string): Promise<Bundle> {
       if (!entry.isFile() || !fileName.endsWith('.md') || !commandNamePattern.test(fileName.slice(0, -3))) { skipped++; continue; }
       if (agents.length >= pluginLimits.agents) throw new Error('A plugin can add up to ' + pluginLimits.agents + ' sub-agents.');
       const relative = 'agents/' + fileName;
-      const data = await regularFile(path.join(agentRoot, fileName), subAgentBytes);
+      const data = await scope.bytes(relative, subAgentBytes);
       const agent = parseSubAgent(fileName, data.toString('utf8'), 'personal');
       if (!agent) throw new Error(relative + ' is not a valid sub-agent. It needs a name, a description and instructions.');
       agents.push(agent);
@@ -129,7 +124,11 @@ const root = (dataFolder: string) => path.join(dataFolder, pluginsFolder);
 
 async function readIndex(dataFolder: string): Promise<IndexEntry[]> {
   let raw: unknown;
-  try { raw = JSON.parse(await readFile(path.join(root(dataFolder), indexFile), 'utf8')); } catch { return []; }
+  try {
+    if (!await realFolder(root(dataFolder))) return [];
+    const scope = await Workspace.open(root(dataFolder));
+    raw = JSON.parse((await scope.bytes(indexFile, 64_000)).toString('utf8'));
+  } catch { return []; }
   const list = (raw as { plugins?: unknown })?.plugins;
   if (!Array.isArray(list)) return [];
   const seen = new Set<string>();
@@ -140,8 +139,13 @@ async function readIndex(dataFolder: string): Promise<IndexEntry[]> {
     .map(entry => ({ name: entry.name, version: entry.version, digest: entry.digest, enabled: entry.enabled }));
 }
 
-async function writeIndex(dataFolder: string, entries: readonly IndexEntry[]) {
+async function ensureStore(dataFolder: string) {
   await mkdir(root(dataFolder), { recursive: true });
+  if (!await realFolder(root(dataFolder))) throw new Error('The installed plugin folder is unavailable.');
+}
+
+async function writeIndex(dataFolder: string, entries: readonly IndexEntry[]) {
+  await ensureStore(dataFolder);
   const temporary = path.join(root(dataFolder), indexFile + '.' + randomUUID() + '.tmp');
   await writeFile(temporary, JSON.stringify({ plugins: entries }, null, 2), 'utf8');
   await rename(temporary, path.join(root(dataFolder), indexFile));
@@ -162,6 +166,7 @@ export async function installPlugin(dataFolder: string, folder: string, digest: 
   const entries = await readIndex(dataFolder);
   const others = entries.filter(entry => entry.name !== bundle.review.name);
   if (others.length >= pluginLimits.plugins) throw new Error('Orbit holds up to ' + pluginLimits.plugins + ' plugins. Remove one first.');
+  await ensureStore(dataFolder);
   const target = path.join(root(dataFolder), bundle.review.name);
   const staging = path.join(root(dataFolder), '.staging-' + randomUUID());
   try {
