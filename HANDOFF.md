@@ -18,6 +18,13 @@ The answer stays out of task context. Expand **Cited pages** to copy an address.
 without citations are labeled separately. No sources means a live lookup is unconfirmed.
 Verify Stop and a provider that returns no pages with disposable questions only.
 
+### Usage by reply
+
+Expand **Usage** at the end of a chat for the current branch. Change branches and reopen
+a saved chat to check the totals. Only completed replies with a usage receipt are tracked.
+Provider credits and standard token cost estimates stay separate. See [Usage](docs/USAGE.md)
+for coverage and pricing assumptions.
+
 ## Sessions and review
 
 ### Choose changes in a review
@@ -76,6 +83,7 @@ Choose Ask for delegated work in Task controls when you want to review a request
 
 ### Requests for other lanes
 
+- Continuity: skip display-only user questions in `lastGoal` so a web search cannot replace the latest task goal or change which project notes apply.
 - Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
 - Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart. Count approved operations under the concurrency limit, wait only for the removed task's cleanup, and keep pending questions and reviews ahead of a completion marker.
 - Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.

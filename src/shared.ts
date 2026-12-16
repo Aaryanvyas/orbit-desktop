@@ -187,7 +187,14 @@ export interface ContinuitySettings {
 export const stallChoices = [30, 60, 90, 180, 300] as const;
 export const defaultContinuity: ContinuitySettings = { autoContinue: true, stallSeconds: 90 };
 
+/** Counts for this one completion. Credits are reported; USD is an estimate of standard token fees. */
+export interface ReplyUsage {
+  input?: number; output?: number; cached?: number; total?: number;
+  credits?: number; estimatedUsd?: number;
+}
+
 export interface Message {
+  usage?: ReplyUsage;
   id: string;
   /** Context from another session, not a proposal to act in this one. */
   inherited?: boolean;

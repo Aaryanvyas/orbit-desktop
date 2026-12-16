@@ -501,14 +501,15 @@ async function compactThread(thread: Thread, connection: Connection, key: string
   const cut = compactionCut(thread.messages, previous);
   if (!cut) return false;
   const limit = connection.contextTokens ? Math.min(120_000, Math.max(8_000, connection.contextTokens * 2)) : 120_000;
-  const transcript = transcriptForSummary(thread.messages.slice(cut.from, cut.to), previous, limit);
+  const turns = thread.messages.slice(cut.from, cut.to).filter(turn => !turn.displayOnly);
+  const transcript = transcriptForSummary(turns, previous, limit);
   let text = '';
   const result = await streamChat(connection, key, [{ id: '', role: 'user', status: 'done', text: transcript }], signal,
     delta => { text += delta; }, summaryInstructions);
   signal.throwIfAborted();
   text = (text || result.content || '').trim().slice(0, 12_000);
   if (!text) throw new Error('The model returned an empty summary.');
-  thread.summary = { text, upTo: cut.upTo, created: Date.now(), replaced: cut.to - cut.from + (previous?.replaced ?? 0) };
+  thread.summary = { text, upTo: cut.upTo, created: Date.now(), replaced: turns.length + (previous?.replaced ?? 0) };
   appendTurn(thread, { id: randomUUID(), role: 'assistant', status: 'done', displayOnly: true, notice: 'summary', text });
   thread.usedTokens = estimateContext(await promptFor(thread), contextTurns(thread.messages, thread.summary));
   return true;
@@ -730,7 +731,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
           emit({ threadId: thread.id, messageId: assistant.id, thinking });
-        }, uploads, { change: waiting => {
+        }, uploads, { usage: value => { assistant.usage = value; }, change: waiting => {
           emit({ threadId: thread.id, messageId: assistant.id, waiting });
         } });
         const result = await request().catch(async error => {

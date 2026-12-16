@@ -20,6 +20,7 @@ import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
 import { defaultContinuity, maxQueued, searchConfirmation, searchInputIssue } from '../shared';
 import { SearchAnswer } from './search-answer';
+import { ChatUsage } from './chat-usage';
 import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
@@ -1599,6 +1600,7 @@ function App() {
                   <div className="message-actions" aria-hidden="true"/>
                 </div>
               </div> : null}</>}
+              {!visiblePending && !approval && <ChatUsage messages={visibleMessages}/>}
               {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>{step.name === 'run_command' ? 'Command blocked' : 'Tool blocked'}</h2><p>{step.output}</p></div></div>{step.params.command && <pre className="command-console">{step.params.command}</pre>}</section>)}
               {thread?.steps?.filter(step => step.checkpoint).map(step => <details key={step.id} className="tool-output"><summary>{step.output}</summary><button className="secondary" disabled={Boolean(approval) || visiblePending} onClick={() => void restore(step.id)}>Restore to before this step</button></details>)}
               {planReady && <section className="approval plan-start" aria-labelledby="review-plan-title"><div><p className="review-step" role="status">Plan ready</p><h2 id="review-plan-title">Ready to start?</h2><p className="muted">Act follows the permissions in Task controls.</p></div><button className="primary" onClick={() => void startAct()}>Start</button></section>}

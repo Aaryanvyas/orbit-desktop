@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { searchConfirmation, searchInputIssue, webSearchProblem, type Connection, type Message, type SearchReport, type SendOptions } from '../shared';
+import { searchConfirmation, searchInputIssue, webSearchProblem, type Connection, type Message, type ReplyUsage, type SearchReport, type SendOptions } from '../shared';
 import { streamChat } from './provider';
 
 export function checkSearch(connection: Connection, text: string, direct: boolean, options?: SendOptions) {
@@ -20,11 +20,12 @@ export async function searchQuestion(connection: Connection, text: string, key: 
   signal: AbortSignal, delta: (part: string) => void) {
   signal.throwIfAborted();
   const question: Message = { id: randomUUID(), role: 'user', text };
+  let usage: ReplyUsage | undefined;
   let report: SearchReport = { cited: false, sources: [] };
   const result = await streamChat(connection, key, [question], signal, part => {
     if (!signal.aborted) delta(part);
-  }, undefined, undefined, undefined, undefined, { change: () => {}, sources: value => { report = value; } });
+  }, undefined, undefined, undefined, undefined, { change: () => {}, sources: value => { report = value; }, usage: value => { usage = value; } });
   signal.throwIfAborted();
   if (!result.content.trim()) throw new Error('The provider returned no answer. Try a different search.');
-  return { text: result.content, search: report, usedTokens: result.tokens };
+  return { text: result.content, search: report, usage, usedTokens: result.tokens };
 }
