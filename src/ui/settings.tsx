@@ -178,7 +178,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         </form>
         <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
-      <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}/>
+      <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}
+        apps={data.driveApps} onApps={driveApps => update({ ...data, driveApps })}/>
       <section className="setting-card" role="group" aria-labelledby="settings-approvals">
         <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {

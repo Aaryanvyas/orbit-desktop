@@ -1,8 +1,24 @@
 import { describe, parseAction, type Action } from './planner';
-import type { Reading } from './screen';
+import { isEditor } from '../../drive-types';
+import type { Control, Reading } from './screen';
 
-const simple = new Set(('Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|'
+const arithmetic = new Set(('Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|'
   + 'Equals|Decimal separator|Percent').split('|'));
+// Buttons that only move around or change the view. Anything else, in any app, waits for F8.
+const moves = new Set(['back', 'forward', 'next', 'previous', 'zoom in', 'zoom out', 'expand', 'collapse',
+  'show more', 'more', 'scroll up', 'scroll down', 'page up', 'page down']);
+/** Words that can send, buy, delete, sign in, share or change settings. Never automatic, even when the label looks harmless otherwise. */
+export const riskyLabel = /\b(?:send|pay|buy|purchase|order|checkout|check out|delete|remove|erase|format|discard|clear|reset|sign|log ?in|log ?out|submit|post|publish|share|accept|agree|allow|grant|approve|confirm|install|uninstall|transfer|close|quit|exit|save|overwrite|replace|move|rename|upload|download|run|open|empty|restore|undo|redo|reply)\b/i;
+const navigationKeys = new Set(['Left', 'Right', 'Up', 'Down', 'Home', 'End', 'PageUp', 'PageDown']);
+
+/** Whether a click on this control can run without a confirmation in Drive mode. Matches Automatic in Hands.cs. */
+export function autoClick(app: string, target: Control) {
+  const label = target.label.toLowerCase();
+  if (app === 'Calculator' && target.kind === 'button' && arithmetic.has(target.label)) return true;
+  if (riskyLabel.test(label) && !moves.has(label)) return false;
+  if (target.kind === 'tab' || target.kind === 'tree item') return true;
+  return target.kind === 'button' && moves.has(label);
+}
 
 export function review(reading: Reading, action: Action, askEach: boolean) {
   const refuse = () => { throw new Error('Drive cannot verify this action.'); };
@@ -11,12 +27,12 @@ export function review(reading: Reading, action: Action, askEach: boolean) {
   if (action.op === 'done' || action.op === 'wait') return { line, ask: askEach, summary: line };
   const matches = reading.controls.filter(c => c.id === action.id);
   const target = matches[0];
-  if (matches.length !== 1 || !target || /password|secret|credential|token|passcode/i.test(target.label)) return refuse();
-  const editor = reading.app === 'Notepad' && target.kind === 'editor' && target.label === 'Document';
-  if (action.op !== 'click' && (!editor || !target.focused)) return refuse();
-  if (action.op === 'click' && !editor && target.kind !== 'button') return refuse();
-  // Only navigation in the focused editor and calculator arithmetic can skip review.
-  const ask = askEach || action.op === 'type' || (action.op === 'click'
-    && (reading.app !== 'Calculator' || target.kind !== 'button' || !simple.has(target.label)));
+  if (matches.length !== 1 || !target || target.hidden
+      || /password|secret|credential|token|passcode/i.test(target.label)) return refuse();
+  const editor = isEditor(target) && target.focused;
+  if ((action.op === 'type' || action.op === 'press') && !editor) return refuse();
+  // Scrolling and moving the caret change nothing. Typing and Enter always ask.
+  const ask = askEach || action.op === 'type' || (action.op === 'press' && !navigationKeys.has(action.key))
+    || (action.op === 'click' && !autoClick(reading.app, target));
   return { line, ask, summary: reading.app + ' · ' + target.label + ' · ' + line };
 }

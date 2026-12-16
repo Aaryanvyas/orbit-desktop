@@ -1,51 +1,72 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { driveKinds, isEditor, type DriveKind } from '../../drive-types';
+import { neverDriven } from './apps';
 import { review } from './gate';
-import type { Action } from './planner';
+import { driveLimits, privateText, type Action } from './planner';
 
 export interface Control {
   id: number;
-  kind: 'button' | 'editor';
+  kind: DriveKind;
   label: string;
   focused: boolean;
   x: number;
   y: number;
   width: number;
   height: number;
+  /** Kept so IDs match the helper's list, but never shown to the model or used as a target. */
+  hidden?: true;
 }
 
 export interface Reading {
-  app: 'Notepad' | 'Calculator' | 'Paint';
+  app: string;
+  exe: string;
   controls: Control[];
   frame?: Buffer;
 }
 
 const invalid = () => new Error('Drive could not verify the foreground window.');
-const labels = new Set(('Zero|One|Two|Three|Four|Five|Six|Seven|Eight|Nine|Plus|Minus|Multiply by|Divide by|'
-  + 'Equals|Clear|Clear entry|Backspace|Decimal separator|Percent|Square|Square root|Negate|History|Memory|'
-  + 'Zoom in|Zoom out|Brushes|Eraser|Pencil|Fill|Text|Undo|Redo|Find|Next|Previous|Select all|New tab|Delete|Send|Pay|Sign in')
-  .toLowerCase().split('|'));
+
+/** A control name as the model sees it, or undefined when it should stay on this PC. */
+export function cleanLabel(raw: string) {
+  const text = raw.replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2066-\u2069]/g, ' ')
+    .replace(/\s+/g, ' ').trim();
+  if (!text || privateText.test(text) || /@|https?:|www\.|\\\\/i.test(text)) return undefined;
+  return text.length > 60 ? text.slice(0, 59).trimEnd() + '…' : text;
+}
+
+function appName(value: unknown) {
+  return typeof value === 'string' && /^[\p{L}\p{N} _.()&+-]{1,60}$/u.test(value) ? value : undefined;
+}
 
 export class ScreenReader {
   private previous?: string;
 
   decode(raw: unknown, vision: boolean): Reading {
     if (!raw || typeof raw !== 'object') throw invalid();
-    const { app, items, png } = raw as Record<string, unknown>;
-    if (Object.keys(raw).length !== 3 || (app !== 'Notepad' && app !== 'Calculator' && app !== 'Paint')
-        || !Array.isArray(items) || !items.length || items.length > 100
+    const { app, exe, items, png } = raw as Record<string, unknown>;
+    const name = appName(app), file = appName(exe);
+    if (Object.keys(raw).length !== 4 || !name || !file || !/\.exe$/i.test(file)
+        || (neverDriven as readonly string[]).includes(file.toLowerCase().replace(/\.exe$/, ''))
+        || !Array.isArray(items) || !items.length || items.length > driveLimits.controls
         || typeof png !== 'string' || png.length > 512_000) throw invalid();
     const controls = items.map((item, index): Control => {
       if (!item || typeof item !== 'object') throw invalid();
       const { kind, label, x, y, width, height, focused } = item;
-      if (Object.keys(item).length !== 7 || typeof focused !== 'boolean' || typeof label !== 'string'
-          || !(kind === 'editor' ? app === 'Notepad' && label === 'Document' : kind === 'button' && labels.has(label.toLowerCase()))
+      if (Object.keys(item).length !== 7 || typeof focused !== 'boolean' || typeof label !== 'string' || label.length > 120
+          || !(driveKinds as readonly string[]).includes(kind)
           || ![x, y, width, height].every(v => Number.isSafeInteger(v) && Math.abs(v) <= 65536)
           || width < 6 || height < 6) throw invalid();
-      return { id: index + 1, kind, label, x, y, width, height, focused };
+      const control: Control = { id: index + 1, kind, label: '', x, y, width, height, focused };
+      const text = cleanLabel(label);
+      // Text fields and documents keep only a short, plain name such as "Search". Their contents are never read.
+      if (isEditor({ kind })) control.label = text && text.length <= 40 && !/\d/.test(text) ? text : kind;
+      else if (text) control.label = text;
+      else { control.label = kind; control.hidden = true; }
+      return control;
     });
-    if (!vision && png === '') return { app, controls };
+    if (!vision && png === '') return { app: name, exe: file, controls };
     if (!/^[A-Za-z0-9+/]+={0,2}$/.test(png)) throw invalid();
     const image = Buffer.from(png, 'base64');
     if (image.length < 24 || image.toString('hex', 0, 8) !== '89504e470d0a1a0a'
@@ -53,14 +74,14 @@ export class ScreenReader {
     const hash = createHash('sha256').update(image).digest('hex');
     const frame = vision && hash !== this.previous ? image : undefined;
     if (vision) this.previous = hash;
-    return { app, controls, frame };
+    return { app: name, exe: file, controls, frame };
   }
 }
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
 export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {},
-  app: Reading['app'] = 'Calculator', dry = true) {
-  if (!enabled || signal.aborted || process.platform !== 'win32') throw invalid();
+  app = 'any', dry = true) {
+  if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
   const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
   });
@@ -121,7 +142,8 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
     async read(vision: boolean) {
       current = undefined;
       try {
-        const raw = await request(vision ? 'read-image' : 'read', 10_000);
+        // Large windows such as web pages can take a few seconds to read twice.
+        const raw = await request(vision ? 'read-image' : 'read', 20_000);
         if (closed) throw invalid();
         current = reader.decode(raw, vision);
         return current;

@@ -17,7 +17,7 @@ internal static partial class Drive {
         Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(WaveFormat)) == 18);
         Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(Input)) == 40);
         var items = new List<Target> {
-            new Target { kind = "editor", label = "Document", x = -1500, y = 50, width = 800, height = 400, identity = "local-only" },
+            new Target { kind = "document", label = "Text editor", x = -1500, y = 50, width = 800, height = 400, identity = "local-only" },
             new Target { kind = "button", label = "Plus", x = -640, y = 50, width = 80, height = 80, identity = "button-id" },
             new Target { kind = "button", label = "Minus", x = 100, y = 50, width = 60, height = 80 }
         };
@@ -60,6 +60,28 @@ internal static partial class Drive {
             items[1].label = label;
             Check(!Automatic("click", items[1]));
         }
+        // Any app: tabs, tree items and moving around run; risky words, typing and Enter always ask.
+        app = "Google Chrome";
+        items[1].label = "Back";
+        Check(Automatic("click", items[1]) && Automatic("scroll", items[1], "-2"));
+        items[1].label = "Plus";
+        Check(!Automatic("click", items[1]));
+        var tab = new Target { kind = "tab", label = "Downloads" };
+        Check(Automatic("click", tab));
+        tab.label = "Close tab";
+        Check(!Automatic("click", tab));
+        items[0].focused = true;
+        Check(Automatic("press", items[0], "PageDown") && !Automatic("press", items[0], "Enter")
+            && !Automatic("press", items[0], "Tab") && !Automatic("type", items[0], "\"hello\""));
+        items[0].focused = false;
+        Check(!Automatic("press", items[0], "Down"));
+        Check(Kind(System.Windows.Automation.ControlType.Hyperlink) == "link"
+            && Kind(System.Windows.Automation.ControlType.TabItem) == "tab"
+            && Kind(System.Windows.Automation.ControlType.Edit) == "text field"
+            && Kind(System.Windows.Automation.ControlType.Pane) == null);
+        Check(SafeName("Google Chrome\u00ae") == "Google Chrome" && SafeName(null) == "");
+        Check(Label("  Save\n as ") == "Save as" && Label(new string('a', 140)).Length == 100);
+        Check(Never.Contains("powershell") && Never.Contains("ORBIT") && !Never.Contains("notepad"));
         paused = true;
         reviewing = true;
         Check(!ApprovalKey(119, false, false));

@@ -272,6 +272,8 @@ export interface AppData {
   browsePages?: boolean;
   /** Run approved PowerShell commands under a write-restricted token that can only write in the task folder. Off by default. */
   sandboxCommands?: boolean;
+  /** Apps Drive may use from Settings and from tasks. Shells, sign-in prompts and password managers are always refused. */
+  driveApps?: import('./drive-types').DriveApps;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
   spellcheck?: boolean;
   /** Vim-style Normal and Insert modes in the message box. */
@@ -309,6 +311,7 @@ export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
+  driveApps(apps: import('./drive-types').DriveApps): Promise<Reply<import('./drive-types').DriveApps>>;
   driveVoice(action: 'hold' | 'release' | 'discard' | 'send', model?: string): Promise<Reply<string>>;
   showHistoryFile(): Promise<Reply<void>>;
   quickPreferences(options: QuickOptions): Promise<Reply<{ options: QuickOptions; notice?: string }>>;

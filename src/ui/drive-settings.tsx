@@ -1,15 +1,41 @@
 import { useEffect, useState } from 'react';
-import type { DriveRequest } from '../drive-types';
+import type { DriveApps, DriveRequest } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
 
-export function DriveSettings({ connection }: { connection?: Connection }) {
+const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
+
+/** The two app lists Drive checks before it reads a window. Saved when a box loses focus. */
+export function DriveAppLists({ apps, onSaved }: { apps?: DriveApps; onSaved: (apps: DriveApps) => void }) {
+  const [only, setOnly] = useState(lines(apps?.only));
+  const [never, setNever] = useState(lines(apps?.never));
+  const [notice, setNotice] = useState('');
+  async function save() {
+    const result = await window.orbit.driveApps({ only: only.split('\n'), never: never.split('\n') });
+    if (!result.ok) { setNotice(result.error); return; }
+    setOnly(lines(result.value.only));
+    setNever(lines(result.value.never));
+    setNotice('');
+    onSaved(result.value);
+  }
+  return <div className="form-grid drive-apps">
+    <label>Only these apps<textarea rows={3} value={only} spellCheck={false} placeholder="Any app"
+      aria-describedby="drive-apps-note" onChange={event => setOnly(event.target.value)} onBlur={() => void save()}/></label>
+    <label>Never these apps<textarea rows={3} value={never} spellCheck={false} placeholder="Outlook"
+      aria-describedby="drive-apps-note" onChange={event => setNever(event.target.value)} onBlur={() => void save()}/></label>
+    <p id="drive-apps-note" className="muted wide">One app per line, by name or program file, such as Notepad or chrome.exe.
+      Leave the first box empty to allow any app. Terminals, sign-in and permission prompts, password managers, remote
+      desktops and Orbit itself are always refused.</p>
+    {notice && <p className="muted wide" role="status">{notice}</p>}
+  </div>;
+}
+
+export function DriveSettings({ connection, apps, onApps }: { connection?: Connection; apps?: DriveApps; onApps: (apps: DriveApps) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
   const [mode, setMode] = useState<DriveRequest['mode']>('dry');
-  const [app, setApp] = useState<DriveRequest['app']>('Calculator');
   const [vision, setVision] = useState(false);
   const [goal, setGoal] = useState('');
   const [speaking, setSpeaking] = useState(false);
@@ -30,25 +56,23 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
     setBusy(true);
     setNotice('Screen session active. Move to pause or press Esc twice to stop.');
     try {
-      const result = await window.orbit.driveRun({ mode, app, goal: goal.trim(), vision });
+      const result = await window.orbit.driveRun({ mode, goal: goal.trim(), vision });
       setNotice(result.ok ? result.value : result.error);
     } finally { setBusy(false); }
   }
 
   return <section className="setting-card" aria-labelledby="drive-title">
     <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span>
-      <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control a supported foreground app.</p></div>
+      <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
     </div>
+    <DriveAppLists apps={apps} onSaved={onApps}/>
     <label className="checkbox"><input type="checkbox" role="switch" checked={enabled}
       onChange={event => void toggle(event.target.checked)}/> Enable Drive until I leave Settings</label>
     {enabled && <>
-      <p className="muted">Open the target app directly behind Orbit. Start minimizes Orbit and sends your request and
-        numbered controls to {connection ? connection.name + ' · ' + connection.model : 'the selected model'}.
+      <p className="muted">Open the app you want directly behind Orbit. Start minimizes Orbit and sends your request and
+        the app's numbered buttons, links, tabs and fields (never their contents) to {connection ? connection.name + ' · ' + connection.model : 'the selected model'}.
         Never include passwords or private information.</p>
       <div className="form-grid">
-        <label>App<select disabled={busy} value={app} onChange={event => setApp(event.target.value as DriveRequest['app'])}>
-          <option>Calculator</option><option>Notepad</option><option>Paint</option>
-        </select></label>
         <label>Mode<select disabled={busy} value={mode} onChange={event => setMode(event.target.value as DriveRequest['mode'])}>
           <option value="dry">Dry-run</option><option value="ask">Ask each step</option><option value="drive">Drive</option>
         </select></label>
@@ -59,7 +83,7 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
       <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
-        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Arithmetic and editor navigation can run automatically. Other actions need F8.'}
+        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Scrolling, tabs and moving around can run automatically. Typing, Enter and other clicks need F8.'}
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>
