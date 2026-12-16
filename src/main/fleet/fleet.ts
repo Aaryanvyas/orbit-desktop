@@ -27,6 +27,19 @@ export interface TurnResult extends TurnOutcome {
 
 export type TurnRunner = (request: TurnRequest) => Promise<TurnResult>;
 
+/** A stuck provider cannot hold a stopped task's slot forever. Once an operation
+ * starts, wait for its real cleanup instead of releasing a folder in use. */
+async function waitForTurn(turn: Promise<TurnResult>, task: FleetTask, signal: AbortSignal) {
+  let cancel!: () => void;
+  const cancelled = new Promise<never>((_, reject) => {
+    cancel = () => { if (!task.effectInFlight) reject(signal.reason); };
+    if (signal.aborted) cancel();
+    else signal.addEventListener('abort', cancel, { once: true });
+  });
+  try { return await Promise.race([turn, cancelled]); }
+  finally { signal.removeEventListener('abort', cancel); }
+}
+
 export interface FleetOptions {
   pool: KeyPool;
   runTurn: TurnRunner;
@@ -433,15 +446,18 @@ export class Fleet {
     const guidance = task.guidance ?? [];
     const sent = guidance.length ? guidanceNote(guidance) + '\n\n' + nudge : nudge;
     try {
-      const result = await this.#runTurn({
+      const turn = this.#runTurn({
         task,
         key: lease?.key,
         system: systemPrompt(task),
         history: history(task, sent),
         signal,
-        onProgress: () => { task.lastActivity = this.#clock(); },
+        onProgress: () => {
+          if (!signal.aborted && this.#controllers.get(task.id) === controller && task.status === 'running') task.lastActivity = this.#clock();
+        },
         beforeEffect: () => this.#beforeEffect(task, controller),
       });
+      const result = await waitForTurn(turn, task, signal);
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
       // Usage can include reasoning even when the model returned no visible answer or action.
@@ -515,6 +531,7 @@ export class Fleet {
   /** A crash after this write can never be mistaken for a safe provider retry. */
   async #beforeEffect(task: FleetTask, controller: AbortController) {
     controller.signal.throwIfAborted();
+    if (this.#controllers.get(task.id) !== controller || task.status !== 'running') throw new PauseError('Turn ended.');
     task.effectInFlight = true;
     task.updatedAt = this.#clock();
     try {

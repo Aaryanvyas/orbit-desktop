@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { Fleet, type TurnRequest } from '../src/main/fleet/fleet';
+import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
 import { sanitizeTask } from '../src/main/fleet/store';
 import type { FleetTask } from '../src/fleet-types';
@@ -141,6 +141,64 @@ describe('fleet scheduler', () => {
     expect(finished.turns.map(turn => turn.tokens)).toEqual([120, 80]);
     expect(env.requests[1].history.at(-1)?.text).toMatch(/Begin|next|Continue/);
     expect(env.requests[1].system).toContain('Done: billing audit.');
+  });
+
+  it.each(['stop', 'stall'])('releases a slot on %s even if the provider never observes cancellation', async reason => {
+    const env = setup({ keys: 1, concurrency: 1, stallMs: 1000 });
+    let finish!: (result: TurnResult) => void;
+    const orphan = new Promise<TurnResult>(resolve => { finish = resolve; });
+    const blocked = env.fleet.create({ goal: 'First', provider: 'ollama', model: 'm' });
+    const peer = env.fleet.create({ goal: 'Next', provider: 'ollama', model: 'm' });
+    env.respondWith(request => request.task.id === blocked.id ? orphan : Promise.resolve({ text: 'Done.\nSTATUS: DONE', tokens: 2 }));
+    env.fleet.tick();
+    const late = env.requests[0];
+    if (reason === 'stop') env.fleet.stop(blocked.id);
+    else { env.clock.now += 1001; env.fleet.tick(); }
+    await env.fleet.drainTask(blocked.id);
+    await settle(env.fleet);
+    expect(peer.status).toBe('done');
+    expect(blocked.status).toBe(reason === 'stop' ? 'stopped' : 'queued');
+    if (reason === 'stop') env.fleet.resume(blocked.id);
+    else env.clock.now += 60_000;
+    env.respondWith(async () => ({ text: 'Current.\nSTATUS: DONE', tokens: 3 }));
+    await settle(env.fleet);
+    expect(blocked.status).toBe('done');
+    const saved = structuredClone(blocked);
+    let changes = 0;
+    env.fleet.subscribe(() => { changes++; });
+    env.clock.now++;
+    late.onProgress();
+    await expect(late.beforeEffect()).rejects.toThrow();
+    finish({ text: 'Too late.', tokens: 14, approval: {
+      id: 'stale', kind: 'edit_file', summary: 'Late preview', detail: '', params: {}, requestedAt: 1,
+    } });
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(blocked).toEqual(saved);
+    expect(changes).toBe(0);
+  });
+
+  it('keeps an interrupted operation attached until its cleanup actually settles', async () => {
+    const env = setup({ concurrency: 1 });
+    let finish!: () => void;
+    let ready!: () => void;
+    const started = new Promise<void>(resolve => { ready = resolve; });
+    const cleanup = new Promise<void>(resolve => { finish = resolve; });
+    env.respondWith(async request => {
+      await request.beforeEffect();
+      ready();
+      await cleanup;
+      return { text: 'Done', tokens: 1 };
+    });
+    const task = env.fleet.create({ goal, provider: 'ollama', model: 'm', autonomy: 'auto' });
+    env.fleet.tick();
+    await started;
+    env.fleet.stop(task.id);
+    await new Promise<void>(resolve => setImmediate(resolve));
+    expect(() => env.fleet.resume(task.id)).toThrow('active step');
+    finish();
+    await env.fleet.drainTask(task.id);
+    expect(task).toMatchObject({ status: 'stopped', autonomy: 'review' });
+    expect(task.turns).toHaveLength(0);
   });
 
   it('sends a stalled request a continuation nudge, then succeeds', async () => {

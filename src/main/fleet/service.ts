@@ -528,6 +528,7 @@ export class FleetService {
     const secret = !key || isKeylessProvider(kind) ? undefined
       : key.connectionId ? await this.#readSavedKey(key.connectionId)
       : await this.#secrets.read(secretName(key.id), providerBinding(connection));
+    request.signal.throwIfAborted();
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     if (task.readPage) {
       request.signal.throwIfAborted();
