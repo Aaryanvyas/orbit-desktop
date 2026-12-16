@@ -1,45 +1,111 @@
-import { useLayoutEffect, useRef, type RefObject } from 'react';
+import { useCallback, useLayoutEffect, useRef, type RefObject } from 'react';
+import type { Message, Thread } from '../shared';
 
-type Turn = { thread?: string; pending?: string; sending: boolean; streaming: boolean; reply?: string };
+const motion = '(prefers-reduced-motion: no-preference) and (forced-colors: none)';
+type Turn = { thread?: string; pending?: string; sending: boolean; streaming: boolean; user?: string; reply?: string };
+type Entry = { thread: string; before: Pick<Turn, 'user' | 'reply'>; user: boolean; reply: boolean };
 
-/** Use the request, not a row mounting, as the trigger. Opening a chat or
- * paging through history must never replay a turn that's already on screen. */
+export function messageEntries(messages: readonly Message[]) {
+  const tail = messages.at(-1);
+  let user = messages.length - 1;
+  while (user >= 0 && messages[user].role !== 'user') user--;
+  return {
+    user: messages[user]?.id,
+    reply: tail?.role === 'assistant' && tail.text ? tail.id : undefined,
+  };
+}
+
+/** A request can enter; a row remount from history or navigation cannot. */
 export function enteringMessages(before: Turn, now: Turn) {
   const here = now.pending && now.pending === now.thread;
   const start = before.pending !== now.pending;
   return {
     sent: Boolean(here && start && now.sending),
     stream: Boolean(here && now.streaming && !before.streaming && (!start || now.sending)),
-    // Some connections finish before the first streaming frame paints.
-    saved: Boolean(!now.pending && before.pending && before.pending === now.thread && before.thread === now.thread
-      && before.sending && !before.streaming && now.reply && now.reply !== before.reply),
   };
 }
 
-function enter(node: HTMLElement | null) {
-  if (!node || !matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches) return;
-  node.dataset.arriving = '';
+/** Only replace entrances that did not get to paint, never a reused row. */
+export function unpaintedEntries(entry: Entry, now: Turn) {
+  if (now.pending || entry.thread !== now.thread) return [];
+  return [
+    entry.user && now.user !== entry.before.user ? now.user : undefined,
+    entry.reply && now.reply !== entry.before.reply ? now.reply : undefined,
+  ].filter((id): id is string => Boolean(id));
+}
+
+function enter(node: HTMLElement | null | undefined, name: 'message-in' | 'panel-in', onPlay?: () => void) {
+  if (!node || !matchMedia(motion).matches) return;
+  const attr = name === 'message-in' ? 'data-arriving' : 'data-panel-entering';
+  node.setAttribute(attr, '');
+  const owns = (event: AnimationEvent) => event.target === node && event.animationName === name;
+  const start = (event: AnimationEvent) => { if (owns(event) && node.isConnected) onPlay?.(); };
   const finish = (event: AnimationEvent) => {
-    if (event.target !== node || event.animationName !== 'message-in') return;
+    if (!owns(event)) return;
+    if (node.isConnected) onPlay?.();
+    clear();
+  };
+  const clear = () => {
+    node.removeEventListener('animationstart', start);
     node.removeEventListener('animationend', finish);
     node.removeEventListener('animationcancel', finish);
-    delete node.dataset.arriving;
+    node.removeAttribute(attr);
   };
+  node.addEventListener('animationstart', start);
   node.addEventListener('animationend', finish);
   node.addEventListener('animationcancel', finish);
+  return clear;
 }
 
-export function useMessageEntry(log: RefObject<HTMLDivElement | null>, { thread, pending, sending, streaming, reply }: Turn) {
+/** A motion preference can stop a panel entrance, not start one on an open panel. */
+export function usePanelEntry(panel?: { current: HTMLElement | null }) {
+  const cleanup = useRef<() => void>();
+  return useCallback((node: HTMLElement | null) => {
+    cleanup.current?.();
+    if (panel) panel.current = node;
+    const allowed = matchMedia(motion);
+    const stop = node && enter(node, 'panel-in');
+    if (!stop) { cleanup.current = undefined; return; }
+    const clear = () => { allowed.removeEventListener('change', clear); stop(); };
+    allowed.addEventListener('change', clear, { once: true });
+    cleanup.current = clear;
+  }, [panel]);
+}
+
+export function useMessageEntry(log: RefObject<HTMLDivElement | null>, { thread, pending, sending, streaming, user, reply }: Turn) {
   const sentEntry = useRef<HTMLDivElement>(null);
   const replyEntry = useRef<HTMLDivElement>(null);
   const previous = useRef<Turn>({ sending: false, streaming: false });
+  const entry = useRef<Entry>();
+
+  function beginMessageEntry(target: Thread) {
+    const allowed = matchMedia(motion).matches;
+    entry.current = { thread: target.id, before: messageEntries(target.messages), user: allowed, reply: allowed };
+  }
+
   useLayoutEffect(() => {
-    const now = { thread, pending, sending, streaming, reply };
+    const now = { thread, pending, sending, streaming, user, reply };
     const arrival = enteringMessages(previous.current, now);
     previous.current = now;
-    if (arrival.sent) enter(sentEntry.current);
-    if (arrival.stream) enter(replyEntry.current);
-    if (arrival.saved && reply) enter(log.current?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(reply) + '"]') ?? null);
-  }, [log, thread, pending, sending, streaming, reply]);
-  return { sentEntry, replyEntry };
+
+    if (entry.current?.thread !== thread) entry.current = undefined;
+    const current = entry.current;
+    if (arrival.sent) {
+      const stop = enter(sentEntry.current, 'message-in', () => { if (current) current.user = false; });
+      if (current && !stop) current.user = false;
+    }
+    if (arrival.stream) {
+      const stop = enter(replyEntry.current, 'message-in', () => { if (current) current.reply = false; });
+      if (current) current.reply = Boolean(stop);
+    }
+    if (!pending && current) {
+      entry.current = undefined;
+      // The IPC result can replace the transient row before Chromium paints it.
+      // Look for the new saved IDs only; draft failures and old branches stay still.
+      for (const id of unpaintedEntries(current, now)) {
+        enter(log.current?.querySelector<HTMLElement>('[data-message-id="' + CSS.escape(id) + '"]'), 'message-in');
+      }
+    }
+  }, [log, thread, pending, sending, streaming, user, reply]);
+  return { sentEntry, replyEntry, beginMessageEntry };
 }

@@ -7,7 +7,7 @@ import { groupChats } from './groups';
 import { ModelMenu } from './model-menu';
 import { EmptyChat, EmptyTask } from './empty-chat';
 import { useChatFollow } from './use-chat-follow';
-import { useMessageEntry } from './use-message-entry';
+import { messageEntries, useMessageEntry, usePanelEntry } from './use-message-entry';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { UpdateAction } from './update-action';
@@ -274,12 +274,14 @@ function App() {
   }, [chatMenu, sidebarHidden]);
   const saveReplyCode = useCallback((text: string) => void saveCode(text), []);
   const showReplyCanvas = useCallback((item: CanvasItem) => openCanvas(item), []);
-  const tail = visibleMessages.at(-1);
-  const { sentEntry, replyEntry } = useMessageEntry(log, {
+  const { sentEntry, replyEntry, beginMessageEntry } = useMessageEntry(log, {
     thread: view === 'thread' ? active : undefined, pending: pendingAction,
     sending: Boolean(outgoing || outgoingFiles.length), streaming: Boolean(streamText),
-    reply: tail?.role === 'assistant' && tail.text ? tail.id : undefined,
+    ...messageEntries(visibleMessages),
   });
+  const sidebarEntry = usePanelEntry();
+  const previewEntry = usePanelEntry();
+  const reviewEntry = usePanelEntry();
   const following = useChatFollow(log, active, view, visibleMessages.length > 0 || pending === active && !!pending);
   function jumpToLatest() {
     const element = log.current;
@@ -571,6 +573,7 @@ function App() {
     stream.current.thinking = '';
     setStreamThinking('');
     if (!queued) { drafts.current.discard(draftSlot(target.id, target.projectId)); setDraft(''); }
+    beginMessageEntry(target);
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
     const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id),
       ...(!queued && destination?.webSearch ? { searchConfirmation: searchConfirmation(destination, text.trim()) } : {}),
@@ -869,6 +872,7 @@ function App() {
     if (index < 0) return;
     stream.current = { frame: 0, text: partial, thinking: '', threadId: thread.id };
     setBranchPreview({ threadId: thread.id, index });
+    if (sent) beginMessageEntry(thread);
     setOutgoing(sent); setOutgoingFiles([]); setStreamText(partial); setStreamThinking(''); setStatus(''); setPending(thread.id);
     try {
       const result = await call();
@@ -1339,7 +1343,7 @@ function App() {
     <div className="workspace">
       {narrow && narrowSidebar && <button type="button" className="sidebar-scrim" aria-label="Close navigation"
         onClick={() => setNarrowSidebar(false)}/>}
-      {!sidebarHidden && <aside className="sidebar"
+      {!sidebarHidden && <aside className="sidebar" ref={sidebarEntry}
         style={{ '--sidebar-sized': (sidebarWidth ?? data.sidebarWidth ?? SIDEBAR_DEFAULT) + 'px' } as CSSProperties}>
         <div className="sidebar-brand"><div className="title-brand"><Mark size={26}/><strong>Orbit</strong></div>
           <button className="icon-plain" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)" onClick={() => void toggleSidebar()}><Icon name="sidebar" size={18}/></button>
@@ -1719,7 +1723,7 @@ function App() {
               </div>}
             </form><div className="composer-caption">{destination?.webSearch ? 'Web search · Only your question goes to ' + destination.name + '. No chat history, files or actions.' : data.vimKeys && vim.mode === 'normal' ? 'Normal mode. Press i to type.' : visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
           </div></div>
-          {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <>{preview.rich ? <div className="markdown side-review scroll"><RenderMessage text={preview.text}/></div> : <pre className="scroll">{preview.text}</pre>}{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
+          {(files || preview) && <aside className="side-panel" ref={previewEntry} aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <>{preview.rich ? <div className="markdown side-review scroll"><RenderMessage text={preview.text}/></div> : <pre className="scroll">{preview.text}</pre>}{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
           {canvas && versions.length > 0 && <Suspense fallback={null}><Canvas key={canvas.key} versions={versions} selected={canvasIndex}
             change={index => setCanvas(versions[index])} close={() => setCanvas(undefined)}
             copy={text => void copyCanvas(text)} save={(text, document) => void saveCode(text, document)}
@@ -1732,7 +1736,7 @@ function App() {
               else canvasDrafts.current.set(key, source);
             }}
             resize={resizeCanvas} storeWidth={rememberCanvasWidth}/></Suspense>}
-          {diffOpen && previewChanges && <aside className="side-panel diff-panel" aria-label="Change review"><div className="panel-heading"><h2>Review changes</h2><button className="icon-plain" aria-label="Close review panel" title="Close review panel" onClick={() => setDiffOpen(false)}><Icon name="close" size={16}/></button></div><div className="scroll">{previewChanges.length ? <ChangePreview changes={previewChanges}/> : <p role="status">No changes selected.</p>}</div></aside>}
+          {diffOpen && previewChanges && <aside className="side-panel diff-panel" ref={reviewEntry} aria-label="Change review"><div className="panel-heading"><h2>Review changes</h2><button className="icon-plain" aria-label="Close review panel" title="Close review panel" onClick={() => setDiffOpen(false)}><Icon name="close" size={16}/></button></div><div className="scroll">{previewChanges.length ? <ChangePreview changes={previewChanges}/> : <p role="status">No changes selected.</p>}</div></aside>}
         </>}
       </main>
     </div>

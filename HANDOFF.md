@@ -290,9 +290,10 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 Chat sends and first replies enter once, including answers delivered in one piece.
 Opening a thread, paging history and later tokens stay still. Sidebar, Canvas and
 review panels slide from their own edge. Reduced motion and forced colors skip both
-effects. Run `npm test -- test/message-entry.test.ts` for the turn rules and
-`npm run test:continuity`
-for the rendered reply and review panel.
+effects. If a reply finishes before the user's row paints, the saved row takes
+over its entrance. Changing motion preferences never replays an open panel. Run
+`npm test -- test/message-entry.test.ts` for the turn rules and
+`npm run test:continuity` for renderer animation events, focus and panel checks.
 
 | PR | What it did |
 | --- | --- |
