@@ -279,12 +279,12 @@ async function prepareRenderer(screen: FixtureScreen, files: Pick<FixtureFiles, 
   if (screen.startsWith('setup-')) {
     await find('.provider-choice');
     if (screen !== 'setup-lm') {
-      const provider = screen === 'setup-hosted' ? 'openai' : screen === 'setup-local-empty' ? 'ollama' : 'lmstudio';
-      (await find('[data-provider="' + provider + '"]')).click();
-      await find('.onboard-panel');
+      (await find(screen === 'setup-hosted' ? '[data-route="key"]' : '[data-route="local"]')).click();
+      const provider = await find<HTMLSelectElement>('select[data-provider]');
       if (screen === 'setup-test' || screen === 'setup-ready') {
-        (await find('[data-next]:enabled')).click();
-        const test = await find('[data-test]');
+        provider.value = 'lmstudio';
+        provider.dispatchEvent(new Event('change', { bubbles: true }));
+        const test = await find('[data-test]:enabled');
         if (screen === 'setup-ready') { test.click(); await find('.onboard-reply'); }
       }
     }

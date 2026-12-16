@@ -566,13 +566,20 @@ function App() {
     if (result.ok) setData(previous => ({ ...previous, sidebarCollapsed: value }));
     else setStatus(result.error);
   }
-  function finishSetup(candidate?: Connection) {
+  async function finishSetup(candidate?: Connection) {
     setData(previous => candidate ? {
       ...previous, firstRun: false, activeConnection: candidate.id,
       connections: [...previous.connections.filter(item => item.id !== candidate.id), candidate],
     } : { ...previous, firstRun: false });
+    if (candidate) {
+      // Use the normal new-chat path to preserve drafts in other conversations.
+      // The example is editable renderer state, not a message or a queued follow-up.
+      const chat = await newThread('chat');
+      if (chat) setDraft('Help me plan a small project. Ask me three questions, then suggest a first step.');
+    }
     setSetup(false);
     setView('thread');
+    requestAnimationFrame(() => compose.current?.focus());
   }
   function composerKey(event: KeyboardEvent<HTMLTextAreaElement>) {
     if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && visiblePending && thread && draft.trim() && !token && !event.nativeEvent.isComposing) {

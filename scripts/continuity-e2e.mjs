@@ -13,6 +13,7 @@ const profile = await mkdtemp(join(root, 'continuity-test-'));
 const file = join(profile, 'orbit-v1.json');
 const counts = new Map();
 let unexpected = 0;
+let greetings = 0;
 const server = createServer(async (req, res) => {
   if (req.method !== 'POST' || req.url !== '/v1/chat/completions' || req.headers.authorization) {
     unexpected++;
@@ -25,6 +26,12 @@ const server = createServer(async (req, res) => {
   if (model !== 'Local model') {
     unexpected++;
     res.writeHead(400).end();
+    return;
+  }
+  if (messages.length === 1 && messages[0].role === 'user' && messages[0].content === 'Say hello in one short sentence.') {
+    if (++greetings === 1) { res.writeHead(503).end(); return; }
+    res.writeHead(200, { 'Content-Type': 'text/event-stream' });
+    res.end('data: ' + JSON.stringify({ choices: [{ delta: { content: 'Hello there.' } }] }) + '\n\ndata: [DONE]\n\n');
     return;
   }
   const name = messages.findLast(m => m.role === 'user' && m.content.startsWith('Scenario '))?.content.slice(9);
@@ -79,6 +86,15 @@ async function stage(name, enabled = true, seed) {
   } finally { clearTimeout(timer); }
 }
 try {
+  const fresh = { ...config, firstRun: true };
+  await stage('setup-skip', true, { ...fresh, activeConnection: undefined, connections: [] });
+  await stage('setup-reopen');
+  assert.equal(greetings, 0, 'Skipping setup sends no requests');
+  await stage('setup-connect', true, fresh);
+  await stage('setup-reopen');
+  assert.equal(greetings, 2, 'One failed test, one retry, no automatic example message');
+  assert.equal(counts.size, 0, 'An example is a draft, not a request');
+  console.log('First-run skip, connection retry, unsent example and restart passed.');
   await stage('stall', true, config);
   await stage('off', false);
   await stage('budget');

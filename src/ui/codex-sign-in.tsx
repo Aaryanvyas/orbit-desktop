@@ -11,7 +11,7 @@ const labels: Record<CodexStatus | 'checking' | 'signing-in', string> = {
   unknown: 'Orbit couldn’t check your sign-in. Update the Codex CLI and try again.',
 };
 
-export function CodexSignIn({ onReady }: { onReady?: (ready: boolean) => void }) {
+export function CodexSignIn({ onReady, disabled }: { onReady?: (ready: boolean) => void; disabled?: boolean }) {
   const [status, setStatus] = useState<keyof typeof labels>('checking');
   const [error, setError] = useState('');
   const revision = useRef(0);
@@ -36,7 +36,7 @@ export function CodexSignIn({ onReady }: { onReady?: (ready: boolean) => void })
     void refresh();
     return () => { ++revision.current; };
   }, []);
-  const waiting = status === 'checking' || status === 'signing-in';
+  const waiting = disabled || status === 'checking' || status === 'signing-in';
   return <div className="wide provider-setup">
     <p className={error ? 'error' : 'muted'} role={error ? 'alert' : 'status'}>{error || labels[status]}</p>
     <div className="form-actions">

@@ -413,21 +413,17 @@ kbd { display:inline-block; font:10px/1.2 var(--code-font); padding:3px 4px; bor
 .onboard-heading p { color:var(--muted); line-height:1.5; }
 .onboard-heading .onboard-step { font-size:12px; font-weight:600; color:var(--accent); }
 .onboard-mark { display:grid; place-items:center; width:58px; height:58px; flex:none; border-radius:16px; background:var(--accent-soft); }
-.provider-choices { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:12px; }
-.provider-choice { display:flex; align-items:flex-start; gap:13px; min-height:100px; padding:15px; text-align:left; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
-.provider-choice:last-child { grid-column:1 / -1; min-height:auto; }
+.provider-choices { display:grid; gap:12px; }
+.provider-choice { display:flex; align-items:center; gap:13px; padding:15px; text-align:left; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+.provider-choice { transition:background var(--motion-follow) var(--easing), border-color var(--motion-follow) var(--easing); }
 .provider-choice:hover:not(:disabled) { background:var(--surface-2); border-color:var(--accent); }
 .provider-choice strong,.provider-choice small { display:block; overflow-wrap:anywhere; }
-.provider-choice strong { font-size:14px; margin:4px 0 5px; }
+.provider-choice strong { font-size:14px; margin-bottom:5px; }
 .provider-choice small { font-size:12px; line-height:1.45; color:var(--muted); }
 .onboard-panel { padding:18px; border:1px solid var(--line); border-radius:14px; background:var(--surface); }
 .onboard-controls { flex-wrap:wrap; }
 .onboarding button:disabled { opacity:.52; }
-.onboard-model { display:flex; gap:10px; align-items:center; min-width:0; overflow-wrap:anywhere; }
-.onboard-model p,.onboard-endpoint { color:var(--muted); font-size:12px; margin-top:4px; }
-.onboard-endpoint { overflow-wrap:anywhere; }
-.onboard-prompt,.onboard-reply { margin-top:15px; padding:11px 12px; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
-.onboard-prompt { background:var(--surface-2); }
+.onboard-reply { margin-top:15px; padding:11px 12px; border:1px solid var(--line); border-radius:8px; overflow-wrap:anywhere; }
 .onboard-reply strong { display:block; color:var(--accent); font-size:12px; margin-bottom:5px; }
 .onboard-status { margin:12px 0 0; padding:8px 0; color:var(--muted); }
 .onboard-status.error { color:var(--negative); }
@@ -449,8 +445,6 @@ kbd { display:inline-block; font:10px/1.2 var(--code-font); padding:3px 4px; bor
   .onboard-content { padding-top:28px; }
 }
 @media(max-width:540px) {
-  .provider-choices { grid-template-columns:1fr; }
-  .provider-choice { min-height:0; }
   .onboard-content { padding-inline:16px; }
   .onboard-heading { gap:10px; }
   .onboard-mark { width:40px; height:40px; border-radius:10px; }
