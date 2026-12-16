@@ -48,6 +48,26 @@ export function consumeDelegation(step: ToolStep) {
   return request;
 }
 
+/** Stop waiting even if a provider or late file read doesn't settle promptly. */
+function untilAborted<T>(signal: AbortSignal, start: () => Promise<T>): Promise<T> {
+  if (signal.aborted) return Promise.reject(signal.reason);
+  return new Promise<T>((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener('abort', abort, { once: true });
+    void Promise.resolve().then(() => {
+      signal.throwIfAborted();
+      return start();
+    }).then(value => {
+      if (signal.aborted) abort(); else resolve(value);
+    }, reject).finally(() => signal.removeEventListener('abort', abort));
+  });
+}
+
+function validCallId(call: ToolCall) {
+  return typeof call.id === 'string' && call.id.length > 0 && call.id.length <= 128 && !/[\u0000-\u001f\u007f]/.test(call.id)
+    && typeof call.arguments === 'string' && call.arguments.length <= 24_000;
+}
+
 export const subAgentFolder = '.orbit/agents';
 export const subAgentLimit = 16;
 export const subAgentBytes = 24_000;
@@ -119,7 +139,11 @@ export function subAgentNote(agents: readonly SubAgent[], reads = false) {
 
 /** Model calls a sub-agent may make: up to this many rounds of reads, then one answer without tools. */
 export const subAgentRounds = 6;
-const subAgentReadLimit = 20_000;
+const subAgentReadLimit = 12_000;
+export const subAgentContextLimit = 48_000;
+const subAgentReadsPerTurn = 8;
+export const activeReviewerLimit = 4;
+let activeReviewers = 0;
 export const subAgentReadTools = ['list_files', 'read_file', 'search_files'] as const satisfies readonly ToolName[];
 
 type Ask = (messages: Message[], tools?: ReturnType<typeof toolDefinitions>) => Promise<{ content: string; calls: ToolCall[] }>;
@@ -130,23 +154,62 @@ type Read = (name: ToolName, params: ToolStep['params']) => Promise<string>;
  * each call is checked like any other tool call, and only the reads named here can run.
  */
 export async function subAgentAnswer(ask: Ask, task: string, reads: readonly ToolName[], read: Read, signal: AbortSignal) {
+  signal.throwIfAborted();
+  if (activeReviewers >= activeReviewerLimit) throw new Error('All reviewer slots are busy. Wait for a reviewer to finish.');
+  activeReviewers++;
+  try { return await reviewAnswer(ask, task, reads, read, signal); }
+  finally { activeReviewers--; }
+}
+
+async function reviewAnswer(ask: Ask, task: string, reads: readonly ToolName[], read: Read, signal: AbortSignal) {
   const messages: Message[] = [{ id: 'task', role: 'user', text: task.slice(0, subAgentTaskLimit) }];
-  const tools = reads.length ? toolDefinitions('plan', 3).filter(tool => (reads as readonly string[]).includes(tool.function.name)) : undefined;
+  const permitted = subAgentReadTools.filter(name => reads.includes(name));
+  const tools = permitted.length ? toolDefinitions('plan', 3).filter(tool => permitted.some(name => name === tool.function.name)) : undefined;
+  let remaining = subAgentContextLimit;
   for (let round = 0; ; round++) {
-    const final = !tools || round >= subAgentRounds;
-    const result = await ask(messages, final ? undefined : tools);
+    const final = !tools || !remaining || round >= subAgentRounds;
+    const result = await untilAborted(signal, () => ask(messages, final ? undefined : tools));
     if (final || !result.calls.length) return result.content.trim().slice(0, subAgentAnswerLimit);
-    messages.push({ id: 'answer-' + round, role: 'assistant', text: result.content, toolCalls: result.calls });
-    for (const [index, call] of result.calls.slice(0, 8).entries()) {
+    const ids = new Set<string>();
+    const requests: { call: ToolCall; checked?: ReturnType<typeof validateTool>; problem?: string }[] = [];
+    for (const raw of result.calls.slice(0, subAgentReadsPerTurn)) {
+      if (!validCallId(raw) || ids.has(raw.id)) continue;
+      ids.add(raw.id);
+      try {
+        const checked = validateTool(raw.name, JSON.parse(raw.arguments), permitted);
+        const args = JSON.stringify(checked.params);
+        if (args.length > remaining) {
+          requests.push({ call: { ...raw, arguments: '{}' }, problem: 'The read budget is used up.' });
+          continue;
+        }
+        remaining -= args.length;
+        requests.push({ call: { ...raw, arguments: args }, checked });
+      } catch (error) {
+        // Balance every retained ID without carrying malformed arguments into a future request.
+        const name = typeof raw.name === 'string' && /^[a-zA-Z0-9_-]{1,64}$/.test(raw.name) ? raw.name : 'unavailable_read';
+        requests.push({ call: { id: raw.id, name, arguments: '{}' },
+          problem: error instanceof Error ? error.message : 'The tool failed.' });
+      }
+    }
+    if (!requests.length) throw new Error('The reviewer returned no usable read requests.');
+    const narration = result.content.slice(0, Math.min(remaining, 2_000));
+    remaining -= narration.length;
+    messages.push({ id: 'answer-' + round, role: 'assistant', text: narration, toolCalls: requests.map(item => item.call) });
+    for (const [index, { call, checked, problem }] of requests.entries()) {
       signal.throwIfAborted();
       let output: string;
       try {
-        const checked = validateTool(call.name, JSON.parse(call.arguments), reads);
-        output = await read(checked.name as ToolName, checked.params);
+        output = problem ?? (remaining && checked ? await untilAborted(signal, () => read(checked.name as ToolName, checked.params)) : 'The read budget is used up.');
       } catch (error) {
+        signal.throwIfAborted();
         output = error instanceof Error ? error.message : 'The tool failed.';
       }
-      messages.push({ id: 'read-' + round + '-' + index, role: 'tool', text: output.slice(0, subAgentReadLimit), toolId: call.id });
+      const allowed = Math.min(remaining, subAgentReadLimit);
+      const marker = '\n[Read shortened by Orbit]';
+      const text = allowed ? output.length <= allowed ? output : output.slice(0, Math.max(0, allowed - marker.length)) + marker.slice(0, allowed)
+        : '[Read budget is used up]';
+      remaining = Math.max(0, remaining - text.length);
+      messages.push({ id: 'read-' + round + '-' + index, role: 'tool', text, toolId: call.id });
     }
   }
 }

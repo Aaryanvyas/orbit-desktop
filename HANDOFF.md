@@ -6,6 +6,16 @@
 
 Plan can inspect workspace files, update its checklist and gather delegated advice, but it never launches project hooks. Approving a plan checks that its latest reply, folder, controls and model connection are still current when Act starts. Previously staged steps still have to pass the current mode and permission checks.
 
+### Delegated reader limits
+
+Choose Ask for delegated work in Task controls when you want to review a request before it reaches the provider. Reviewers can use only the task's allowed list, read and search operations. The runtime pairs requests with their results, caps read context, and discards late output after Stop. At most four reviewer calls run across the app at once.
+
+### Requests for other lanes
+
+- Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
+- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart. Count approved operations under the concurrency limit, wait only for the removed task's cleanup, and keep pending questions and reviews ahead of a completion marker.
+- Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.
+
 ## Drive for Windows
 
 Drive reads the window behind Orbit through UI Automation and acts on it with gated mouse and keyboard
