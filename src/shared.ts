@@ -85,7 +85,7 @@ export interface Connection {
 
 // These model choices can search even when no search field appears in the request.
 export function requiresWebSearch(kind: ProviderKind, model: string) {
-  if (kind === 'openrouter' && /:online(?:$|:)/i.test(model)) return true;
+  if (kind === 'openrouter' && /:online(?:$|:)|^perplexity\/sonar(?:$|[-:])/i.test(model)) return true;
   return (kind === 'openai' || kind === 'openrouter') && /(?:^|\/)gpt-[^/]+-search-(?:api|preview)(?:$|[-:])/i.test(model);
 }
 
@@ -95,7 +95,8 @@ export function requiresWebSearch(kind: ProviderKind, model: string) {
  */
 export function webSearchProblem(kind: ProviderKind, model: string): string | undefined {
   if (kind === 'openrouter') return undefined;
-  if (kind === 'openai') return /search/i.test(model) ? undefined : 'Choose an OpenAI search model, such as one whose name ends in -search-preview or -search-api.';
+  if (kind === 'openai') return /^gpt-5-search-api(?:-\d{4}-\d{2}-\d{2})?$/i.test(model)
+    ? undefined : 'Choose a supported search model such as gpt-5-search-api.';
   // Anthropic and Gemini search through their own APIs. See native-search.ts.
   if (kind === 'anthropic' || kind === 'google') return undefined;
   if (kind === 'codex') return 'Web search is not available with the CLI connection.';
@@ -158,7 +159,19 @@ export function uploadTooLarge(name: string, kind: Attachment['kind']) {
   return name + ' is too big. The limit for ' + label + ' is ' + uploadSizeMB[kind] + ' MB.';
 }
 
+export interface SearchReport { cited: boolean; sources: { url: string; title: string }[] }
+
+export function searchInputIssue(text: string, direct: boolean) {
+  if (!direct || !text.trim()) return 'Send your search question directly from this chat.';
+  if (/^[!/]/.test(text.trim())) return 'Turn off web search before using commands.';
+}
+
+export function searchConfirmation(connection: Connection, text: string) {
+  return JSON.stringify([connection.id, connection.kind, connection.model, text]);
+}
+
 export interface SendOptions {
+  searchConfirmation?: string;
   workspaceFiles?: string[]; uploads?: string[];
   uploadConfirmation?: string;
   /** The text is the first queued follow-up, which leaves the saved queue as it is sent. */
@@ -183,6 +196,7 @@ export interface Message {
   attachments?: Attachment[];
   /** Digest of the chosen file IDs, endpoint and model. Absent on old chats. */
   uploadReceipt?: string;
+  search?: SearchReport;
   model?: string;
   thinking?: string;
   thinkingMs?: number;

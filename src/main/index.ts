@@ -1,7 +1,7 @@
 import { partialReview } from './hunk-review';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
-import type { ReplyJournal } from '../shared';
+import type { ReplyJournal, SendOptions } from '../shared';
 import { branchSession, sessionGuard } from './session-branch';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
@@ -50,6 +50,7 @@ import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } fro
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget, confirmUploads, uploadsForReply } from './attachment-turns';
+import { checkSearch, searchQuestion } from './search-question';
 import { importLimits, parseAgentSession } from './agent-import';
 import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
@@ -2228,6 +2229,34 @@ async function describeWindow(thread: Thread, message: Message, connection: Conn
   } finally { streams.delete(thread.id); }
 }
 
+// Searched replies are visible in the transcript but never become task instructions or a plan.
+async function searchOnce(thread: Thread, text: string, connection: Connection) {
+  const controller = new AbortController();
+  const messageId = randomUUID();
+  streams.set(thread.id, controller);
+  try {
+    const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(120_000)]);
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    const answer = await searchQuestion(connection, text, key, signal, delta => {
+      emitStream({ threadId: thread.id, messageId, delta });
+    });
+    signal.throwIfAborted();
+    if (!thread.messages.length) thread.title = text.split(/\r?\n/)[0].slice(0, 54);
+    appendTurn(thread, { id: randomUUID(), role: 'user', text, status: 'done', displayOnly: true });
+    appendTurn(thread, { id: messageId, role: 'assistant', model: connection.model, ...answer, status: 'done', displayOnly: true });
+    thread.updated = Date.now();
+    thread.connectionId = connection.id;
+    await persist();
+    return thread;
+  } catch (error) {
+    if (controller.signal.aborted) throw new Error('Search stopped.');
+    throw error;
+  } finally {
+    streams.delete(thread.id);
+    emitStream({ threadId: thread.id, messageId, done: true });
+  }
+}
+
 async function sendMessage(thread: Thread, input: unknown, value?: unknown, source: 'desktop' | 'phone' = 'phone') {
   const text = expectText(input, 64_000, true).trim();
   if (replyBusy(thread)
@@ -2235,10 +2264,16 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     throw new Error('Resolve the pending step first.');
   }
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Invalid message options.');
-  const options = value as { workspaceFiles?: unknown; uploads?: unknown; uploadConfirmation?: unknown; fromQueue?: unknown } | undefined;
+  const options = value as SendOptions | undefined;
   const connection = chatConnection(thread);
   sending.add(thread.id);
   try {
+    const selected = selectedModel(thread, connection);
+    if (selected.webSearch || options?.searchConfirmation !== undefined) {
+      checkSearch(selected, text, source === 'desktop', options);
+      if (isScreenQuestion(text)) throw new Error('Turn off web search before asking about the screen.');
+      return await searchOnce(thread, text, selected);
+    }
     const scope = thread.mode === 'chat' ? undefined : await taskWorkspace(thread);
     const files = options?.workspaceFiles ?? [];
     if (!Array.isArray(files) || files.length > 4 || (files.length && !scope)) throw new Error('Attach up to four workspace files.');
@@ -2268,14 +2303,14 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     const attachments = uploads.drafts(options?.uploads, Boolean(thread.temporary));
     if (!text && !attachments.length) throw new Error('Write a message or add a file.');
     const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
-      status: 'done', ...confirmUploads(attachments, selectedModel(thread, connection),
+      status: 'done', ...confirmUploads(attachments, selected,
         source === 'desktop' && !options?.fromQueue, options?.uploadConfirmation) };
     if (isScreenQuestion(text)) {
       if (!questionAllowed(source, thread.mode, options?.fromQueue, attachments.length + files.length))
         throw new Error('Ask about the screen directly in Windows Chat, without attachments.');
       return await describeWindow(thread, message, connection);
     }
-    checkUploadBudget(uploadsForReply([...thread.messages, message], selectedModel(thread, connection)));
+    checkUploadBudget(uploadsForReply([...thread.messages, message], selected));
     if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
     uploads.commit(attachments);
     // A queued follow-up leaves the queue in the same save that adds it to the chat, so a crash never sends it twice.

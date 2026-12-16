@@ -23,9 +23,12 @@ describe('web search', () => {
 
   it('adds the provider\'s own search fields only when the chat turned search on', () => {
     expect(webSearchFields(connection('openrouter', 'a/b'))).toEqual({ plugins: [{ id: 'web', max_results: 5 }] });
-    expect(webSearchFields(connection('openai', 'gpt-4o-search-preview'))).toEqual({ web_search_options: {} });
+    expect(webSearchFields(connection('openai', 'gpt-5-search-api'))).toEqual({ web_search_options: {} });
+    expect(webSearchFields(connection('openai', 'gpt-4o-search-preview'))).toEqual({});
+    expect(webSearchFields(connection('openai', 'research'))).toEqual({});
     expect(webSearchFields(connection('openai', 'gpt-5-mini'))).toEqual({});
     expect(webSearchFields(connection('openrouter', 'a/b', false))).toEqual({});
+    expect(webSearchFields(connection('openrouter', 'a/b:online'))).toEqual({});
   });
 
   it('keeps the switch per chat', () => {
