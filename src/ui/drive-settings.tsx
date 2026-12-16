@@ -31,7 +31,8 @@ export function DriveAppLists({ apps, onSaved }: { apps?: DriveApps; onSaved: (a
   </div>;
 }
 
-export function DriveSettings({ connection, apps, onApps }: { connection?: Connection; apps?: DriveApps; onApps: (apps: DriveApps) => void }) {
+export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { connection?: Connection; apps?: DriveApps;
+  onApps: (apps: DriveApps) => void; tasks?: boolean; onTasks?: (value: boolean) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -66,6 +67,12 @@ export function DriveSettings({ connection, apps, onApps }: { connection?: Conne
       <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
     </div>
     <DriveAppLists apps={apps} onSaved={onApps}/>
+    <label className="checkbox"><input type="checkbox" checked={Boolean(tasks)} aria-describedby="drive-tasks-note" onChange={event => {
+      const value = event.target.checked;
+      void window.orbit.driveTasks(value).then(result => result.ok ? onTasks?.(value) : setNotice(result.error));
+    }}/> Let tasks use Drive</label>
+    <p id="drive-tasks-note" className="muted">In Act, the model can ask to control the app behind Orbit for one short goal.
+      Orbit asks you before every request, uses the task's model and saved key, and keeps the same rules as below.</p>
     <label className="checkbox"><input type="checkbox" role="switch" checked={enabled}
       onChange={event => void toggle(event.target.checked)}/> Enable Drive until I leave Settings</label>
     {enabled && <>

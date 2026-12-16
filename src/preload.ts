@@ -7,6 +7,7 @@ const orbit: Orbit = {
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
   driveApps: apps => ipcRenderer.invoke('orbit:driveApps', apps),
+  driveTasks: value => ipcRenderer.invoke('orbit:driveTasks', value),
   driveVoice: (action, model) => ipcRenderer.invoke('orbit:driveVoice', action, model),
   showHistoryFile: () => ipcRenderer.invoke('orbit:showHistoryFile'),
   quickPreferences: options => ipcRenderer.invoke('orbit:quickPreferences', options),

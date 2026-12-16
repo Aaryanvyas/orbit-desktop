@@ -24,6 +24,7 @@ export class DriveSession {
     private readonly apps: () => DriveApps = () => ({ only: [], never: [] })) {}
 
   get available() { return this.enabled && !this.active; }
+  get busy() { return Boolean(this.active); }
 
   enable(value: unknown) {
     this.enabled = value === true;
@@ -32,13 +33,26 @@ export class DriveSession {
 
   stop() { this.active?.abort(); }
 
+  /** A start from Settings > Drive for Windows, which turns Drive on only while that page is open. */
   async run(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
     if (!this.available) throw new Error('Enable Drive in Settings and finish any active session.');
-    const { mode, goal, vision } = validate(raw);
+    return this.start(validate(raw), connection, readKey, begin);
+  }
+
+  /** A start from a task, after the owner approved the drive_app step and with Drive turned on for tasks. */
+  async runForTask(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
+    if (this.active) throw new Error('Drive is already working. Wait for it to finish or stop it.');
+    return this.start(validate(raw), connection, readKey, begin);
+  }
+
+  private async start({ mode, goal, vision }: DriveRequest, connection: Connection, readKey: KeyReader, begin: () => void) {
     const controller = this.active = new AbortController();
     const signal = controller.signal;
     const deadline = setTimeout(() => controller.abort(), 120_000);
     let port: ReturnType<typeof openScreen> | undefined;
+    // Each executed step, by control and action, for the reply. Never screen text beyond control names.
+    const done: string[] = [];
+    const steps = () => done.length ? ': ' + done.join('; ') + '.' : '.';
     try {
       begin();
       port = this.open(true, signal, () => controller.abort(), 'any', mode === 'dry');
@@ -57,18 +71,20 @@ export class DriveSession {
         signal.throwIfAborted();
         const step = review(reading, action, mode === 'ask');
         if (mode === 'dry') return 'Dry-run · ' + step.summary + ' · No input sent.';
-        if (action.op === 'done') return 'Finished after ' + completed.length + ' steps.';
+        if (action.op === 'done') return 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps();
         await port.execute(action, mode === 'ask');
         signal.throwIfAborted();
         completed.push(action);
+        done.push(step.summary.split(' · ').slice(1).join(' · '));
         await sleep(250, undefined, { signal });
       }
-      return 'Stopped at the ' + driveLimits.steps + '-step limit.';
+      return 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps();
     } catch (error) {
       // Do not surface provider responses, native diagnostics, screen text or request contents.
       if (error instanceof Refused) return 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.';
-      return signal.aborted ? 'Paused or stopped. Start again to continue.'
-        : 'Drive stopped. Check the window behind Orbit and the model connection.';
+      const before = done.length ? ' Done before that' + steps() : '';
+      return (signal.aborted ? 'Paused or stopped. Start again to continue.'
+        : 'Drive stopped. Check the window behind Orbit and the model connection.') + before;
     } finally {
       clearTimeout(deadline);
       port?.close();

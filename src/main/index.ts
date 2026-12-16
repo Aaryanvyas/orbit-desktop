@@ -12,7 +12,7 @@ import { continuationFor, continuationLimit, continuityOptions, instructionFor, 
 import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
-import { browseTool, browserActionTool, delegateTool } from './tools';
+import { browseTool, browserActionTool, delegateTool, driveTool } from './tools';
 import { actionProblem, browseNote, checkBrowseUrl, controlActions, controlLine, pageForModel, quietBrowserActions, siteOf, type BrowserAction } from './browse';
 import { actOnPage, closeAllPages, closePages, controlKey, openPage, openedPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
@@ -24,6 +24,7 @@ import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
 import { driveApps } from './drive/apps';
+import { checkGoal } from './drive/planner';
 import { PushToTalk } from './drive/voice';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
@@ -361,6 +362,25 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
       typeof step.params.tab === 'number' ? step.params.tab : undefined);
     return page ? pageForModel(page) : 'Closed the page.';
   }
+  if (step.name === 'drive_app') {
+    if (thread.mode !== 'act' || !state.driveTasks || process.platform !== 'win32') throw new Error('Drive for tasks is turned off in Settings.');
+    const owner = window;
+    if (!owner || owner.isDestroyed() || talk.busy || dictationSession !== undefined) throw new Error('Stop voice typing before Drive starts.');
+    const connection = state.connections.find(item => item.id === thread.connectionId) ?? state.connections.find(item => item.id === state.activeConnection);
+    if (!connection?.model) throw new Error('Choose a model for this task first.');
+    const signal = commands.get(thread.id)?.signal;
+    const stop = () => drive.stop();
+    signal?.addEventListener('abort', stop, { once: true });
+    try {
+      run.throwIfAborted();
+      // The same session, rules and helper as Settings. The task's own connection and saved key plan each step.
+      return await drive.runForTask({ mode: step.params.preview === 'yes' ? 'dry' : 'drive', goal: String(step.params.goal), vision: false },
+        { ...connection }, (id, binding) => storage.key(id, binding), () => owner.minimize());
+    } finally {
+      signal?.removeEventListener('abort', stop);
+      if (!owner.isDestroyed()) { if (owner.isMinimized()) owner.restore(); owner.focus(); }
+    }
+  }
   if (step.name.startsWith('mcp__')) {
     const registry = mcp;
     if (thread.mode !== 'act' || !registry) throw new Error('External tools run only in Act.');
@@ -415,7 +435,8 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     await persist();
     return;
   }
-  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name === 'browse_page' || step.name === 'browser_action' || step.name.startsWith('mcp__');
+  const cancellable = step.name === 'run_command' || step.name === 'delegate' || step.name === 'browse_page' || step.name === 'browser_action'
+    || step.name === 'drive_app' || step.name.startsWith('mcp__');
   if (cancellable) commands.set(thread.id, new AbortController());
   try {
     await persist();
@@ -589,7 +610,9 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     const browsing = thread.mode === 'act' && Boolean(runtime.data.browsePages) && permissionFor(thread.options, 'browse_page') !== 'deny';
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
       ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : []),
-      ...(browsing ? [browseTool, browserActionTool] : [])];
+      ...(browsing ? [browseTool, browserActionTool] : []),
+      // Drive for tasks is opt-in in Settings and only on Windows. Each request waits for the owner.
+      ...(thread.mode === 'act' && runtime.data.driveTasks && process.platform === 'win32' && permissionFor(thread.options, 'drive_app') !== 'deny' ? [driveTool] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
     for (let turn = 0; turn < 8 && !budget.elapsed() && !signal.aborted; turn++) {
       const comparison = branch?.comparison;
@@ -833,6 +856,15 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           if (policy !== 'allow') break;
           await completeTool(thread, step, true, '', budget);
           continue;
+        }
+        if (step.name === 'drive_app') {
+          // Refuse a goal Drive would refuse before the owner sees the card. Drive always waits for the owner, even when allowed.
+          try { checkGoal(String(step.params.goal)); } catch {
+            step.status = 'blocked';
+            appendToolResult(thread, step, 'Drive takes one short goal in plain letters, numbers and basic punctuation, with no private details, commands or shortcuts. Rephrase it.');
+            continue;
+          }
+          break;
         }
         if (step.name === 'browser_action') {
           const action = String(step.params.action) as BrowserAction;
@@ -1144,6 +1176,12 @@ function handleIpc() {
     else disableDrive();
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); });
+  channel('driveTasks', async value => {
+    if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    if (value && process.platform !== 'win32') throw new Error('Drive needs Windows.');
+    state.driveTasks = value;
+    await persist();
+  });
   channel('driveApps', async value => {
     state.driveApps = driveApps(value);
     await persist();
