@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BrowserWindow, session } from 'electron';
-import { actionProblem, browseLimits, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
+import { actionProblem, browseLimits, controlKey, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
 
 /**
  * For the browser's end-to-end test only: answer name lookups and serve a made-up public site from memory, so the test
@@ -377,8 +377,7 @@ class PageSession {
   }
 }
 
-/** Identifies a control by what it is and says, so an approval can't be spent on a different one. */
-export function controlKey(control: PageControl) { return control.kind + '\u0000' + control.label; }
+export { controlKey } from './browse';
 
 const browsers = new Map<string, TaskBrowser>();
 
@@ -418,6 +417,11 @@ export async function actOnPage(owner: string, action: BrowserAction, ref: numbe
     return browser.closed ? undefined : browser.tab().read();
   }
   return browser.tab().act(action, ref, text, submit, expected, signal);
+}
+
+/** Closes a task's browser and all its tabs. */
+export function closePages(owner: string) {
+  browsers.get(owner)?.close();
 }
 
 export function closeAllPages() {

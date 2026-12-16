@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import { isLocalProvider, presets, type LocalProviderKind, type ProviderKind } from '../../shared';
-import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
+import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
@@ -63,6 +63,7 @@ export interface CreateTaskInput {
   workspaceId?: string;
   worktree?: FleetWorktree;
   autonomy?: FleetAutonomy;
+  browse?: FleetBrowse;
   /** Optional time budget in hours (0.1 to 72). Absent or zero means no budget. */
   budgetHours?: number;
 }
@@ -163,6 +164,7 @@ export class Fleet {
       ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
       ...(input.workspace && input.worktree ? { worktree: input.worktree } : {}),
       autonomy: input.autonomy ?? 'review',
+      ...(input.browse ? { browse: input.browse } : {}),
       maxTurns,
       ...(budgetMs ? { budgetMs, budgetUsedMs: 0 } : {}),
       status: 'queued',

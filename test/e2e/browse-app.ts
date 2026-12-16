@@ -5,7 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { app } from 'electron';
 import { pageForModel, type BrowserAction, type PageRead } from '../../src/main/browse';
-import { actOnPage, browseTestHooks, closeAllPages, controlKey, openPage, openedPage } from '../../src/main/browse-window';
+import { actOnPage, browseTestHooks, closeAllPages, closePages, controlKey, openPage, openedPage } from '../../src/main/browse-window';
+import type { FleetTask } from '../../src/fleet-types';
+import { runStep, type FleetBrowser } from '../../src/main/fleet/steps';
 
 const site = 'rentals.sunline.example';
 const folder = app.commandLine.getSwitchValue('site');
@@ -142,7 +144,36 @@ async function run() {
   assert.match(reading, /Find a car/);
   assert.equal(await act('close'), '');
   assert.equal(openedPage(owner), undefined);
+  await fleetInParallel();
   console.log('Browser end-to-end test passed in ' + steps + ' steps.');
+}
+
+/** Three Fleet tasks, allowed to use pages without asking, search three places at once, each in its own browser. */
+async function fleetInParallel() {
+  const browser: FleetBrowser = { open: openPage, act: actOnPage, page: openedPage, close: closePages };
+  const places = ['Sky Harbor', 'North', 'Tucson'];
+  const results = await Promise.all(places.map(async (place, index) => {
+    const task = { id: 'parallel-' + index, title: place, goal: 'Find ' + place, provider: 'openai', model: 'm', autonomy: 'review', browse: 'allow',
+      maxTurns: 10, status: 'running', health: 'healthy', healthNote: '', checkpoint: '', turns: [], interventions: 0, stalls: 0,
+      consecutiveErrors: 0, pendingNudge: '', createdAt: 1, updatedAt: 1, lastActivity: 1 } satisfies FleetTask;
+    const call = async (name: string, args: Record<string, unknown>) => {
+      const outcome = await runStep({ task, text: '', calls: [{ id: 'c', name, arguments: JSON.stringify(args) }], userData: '',
+        signal: new AbortController().signal, browser });
+      assert.equal(outcome.approval, undefined, 'Allowed tasks do not wait for approval');
+      return outcome.toolResult ?? outcome.text ?? '';
+    };
+    let page = await call('browse_page', { url: 'https://' + site + '/' });
+    page = await call('browser_action', { action: 'type', element: pick(page, /combo box "Pick-up location"/), text: place });
+    page = await call('browser_action', { action: 'click', element: pick(page, new RegExp('option "[^"]*' + place)) });
+    const chosen = /combo box "Pick-up location" = "([^"]+)"/.exec(page)?.[1];
+    // A task may not type into a password field even when it acts without asking.
+    assert.match(await call('browser_action', { action: 'type', element: pick(page, /password field/), text: 'x' }), /never into password fields/);
+    assert.equal(await call('finish', { summary: 'Chose ' + chosen }), 'Chose ' + chosen + '\nSTATUS: DONE');
+    assert.equal(openedPage('fleet:' + task.id), undefined, 'Finishing closes the task\'s browser');
+    return chosen;
+  }));
+  assert.deepEqual(results, ['Phoenix Sky Harbor Airport (PHX)', 'Phoenix North', 'Tucson Airport (TUS)']);
+  console.log('Three Fleet tasks searched at once: ' + results.join('; '));
 }
 
 app.disableHardwareAcceleration();

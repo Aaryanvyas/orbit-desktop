@@ -2,7 +2,7 @@ import { isIP } from 'node:net';
 
 /** Limits for one page read. The model gets at most this much page text and this many links. */
 export const browseLimits = { urlLength: 2048, text: 40_000, actionText: 12_000, links: 40, linkText: 120, controls: 80, typed: 2000, options: 25, waitMs: 10_000, networkMs: 5000,
-  timeoutMs: 20_000, settleMs: 800, idleMs: 10 * 60_000, sessions: 4, tabs: 4 } as const;
+  timeoutMs: 20_000, settleMs: 800, idleMs: 10 * 60_000, sessions: 6, tabs: 4 } as const;
 
 /** Told to the model when it can open pages, so text-protocol models know the tool and every model knows the rule. */
 export const browseNote = 'You can open a public web page with the browse_page tool by giving its full https address. '
@@ -51,6 +51,9 @@ export function matchOption(options: { label: string; value: string }[], wanted:
   const partial = options.flatMap((option, index) => option.label.toLowerCase().includes(text) ? [index] : []);
   return partial.length === 1 ? partial[0] : undefined;
 }
+
+/** Identifies a control by what it is and says, so an approval can't be spent on a different one. */
+export function controlKey(control: PageControl) { return control.kind + '\u0000' + control.label; }
 
 /** One line naming a control, as the model and the approval card see it. */
 export function controlLine(control: PageControl) {

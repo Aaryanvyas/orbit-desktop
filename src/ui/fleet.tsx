@@ -84,7 +84,7 @@ function taskTone(task: FleetTask) {
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
 
 /** Keys, concurrency and tasks for the fleet. */
-export function Fleet({ close, policy, change }: { close: () => void; policy?: Record<string, Permission>; change: (key: string, mode: Permission) => void }) {
+export function Fleet({ close, policy, change, browsePages }: { close: () => void; policy?: Record<string, Permission>; change: (key: string, mode: Permission) => void; browsePages?: boolean }) {
   const [section, setSection] = useState('tasks');
   const [answers, setAnswers] = useState<Record<string, string>>({});
   const [snapshot, setSnapshot] = useState<FleetSnapshot>();
@@ -107,6 +107,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
   const [autonomy, setAutonomy] = useState<'review' | 'auto'>('review');
   const [autoAccepted, setAutoAccepted] = useState(false);
   const [separate, setSeparate] = useState(false);
+  const [browse, setBrowse] = useState<'off' | 'ask' | 'allow'>('off');
   const [discarding, setDiscarding] = useState<string>();
   const [repeat, setRepeat] = useState<ScheduleRepeat | 'once'>('once');
   const [time, setTime] = useState('09:00');
@@ -278,6 +279,15 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
               <span>{separate ? 'I understand Fleet will change files in its copy of this folder without asking.' : 'I understand Fleet will change files in this folder without asking.'}</span></label>
           </div>}
         </fieldset>}
+        {browsePages && repeat === 'once' && <fieldset className="fleet-wide fleet-autonomy">
+          <legend>Web pages</legend>
+          <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'off'} onChange={() => setBrowse('off')}/>
+            <span><strong>Don't open web pages</strong></span></label>
+          <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'ask'} onChange={() => setBrowse('ask')}/>
+            <span><strong>Open pages, ask me first</strong> <small>Each page, click, typed text and menu choice waits for your approval.</small></span></label>
+          <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'allow'} onChange={() => setBrowse('allow')}/>
+            <span><strong>Open pages and use them without asking</strong> <small>For research across many pages. Fleet still never types into password fields, opens local addresses or keeps sign-ins.</small></span></label>
+        </fieldset>}
         <div className="fleet-wide fleet-repeat">
           <label>Repeat
             <select value={repeat} onChange={event => setRepeat(event.target.value as ScheduleRepeat | 'once')}>
@@ -307,6 +317,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
               title, goal, model, provider: taskProvider, maxTurns,
               ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
               ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
+              ...(browsePages && repeat === 'once' && browse !== 'off' ? { browse } : {}),
             };
             const done = () => { setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
             if (repeat === 'once') void run(() => window.orbit.fleetCreateTask(input), done);
@@ -417,6 +428,7 @@ export function Fleet({ close, policy, change }: { close: () => void; policy?: R
             <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
+        {task.browse && <p className="fleet-folder-note">{task.browse === 'allow' ? 'Opens and uses web pages without asking.' : 'Web pages wait for your approval.'}</p>}
         {task.workspace && !task.worktree && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
         {task.worktree && <div className="fleet-copy">
           <p className="fleet-folder-note">Separate copy of <code title={task.worktree.source}>{task.worktree.source}</code> on branch <code>{task.worktree.branch}</code>. {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>

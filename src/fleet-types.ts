@@ -48,9 +48,11 @@ export interface FleetTurn {
 export type FleetAutonomy = 'review' | 'auto';
 
 /** One change or command waiting for the owner. Only the request is stored, never the result. */
+export type FleetBrowse = 'ask' | 'allow';
+
 export interface FleetApproval {
   id: string;
-  kind: 'write_file' | 'edit_file' | 'run_command';
+  kind: 'write_file' | 'edit_file' | 'run_command' | 'browse_page' | 'browser_action';
   summary: string;
   digest?: string;
   /** Preview text shown to the owner: the new file excerpt or the command. */
@@ -80,6 +82,8 @@ export interface FleetTask {
   /** Set when the task works in a separate copy instead of the owner's folder. */
   worktree?: FleetWorktree;
   autonomy: FleetAutonomy;
+  /** Whether the task may open public web pages, and whether opening, clicking and typing ask first. Absent means no web pages. */
+  browse?: FleetBrowse;
   question?: string;
   approval?: FleetApproval;
   /** The turn limit the owner set. It is shown as set; Resume grants extra turns in turnGrant. */

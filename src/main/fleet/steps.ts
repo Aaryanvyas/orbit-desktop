@@ -1,6 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ToolName, WorkspaceChange } from '../../shared';
 import type { FleetApproval, FleetAutonomy, FleetTask } from '../../fleet-types';
+import { actionProblem, checkBrowseUrl, controlActions, controlKey, controlLine, pageForModel, quietBrowserActions, siteOf,
+  type BrowserAction, type PageControl, type PageRead } from '../browse';
 import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
 import { reviewShellCommand, runShellCommand, outputForModel } from '../shell';
@@ -24,6 +26,41 @@ export const fleetToolRules = [
   'When the goal is complete, use finish. Never ask for credentials.',
 ].join('\n');
 
+/**
+ * The private browser, shared with chats and handed in by the app, so this file never loads Electron. Each task has its
+ * own browser with its own empty session, and every guard of the chat browser applies.
+ */
+export interface FleetBrowser {
+  open(owner: string, url: string, signal: AbortSignal | undefined, newTab: boolean): Promise<PageRead>;
+  act(owner: string, action: BrowserAction, ref: number | undefined, text: string, submit: boolean, expected: string | undefined,
+    signal: AbortSignal | undefined, tab?: number): Promise<PageRead | undefined>;
+  page(owner: string): { control(ref: number): PageControl | undefined; url(): string } | undefined;
+  close(owner: string): void;
+}
+
+const browseNames: ToolName[] = ['ask_user', 'finish'];
+
+/** The tools a task may use: workspace tools with a folder, and the browser when the owner let it open web pages. */
+export function fleetToolNames(task: Pick<FleetTask, 'workspace'>, browsing: boolean): string[] {
+  const names: string[] = task.workspace ? [...fleetTools] : browsing ? [...browseNames] : [];
+  return browsing ? [...names, 'browse_page', 'browser_action'] : names;
+}
+
+/** Tool rules for models that send tools as text. */
+export function fleetRules(task: Pick<FleetTask, 'workspace'>, browsing: boolean): string[] {
+  if (task.workspace) return [fleetToolRules, ...(browsing ? [fleetBrowseRules] : [])];
+  if (!browsing) return [];
+  return [['To use a tool, reply with exactly one orbit-tool block and nothing after it:', '```orbit-tool',
+    '{"name": "browse_page", "arguments": {"url": "https://example.com/"}}', '```',
+    'Tools: ask_user (question), finish (summary).', fleetBrowseRules, 'Wait for each tool result before you continue. When the goal is complete, use finish.'].join('\n')];
+}
+
+const fleetBrowseRules = 'Web tools: browse_page (url, new_tab optional), browser_action (action: click, type, select, wait, scroll_down, scroll_up, back, switch_tab or close; '
+  + 'element: a control number; text; submit; tab). Opening pages, clicks, typing and choices may wait for the owner\'s approval first.';
+
+/** The browser of one fleet task. */
+const browserOwner = (task: Pick<FleetTask, 'id'>) => 'fleet:' + task.id;
+
 export interface StepContext {
   task: FleetTask;
   /** The model's reply for this turn. */
@@ -32,6 +69,8 @@ export interface StepContext {
   /** Folder where checkpoints for applied changes are kept. */
   userData: string;
   signal: AbortSignal;
+  /** Present when the task may open web pages and web pages are on in Settings. */
+  browser?: FleetBrowser;
 }
 
 export interface StepOutcome extends TurnOutcome {
@@ -46,17 +85,25 @@ function changeDetail(change: WorkspaceChange) {
 
 /** Runs the single tool call in a turn's reply. Reads run now; changes and commands wait unless the task is automatic. */
 export async function runStep(context: StepContext): Promise<StepOutcome> {
-  const { task } = context;
-  if (!task.workspace) return {};
+  const { task, browser } = context;
+  const allowed = fleetToolNames(task, Boolean(browser));
+  if (!allowed.length) return {};
   let call: ReturnType<typeof parseTool>;
   try {
-    call = parseTool(context.text, context.calls ?? [], fleetTools);
+    call = parseTool(context.text, context.calls ?? [], allowed);
   } catch (error) {
     return { toolResult: 'Your tool call could not be used: ' + describeError(error) };
   }
   if (!call) return {};
   const params = call.params;
   try {
+    if (call.name === 'ask_user') return { question: String(params.question) };
+    if (call.name === 'finish') {
+      browser?.close(browserOwner(task));
+      return { text: String(params.summary) + '\nSTATUS: DONE' };
+    }
+    if ((call.name === 'browse_page' || call.name === 'browser_action') && browser) return await browseStep(task, browser, call.name, params, context.signal);
+    if (!task.workspace) return { toolResult: 'That tool is not available to this task.' };
     const workspace = await Workspace.open(task.workspace, task.workspaceId);
     switch (call.name) {
       case 'list_files': {
@@ -69,10 +116,6 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
       }
       case 'search_files':
         return { toolResult: await workspace.search(String(params.pattern), String(params.path ?? '.')) };
-      case 'ask_user':
-        return { question: String(params.question) };
-      case 'finish':
-        return { text: String(params.summary) + '\nSTATUS: DONE' };
       case 'write_file':
       case 'edit_file': {
         const change = await preview(workspace, call.name, params);
@@ -108,7 +151,12 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 }
 
 /** Carries out a step the owner approved. The result goes back to the model. */
-export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal, sandboxed = false): Promise<string> {
+export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal, sandboxed = false,
+  browser?: FleetBrowser): Promise<string> {
+  if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
+    if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
+    return runBrowse(task, browser, approval.kind, approval.params, signal);
+  }
   if (!task.workspace) throw new Error('This task has no workspace.');
   const workspace = await Workspace.open(task.workspace, task.workspaceId);
   signal.throwIfAborted();
@@ -131,6 +179,49 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
   signal.throwIfAborted();
   await apply(workspace, userData, task.id, [change]);
   return 'Updated ' + String(approval.params.path) + '.';
+}
+
+/**
+ * Checks a web step the same way a chat does. It runs now when the owner let the task act on pages without asking, or
+ * when it only moves around the page; otherwise it waits for approval, naming the exact page or control.
+ */
+async function browseStep(task: FleetTask, browser: FleetBrowser, name: 'browse_page' | 'browser_action', params: Record<string, string | number>,
+  signal: AbortSignal): Promise<StepOutcome> {
+  const ask = task.browse !== 'allow';
+  if (name === 'browse_page') {
+    const checked = checkBrowseUrl(String(params.url));
+    if ('error' in checked) return { toolResult: checked.error };
+    const page = { url: checked.url, ...(params.new_tab === 'yes' ? { new_tab: 'yes' } : {}) };
+    if (!ask) return { toolResult: await runBrowse(task, browser, name, page, signal) };
+    return { approval: { id: randomUUID(), kind: name, summary: 'Open a web page' + (page.new_tab ? ' in a new tab' : ''), detail: checked.url,
+      params: page, requestedAt: Date.now() } };
+  }
+  const action = String(params.action) as BrowserAction;
+  const open = browser.page(browserOwner(task));
+  if (!open) return { toolResult: 'No page is open in this task. Open one with browse_page first.' };
+  let step: Record<string, string | number> = { ...params, site: siteOf(open.url()) };
+  if (controlActions.includes(action)) {
+    const control = open.control(Number(params.element));
+    if (!control) return { toolResult: 'There is no control ' + params.element + ' in the latest reading. Read the page again.' };
+    const problem = actionProblem(action, control);
+    if (problem) return { toolResult: problem };
+    // The approval names the exact control, and the step only runs on that same control.
+    step = { ...step, label: controlLine(control), key: controlKey(control) };
+  }
+  if (!ask || quietBrowserActions.includes(action)) return { toolResult: await runBrowse(task, browser, name, step, signal) };
+  const verb = action === 'type' ? 'Type on ' : action === 'select' ? 'Choose on ' : 'Click on ';
+  return { approval: { id: randomUUID(), kind: name, summary: verb + step.site, requestedAt: Date.now(), params: step,
+    detail: String(step.label) + (action === 'type' || action === 'select' ? '\n' + String(params.text ?? '') : '') + (params.submit === 'yes' ? '\nThen presses Enter.' : '') } };
+}
+
+async function runBrowse(task: FleetTask, browser: FleetBrowser, name: 'browse_page' | 'browser_action', params: Record<string, string | number>, signal: AbortSignal) {
+  signal.throwIfAborted();
+  const owner = browserOwner(task);
+  if (name === 'browse_page') return pageForModel(await browser.open(owner, String(params.url), signal, params.new_tab === 'yes'));
+  const page = await browser.act(owner, String(params.action) as BrowserAction, typeof params.element === 'number' ? params.element : undefined,
+    String(params.text ?? ''), params.submit === 'yes', typeof params.key === 'string' ? params.key : undefined, signal,
+    typeof params.tab === 'number' ? params.tab : undefined);
+  return page ? pageForModel(page) : 'Closed the last tab.';
 }
 
 async function preview(workspace: Workspace, kind: 'write_file' | 'edit_file', params: Record<string, string | number>) {
