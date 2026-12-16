@@ -19,6 +19,12 @@ The provider test intercepts requests. Live desktop capture and hosted providers
    Each observation accepts one complete action line. Ambiguous replies, extra lines, chords, tool
    calls, sensitive requests and unknown controls are refused. See [Drive priorities](docs/DRIVE.md).
 
+3. Hands rechecks the foreground window, desktop, numbered controls and hit target before input.
+   Only plain Notepad editor navigation and Calculator arithmetic can run automatically. F8 confirms
+   one visible prompt. Typing always asks. Password controls stop the session. Other input cancels
+   pending work and pauses until a new start. Two Esc presses within 800 ms stop the helper.
+   Native tests use synthetic targets without installing hooks or injecting input.
+
 Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
 after the previous PR passes CI and merges.
 

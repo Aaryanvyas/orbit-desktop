@@ -1,6 +1,8 @@
 import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { join } from 'node:path';
+import { review } from './gate';
+import type { Action } from './planner';
 
 export interface Control {
   id: number;
@@ -54,7 +56,7 @@ export class ScreenReader {
 }
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
-export function openScreen(enabled: boolean, signal: AbortSignal) {
+export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {}) {
   if (!enabled || signal.aborted || process.platform !== 'win32') throw invalid();
   const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
@@ -64,45 +66,70 @@ export function openScreen(enabled: boolean, signal: AbortSignal) {
   let pending: { resolve(value: unknown): void; reject(error: Error): void } | undefined;
   let timeout: NodeJS.Timeout;
   let closed = false;
+  let paused = false;
+  let current: Reading | undefined;
   function close() {
     if (closed) return;
     closed = true;
     clearTimeout(timeout);
     signal.removeEventListener('abort', close);
-    child.kill();
+    current = undefined;
+    if (paused) setTimeout(() => child.kill(), 1200).unref();
+    else child.kill();
     pending?.reject(invalid());
     pending = undefined;
     buffer = '';
   }
   signal.addEventListener('abort', close, { once: true });
-  child.on('error', close).on('exit', close);
-  child.stdin.on('error', close);
-  child.stdout.on('error', close).setEncoding('utf8').on('data', (chunk: string) => {
+  function lost() {
+    if (!closed) {
+      close();
+      interrupt();
+    }
+  }
+  child.on('error', lost).on('exit', lost);
+  child.stdin.on('error', lost);
+  child.stdout.on('error', lost).setEncoding('utf8').on('data', (chunk: string) => {
     buffer += chunk;
-    if (buffer.length > 600_000) return close();
-    const end = buffer.indexOf('\n');
-    if (end < 0) return;
-    if (!pending || end !== buffer.length - 1) return close();
-    try {
-      pending.resolve(JSON.parse(buffer));
-      pending = undefined;
-      clearTimeout(timeout);
-      buffer = '';
-    } catch { close(); }
+    if (buffer.length > 600_000) return lost();
+    while (!closed && buffer.includes('\n')) {
+      const end = buffer.indexOf('\n');
+      try {
+        const reply = JSON.parse(buffer.slice(0, end));
+        buffer = buffer.slice(end + 1);
+        if (reply?.paused === true) { paused = true; return lost(); }
+        if (!pending || reply?.error) return lost();
+        pending.resolve(reply);
+        pending = undefined;
+        clearTimeout(timeout);
+      } catch { return lost(); }
+    }
   });
+  function request(line: string, ms: number) {
+    if (pending || closed || signal.aborted) throw invalid();
+    return new Promise<unknown>((resolve, reject) => {
+      pending = { resolve, reject };
+      timeout = setTimeout(lost, ms);
+      child.stdin.write(line + '\n');
+    });
+  }
   return {
     close,
     async read(vision: boolean) {
-      if (pending || closed) throw invalid();
+      current = undefined;
       try {
-        const raw = await new Promise<unknown>((resolve, reject) => {
-          pending = { resolve, reject };
-          timeout = setTimeout(close, 10_000);
-          child.stdin.write('read\n');
-        });
+        const raw = await request('read', 10_000);
         if (closed) throw invalid();
-        return reader.decode(raw, vision);
+        current = reader.decode(raw, vision);
+        return current;
       } catch { close(); throw invalid(); }
+    },
+    async execute(action: Action, askEach: boolean) {
+      if (!current || action.op === 'done') throw invalid();
+      const step = review(current, action, askEach);
+      current = undefined;
+      const result = await request((step.ask ? 'ask ' : 'auto ') + step.line, 35_000);
+      if (closed || JSON.stringify(result) !== '{"executed":true}') { close(); throw invalid(); }
     },
   };
 }

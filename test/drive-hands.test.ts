@@ -1,0 +1,67 @@
+import { EventEmitter } from 'node:events';
+import { PassThrough } from 'node:stream';
+import { afterEach, expect, it, vi } from 'vitest';
+import { spawn } from 'node:child_process';
+import { openScreen, type Control, type Reading } from '../src/main/drive/screen';
+import { review } from '../src/main/drive/gate';
+import { parseAction } from '../src/main/drive/planner';
+
+vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
+afterEach(() => { vi.useRealTimers(); vi.resetAllMocks(); });
+
+const button: Control = { id: 1, x: 0, y: 0, width: 32, height: 50, label: 'Plus', kind: 'button', focused: false };
+const reading: Reading = { app: 'Calculator', controls: [button] };
+const click = parseAction('click 1');
+
+it('only skips review for narrowly classified controls and refuses credential fields', () => {
+  expect(review(reading, click, false).ask).toBe(false);
+  expect(review(reading, click, true).ask).toBe(true);
+  for (const label of ['Pay', 'Send', 'Sign in', 'Delete', 'Undo', 'Clear', 'Unknown']) {
+    expect(review({ ...reading, controls: [{ ...button, label }] }, click, false).ask).toBe(true);
+  }
+  for (const controls of [[], [button, button], [{ ...button, label: 'Password' }]])
+    expect(() => review({ ...reading, controls }, click, false)).toThrow();
+  const type = parseAction('type 1 "Hello"');
+  expect(() => review(reading, type, false)).toThrow();
+  const editor: Control = { ...button, kind: 'editor', label: 'Document' };
+  expect(() => review({ app: 'Notepad', controls: [editor] }, type, false)).toThrow();
+  expect(review({ app: 'Notepad', controls: [{ ...editor, focused: true }] }, type, false).ask).toBe(true);
+});
+
+async function fixture() {
+  vi.useFakeTimers();
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  const controller = new AbortController();
+  const port = openScreen(true, controller.signal, () => controller.abort());
+  const read = port.read(false);
+  const { id: _id, ...item } = button;
+  child.stdout.write(JSON.stringify({ app: 'Calculator', items: [item],
+    png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS9kAAAAASUVORK5CYII=' }) + '\n');
+  await read;
+  return { port, child, controller };
+}
+
+it.runIf(process.platform === 'win32')('interrupts the model and pending approval independently of the request loop', async () => {
+  for (const approve of [false, true]) {
+    const { port, child, controller } = await fixture();
+    const pending = approve ? port.execute(click, true) : undefined;
+    child.stdout.write('{"paused":true}\n');
+    expect(controller.signal.aborted).toBe(true);
+    if (pending) await expect(pending).rejects.toThrow();
+    child.stdout.write('{"executed":true}\n');
+    await expect(port.execute(click, false)).rejects.toThrow();
+    vi.advanceTimersByTime(1300);
+    expect(child.kill).toHaveBeenCalled();
+  }
+});
+
+it.runIf(process.platform === 'win32')('requires a new observation after each single-use approval', async () => {
+  const { port, child } = await fixture();
+  const run = port.execute(click, true);
+  expect(child.stdin.read().toString()).toBe('read\nask click 1\n');
+  child.stdout.write('{"executed":true}\n');
+  await run;
+  await expect(port.execute(click, true)).rejects.toThrow();
+  port.close();
+});
