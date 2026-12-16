@@ -1,7 +1,7 @@
 # Orbit Desktop · Observatory
 
 A graphite desk with a single warm signal. The active thread gets a short
-amber line. On an empty desk a point on the horizon follows local time.
+amber line. On an empty desk the moon and greeting follow local time.
 In Fleet, the same arc belongs to the work. No wallpaper, neon wash,
 stock dashboards or ornamental animation.
 
@@ -14,10 +14,15 @@ Set values once in [theme.css](../src/ui/theme.css), never in a panel.
 | Depth | Night: `--bg` #16181A, `--sidebar` #191B1E, `--surface` #222428. Use `--inset` for a quiet row and `--raised` for the editor. Thin `--rule` lines beat nested cards. |
 | Signal | Sun `--accent` #DDA77F for selection, progress and the main action. Pair `--accent-fill` with `--on-accent`. One accent at a time. Saved appearance choices remap roles, never stack colors. |
 | Meaning | Warm white text, muted support, faint labels. Positive and negative colors only reinforce words. Syntax, diffs, user swatches and attachments retain their own meaning. |
-| Type | Segoe UI Variable Text / Display or the selected face. `--type-*`: label 12, note 13, UI 14, reading 16, title 18, number 24, heading 32. Use sentence case, 400 for body and 600–650 for headings. Tabular digits for changing values. |
+| Type | Geist for UI, regular Instrument Serif for greetings, empty-state headings and page titles. Respect the selected interface face. `--type-*`: label 12, note 13, UI 14, reading 16, title 18, number 24, heading 32, greeting 44. Use sentence case, 400 for body and 600–650 for labels that need emphasis. Tabular digits for changing values. |
 | Space | `--space-1/2/3/4/5/6/8`: 4, 8, 12, 16, 20, 24, 32 px. Pair a close label with its field; leave more room between groups. |
 | Shape | `--radius-small/control/card/panel`: 6, 10, 16, 20 px. Circles for the mark, status dots and send. |
 | Icons | Use [Icon](../src/ui/visuals.tsx) paths on a 24-unit grid with 1.75-unit rounded strokes. Use currentColor. No emoji. Decorative drawings are hidden from speech; icon-only controls have a name and a tooltip. |
+
+The fonts ship offline in [public/fonts](../public/fonts), unchanged from
+[Orbit for Android](https://github.com/orcaonmars/Orbit/tree/595c4e77c29f97b1d786ce9b6bf3f019ad78f882/app/src/main/res/font).
+Keep the SIL Open Font License for [Geist](../public/fonts/OFL-Geist.txt)
+and [Instrument Serif](../public/fonts/OFL-InstrumentSerif.txt) beside the font files.
 
 ## Behavior
 

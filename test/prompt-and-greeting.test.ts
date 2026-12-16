@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Attachment } from '../src/shared';
 import { defaultReplyStyle, systemPrompt } from '../src/main/system-prompt';
-import { greeting, horizonPosition } from '../src/ui/horizon';
+import { greeting, moonPosition } from '../src/ui/horizon';
 
 const at = (hour: number, minute = 0) => new Date(2026, 0, 15, hour, minute);
 
@@ -33,50 +33,34 @@ describe('systemPrompt', () => {
   });
 });
 
-describe('horizonPosition', () => {
-  it('starts the sun at 6:00 and the moon at 18:00 on the left edge', () => {
-    const sunrise = horizonPosition(at(6));
-    expect(sunrise.moon).toBe(false);
-    expect(sunrise.x).toBeCloseTo(4);
-    expect(sunrise.y).toBeCloseTo(65);
-    const evening = horizonPosition(at(18));
-    expect(evening.moon).toBe(true);
-    expect(evening.x).toBeCloseTo(4);
+describe('moonPosition', () => {
+  it('switches from the far to the near side at sunrise and back at dusk', () => {
+    expect(moonPosition(at(5, 59)).x).toBeLessThan(100);
+    expect(moonPosition(at(6)).x).toBeGreaterThan(100);
+    expect(moonPosition(at(17, 59)).x).toBeGreaterThan(100);
+    expect(moonPosition(at(18)).x).toBeLessThan(100);
   });
 
-  it('switches between sun and moon at the minute boundaries', () => {
-    expect(horizonPosition(at(5, 59)).moon).toBe(true);
-    expect(horizonPosition(at(6, 0)).moon).toBe(false);
-    expect(horizonPosition(at(17, 59)).moon).toBe(false);
-    expect(horizonPosition(at(18, 0)).moon).toBe(true);
-  });
-
-  it('puts noon and midnight at the top centre and stays inside the drawing', () => {
-    for (const hour of [0, 12]) {
-      const point = horizonPosition(at(hour));
-      expect(point.x).toBeCloseTo(160);
-      expect(point.y).toBeCloseTo(4);
-    }
+  it('advances on the same ring as time passes without touching the planet', () => {
+    expect(moonPosition(at(9))).not.toEqual(moonPosition(at(10)));
     for (let minute = 0; minute < 1440; minute += 17) {
-      const point = horizonPosition(at(Math.floor(minute / 60), minute % 60));
-      expect(point.x).toBeGreaterThanOrEqual(4 - 1e-9);
-      expect(point.x).toBeLessThanOrEqual(316 + 1e-9);
-      expect(point.y).toBeGreaterThanOrEqual(4 - 1e-9);
-      expect(point.y).toBeLessThanOrEqual(65 + 1e-9);
+      const { x, y } = moonPosition(at(Math.floor(minute / 60), minute % 60));
+      expect(((x - 100) / 85) ** 2 + ((y - 66) / 23) ** 2).toBeCloseTo(1);
+      expect(Math.hypot(x - 100, y - 66)).toBeGreaterThan(39 + 7);
     }
   });
 });
 
 describe('greeting', () => {
   it('changes at the hour boundaries', () => {
-    expect(greeting(at(4, 59))).toBe('Welcome to Orbit');
+    expect(greeting(at(4, 59))).toBe('Still up?');
     expect(greeting(at(5))).toBe('Good morning');
     expect(greeting(at(11, 59))).toBe('Good morning');
     expect(greeting(at(12))).toBe('Good afternoon');
     expect(greeting(at(17, 59))).toBe('Good afternoon');
     expect(greeting(at(18))).toBe('Good evening');
     expect(greeting(at(22, 59))).toBe('Good evening');
-    expect(greeting(at(23))).toBe('Welcome to Orbit');
+    expect(greeting(at(23))).toBe('Still up?');
   });
 
   it('uses only the first word of a name and ignores a blank one', () => {

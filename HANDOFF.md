@@ -263,7 +263,10 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 ### Observatory desktop interface
 
 - [Design guide](docs/DESIGN.md): the shared type, spacing, shape and signal tokens live in
-  `src/ui/theme.css`. The chat horizon follows local time. Fleet is next to New chat and the
+  `src/ui/theme.css`. Geist and Instrument Serif ship with their licenses in `public/fonts`.
+  Empty chats use a local clock and a ringed planet, including projects and temporary chats.
+  Check the 05:00, 12:00, 18:00 and 23:00 greeting boundaries; a temporary chat omits the
+  profile name. Keep the planet visible at 200% zoom. Fleet is next to New chat and the
   canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
   when changing the shell.
 

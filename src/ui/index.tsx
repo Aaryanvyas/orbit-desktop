@@ -1488,7 +1488,7 @@ function App() {
               openChat={changeThread} openFile={file => void showUpload(file)} deleteProject={() => setProjectDialog('delete')}/>
             : !thread?.messages.length && !visiblePending ? mode === 'chat' ? <EmptyChat key={active ?? 'new'}
               persona={data.personas.find(persona => persona.name === (thread?.persona ?? data.activePersona))}
-              name={data.personal?.name} projectName={project?.name}
+              name={thread?.temporary ? undefined : data.personal?.name} projectName={project?.name}
               attach={pickFiles} setPrompt={text => { setDraft(text); compose.current?.focus(); }}/>
             : <EmptyTask hasWorkspace={inTask} openFolder={() => void chooseWorkspace()}/>
             : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
