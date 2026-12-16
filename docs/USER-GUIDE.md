@@ -95,13 +95,13 @@ The Library accepts Orbit Android prompts, personas, and chat backups.
 
 ## Use Orbit from your phone
 
-The [Android fleet branch](https://github.com/orcaonmars/Orbit/tree/orbit/android-fleet) can list tasks, start text tasks and pause, resume or stop work. A paired device also has access to coding tasks in folders you share. Keep pairing codes private.
+Pair [Orbit for Android](https://github.com/orcaonmars/Orbit) to watch Fleet tasks, start a text task, send guidance, answer a question or stop work. A question is tied to the exact request you saw. If it changes, refresh before replying. Fleet approvals stay on the PC. Keep pairing codes private.
 
 1. Open **Phone** in the sidebar and turn on **Let paired phones connect**. Allow private networks only if Windows asks.
-2. Use **Add a folder** for projects where you want phone access to coding tasks. Fleet controls work without a shared folder.
+2. Use **Add a folder** only for projects you want to share. On phones with a Fleet folder picker, check the full folder name before starting. If an older share is missing, remove and add it again on the PC. Leave the picker empty for a text task.
 3. Select **Show pairing code**. On Android, open **PC Companion** and **Desktop task fleet**. Paste the code or choose a QR image within five minutes. Compare the phone fingerprint on both screens.
 
-The phone and the PC talk directly over your home or office network, encrypted end to end. To use it away from home, install Tailscale on both and tick **Also accept phones on my Tailscale network**; never forward the port on a router. **Revoke** cuts a phone off at once. [docs/PROTOCOL.md](docs/PROTOCOL.md) describes the protocol and its limits.
+The phone and the PC talk directly over your home or office network, encrypted end to end. To use it away from home, install Tailscale on both and tick **Also accept phones on my Tailscale network**; never forward the port on a router. **Revoke** cuts a phone off at once. [The pairing guide](PROTOCOL.md) describes the protocol and its limits.
 
 ## Task fleet
 
@@ -140,6 +140,12 @@ Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Sav
 ```
 
 Options: `--provider`, `--folder`, `--auto` (apply changes in the folder without asking; a command other than reading files still stops the run with exit code 2, since there is no one to approve it), `--turns`, `--hours` and `--output`. Windows does not show a desktop app's output in an interactive console, so use `--output` or pipe the output. The exit code is 0 when the task finished, 2 when it waits for you (an approval, a question or the time budget), and 1 when it failed.
+
+Add `--interactive` to answer a task's question when standard input and the error
+stream both use an attached terminal. Check the prompt and press Enter without
+typing to stop. A pipe, redirection or console without terminal support never
+supplies an answer. Wait for each prompt: typing between questions is ignored.
+Approvals still stop with code 2. No reply is reused if the question changes.
 
 ## Review and import
 
