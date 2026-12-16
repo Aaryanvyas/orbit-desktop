@@ -52,7 +52,7 @@ it('words the companion from the view and shows only allowed step text while the
 });
 
 it('tells the companion each stage of a run without screen text', async () => {
-  const port = { close: vi.fn(), execute: vi.fn(), read: vi.fn().mockResolvedValue(explorer) };
+  const port = { close: vi.fn(), point: vi.fn(), execute: vi.fn(), read: vi.fn().mockResolvedValue(explorer) };
   const next = vi.fn(async (_c: unknown, _k: unknown, _g: unknown, _r: unknown, completed: readonly Action[], _s: unknown,
     progress: (text: string) => void) => { progress('click'); progress('click 1'); return completed.length ? { op: 'done' } : { op: 'click', id: 1 }; });
   const views: DriveView[] = [];

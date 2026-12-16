@@ -80,9 +80,9 @@ export class ScreenReader {
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
 export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {},
-  app = 'any', dry = true) {
+  app = 'any', dry: boolean | 'guide' = true) {
   if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
-  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry ? 'preview' : 'input'], {
+  const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry === 'guide' ? 'guide' : dry ? 'preview' : 'input'], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'], env: { SystemRoot: process.env.SystemRoot },
   });
   const reader = new ScreenReader();
@@ -148,6 +148,13 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
         current = reader.decode(raw, vision);
         return current;
       } catch { close(); throw invalid(); }
+    },
+    async point(action: Action) {
+      if (dry !== 'guide' || !current || action.op !== 'click') throw invalid();
+      review(current, action, true);
+      current = undefined;
+      const result = await request('point ' + action.id, 20_000);
+      if (closed || JSON.stringify(result) !== '{"pointed":true}') { close(); throw invalid(); }
     },
     async execute(action: Action, askEach: boolean) {
       if (dry || !current || action.op === 'done') throw invalid();

@@ -10,7 +10,7 @@ import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './pla
 function validate(raw: unknown): DriveRequest {
   if (raw && typeof raw === 'object') {
     const { mode, goal, vision } = raw as DriveRequest;
-    if (Object.keys(raw).length === 3 && (mode === 'dry' || mode === 'ask' || mode === 'drive') && typeof vision === 'boolean')
+    if (Object.keys(raw).length === 3 && (mode === 'dry' || mode === 'guide' || mode === 'ask' || mode === 'drive') && typeof vision === 'boolean')
       return { mode, goal: checkGoal(goal), vision };
   }
   throw new Error('Choose a Drive mode and a short request.');
@@ -46,7 +46,9 @@ export class DriveSession {
   /** A start from a task, after the owner approved the drive_app step and with Drive turned on for tasks. */
   async runForTask(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
     if (this.active) throw new Error('Drive is already working. Wait for it to finish or stop it.');
-    return this.start(validate(raw), connection, readKey, begin, 'task');
+    const request = validate(raw);
+    if (request.mode === 'guide') throw new Error('Choose Guide directly in Settings.');
+    return this.start(request, connection, readKey, begin, 'task');
   }
 
   private async start({ mode, goal, vision }: DriveRequest, connection: Connection, readKey: KeyReader, begin: () => void,
@@ -59,14 +61,15 @@ export class DriveSession {
     const done: string[] = [];
     const steps = () => done.length ? ': ' + done.join('; ') + '.' : '.';
     let app = '', exe = '';
+    let pointing = false;
     const show = (state: DriveView['state'], next = '', message = '') => {
-      try { this.watch({ state, app, preview: mode === 'dry', next, steps: done.slice(-4), message }); } catch { /* display only */ }
+      try { this.watch({ state, app, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }); } catch { /* display only */ }
     };
     const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
     try {
       begin();
       signal.throwIfAborted();
-      port = this.open(true, signal, () => controller.abort(), 'any', mode === 'dry');
+      port = this.open(true, signal, () => controller.abort(), 'any', mode === 'guide' ? 'guide' : mode === 'dry');
       const completed: Action[] = [];
       while (completed.length < driveLimits.steps) {
         signal.throwIfAborted();
@@ -96,6 +99,15 @@ export class DriveSession {
         const step = review(reading, action, mode === 'ask' || input);
         const label = step.summary.split(' · ').slice(1).join(' · ');
         if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
+        if (mode === 'guide') {
+          if (action.op !== 'click') return end('finished', 'Guide found no single control to point out. No input sent.');
+          await port.point(action);
+          check();
+          pointing = true;
+          show('guiding', label);
+          await sleep(8000, undefined, { signal });
+          return end('finished', 'Guide ended. No input sent.');
+        }
         if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
         show(step.ask ? 'confirm' : 'running', label);
         check();
@@ -108,6 +120,7 @@ export class DriveSession {
       return end('stopped', 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps());
     } catch (error) {
       // Do not surface provider responses, native diagnostics, screen text or request contents.
+      if (pointing) return end('stopped', 'Guide dismissed. No input sent.');
       if (error instanceof Refused) return end('stopped', 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.');
       const before = done.length ? ' Done before that' + steps() : '';
       return end('stopped', (signal.aborted ? 'Paused or stopped. Start again to continue.'

@@ -81,7 +81,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
         Never include passwords or private information.</p>
       <div className="form-grid">
         <label>Mode<select disabled={busy} value={mode} onChange={event => setMode(event.target.value as DriveRequest['mode'])}>
-          <option value="dry">Dry-run</option><option value="ask">Ask each step</option><option value="drive">Drive</option>
+          <option value="dry">Dry-run</option><option value="guide">Guide</option><option value="ask">Ask each step</option><option value="drive">Drive</option>
         </select></label>
         <label className="wide">What should Drive do?<input disabled={busy} value={goal} autoComplete="off" spellCheck={false}
           maxLength={240} placeholder="Click plus" onChange={event => setGoal(event.target.value)}/></label>
@@ -90,12 +90,13 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
       <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
+        : mode === 'guide' ? 'Highlight one control for you to click. Orbit sends no input.'
         : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Drive can scroll or follow a simple click you name. Confirm planned clicks and all keystrokes with F8.'}
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>
           : <button className="primary" disabled={speaking || !goal.trim() || !connection?.model} onClick={() => void start()}>
-            {mode === 'dry' ? 'Start dry-run' : mode === 'ask' ? 'Start with approvals' : 'Start Drive'}</button>}
+            {mode === 'dry' ? 'Start dry-run' : mode === 'guide' ? 'Show me where' : mode === 'ask' ? 'Start with approvals' : 'Start Drive'}</button>}
       </div>
     </>}
     {notice && <p className="muted" role="status">{notice}</p>}

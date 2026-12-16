@@ -67,3 +67,20 @@ it.runIf(process.platform === 'win32')('requires a new observation after each si
   await expect(port.execute(click, true)).rejects.toThrow();
   port.close();
 });
+
+it.runIf(process.platform === 'win32')('only points once at an inspected target in the read-only helper', async () => {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  const port = openScreen(true, new AbortController().signal, vi.fn(), 'any', 'guide');
+  const read = port.read(false);
+  const { id: _id, ...item } = button;
+  child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item], png: '' }) + '\n');
+  await read;
+  await expect(port.execute(click, true)).rejects.toThrow();
+  const shown = port.point(click);
+  expect(child.stdin.read().toString()).toBe('read\npoint 1\n');
+  child.stdout.write('{"pointed":true}\n');
+  await shown;
+  await expect(port.point(click)).rejects.toThrow();
+  port.close();
+});

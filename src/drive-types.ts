@@ -1,6 +1,6 @@
 /** One Drive start. Drive works in the window directly behind Orbit, if the app lists allow it. */
 export interface DriveRequest {
-  mode: 'dry' | 'ask' | 'drive';
+  mode: 'dry' | 'guide' | 'ask' | 'drive';
   goal: string;
   vision: boolean;
 }
@@ -22,8 +22,9 @@ export const isEditor = (control: { kind: DriveKind }) => editorKinds.includes(c
 
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
-  state: 'reading' | 'planning' | 'confirm' | 'running' | 'finished' | 'stopped';
+  state: 'reading' | 'planning' | 'guiding' | 'confirm' | 'running' | 'finished' | 'stopped';
   app: string;
+  guide?: boolean;
   preview: boolean;
   /** The step the model is writing, as it streams in, or the step about to run. */
   next: string;
@@ -33,18 +34,18 @@ export interface DriveView {
 
 const headings: Record<DriveView['state'], string> = {
   reading: 'Reading the window', planning: 'Choosing the next step', confirm: 'Press F8 to allow this step',
-  running: 'Working', finished: 'Finished', stopped: 'Stopped',
+  guiding: 'Click the highlighted control yourself', running: 'Working', finished: 'Finished', stopped: 'Stopped',
 };
 
 /** The companion's wording for a view, kept here so it can be tested without a window. */
 export function companionText(view: DriveView) {
-  const where = view.app ? (view.preview ? 'Previewing ' : 'Driving ') + view.app : 'Drive';
+  const where = view.app ? (view.guide ? 'Guiding in ' : view.preview ? 'Previewing ' : 'Driving ') + view.app : 'Drive';
   const ended = view.state === 'finished' || view.state === 'stopped';
   return {
     title: where,
     heading: headings[view.state],
     next: ended ? view.message : view.next,
-    hint: ended ? '' : view.state === 'confirm' ? 'Move the mouse or press Esc twice to skip it.' : 'Move the mouse or press Esc twice to stop.',
+    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'confirm' ? 'Move the mouse or press Esc twice to skip it.' : 'Move the mouse or press Esc twice to stop.',
     working: !ended,
   };
 }

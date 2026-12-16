@@ -22,6 +22,18 @@ internal static partial class Drive {
             new Target { kind = "button", label = "Minus", x = 100, y = 50, width = 60, height = 80 }
         };
         var bounds = new Rectangle(-1600, 0, 1600, 900);
+        var marker = GuideBounds(items[1], bounds);
+        Check(marker[0].Contains(items[1].Center) && bounds.Contains(marker[1]));
+        Check(!marker[0].IntersectsWith(marker[1]));
+        var corner = GuideBounds(new Target { x = -1598, y = 2, width = 28, height = 18 }, bounds);
+        Check(bounds.Contains(corner[0]) && bounds.Contains(corner[1]) && corner[1].Top > corner[0].Bottom);
+        guideOnly = preview = true;
+        snapshot = "no input";
+        bool denied = false;
+        try { Execute("auto click 1"); } catch (InvalidOperationException) { denied = true; }
+        Check(denied);
+        preview = guideOnly = false;
+        snapshot = null;
         int samples = 0;
         Func<Target, Bitmap> sample = delegate(Target t) {
             Require(t == items[1]);

@@ -11,7 +11,7 @@ const click: Action = { op: 'click', id: 1 };
 
 function fixture() {
   const port = {
-    close: vi.fn(), execute: vi.fn(),
+    close: vi.fn(), point: vi.fn(), execute: vi.fn(),
     read: vi.fn().mockResolvedValue({ app: 'Calculator', exe: 'CalculatorApp.exe', controls: [{ id: 1, label: 'Plus', kind: 'button' }] }),
   };
   const next = vi.fn().mockResolvedValueOnce(click).mockResolvedValue({ op: 'done' });
@@ -103,4 +103,30 @@ it('honors a pause delivered at the transition to input', async () => {
   expect(await session.run({ ...request, mode: 'drive' }, local, vi.fn(), vi.fn())).toContain('Paused');
   expect(port.execute).not.toHaveBeenCalled();
   expect(session.available).toBe(true);
+});
+
+it('opens Guide with no input capability and dismisses a real highlight on Stop', async () => {
+  const { port, next, apps, open } = fixture();
+  const session = new DriveSession(open, next, () => apps, view => {
+    if (view.state === 'guiding') session.stop();
+  });
+  session.enable(true);
+  const guide = { ...request, mode: 'guide' };
+  expect(await session.run(guide, local, vi.fn(), vi.fn())).toContain('Guide dismissed');
+  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', 'guide');
+  expect(port.point).toHaveBeenCalledWith(click);
+  expect(port.execute).not.toHaveBeenCalled();
+  expect(port.close).toHaveBeenCalledOnce();
+  await expect(session.runForTask(guide, local, vi.fn(), vi.fn())).rejects.toThrow();
+  expect(open).toHaveBeenCalledOnce();
+});
+
+it('never substitutes input for a missing or non-click Guide target', async () => {
+  const { session, run, port, next } = fixture();
+  session.enable(true);
+  next.mockReset().mockResolvedValueOnce({ op: 'wait', ms: 100 }).mockResolvedValueOnce({ op: 'click', id: 2 });
+  expect(await run({ ...request, mode: 'guide' })).toContain('no single control');
+  expect(await run({ ...request, mode: 'guide' })).toContain('stopped');
+  expect(port.point).not.toHaveBeenCalled();
+  expect(port.execute).not.toHaveBeenCalled();
 });
