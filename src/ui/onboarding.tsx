@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { presets, requiresProviderKey, type Connection, type LocalProviderKind, type ProviderKind } from '../shared';
+import { CodexSignIn } from './codex-sign-in';
 import { Icon, Mark, type IconName } from './visuals';
 
 const choices: { kind: ProviderKind; hint: string; icon: IconName }[] = [
+  { kind: 'codex', hint: 'Sign in with ChatGPT to use your plan.', icon: 'chat' },
   { kind: 'lmstudio', hint: 'Use models loaded in LM Studio on this PC.', icon: 'bolt' },
   { kind: 'ollama', hint: 'Use models you’ve pulled into Ollama.', icon: 'code' },
   { kind: 'openai', hint: 'Connect to GPT models with an API key.', icon: 'chat' },
@@ -49,6 +51,7 @@ function errorField(message: string): SetupField | undefined {
 export function Onboarding({ connections, onFinish, onSkip }: {
   connections: Connection[]; onFinish: (connection: Connection) => void; onSkip: () => void;
 }) {
+  const [signedIn, setSignedIn] = useState(false);
   const [step, setStep] = useState(1);
   const [connection, setConnection] = useState<Connection>();
   const [key, setKey] = useState('');
@@ -85,7 +88,8 @@ export function Onboarding({ connections, onFinish, onSkip }: {
 
   function choose(kind: ProviderKind) {
     const picked = connections.find(item => item.kind === kind) ??
-      { id: '', kind, name: presets[kind].label, url: presets[kind].url, model: '' };
+      { id: '', kind, name: presets[kind].label, url: presets[kind].url, model: kind === 'codex' ? 'default' : '' };
+    setSignedIn(false);
     setConnection(picked);
     setKey('');
     setModels([]);
@@ -98,7 +102,7 @@ export function Onboarding({ connections, onFinish, onSkip }: {
 
   function advance(event: FormEvent) {
     event.preventDefault();
-    if (!connection || busy) return;
+    if (!connection || busy || (connection.kind === 'codex' && !signedIn)) return;
     const problem = setupProblem(connection, key, models);
     if (problem) {
       setError(problem.message);
@@ -181,16 +185,18 @@ export function Onboarding({ connections, onFinish, onSkip }: {
             onChange={event => { setConnection({ ...connection, model: event.target.value }); setError(''); setInvalid(undefined); }}/>
             <datalist id="onboard-models">{models.map(model => <option key={model} value={model}/>)}</datalist>
           </label>}
-          {!local && <label>API key {kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
+          {kind === 'codex' && <CodexSignIn onReady={setSignedIn}/>}
+          {!local && kind !== 'codex' && <label>API key {kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
             required={requiresProviderKey(connection.kind) && !connection.keyMask} maxLength={4096} value={key}
             placeholder={connection.keyMask ? 'Saved key' : 'Enter your API key'} disabled={Boolean(busy)} ref={keyField} {...problemProps('key')}
             onChange={event => { setKey(event.target.value); setModels([]); setError(''); setInvalid(undefined); }}/></label>}
         </div>
         {local && <p className="onboard-endpoint">{connection.url}</p>}
         {local && !models.length && !busy && <p id="onboard-models-reason" className="visually-hidden">The model list is empty until {name} answers. Choose Refresh models.</p>}
-        <div className="form-actions onboard-controls"><button className="secondary" type="button" disabled={Boolean(busy)}
-          onClick={() => void detect(connection)}>{local ? 'Refresh models' : 'Load models'}</button>
-          <button className="primary" data-next disabled={Boolean(busy)}>Continue</button></div>
+        <div className="form-actions onboard-controls">{kind !== 'codex' && <button className="secondary" type="button" disabled={Boolean(busy)}
+          onClick={() => void detect(connection)}>{local ? 'Refresh models' : 'Load models'}</button>}
+          {kind === 'codex' ? <button className="primary" data-next disabled={!signedIn || Boolean(busy)}>Continue</button>
+            : <button className="primary" data-next disabled={Boolean(busy)}>Continue</button>}</div>
       </form>}
       {step === 3 && connection && <section className="onboard-panel">
         <div className="onboard-model"><span className="section-icon"><Icon name="bolt"/></span>

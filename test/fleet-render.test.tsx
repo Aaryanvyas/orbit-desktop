@@ -385,8 +385,11 @@ describe('fleet new task', () => {
     expect(local).toContain('<option value="ollama">Ollama</option>');
     expect(local).not.toContain('<option value="google">');
     expect(local).toContain('No API key is needed.');
+    const plan = render({ section: 'create', snapshot: snapshot(), taskProvider: 'codex' });
+    expect(plan).toContain('Sign in to ChatGPT in Settings.');
+    expect(plan).toContain('<option value="codex" selected="">ChatGPT (Codex)</option>');
     const html = render({ section: 'create', snapshot: snapshot({ keys: [key('1', 'ready'), key('2', 'ready'), key('3', 'ready', { provider: 'google' })] }) });
-    expect(html).toContain('<option value="any" selected="">Any provider with a key</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option><optgroup label="Local servers">');
+    expect(html).toContain('<option value="any" selected="">Any provider with a key</option><option value="openai">OpenAI</option><option value="google">Google Gemini</option><option value="codex">ChatGPT (Codex)</option><optgroup label="Local servers">');
   });
 
   it('asks how to handle changes once a folder is chosen and requires the warning for automatic mode', () => {

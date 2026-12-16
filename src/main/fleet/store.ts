@@ -7,7 +7,7 @@ import type { PoolRecord } from './keys';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
 const healthValues: FleetHealth[] = ['healthy', 'stalled', 'drifting', 'looping', 'finished'];
-const providerValues: (ProviderKind | 'any')[] = ['any', 'lmstudio', 'ollama', 'custom', 'google', 'openai', 'anthropic', 'openrouter'];
+const providerValues: (ProviderKind | 'any')[] = ['any', 'codex', 'lmstudio', 'ollama', 'custom', 'google', 'openai', 'anthropic', 'openrouter'];
 const idPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export interface PoolFile {

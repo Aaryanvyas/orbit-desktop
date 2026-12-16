@@ -1,0 +1,171 @@
+import { access, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { delimiter, dirname, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { codexLogin, codexStatus } from '../src/main/codex-provider';
+import { FleetService } from '../src/main/fleet/service';
+import { parseHeadlessArgs, runHeadless } from '../src/main/headless';
+import { decodeHistory } from '../src/main/history-codec';
+import { listModels, sendSetupTest, streamChat } from '../src/main/provider';
+import { parseTool, toolDefinitions } from '../src/main/tools';
+import { presets, type Connection } from '../src/shared';
+
+vi.mock('electron', () => ({ safeStorage: {} }));
+
+let directory: string;
+const connection: Connection = { kind: 'codex', name: presets.codex.label, url: presets.codex.url, id: 'cli', model: 'default' };
+const message = { id: 'user', role: 'user' as const, text: 'Only on stdin' };
+const signal = () => AbortSignal.timeout(15_000);
+const send = (model: string, emit = (_: string) => {}, stop = signal()) =>
+  streamChat({ ...connection, model }, undefined, [message], stop, emit);
+
+beforeEach(async () => {
+  directory = await mkdtemp(join(tmpdir(), 'orbit fake cli '));
+  vi.stubEnv('PATH', directory);
+  vi.stubGlobal('fetch', vi.fn(() => { throw new Error('No HTTP requests allowed'); }));
+});
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  vi.unstubAllGlobals();
+  await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+});
+
+// A real child process on both platforms. On Windows exercise npm's JS entry, never cmd.exe.
+async function install(mode = 'signed-in') {
+  const windows = process.platform === 'win32';
+  const file = windows ? join(directory, 'node_modules', '@openai', 'codex', 'bin', 'codex.js') : join(directory, 'codex');
+  if (windows) vi.stubEnv('PATH', [directory, dirname(process.execPath)].join(delimiter));
+  await mkdir(dirname(file), { recursive: true });
+  const script = String.raw`const fs = require('node:fs');
+const args = process.argv.slice(2);
+const mode = ${JSON.stringify(mode)};
+const marker = ${JSON.stringify(join(directory, "login-ok"))};
+if (process.env.OPENAI_API_KEY || process.env.CODEX_API_KEY || process.env.CODEX_ACCESS_TOKEN) process.exit(9);
+if (args[0] === 'login') {
+  if (!args[1]) {
+    fs.writeFileSync(marker, 'ok', { flag: 'wx' });
+    process.exit(0);
+  }
+  if (args[1] !== 'status') process.exit(7);
+  if (mode === 'other') console.error('Logged in using an API key');
+  else if (mode === 'unknown') console.log('Other status');
+  else if (mode === 'signed-in' || fs.existsSync(marker)) console.error('Logged in using ChatGPT');
+  else { console.error('Not logged in'); process.exitCode = 1; }
+} else {
+  if (args[0] !== 'exec' || args.at(-1) !== '-' || args.join(' ').includes('Only on stdin')
+    || !['--json', '--ephemeral', '--ignore-user-config', 'read-only', 'features.shell_tool=false'].every(flag => args.includes(flag))) process.exit(6);
+  const input = fs.readFileSync(0, 'utf8');
+  if (!input.trim()) process.exit(8);
+  const model = args.includes('--model') ? args[args.indexOf('--model') + 1] : 'auto';
+  const send = obj => process.stdout.write(JSON.stringify(obj) + '\r\n');
+  const answer = (text, type = 'item.completed') => send({ type, item: { type: 'agent_message', text } });
+  const complete = () => process.stdout.write(JSON.stringify({ type: 'turn.completed', usage: { input_tokens: 9, output_tokens: 3 } }));
+  send({ type: 'thread.started' });
+  send({ type: 'turn.started' });
+  console.error('Private diagnostics');
+  if (model === 'bad') process.stdout.write('not JSON\n');
+  else if (model === 'failed') send({ type: 'turn.failed', error: 'Private diagnostics' });
+  else if (model === 'native') send({ type: 'item.started', item: { type: 'command_execution', command: 'private' } });
+  else if (model === 'stop') { answer('first'); setTimeout(() => { answer('late'); complete(); }, 30000); }
+  else if (model === 'cutoff') answer('partial');
+  else if (model === 'huge') process.stdout.write('x'.repeat(2000001));
+  else if (model === 'tool' || model === 'forbidden') {
+    if (!input.includes('Allowed tools:')) process.exit(6);
+    const fence = String.fromCharCode(96).repeat(3);
+    answer('Proposing one change.\n' + fence + 'orbit-tool\n' + JSON.stringify({
+      name: model === 'tool' ? 'write_file' : 'not_allowed', arguments: { path: 'proposed.txt', text: 'new' }
+    }) + '\n' + fence);
+    complete();
+  } else if (model === 'headless') { answer('Ready.\nSTATUS: DONE'); complete(); }
+  else if (model === 'auto') { answer('Hello'); complete(); }
+  else {
+    if (model !== 'example' || !input.includes('Only on stdin')) process.exit(6);
+    send({ type: 'item.completed', item: { type: 'reasoning', text: 'not for display' } });
+    answer('Hi', 'item.updated');
+    answer('Hi there.');
+    answer('More 🌱');
+    complete();
+  }
+}`;
+  await writeFile(file, (windows ? '' : '#!' + process.execPath + '\n') + script, { mode: 0o700 });
+}
+
+describe('installed ChatGPT connection', () => {
+  it('detects missing, signed out, login and signed in, without saving or reading a key', async () => {
+    expect(await codexStatus()).toBe('missing');
+    await expect(send('default')).rejects.toThrow('Install the Codex CLI');
+    await install('initial');
+    expect(await codexStatus()).toBe('signed-out');
+    await expect(send('default')).rejects.toThrow('Sign in with ChatGPT');
+    expect(await Promise.all([codexLogin(), codexLogin()])).toEqual(['signed-in', 'signed-in']);
+    expect(await codexStatus()).toBe('signed-in');
+    expect(await sendSetupTest(connection)).toBe('Hello');
+    expect(await listModels(connection)).toEqual(['default']);
+    expect(fetch).not.toHaveBeenCalled();
+  }, 20_000);
+
+  it.each(['other', 'unknown'])('does not spend on an unverified CLI login: %s', async mode => {
+    await install(mode);
+    expect(await codexStatus()).toBe(mode === 'other' ? 'other-login' : 'unknown');
+    await expect(send('default')).rejects.toThrow('Sign in with ChatGPT');
+  });
+
+  it('restores a keyless connection and streams message updates once, not diagnostics or reasoning', async () => {
+    const result = decodeHistory(JSON.stringify({ connections: [{ ...connection, keyMask: 'mask', url: 'https://invalid.test' }] }));
+    expect(result.data.connections[0]).toEqual({ ...connection, toolProtocol: 'native' });
+    await install();
+    vi.stubEnv('OPENAI_API_KEY', 'must-not-inherit');
+    const chunks: string[] = [];
+    expect(await send('example', text => chunks.push(text))).toEqual({ content: 'Hi there.\n\nMore 🌱', calls: [], tokens: 12 });
+    expect(chunks).toEqual(['Hi', ' there.', '\n\n', 'More 🌱']);
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('aborts a real hanging process after the first item and keeps partial text', async () => {
+    await install();
+    const controller = new AbortController();
+    const chunks: string[] = [];
+    await expect(send('stop', text => { chunks.push(text); controller.abort(); }, controller.signal)).rejects.toThrow('Stopped.');
+    expect(chunks).toEqual(['first']);
+    await expect(send('default', undefined, controller.signal)).rejects.toThrow('Stopped.');
+  }, 10_000);
+
+  it.each(['bad', 'failed', 'cutoff', 'huge', 'native', '--config'])('rejects unsafe or incomplete replies: %s', async model => {
+    await install();
+    const result = send(model);
+    await expect(result).rejects.toThrow(/unreadable|finish|ended|own tools|valid model/);
+    await expect(result).rejects.not.toThrow('Private diagnostics');
+  });
+
+  it('turns a proposal into an allowed call, not a CLI operation', async () => {
+    await install();
+    const ask = (model: string) => streamChat({ ...connection, model }, undefined, [message], signal(), () => {}, '', toolDefinitions('act', 5));
+    const result = await ask('tool');
+    expect(result.content).toBe('Proposing one change.');
+    expect(parseTool(result.content, result.calls, ['write_file'])).toMatchObject({
+      name: 'write_file', params: { path: 'proposed.txt', text: 'new' },
+    });
+    await expect(ask('forbidden')).rejects.toThrow('unreadable');
+  });
+
+  it('pauses Fleet before a write and runs a headless task through the same keyless provider', async () => {
+    await install();
+    const secrets = { read: vi.fn(), store: vi.fn(), forget: vi.fn() };
+    const makeFleet = (folder: string) => new FleetService({ directory: folder, userData: directory, secrets });
+    const fleet = makeFleet(directory);
+    try {
+      await fleet.start();
+      await fleet.createTask({ goal: 'Propose a change', provider: 'codex', model: 'tool', workspace: directory });
+      await vi.waitFor(() => expect(fleet.snapshot().tasks[0]?.approval?.kind).toBe('write_file'), { timeout: 7500 });
+      await expect(access(join(directory, 'proposed.txt'))).rejects.toThrow();
+      expect(fleet.snapshot().totals).toMatchObject({ requests: 1, keys: 0, tokens: 12 });
+    } finally { await fleet.dispose(); }
+    expect(parseHeadlessArgs(['orbit', '--task', 'check', '--provider', 'codex'])).toMatchObject({ provider: 'codex', model: 'default' });
+    const write = vi.fn();
+    expect(await runHeadless({ goal: 'check', provider: 'codex', model: 'headless', auto: false },
+      { makeFleet, userData: directory, write, error: vi.fn(), pollMs: 10 })).toBe(0);
+    expect(write).toHaveBeenCalledWith('Ready.\n');
+    expect(secrets.read).not.toHaveBeenCalled();
+    expect(secrets.store).not.toHaveBeenCalled();
+  }, 20_000);
+});

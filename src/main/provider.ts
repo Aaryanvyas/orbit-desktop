@@ -1,3 +1,4 @@
+import { streamCodex } from './codex-provider';
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
 import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchLimits, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
@@ -114,6 +115,7 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
 }
 
 export async function listModels(connection: Connection, key?: string, timeoutMs = 8000): Promise<string[]> {
+  if (connection.kind === 'codex') return [...new Set(['default', connection.model].filter(Boolean))];
   const response = await request(connection, 'models', key, AbortSignal.timeout(timeoutMs));
   const payload = await response.json().catch(() => undefined) as { data?: { id?: unknown }[] } | undefined;
   if (!Array.isArray(payload?.data)) throw new Error('The server did not return an OpenAI-compatible model list.');
@@ -294,6 +296,9 @@ export async function streamChat(connection: Connection, key: string | undefined
   wait?: { change: (waiting: boolean) => void; delayMs?: number }) {
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
   const content = await attachmentContent(visible, uploads);
+  if (connection.kind === 'codex' && content.some(Array.isArray)) {
+    throw new Error('This connection accepts text and documents, not images. Choose another connection for images.');
+  }
   const turns: object[] = visible.map((message, index) => ({
     role: message.role === 'tool' && !message.toolId ? 'user' : message.role,
     content: content[index],
@@ -325,6 +330,7 @@ export async function streamChat(connection: Connection, key: string | undefined
   const search = webSearchFields(connection);
   const native = usesNativeSearch(connection) ? connection.kind : undefined;
   try {
+    if (connection.kind === 'codex') return await streamCodex(connection.model, turns, signal, progress(onDelta), system, tools);
     const response = native
       ? await requestAt(nativeSearchUrl(native, providerUrl(connection.kind, connection.url), connection.model), key, signal,
         native === 'anthropic' ? anthropicBody(connection, nativeTurns(visible, content), system) : geminiBody(nativeTurns(visible, content), system),

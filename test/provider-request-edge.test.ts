@@ -28,7 +28,8 @@ function capture() {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-const kinds = Object.keys(presets) as ProviderKind[];
+// CLI connections have no HTTP endpoint; exercised with a fake executable in codex-provider.test.ts.
+const kinds = (Object.keys(presets) as ProviderKind[]).filter(kind => kind !== 'codex');
 function connection(kind: ProviderKind, extra: Partial<Connection> = {}): Connection {
   return { id: 'c', kind, name: presets[kind].label, url: kind === 'custom' ? 'https://models.example.test/v1/' : 'https://ignored.example.test', model: 'model-x', ...extra };
 }

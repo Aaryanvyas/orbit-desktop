@@ -148,6 +148,13 @@ export function decodeHistory(raw: string): DecodedHistory {
   data.connections = list('connections', item => id(item.id) && !/^(?:phone-identity$|fleet-)/i.test(item.id)
     && typeof item.kind === 'string' && Object.hasOwn(presets, item.kind)
     && textFields(item, ['name', 'url', 'model']) && optionalText(item, ['keyMask'])) as AppData['connections'];
+  for (const connection of data.connections) {
+    if (connection.kind === 'codex') {
+      delete connection.keyMask;
+      connection.url = presets.codex.url;
+      connection.toolProtocol = 'native';
+    }
+  }
   // Prompt titles and persona names are their stable identities in every released desktop schema.
   data.prompts = list('prompts', item => id(item.title) && typeof item.text === 'string') as AppData['prompts'];
   data.personas = list('personas', item => id(item.name) && textFields(item, ['instructions', 'tagline', 'greeting'])

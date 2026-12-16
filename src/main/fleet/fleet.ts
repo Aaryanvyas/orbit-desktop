@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { isLocalProvider, presets, type LocalProviderKind, type ProviderKind } from '../../shared';
+import { isKeylessProvider, presets, type KeylessProviderKind, type ProviderKind } from '../../shared';
 import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, nudgeFor, nudges, parseStatus } from './monitor';
@@ -8,7 +8,7 @@ import { friendlyError } from '../../friendly-error';
 
 export interface TurnRequest {
   task: FleetTask;
-  /** Explicit local tasks use the built-in server address without a key. */
+  /** Local servers and the signed-in CLI do not take a key from the pool. */
   key?: FleetKey;
   system: string;
   history: { role: 'user' | 'assistant'; text: string }[];
@@ -299,7 +299,7 @@ export class Fleet {
       .filter(task => (task.status === 'queued' || task.status === 'waiting-key') && (task.retryAt === undefined || task.retryAt <= now))
       .sort((a, b) => a.turns.length - b.turns.length || a.lastActivity - b.lastActivity || a.createdAt - b.createdAt);
     for (const task of pending) {
-      if (!isLocalProvider(task.provider) && !this.#pool.hasUsableKey(task.provider)) {
+      if (!isKeylessProvider(task.provider) && !this.#pool.hasUsableKey(task.provider)) {
         task.status = 'needs-attention';
         task.health = 'healthy';
         task.error = task.provider === 'any'
@@ -312,7 +312,7 @@ export class Fleet {
       if (running >= this.#concurrency) {
         continue;
       }
-      const source = isLocalProvider(task.provider) ? task.provider : this.#pool.lease(task.provider);
+      const source = isKeylessProvider(task.provider) ? task.provider : this.#pool.lease(task.provider);
       if (!source) {
         this.#markWaiting(task, now);
         continue;
@@ -332,14 +332,14 @@ export class Fleet {
     const now = this.#clock();
     const keys = this.#pool.list();
     const tasks = [...this.#tasks.values()].sort((a, b) => b.createdAt - a.createdAt);
-    const localTurns = tasks.filter(task => isLocalProvider(task.provider)).flatMap(task => task.turns)
+    const keylessTurns = tasks.filter(task => isKeylessProvider(task.provider)).flatMap(task => task.turns)
       .filter(turn => turn.status === 'done' || turn.tokens > 0);
     const totals: FleetTotals = {
       keys: keys.length,
       ready: keys.filter(key => key.state === 'ready').length,
       cooling: keys.filter(key => key.state === 'cooling').length,
-      requests: keys.reduce((sum, key) => sum + key.requests, localTurns.length),
-      tokens: keys.reduce((sum, key) => sum + key.tokens, 0) + localTurns.reduce((sum, turn) => sum + turn.tokens, 0),
+      requests: keys.reduce((sum, key) => sum + key.requests, keylessTurns.length),
+      tokens: keys.reduce((sum, key) => sum + key.tokens, 0) + keylessTurns.reduce((sum, turn) => sum + turn.tokens, 0),
       rateLimits: keys.reduce((sum, key) => sum + key.rateLimits, 0),
       running: tasks.filter(task => task.status === 'running').length,
       queued: tasks.filter(task => task.status === 'queued' || task.status === 'waiting-key').length,
@@ -388,7 +388,7 @@ export class Fleet {
     this.#save(task);
   }
 
-  #start(task: FleetTask, source: Lease | LocalProviderKind, now: number) {
+  #start(task: FleetTask, source: Lease | KeylessProviderKind, now: number) {
     task.status = 'running';
     task.retryAt = undefined;
     task.lastActivity = now;
@@ -404,7 +404,7 @@ export class Fleet {
     this.#save(task);
   }
 
-  async #run(task: FleetTask, source: Lease | LocalProviderKind, controller: AbortController) {
+  async #run(task: FleetTask, source: Lease | KeylessProviderKind, controller: AbortController) {
     const signal = controller.signal;
     const nudge = task.pendingNudge || (task.turns.length ? nudges.next : nudges.start);
     const lease = typeof source === 'string' ? undefined : source;

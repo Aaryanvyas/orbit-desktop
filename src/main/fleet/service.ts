@@ -1,6 +1,6 @@
 import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
-import { isLocalProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
+import { isKeylessProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
@@ -49,7 +49,7 @@ export interface SavedKeys {
 const secretName = (keyId: string) => 'fleet-' + keyId;
 
 function taskProvider(value: unknown): ProviderKind | 'any' {
-  if (value === 'any' || isPooled(value) || isLocalProvider(value)) return value;
+  if (value === 'any' || isPooled(value) || isKeylessProvider(value)) return value;
   throw new Error('Choose a provider for this task.');
 }
 
@@ -411,7 +411,7 @@ export class FleetService {
 
   async #runTurn(request: TurnRequest): Promise<TurnResult> {
     const { key, task } = request;
-    const kind = isLocalProvider(task.provider) ? task.provider : key?.provider;
+    const kind = isKeylessProvider(task.provider) ? task.provider : key?.provider;
     if (!kind) throw new Error('Choose a provider for this task.');
     const connection: Connection = {
       id: 'fleet-' + (key?.id ?? kind),
@@ -421,7 +421,7 @@ export class FleetService {
       model: task.model,
       toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
-    const secret = !key || isLocalProvider(kind) ? undefined
+    const secret = !key || isKeylessProvider(kind) ? undefined
       : key.connectionId ? await this.#readSavedKey(key.connectionId)
       : await this.#secrets.read(secretName(key.id), providerBinding(connection));
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
