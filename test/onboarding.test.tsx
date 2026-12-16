@@ -9,6 +9,10 @@ it('starts with exactly three routes and a skip button, not a wall of providers 
   expect(screen.match(/data-route=/g)).toHaveLength(3);
   for (const title of ['Sign in with ChatGPT', 'Use an API key', 'Use a local model', 'Skip setup']) expect(screen).toContain(title);
   expect(screen).toContain('Step 1 of 2');
+  expect(screen).toContain('class="onboard-track" aria-hidden="true"');
+  expect(screen).toContain('class="provider-choices" role="group" aria-labelledby="onboard-heading"');
+  expect(screen.match(/<button /g)).toHaveLength(4);
+  expect(screen.match(/class="section-icon"/g)).toHaveLength(3);
   expect(screen).not.toContain('<input');
 });
 

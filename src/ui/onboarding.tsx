@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isLocalProvider, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
 import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
-import { Icon, Mark } from './visuals';
+import { Icon } from './visuals';
 
 export const setupChoices = [
   { id: 'plan', title: 'Sign in with ChatGPT', hint: 'Use your plan through the installed Codex CLI.', icon: 'chat', providers: ['codex'] },
-  { id: 'key', title: 'Use an API key', hint: 'Connect to a hosted provider or a compatible server.', icon: 'gear',
+  { id: 'key', title: 'Use an API key', hint: 'Connect to a hosted provider or a compatible server.', icon: 'key',
     providers: ['openai', 'anthropic', 'google', 'openrouter', 'custom'] },
-  { id: 'local', title: 'Use a local model', hint: 'Get a model in Ollama or choose one in LM Studio.', icon: 'bolt',
+  { id: 'local', title: 'Use a local model', hint: 'Get a model in Ollama or choose one in LM Studio.', icon: 'desktop',
     providers: ['ollama', 'lmstudio'] },
 ] as const;
 type Choice = (typeof setupChoices)[number];
@@ -166,64 +166,78 @@ export function Onboarding({ connections, onFinish, onSkip }: {
   return <main className="onboarding scroll" aria-labelledby="onboard-heading">
     <div className="onboard-content">
       <header className="onboard-heading">
-        <span className="onboard-mark"><Mark size={36}/></span>
+        <svg className="onboard-track" aria-hidden="true" viewBox="0 0 220 94" fill="none" stroke="currentColor">
+          <path d="M6 84a104 76 0 0 1 208 0M24 84a86 62 0 0 1 172 0"/>
+          <path d="M41 84a69 48 0 0 1 138 0" strokeDasharray="1 5" strokeWidth="2"/>
+          <path d="M0 84h220M24 79v10m172-10v10"/>
+          <g stroke="var(--accent)" strokeWidth="1.5">
+            <path d="M78 84a32 32 0 0 1 64 0z" fill="var(--accent-soft)"/>
+            <path d="M87 76h46m-40-7h34m-28-7h22"/>
+            <circle className="onboard-point" data-step={choice ? 2 : 1} cx="36.46" cy="30.26" r="5"
+              fill={reply ? 'var(--accent)' : 'var(--bg)'}/>
+          </g>
+        </svg>
         <div><p className="onboard-step">Welcome to Orbit <span aria-hidden="true">·</span> Step {choice ? 2 : 1} of 2</p>
           <h1 id="onboard-heading" tabIndex={-1} ref={title}>{choice?.title ?? 'How do you want to connect?'}</h1>
-          <p>{choice ? 'Test with a short greeting. Your first chat starts with an example you can edit.'
-            : 'Choose one to get started. You can change it in Settings.'}</p>
+          <p>{reply ? 'You’re connected. Start chatting to edit the example in your first chat.'
+            : choice ? 'Send a short greeting to test your connection. Your first chat will have an example you can edit.'
+              : 'You can switch any time in Settings.'}</p>
         </div>
       </header>
-      {!choice && <div className="provider-choices">{setupChoices.map(route => <button type="button" key={route.id}
-        className="provider-choice" data-route={route.id} disabled={waiting} onClick={() => choose(route)}>
-        <span className="section-icon"><Icon name={route.icon}/></span>
-        <span><strong>{route.title}</strong><small>{route.hint}</small></span>
-      </button>)}</div>}
-      {choice && connection && <form className="onboard-panel" noValidate onSubmit={event => void test(event)}>
-        <div className="form-grid onboard-fields">
-          {choice.id !== 'plan' && <label className="wide">Provider<select data-provider value={kind} disabled={waiting}
-            onChange={event => choose(choice, event.target.value as ProviderKind)}>
-            {choice.providers.map(provider => <option key={provider} value={provider}>{presets[provider].label}</option>)}
-          </select></label>}
-          {kind === 'custom' && <label className="wide">Base URL<input type="url" required maxLength={2048}
-            placeholder="http://localhost:8000/v1" value={connection.url} disabled={waiting} ref={urlField} {...problemProps('url')}
-            onChange={event => { setConnection({ ...connection, url: event.target.value }); setModels([]); clearResult(); }}/></label>}
-          {kind === 'codex' && <CodexSignIn disabled={waiting} onReady={ready => { setSignedIn(ready); clearResult(); }}/>}
-          {kind === 'ollama' && <OllamaSetup disabled={waiting} onModels={loadedModels}/>}
-          {local ? <label className="wide">Model<select value={loaded ? connection.model : ''} disabled={waiting || !models.length}
-            ref={modelSelect} {...problemProps('model')} aria-describedby={!models.length ? 'onboard-models-reason' : undefined}
-            onChange={event => { setConnection({ ...connection, model: event.target.value }); clearResult(); }}>
-            <option value="" disabled>{waiting ? 'Looking for models…' : 'Choose a model'}</option>
-            {models.map(model => <option key={model} value={model}>{model}</option>)}
-          </select></label> : kind !== 'codex' && <>
-            <label>Model ID<input required value={connection.model} list="onboard-models" maxLength={256}
-              disabled={waiting} placeholder="Enter a model ID" ref={modelInput} {...problemProps('model')}
-              onChange={event => { setConnection({ ...connection, model: event.target.value }); clearResult(); }}/>
-              <datalist id="onboard-models">{models.map(model => <option key={model} value={model}/>)}</datalist>
-            </label>
-            <label>API key {kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
-              required={requiresProviderKey(connection.kind) && !connection.keyMask} maxLength={4096} value={key}
-              placeholder={connection.keyMask ? 'Saved key' : 'Enter your API key'} disabled={waiting} ref={keyField} {...problemProps('key')}
-              onChange={event => { setKey(event.target.value); setModels([]); clearResult(); }}/></label>
-          </>}
-        </div>
-        {local && !models.length && <p id="onboard-models-reason" className="visually-hidden">Select an installed model after the server responds.</p>}
-        {reply && <div className="onboard-reply" role="status"><strong>Connected</strong><p>{reply}</p></div>}
-        <div className="form-actions onboard-controls">
-          {!reply && kind !== 'codex' && kind !== 'ollama' && <button className="secondary" type="button" disabled={waiting}
-            onClick={() => void detect(connection)}>{local ? 'Refresh models' : 'Load models'}</button>}
-          <button className={reply ? 'secondary' : 'primary'} type="submit" data-test disabled={unavailable}>
-            {reply ? 'Test again' : 'Test connection'}</button>
-          {reply && <button type="button" className="primary" data-start disabled={unavailable} onClick={() => void save()}>Start chatting</button>}
-        </div>
-      </form>}
-      {busy && <p className="onboard-status" role="status">{busy}</p>}
-      {error && <p id="onboard-error" className="onboard-status error" role="alert">{error}</p>}
-      <footer className="onboard-footer">
-        {choice && <button type="button" className="secondary" disabled={waiting} onClick={() => {
-          setChoice(undefined); setConnection(undefined); setKey(''); setModels([]); clearResult();
-        }}>Back</button>}
-        <button type="button" className="setup-later" disabled={waiting} onClick={() => void skip()}>Skip setup</button>
-      </footer>
+      <div className="onboard-actions">
+        {!choice && <div className="provider-choices" role="group" aria-labelledby="onboard-heading">{setupChoices.map(route => <button type="button" key={route.id}
+          className="provider-choice" data-route={route.id} disabled={waiting} onClick={() => choose(route)}>
+          <span className="section-icon"><Icon name={route.icon}/></span>
+          <span><strong>{route.title}</strong><small>{route.hint}</small></span>
+          <Icon name="right" size={18}/>
+        </button>)}</div>}
+        {choice && connection && <form className="onboard-panel" noValidate onSubmit={event => void test(event)}>
+          <div className="form-grid onboard-fields">
+            {choice.id !== 'plan' && <label className="wide">Provider<select data-provider value={kind} disabled={waiting}
+              onChange={event => choose(choice, event.target.value as ProviderKind)}>
+              {choice.providers.map(provider => <option key={provider} value={provider}>{presets[provider].label}</option>)}
+            </select></label>}
+            {kind === 'custom' && <label className="wide">Base URL<input type="url" required maxLength={2048}
+              placeholder="http://localhost:8000/v1" value={connection.url} disabled={waiting} ref={urlField} {...problemProps('url')}
+              onChange={event => { setConnection({ ...connection, url: event.target.value }); setModels([]); clearResult(); }}/></label>}
+            {kind === 'codex' && <CodexSignIn disabled={waiting} onReady={ready => { setSignedIn(ready); clearResult(); }}/>}
+            {kind === 'ollama' && <OllamaSetup disabled={waiting} onModels={loadedModels}/>}
+            {local ? <label className="wide">Model<select value={loaded ? connection.model : ''} disabled={waiting || !models.length}
+              ref={modelSelect} {...problemProps('model')} aria-describedby={!models.length ? 'onboard-models-reason' : undefined}
+              onChange={event => { setConnection({ ...connection, model: event.target.value }); clearResult(); }}>
+              <option value="" disabled>{waiting ? 'Looking for models…' : models.length ? 'Choose a model' : 'No model selected'}</option>
+              {models.map(model => <option key={model} value={model}>{model}</option>)}
+            </select></label> : kind !== 'codex' && <>
+              <label>Model ID<input required value={connection.model} list="onboard-models" maxLength={256}
+                disabled={waiting} placeholder="Enter a model ID" ref={modelInput} {...problemProps('model')}
+                onChange={event => { setConnection({ ...connection, model: event.target.value }); clearResult(); }}/>
+                <datalist id="onboard-models">{models.map(model => <option key={model} value={model}/>)}</datalist>
+              </label>
+              <label>API key {kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
+                required={requiresProviderKey(connection.kind) && !connection.keyMask} maxLength={4096} value={key}
+                placeholder={connection.keyMask ? 'Saved key' : 'Enter your API key'} disabled={waiting} ref={keyField} {...problemProps('key')}
+                onChange={event => { setKey(event.target.value); setModels([]); clearResult(); }}/></label>
+            </>}
+          </div>
+          {local && !models.length && <p id="onboard-models-reason" className="visually-hidden">Select an installed model after the server responds.</p>}
+          {reply && <div className="onboard-reply" role="status"><strong><Icon name="check" size={16}/> Connected</strong><p>{reply}</p></div>}
+          <div className="form-actions onboard-controls">
+            {!reply && kind !== 'codex' && kind !== 'ollama' && <button className="secondary" type="button" disabled={waiting}
+              onClick={() => void detect(connection)}>{local ? 'Refresh models' : 'Load models'}</button>}
+            <button className={reply ? 'secondary' : 'primary'} type="submit" data-test disabled={unavailable}>
+              {reply ? 'Test again' : 'Test connection'}</button>
+            {reply && <button type="button" className="primary" data-start disabled={unavailable} onClick={() => void save()}>Start chatting</button>}
+          </div>
+        </form>}
+        {busy && <p className="onboard-status" role="status">{busy}</p>}
+        {error && <p id="onboard-error" className="onboard-status error" role="alert">{error}</p>}
+        <footer className="onboard-footer">
+          {choice && <button type="button" className="secondary" disabled={waiting} onClick={() => {
+            setChoice(undefined); setConnection(undefined); setKey(''); setModels([]); clearResult();
+          }}>Back</button>}
+          <button type="button" className="setup-later" disabled={waiting} onClick={() => void skip()}>Skip setup</button>
+        </footer>
+      </div>
     </div>
   </main>;
 }
