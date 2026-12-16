@@ -7,6 +7,7 @@ const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
+  drivePresented: id => ipcRenderer.invoke('orbit:drivePresented', id),
   driveControl: (action, id) => ipcRenderer.invoke('orbit:driveControl', action, id),
   driveCompanionHover: over => ipcRenderer.invoke('orbit:driveCompanionHover', over),
   onDriveView(listener) {

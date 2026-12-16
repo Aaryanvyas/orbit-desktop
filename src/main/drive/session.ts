@@ -2,7 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
-import { openScreen, type Control } from './screen';
+import { openScreen, type Control, type Reading } from './screen';
 import { review } from './gate';
 import { fastAction } from './fast';
 import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './planner';
@@ -32,7 +32,8 @@ export class DriveSession {
 
   constructor(private readonly open = openScreen, private readonly next = plan,
     private readonly apps: () => DriveApps = () => ({ only: [], never: [] }),
-    private readonly watch: DriveWatcher = () => {}) {}
+    private readonly watch: DriveWatcher = () => {},
+    private readonly presented: (id: number, signal: AbortSignal) => Promise<void> = async () => {}) {}
 
   get available() { return this.enabled && !this.active; }
   get busy() { return Boolean(this.active); }
@@ -72,15 +73,21 @@ export class DriveSession {
     const interactive = mode === 'drive' || mode === 'ask';
     let controlId = ++this.serial;
     let interrupted = false;
+    let rejected = false;
+    let proposalId: number | undefined;
     let phase = new AbortController();
     let waiting: Promise<void> | undefined;
     let resume: (() => void) | undefined;
     let acknowledged = false;
     const show = (state: DriveView['state'], next = '', message = '', target?: Control) => {
       const avoid = target ? { x: target.x + Math.floor(target.width / 2), y: target.y + Math.floor(target.height / 2) } : undefined;
-      try { this.watch({ state, app, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }, avoid); } catch { /* display only */ }
+      try { this.watch({ state, app, proposalId, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }, avoid); } catch { /* display only */ }
     };
-    const end = (state: DriveView['state'], message: string) => { show(state, '', message); return message; };
+    const end = (state: DriveView['state'], message: string) => {
+      proposalId = undefined;
+      show(state, '', message);
+      return message;
+    };
     // A pause invalidates the reading, plan and any native F8 review. Stop and
     // the original deadline stay live while we wait for the owner to resume.
     const pause = (native: boolean) => {
@@ -103,7 +110,14 @@ export class DriveSession {
       }
     };
     this.handleControl = (action, id) => {
-      if (signal.aborted || !interactive || id !== controlId) return;
+      if (signal.aborted || !interactive) return;
+      if (action === 'reject' && proposalId !== undefined && id === proposalId) {
+        rejected = true;
+        proposalId = undefined;
+        controller.abort();
+        return;
+      }
+      if (id !== controlId) return;
       if (action === 'pause' && !waiting) pause(false);
       else if (action === 'resume' && waiting && acknowledged && resume) {
         controlId = ++this.serial;
@@ -121,6 +135,7 @@ export class DriveSession {
         if (waiting) {
           await waiting;
           signal.throwIfAborted();
+          proposalId = undefined;
           await port.resume();
           signal.throwIfAborted();
           phase = new AbortController();
@@ -142,19 +157,31 @@ export class DriveSession {
           check();
           app = reading.app;
           exe = reading.exe;
+          proposalId = interactive ? ++this.serial : undefined;
           show('planning');
           check();
+          let streamed = false;
+          let planning = true;
           const action = await this.next(connection, readKey, goal, reading, completed, stepSignal,
-            text => { if (!stepSignal.aborted) show('planning', streamedStep(text)); });
+            text => {
+              streamed = true;
+              if (planning && !stepSignal.aborted) show('planning', streamedStep(text, reading));
+            });
+          planning = false;
           check();
           // Only the owner's direct one-step Settings request can name a click.
           // Screen text, task goals and planned input never count as that consent.
           const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
           const namedClick = action.op === 'click' && direct?.op === 'click' && direct.id === action.id;
-          const input = action.op === 'type' || action.op === 'press' || (action.op === 'click' && !namedClick);
-          const step = review(reading, action, interrupted || mode === 'ask' || input);
-          const label = step.summary.split(' · ').slice(1).join(' · ');
-          if (mode === 'dry') return end('finished', 'Dry-run · ' + step.summary + ' · No input sent.');
+          const namedScroll = action.op === 'scroll' && direct?.op === 'scroll' && direct.id === action.id && direct.ticks === action.ticks;
+          // All planned actions, including waits and scrolling, need local review.
+          const step = review(reading, action, streamed || interrupted || mode === 'ask' || !(namedClick || namedScroll));
+          const label = action.op === 'wait' ? step.line : action.op === 'type'
+            ? 'Type in control ' + action.id : step.summary.split(' · ').slice(1).join(' · ');
+          if (mode === 'dry') {
+            const summary = action.op === 'type' ? app + ' · ' + label : step.summary;
+            return end('finished', 'Dry-run · ' + summary + ' · No input sent.');
+          }
           const pointer = action.op === 'click' || action.op === 'scroll'
             ? reading.controls.find(item => item.id === action.id) : undefined;
           if (mode === 'guide') {
@@ -169,8 +196,16 @@ export class DriveSession {
           if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
           show(step.ask ? 'confirm' : 'running', label, '', pointer);
           check();
+          if (proposalId === undefined) throw new Error();
+          await this.presented(proposalId, stepSignal);
+          check();
+          // F8 is the only approval for a proposal. A direct, already named
+          // navigation request gets a short opportunity to cancel as well.
+          if (!step.ask) await sleep(1500, undefined, { signal: stepSignal });
+          check();
           await port.execute(action, step.ask);
           stepSignal.throwIfAborted();
+          proposalId = undefined;
           completed.push(action);
           done.push(label);
           await sleep(250, undefined, { signal: stepSignal });
@@ -181,6 +216,7 @@ export class DriveSession {
       return end('stopped', 'Stopped at the ' + driveLimits.steps + '-step limit in ' + app + steps());
     } catch (error) {
       // Do not surface provider responses, native diagnostics, screen text or request contents.
+      if (rejected) return end('stopped', 'Step rejected. Drive stopped.');
       if (pointing) return end('stopped', 'Guide dismissed. No input sent.');
       if (error instanceof Refused) return end('stopped', 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.');
       const before = done.length ? ' Done before that' + steps() : '';
@@ -195,11 +231,20 @@ export class DriveSession {
   }
 }
 
-/**
- * The planner's partial reply, as one short line for the companion. Only the action words the planner
- * allows are shown, so a model that writes anything else shows as "Choosing the next step".
- */
-export function streamedStep(text: string) {
-  const line = text.trim().split('\n')[0].replace(/^`+|`+$/g, '').trim();
-  return /^(click|type|press|scroll|wait|done)\b[\w "'.,:-]{0,60}$/i.test(line) ? line : 'Choosing the next step';
+/** Partial text is for display only. Keep typed content, extra lines and free text out of the window. */
+export function streamedStep(text: string, reading?: Reading) {
+  const fallback = 'Choosing the next step';
+  if (text.length > 128 || /[\r\n]/.test(text)) return fallback;
+  const match = /^(click|type|press|scroll|wait|done)(?: ([1-9]\d{0,3})?(?: (.*))?)?$/.exec(text);
+  if (!match) return fallback;
+  const [, op, number, argument] = match;
+  if (!number) return argument || (op === 'done' && text !== 'done') ? fallback : op;
+  if (op === 'done') return fallback;
+  if (op === 'wait') return argument === undefined && +number <= 3000 ? 'wait ' + number : fallback;
+  const target = reading?.controls.find(item => item.id === +number && !item.hidden);
+  if (+number > driveLimits.controls || (reading && !target)) return fallback;
+  if (argument !== undefined && (op === 'click' || (op === 'scroll' && !/^-?[1-5]?$/.test(argument))
+      || (op === 'press' && !/^[A-Za-z]{0,9}$/.test(argument)))) return fallback;
+  // The final validated line (not this preview) supplies details at confirmation.
+  return (target ? target.label + ' · ' : '') + op + ' ' + number;
 }

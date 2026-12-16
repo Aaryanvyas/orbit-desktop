@@ -138,7 +138,8 @@ let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
 const companion = new DriveCompanion(origin, () => ({ theme: state.theme, accent: state.accent }));
-const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), (view, avoid) => companion.update(view, avoid));
+const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), (view, avoid) => companion.update(view, avoid),
+  (id, signal) => companion.presented(id, signal));
 const talk = new PushToTalk();
 function disableDrive() {
   talk.discard();
@@ -1184,6 +1185,7 @@ function handleIpc() {
     else disableDrive();
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); }, 'drive');
+  channel('drivePresented', id => companion.acknowledge(id), 'companion');
   channel('driveCompanionReady', () => companion.ready(), 'companion');
   channel('driveControl', (action, id) => drive.control(action, id), 'companion');
   channel('driveCompanionHover', over => companion.hover(over === true), 'companion');
