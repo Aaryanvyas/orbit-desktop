@@ -14,11 +14,17 @@ export const readingFontNames: Record<ReadingFont, string> = { sans: 'Sans', ser
 export const zoomLevels = [1, 1.25, 1.5, 2] as const;
 export type Zoom = (typeof zoomLevels)[number];
 export type Mode = 'chat' | 'plan' | 'act';
-export type ProviderKind = 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
+export type ProviderKind = 'codex' | 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export function isLocalProvider(value: unknown): value is LocalProviderKind {
   return value === 'lmstudio' || value === 'ollama';
 }
+export type KeylessProviderKind = LocalProviderKind | 'codex';
+export function isKeylessProvider(value: unknown): value is KeylessProviderKind {
+  return value === 'codex' || isLocalProvider(value);
+}
+export type CodexStatus = 'missing' | 'signed-out' | 'signed-in' | 'other-login' | 'unknown';
+
 export type ToolName = 'list_files' | 'read_file' | 'search_files' | 'write_file' | 'edit_file' | 'run_command' | 'update_todos' | 'ask_user' | 'finish';
 export interface WorkspaceChange { path: string; before: string | null; after: string | null }
 /** One uncommitted file in a task folder, relative to that folder. */
@@ -82,6 +88,7 @@ export function webSearchProblem(kind: ProviderKind, model: string): string | un
   if (kind === 'openai') return /search/i.test(model) ? undefined : 'Choose an OpenAI search model, such as one whose name ends in -search-preview or -search-api.';
   // Anthropic and Gemini search through their own APIs. See native-search.ts.
   if (kind === 'anthropic' || kind === 'google') return undefined;
+  if (kind === 'codex') return 'Web search is not available with the CLI connection.';
   return 'Local and custom servers do not search the web.';
 }
 
@@ -92,6 +99,7 @@ export function requiresProviderKey(kind: ProviderKind) {
 export const presets: Record<ProviderKind, { label: string; url: string }> = {
   lmstudio: { label: 'LM Studio', url: 'http://127.0.0.1:1234/v1' },
   ollama: { label: 'Ollama', url: 'http://127.0.0.1:11434/v1' },
+  codex: { label: 'ChatGPT (Codex)', url: 'https://chatgpt.com' },
   custom: { label: 'OpenAI compatible', url: '' },
   google: { label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   openai: { label: 'OpenAI', url: 'https://api.openai.com/v1' },
@@ -364,6 +372,8 @@ export interface Orbit {
   selectModel(id: string): Promise<Reply<void>>;
   saveConnection(connection: Connection, key: string): Promise<Reply<Connection>>;
   models(connection: Connection, key?: string): Promise<Reply<string[]>>;
+  codexStatus(): Promise<Reply<CodexStatus>>;
+  codexLogin(): Promise<Reply<CodexStatus>>;
   probeLocal(kind: LocalProviderKind): Promise<Reply<string[]>>;
   testConnection(connection: Connection, key: string): Promise<Reply<string>>;
   dismissSetup(): Promise<Reply<void>>;

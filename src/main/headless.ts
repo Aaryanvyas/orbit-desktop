@@ -2,7 +2,7 @@ import { copyFile, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { FleetSnapshot, FleetTask } from '../fleet-types';
-import { isLocalProvider } from '../shared';
+import { isKeylessProvider } from '../shared';
 
 export interface HeadlessArgs {
   goal: string;
@@ -18,10 +18,10 @@ export interface HeadlessArgs {
 export const headlessHelp = [
   'Usage: Orbit --task "<goal>" --model <model> [options]',
   '',
-  'Runs one fleet task without opening a window, using the keys in Task fleet, or else the keys saved in Settings. LM Studio and Ollama need no key.',
+  'Runs one fleet task without opening a window, using the keys in Task fleet, or else the keys saved in Settings. LM Studio, Ollama and a signed-in ChatGPT CLI need no key.',
   '',
-  '  --model <name>       Model to use, as the provider lists it (required)',
-  '  --provider <name>    openai, anthropic, google, openrouter, custom, lmstudio, ollama or any (default any)',
+  '  --model <name>       Model to use, as the provider lists it (optional for codex)',
+  '  --provider <name>    openai, anthropic, google, openrouter, custom, lmstudio, ollama, codex or any (default any)',
   '  --folder <path>      Folder the task may read; changes wait for approval unless --auto',
   '  --auto               Apply changes in the folder without asking; other commands still wait for approval',
   '  --turns <n>          Turn limit (default 40)',
@@ -56,6 +56,7 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
   }
   const goal = values.task?.trim();
   if (!goal) return { error: 'Describe the task after --task.\n\n' + headlessHelp };
+  if (values.provider?.trim().toLowerCase() === 'codex' && !values.model) values.model = 'default';
   if (!values.model?.trim()) return { error: 'Choose a model with --model.\n\n' + headlessHelp };
   const number = (name: 'turns' | 'hours') => {
     if (values[name] === undefined) return undefined;
@@ -138,8 +139,8 @@ export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promi
     await fleet.start();
     const provider = args.provider ?? 'any';
     const fits = (kind: string) => provider === 'any' || kind === provider;
-    // LM Studio and Ollama run on this computer and need no key.
-    const ready = () => isLocalProvider(provider) || fleet!.snapshot().keys.some(key => key.enabled && fits(key.provider));
+    // Explicit keyless providers must never fall back to a pooled credential.
+    const ready = () => isKeylessProvider(provider) || fleet!.snapshot().keys.some(key => key.enabled && fits(key.provider));
     if (!ready()) {
       // Link the Settings keys into this run's own copy of the pool; the app's pool is not changed.
       for (const saved of (fleet.snapshot().savedKeys ?? []).filter(item => fits(item.provider))) await fleet.useSavedKey(saved.connectionId);

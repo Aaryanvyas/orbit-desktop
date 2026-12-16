@@ -2,7 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { listModels, probeLocalModels } from '../src/main/provider';
 import { presets, type Connection, type ProviderKind } from '../src/shared';
 
-const kinds = Object.keys(presets) as ProviderKind[];
+// CLI connections have no HTTP endpoint; exercised with a fake executable in codex-provider.test.ts.
+const kinds = (Object.keys(presets) as ProviderKind[]).filter(kind => kind !== 'codex');
 const json = (value: unknown) => new Response(JSON.stringify(value), { headers: { 'content-type': 'application/json' } });
 const fakeKey = () => ['fake', 'models', Math.random().toString(36).slice(2)].join('-');
 

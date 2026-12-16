@@ -278,7 +278,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
 
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>New task</h2>
-        <p>{isLocalProvider(taskProvider) ? `Start ${presets[taskProvider].label} on this computer. No API key is needed.` : 'Choose a model and describe the result you want.'} Add a folder to work with files.</p></div></div>
+        <p>{taskProvider === 'codex' ? 'Sign in to ChatGPT in Settings. Use default or enter a model ID.'
+          : isLocalProvider(taskProvider) ? `Start ${presets[taskProvider].label} on this computer. No API key is needed.` : 'Choose a model and describe the result you want.'} Add a folder to work with files.</p></div></div>
       <div className="fleet-form">
         <label>Title (optional)
           <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
@@ -287,9 +288,15 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           <input value={model} aria-required="true" placeholder="Model name, as your provider lists it" onChange={event => setModel(event.target.value)}/>
         </label>
         <label>Provider
-          <select value={taskProvider} onChange={event => setTaskProvider(event.target.value as ProviderKind | 'any')}>
+          <select value={taskProvider} onChange={event => {
+            const next = event.target.value as ProviderKind | 'any';
+            if (next === 'codex' && !model.trim()) setModel('default');
+            else if (taskProvider === 'codex' && model === 'default') setModel('');
+            setTaskProvider(next);
+          }}>
             <option value="any">Any provider with a key</option>
             {providerChoices.map(item => <option key={item} value={item}>{presets[item].label}</option>)}
+            <option value="codex">{presets.codex.label}</option>
             <optgroup label="Local servers">
               <option value="lmstudio">{presets.lmstudio.label}</option>
               <option value="ollama">{presets.ollama.label}</option>

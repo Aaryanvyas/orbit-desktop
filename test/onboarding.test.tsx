@@ -7,6 +7,6 @@ it('offers every provider during initial setup and requires keys for hosted pres
   const screen = renderToStaticMarkup(<Onboarding connections={[]} onFinish={() => {}} onSkip={() => {}}/>);
   for (const kind of Object.keys(presets) as ProviderKind[]) {
     expect(screen).toContain('data-provider="' + kind + '"');
-    expect(requiresProviderKey(kind)).toBe(!['custom', 'lmstudio', 'ollama'].includes(kind));
+    expect(requiresProviderKey(kind)).toBe(!['codex', 'custom', 'lmstudio', 'ollama'].includes(kind));
   }
 });

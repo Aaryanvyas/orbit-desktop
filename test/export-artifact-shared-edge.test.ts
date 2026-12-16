@@ -100,6 +100,7 @@ describe('shared helpers', () => {
     for (const kind of kinds) {
       const { url } = presets[kind];
       if (kind === 'custom') expect(url).toBe('');
+      else if (kind === 'codex') expect(url).toBe('https://chatgpt.com');
       else if (requiresProviderKey(kind)) expect(url.startsWith('https://')).toBe(true);
       else expect(url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/v1$/);
     }

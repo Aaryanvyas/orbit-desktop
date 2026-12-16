@@ -50,6 +50,7 @@ import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
+import { codexLogin, codexStatus, stopCli } from './codex-provider';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
 import { agentInstructions, parseTool, repeatsRejected, toolDefinitions, toolNames } from './tools';
 import { isSecret, requiresReview, Workspace } from './workspace';
@@ -221,7 +222,7 @@ function validateConnection(value: unknown): Connection {
   if (contextTokens !== undefined && (!Number.isSafeInteger(contextTokens) || contextTokens < 1 || contextTokens > 1_000_000_000)) {
     throw new Error('Enter a positive context length, or leave it blank.');
   }
-  return { id, kind, name, url, model, toolProtocol: input.toolProtocol ?? 'native', contextTokens };
+  return { id, kind, name, url, model, toolProtocol: kind === 'codex' ? 'native' : input.toolProtocol ?? 'native', contextTokens };
 }
 
 function matchingConnection(candidate: Connection) {
@@ -1472,6 +1473,7 @@ function handleIpc() {
   channel('saveConnection', async (value, secret) => {
     const connection = validateConnection(value);
     const key = expectText(secret, 4096, true).trim();
+    if (connection.kind === 'codex' && key) throw new Error('Use ChatGPT sign-in instead of a key.');
     if (!connection.model) throw new Error('Select or enter a model to save.');
     const previous = matchingConnection(connection);
     if (requiresProviderKey(connection.kind) && !key && !previous?.keyMask) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
@@ -1479,7 +1481,7 @@ function handleIpc() {
     if (key && !fixtureMode) {
       await storage.storeKey(connection.id, key, providerBinding(connection));
       connection.keyMask = maskKey(key);
-    } else if (!key) {
+    } else if (!key && connection.kind !== 'codex') {
       connection.keyMask = previous?.keyMask;
     }
     state.connections = [...state.connections.filter(item => item.id !== connection.id), connection];
@@ -1493,8 +1495,11 @@ function handleIpc() {
     const connection = validateConnection(value);
     const entered = secret === undefined ? '' : expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
+    if (connection.kind === 'codex') return listModels(connection);
     return listModels(connection, entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined));
   });
+  channel('codexStatus', () => fixtureMode ? 'signed-out' : codexStatus());
+  channel('codexLogin', () => fixtureMode ? 'signed-in' : codexLogin());
   channel('probeLocal', kind => {
     if (kind !== 'lmstudio' && kind !== 'ollama') throw new Error('Choose LM Studio or Ollama.');
     if (fixtureMode) return kind === 'lmstudio' ? ['gemma-orbit', 'local-coder'] : [];
@@ -1505,6 +1510,7 @@ function handleIpc() {
     if (fixtureMode) return 'Hello from your local model.';
     const entered = expectText(secret, 4096, true).trim();
     const saved = matchingConnection(connection);
+    if (connection.kind === 'codex') return sendSetupTest(connection);
     const key = entered || (saved?.keyMask ? await storage.key(saved.id, providerBinding(saved)) : undefined);
     if (requiresProviderKey(connection.kind) && !key) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     return sendSetupTest(connection, key);
@@ -2877,6 +2883,7 @@ if (headless) {
     disableDrive();
     closeAllPages();
     dictation.close();
+    stopCli();
     mcp?.dispose();
     for (const command of commands.values()) command.abort();
     void bridge?.close().catch(() => undefined);

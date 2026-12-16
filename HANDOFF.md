@@ -202,3 +202,15 @@ Live checks:
 | #95 | The last three commits of `orbit/cloud-round-7`: failed model requests keep their cause (refused connection, certificate, proxy), a reply cut off midway keeps its words and says so, failed canvas copies are reported, dropped folders are detected; fleet tasks, diff headers, settings groups and model choices read better with a screen reader; and 75 provider edge tests. |
 
 `feat/burst-staging` and `orbit/burst-skills` hold nothing that is not already on main.
+
+### December 16: desktop connections and updates
+
+- **ChatGPT plan connection:** choose the signed-in CLI in Settings or first-run setup. Use
+  `default` for the plan's default model or enter a supported model ID. The same provider
+  is available explicitly in Fleet and the headless provider list. The CLI owns sign-in;
+  Orbit does not open authentication files, pass provider keys, or pool the account.
+  Each turn runs in a fresh temporary directory in read-only mode. Only Orbit tool proposals
+  reach ordinary approval checks; native execution reports are never replayed as requests.
+  Text and document attachments are supported; images require another connection.
+  Fake-process tests cover sign-in states, Stop, streaming, approvals and headless use.
+  No live account was used.

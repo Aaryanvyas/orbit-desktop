@@ -86,6 +86,17 @@ describe('settings model connection', () => {
     expect(html).toContain('<input readonly="" placeholder="http://localhost:8000/v1" value="' + presets.lmstudio.url + '"/>');
   });
 
+  it('shows CLI sign-in without a key, server or tool protocol field', () => {
+    const cli = connection('codex');
+    const html = render({ ...defaultData(), connections: [cli], activeConnection: cli.id });
+    expect(selectedOption(html, '<label>Provider<select')).toBe('ChatGPT (Codex)');
+    expect(html).toContain('Checking for the Codex CLI');
+    expect(html).toContain('>Sign in</button>');
+    expect(passwordInput(html)).toBe('');
+    expect(html).not.toContain('Base URL<input');
+    expect(html).not.toContain('Agent tool protocol<select');
+  });
+
   it('marks the key required for a cloud provider with no saved key', () => {
     const cloud = connection('openai');
     const html = render({ ...defaultData(), connections: [cloud], activeConnection: cloud.id });
