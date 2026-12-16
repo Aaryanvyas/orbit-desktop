@@ -234,6 +234,11 @@ Live checks:
   Tests mock the feed and exercise the per-user installer in a Windows-only fixture.
   No release, tag, live update request or production install is part of this work.
 
+### Privacy and review guide
+
+[How Orbit Desktop protects your work](docs/SECURITY.md) describes credential storage, task
+scope and phone access. Local test repositories use the project’s public noreply identity.
+
 ### Confined workspace inspections
 
 The four built-in read operations run directly on bounded workspace snapshots, without launching a shell.

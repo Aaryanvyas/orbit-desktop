@@ -88,7 +88,7 @@ describe('path ranking and mentions', () => {
   });
 
   it('collects mentioned paths in order without repeats or emails', () => {
-    expect(mentionedPaths('look at @src/a.ts and (@b.md) then @src/a.ts. Mail a@b.com')).toEqual(['src/a.ts', 'b.md']);
+    expect(mentionedPaths('look at @src/a.ts and (@b.md) then @src/a.ts. Mail 338427511+orcaonmars@users.noreply.github.com')).toEqual(['src/a.ts', 'b.md']);
     const many = Array.from({ length: mentionLimit + 3 }, (_, i) => '@f' + i).join(' ');
     expect(mentionedPaths(many)).toHaveLength(mentionLimit);
   });
