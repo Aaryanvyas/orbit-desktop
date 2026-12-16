@@ -106,7 +106,7 @@ internal static partial class Drive {
     static int pid, framePid;
     static string app, exe;
     static string requestedApp;
-    static bool preview, guideOnly;
+    static bool preview, guideOnly, semanticOnly;
     static readonly List<GuideFrame> guideFrames = new List<GuideFrame>();
 
     static void Require(bool ok) {
@@ -456,8 +456,12 @@ internal static partial class Drive {
                 if (paused) continue;
                 try {
                     if (line == "identify") IdentifyWindow();
-                    else if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
+                    else if (line == "read" || line == "read-image") {
+                        Require(!semanticOnly || line == "read");
+                        ReadScreen(line == "read-image");
+                    }
                     else if (guideOnly) PointOut(line);
+                    else if (semanticOnly) ExecuteSemantic(line);
                     else { Require(!preview); Execute(line); }
                 } catch { if (!paused) throw; }
             }
@@ -475,16 +479,17 @@ internal static partial class Drive {
                 return;
             }
             Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
-                && (args[2] == "preview" || args[2] == "guide" || args[2] == "input"));
+                && (args[2] == "preview" || args[2] == "guide" || args[2] == "input" || args[2] == "semantic"));
             requestedApp = args[1];
             guideOnly = args[2] == "guide";
-            preview = args[2] != "input";
+            semanticOnly = args[2] == "semantic";
+            preview = args[2] == "preview" || guideOnly;
             Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
             Desktop();
             Require(SetProcessDpiAwarenessContext(new IntPtr(-4)));
             indicator = new Indicator();
             indicator.Status.Text = "Orbit Drive   /   Screen on   /   " + (requestedApp == "any" ? "App behind Orbit" : requestedApp)
-                + (guideOnly ? "   /   Guide" : preview ? "   /   Dry-run" : "") + "\nMove to pause   /   Esc twice to stop";
+                + (guideOnly ? "   /   Guide" : preview ? "   /   Dry-run" : semanticOnly ? "   /   Pointer-free" : "") + "\nMove to pause   /   Esc twice to stop";
             var watch = new System.Windows.Forms.Timer { Interval = 150 };
             watch.Tick += delegate {
                 if (paused) return;

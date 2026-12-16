@@ -36,3 +36,14 @@ export function review(reading: Reading, action: Action, askEach: boolean) {
     || (action.op === 'click' && !autoClick(reading.app, target));
   return { line, ask, summary: reading.app + ' · ' + target.label + ' · ' + line };
 }
+
+/** Pointer-free mode is an explicit single navigation click, not arbitrary native automation. */
+export function reviewSemantic(reading: Reading, action: Action) {
+  if (action.op !== 'click') throw new Error('Pointer-free needs a named navigation control.');
+  const step = review(reading, action, true);
+  const target = reading.controls.find(control => control.id === action.id);
+  if (!target || (target.kind !== 'button' && target.kind !== 'tab') || riskyLabel.test(target.label)
+      || !autoClick(reading.app, target))
+    throw new Error('Pointer-free needs a named navigation button or tab.');
+  return step;
+}
