@@ -33,7 +33,8 @@ export function browserStepTitle(params: Record<string, string | number>) {
     case 'scroll_down': return 'Scrolled down';
     case 'scroll_up': return 'Scrolled up';
     case 'back': return 'Went back a page';
-    default: return 'Closed the page';
+    case 'switch_tab': return 'Switched to tab ' + params.tab;
+    default: return 'Closed a tab';
   }
 }
 
@@ -44,7 +45,7 @@ export function stepTitle(step: Pick<ToolStep, 'name' | 'params'>): string {
   switch (name) {
     case 'delegate': return 'Ask ' + String(params.agent);
     case 'use_skill': return 'Read the ' + String(params.name) + ' skill';
-    case 'browse_page': return 'Opened ' + siteName(params.url);
+    case 'browse_page': return 'Opened ' + siteName(params.url) + (params.new_tab === 'yes' ? ' in a new tab' : '');
     case 'browser_action': return browserStepTitle(params);
     case 'read_file': return path ? 'Read ' + path : 'Read a file';
     case 'list_files': return path && path !== '.' ? 'Listed ' + path : 'Listed the folder';

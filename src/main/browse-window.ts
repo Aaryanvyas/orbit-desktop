@@ -130,42 +130,108 @@ const locate = (ref: number) => `(() => {
 
 const wait = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 
-/** A page Orbit opened for one task. It keeps its private session until the task closes it or it sits idle. */
-class PageSession {
-  readonly #window: BrowserWindow;
-  readonly #session: Electron.Session;
-  #controls: PageControl[] = [];
-  readonly #pending = new Set<number>();
-  #idle?: NodeJS.Timeout;
+/**
+ * The private browser of one task: one empty session shared by its tabs, so a site sees one visitor. It is cleared
+ * when the task closes its last tab or the browser sits idle.
+ */
+class TaskBrowser {
+  readonly partition = 'orbit-browse-' + randomUUID();
+  // Not named "session": the test runner would mistake a field of that name for the import.
+  readonly profile: Electron.Session;
+  readonly tabs: PageSession[] = [];
+  current = 0;
   closed = false;
+  // Requests in flight for each tab, so a click that loads results in the background is waited for like a page load.
+  readonly #pending = new Map<number, Set<number>>();
+  #idle?: NodeJS.Timeout;
 
   constructor(private readonly onClose: () => void) {
-    const partition = 'orbit-browse-' + randomUUID();
-    this.#session = session.fromPartition(partition, { cache: false });
-    this.#session.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
-    this.#session.setPermissionCheckHandler(() => false);
-    this.#session.setDevicePermissionHandler(() => false);
-    this.#session.on('will-download', event => event.preventDefault());
-    this.#session.webRequest.onBeforeRequest((details, decide) => {
+    this.profile = session.fromPartition(this.partition, { cache: false });
+    this.profile.setPermissionRequestHandler((_contents, _permission, decide) => decide(false));
+    this.profile.setPermissionCheckHandler(() => false);
+    this.profile.setDevicePermissionHandler(() => false);
+    this.profile.on('will-download', event => event.preventDefault());
+    this.profile.webRequest.onBeforeRequest((details, decide) => {
       const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
-      if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:')) this.#pending.add(details.id);
+      if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:') && details.webContentsId !== undefined) {
+        const pending = this.#pending.get(details.webContentsId) ?? new Set();
+        pending.add(details.id);
+        this.#pending.set(details.webContentsId, pending);
+      }
       decide({ cancel: !allowed });
     });
-    // Count requests in flight, so a click that loads results in the background is waited for like a page load.
-    const done = (details: { id: number }) => { this.#pending.delete(details.id); };
-    this.#session.webRequest.onCompleted(done);
-    this.#session.webRequest.onErrorOccurred(done);
-    browseTestHooks.prepare?.(this.#session);
+    const done = (details: { id: number; webContentsId?: number }) => { if (details.webContentsId !== undefined) this.#pending.get(details.webContentsId)?.delete(details.id); };
+    this.profile.webRequest.onCompleted(done);
+    this.profile.webRequest.onErrorOccurred(done);
+    browseTestHooks.prepare?.(this.profile);
+    this.touch();
+  }
+
+  pending(contentsId: number) { return this.#pending.get(contentsId)?.size ?? 0; }
+
+  touch() {
+    clearTimeout(this.#idle);
+    this.#idle = setTimeout(() => this.close(), browseLimits.idleMs);
+  }
+
+  tab() { return this.tabs[this.current]; }
+
+  /** Opens a new tab. The task switches to it unless a page opened it on its own. */
+  newTab(show = true) {
+    if (this.tabs.length >= browseLimits.tabs) throw new Error('This task already has ' + browseLimits.tabs + ' tabs open. Close one with browser_action close first.');
+    const tab = new PageSession(this);
+    this.tabs.push(tab);
+    if (show) this.current = this.tabs.length - 1;
+    return tab;
+  }
+
+  /** Closes the current tab and moves to the one before it. Closing the last tab closes the browser. */
+  closeTab() {
+    const [tab] = this.tabs.splice(this.current, 1);
+    tab?.destroy();
+    if (!this.tabs.length) { this.close(); return; }
+    this.current = Math.max(0, this.current - 1);
+  }
+
+  switchTo(number: number) {
+    if (!Number.isSafeInteger(number) || number < 1 || number > this.tabs.length) throw new Error('There is no tab ' + number + '. This task has ' + this.tabs.length + ' open.');
+    this.current = number - 1;
+  }
+
+  /** The open tabs, for a reading of the current one. Only listed when there is more than one. */
+  list() {
+    return this.tabs.length < 2 ? undefined : this.tabs.map((tab, index) => ({ number: index + 1, title: tab.title(), url: tab.url(), current: index === this.current }));
+  }
+
+  close() {
+    if (this.closed) return;
+    this.closed = true;
+    clearTimeout(this.#idle);
+    for (const tab of this.tabs.splice(0)) tab.destroy();
+    void this.profile.clearStorageData().catch(() => undefined);
+    this.onClose();
+  }
+}
+
+/** One tab of a task's browser: a hidden window that reads the page and acts on its numbered controls. */
+class PageSession {
+  readonly #window: BrowserWindow;
+  #controls: PageControl[] = [];
+
+  constructor(private readonly browser: TaskBrowser) {
     this.#window = new BrowserWindow({
       show: false, width: 1280, height: 900, paintWhenInitiallyHidden: false, focusable: false,
       webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
-        partition, webviewTag: false, spellcheck: false, images: false, autoplayPolicy: 'user-gesture-required' },
+        partition: browser.partition, webviewTag: false, spellcheck: false, images: false, autoplayPolicy: 'user-gesture-required' },
     });
     const contents = this.#window.webContents;
     contents.setAudioMuted(true);
     contents.setWindowOpenHandler(({ url }) => {
-      // A link that opens a new window opens here instead, after the same checks.
-      if (!('error' in checkBrowseUrl(url))) setImmediate(() => { void this.#navigate(url).catch(() => undefined); });
+      // A link that opens a new window opens in a new tab after the same checks, or here when the task has no room for one.
+      if (!('error' in checkBrowseUrl(url))) setImmediate(() => {
+        const target = this.browser.closed ? undefined : this.browser.tabs.length < browseLimits.tabs ? this.browser.newTab(false) : this;
+        void target?.navigate(url).catch(() => undefined);
+      });
       return { action: 'deny' };
     });
     contents.on('will-attach-webview', event => event.preventDefault());
@@ -173,15 +239,9 @@ class PageSession {
     contents.on('will-navigate', guard);
     contents.on('will-redirect', guard);
     contents.on('will-frame-navigate', event => { if ('error' in checkBrowseUrl(event.url)) event.preventDefault(); });
-    this.#touch();
   }
 
-  #touch() {
-    clearTimeout(this.#idle);
-    this.#idle = setTimeout(() => this.close(), browseLimits.idleMs);
-  }
-
-  async #navigate(url: string) {
+  async navigate(url: string) {
     const contents = this.#window.webContents;
     const userAgent = contents.getUserAgent().replace(/\s*(Electron|orbit[-\w]*)\/\S+/gi, '');
     await contents.loadURL(url, { userAgent });
@@ -198,11 +258,12 @@ class PageSession {
     }
     // Then wait for background requests to finish, for a short while. A page that keeps a connection open won't hold Orbit up.
     const quiet = Math.min(deadline, Date.now() + browseLimits.networkMs);
-    let idleSince = this.#pending.size ? 0 : Date.now();
+    const pending = () => this.browser.pending(contents.id);
+    let idleSince = pending() ? 0 : Date.now();
     while (Date.now() < quiet && (!idleSince || Date.now() - idleSince < 300)) {
       signal?.throwIfAborted();
       await wait(100);
-      if (this.#pending.size) idleSince = 0;
+      if (pending()) idleSince = 0;
       else if (!idleSince) idleSince = Date.now();
     }
     await wait(browseLimits.settleMs);
@@ -210,14 +271,14 @@ class PageSession {
   }
 
   async open(url: string, signal?: AbortSignal): Promise<PageRead> {
-    this.#touch();
+    this.browser.touch();
     const contents = this.#window.webContents;
     let timer: NodeJS.Timeout | undefined;
     const abort = () => contents.stop();
     signal?.addEventListener('abort', abort, { once: true });
     try {
       await Promise.race([
-        this.#navigate(url),
+        this.navigate(url),
         new Promise<never>((_resolve, reject) => { timer = setTimeout(() => reject(new Error('The page took too long to load.')), browseLimits.timeoutMs); }),
       ]).catch(error => {
         // A page that started rendering is still worth reading. A page that never arrived is not.
@@ -234,19 +295,21 @@ class PageSession {
   }
 
   async read(): Promise<PageRead> {
-    this.#touch();
+    this.browser.touch();
     const page = await this.#window.webContents.executeJavaScript(readScript(true), false) as PageRead;
     this.#controls = Array.isArray(page.controls) ? page.controls.slice(0, browseLimits.controls) : [];
+    const tabs = this.browser.list();
     return { url: String(page.url).slice(0, 2048), title: String(page.title ?? ''), text: String(page.text ?? ''),
-      links: [], controls: this.#controls };
+      links: [], controls: this.#controls, ...(tabs ? { tabs } : {}) };
   }
 
   /** The control a number names in the last reading, as the approval card shows it. */
   control(ref: number) { return this.#controls.find(control => control.ref === ref); }
-  url() { return this.#window.webContents.getURL(); }
+  url() { return this.#window.isDestroyed() ? '' : this.#window.webContents.getURL(); }
+  title() { return this.#window.isDestroyed() ? '' : this.#window.webContents.getTitle(); }
 
   async act(action: BrowserAction, ref: number | undefined, text: string, submit: boolean, expected: string | undefined, signal?: AbortSignal): Promise<PageRead> {
-    this.#touch();
+    this.browser.touch();
     const contents = this.#window.webContents;
     if (action === 'wait') {
       // Wait for some words to appear, or a few seconds when none are given, without touching the page.
@@ -309,52 +372,54 @@ class PageSession {
     return this.read();
   }
 
-  close() {
-    if (this.closed) return;
-    this.closed = true;
-    clearTimeout(this.#idle);
+  destroy() {
     if (!this.#window.isDestroyed()) this.#window.destroy();
-    void this.#session.clearStorageData().catch(() => undefined);
-    this.onClose();
   }
 }
 
 /** Identifies a control by what it is and says, so an approval can't be spent on a different one. */
 export function controlKey(control: PageControl) { return control.kind + '\u0000' + control.label; }
 
-const sessions = new Map<string, PageSession>();
+const browsers = new Map<string, TaskBrowser>();
 
-/** Opens a page in this task's private window, making the window if needed. */
-export async function openPage(owner: string, address: string, signal?: AbortSignal): Promise<PageRead> {
+/** Opens a page in this task's private browser, in its current tab or a new one, making the browser if needed. */
+export async function openPage(owner: string, address: string, signal?: AbortSignal, newTab = false): Promise<PageRead> {
   const checked = checkBrowseUrl(address);
   if ('error' in checked) throw new Error(checked.error);
   await checkHost(checked.url);
   signal?.throwIfAborted();
-  let page = sessions.get(owner);
-  if (!page || page.closed) {
-    // Only a few tasks keep a page open at once. The oldest closes first.
-    while (sessions.size >= browseLimits.sessions) sessions.values().next().value?.close();
-    page = new PageSession(() => { if (sessions.get(owner) === page) sessions.delete(owner); });
-    sessions.set(owner, page);
+  let browser = browsers.get(owner);
+  if (!browser || browser.closed) {
+    // Only a few tasks keep a browser open at once. The oldest closes first.
+    while (browsers.size >= browseLimits.sessions) browsers.values().next().value?.close();
+    const made: TaskBrowser = new TaskBrowser(() => { if (browsers.get(owner) === made) browsers.delete(owner); });
+    browsers.set(owner, made);
+    browser = made;
   }
-  return page.open(checked.url, signal);
+  const tab = newTab || !browser.tabs.length ? browser.newTab() : browser.tab();
+  return tab.open(checked.url, signal);
 }
 
-/** The page a task has open, if any. */
+/** The tab a task is looking at, if it has a page open. */
 export function openedPage(owner: string) {
-  const page = sessions.get(owner);
-  return page && !page.closed ? page : undefined;
+  const browser = browsers.get(owner);
+  return browser && !browser.closed ? browser.tab() : undefined;
 }
 
-/** Acts on the task's open page and reads it again. Close returns undefined. */
+/** Acts on the task's current tab and reads it again. Closing the last tab returns undefined. */
 export async function actOnPage(owner: string, action: BrowserAction, ref: number | undefined, text: string, submit: boolean,
-  expected: string | undefined, signal?: AbortSignal): Promise<PageRead | undefined> {
-  const page = openedPage(owner);
-  if (!page) throw new Error('No page is open in this task. Open one with browse_page first.');
-  if (action === 'close') { page.close(); return undefined; }
-  return page.act(action, ref, text, submit, expected, signal);
+  expected: string | undefined, signal?: AbortSignal, tab?: number): Promise<PageRead | undefined> {
+  const browser = browsers.get(owner);
+  if (!browser || browser.closed || !browser.tab()) throw new Error('No page is open in this task. Open one with browse_page first.');
+  browser.touch();
+  if (action === 'switch_tab') { browser.switchTo(tab ?? 0); return browser.tab().read(); }
+  if (action === 'close') {
+    browser.closeTab();
+    return browser.closed ? undefined : browser.tab().read();
+  }
+  return browser.tab().act(action, ref, text, submit, expected, signal);
 }
 
 export function closeAllPages() {
-  for (const page of [...sessions.values()]) page.close();
+  for (const browser of [...browsers.values()]) browser.close();
 }

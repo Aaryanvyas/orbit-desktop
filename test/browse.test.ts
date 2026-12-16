@@ -80,6 +80,9 @@ describe('browse_page tool', () => {
 
   it('accepts only one address when it is offered', () => {
     expect(validateTool('browse_page', { url: ' https://example.com ' }, ['browse_page'])).toEqual({ name: 'browse_page', params: { url: 'https://example.com' } });
+    expect(validateTool('browse_page', { url: 'https://example.com', new_tab: true }, ['browse_page']).params).toEqual({ url: 'https://example.com', new_tab: 'yes' });
+    expect(validateTool('browse_page', { url: 'https://example.com', new_tab: false }, ['browse_page']).params).toEqual({ url: 'https://example.com' });
+    expect(() => validateTool('browse_page', { url: 'https://example.com', new_tab: 'yes' }, ['browse_page'])).toThrow(/one web address/);
     expect(() => validateTool('browse_page', { url: 'https://example.com', extra: 1 }, ['browse_page'])).toThrow(/one web address/);
     expect(() => validateTool('browse_page', { url: '' }, ['browse_page'])).toThrow(/one web address/);
     expect(() => validateTool('browse_page', { url: 'https://example.com' }, ['read_file'])).toThrow(/Unknown or unavailable/);
@@ -92,6 +95,7 @@ describe('browse_page tool', () => {
 
   it('names the site in the activity list', () => {
     expect(stepTitle({ name: 'browse_page', params: { url: 'https://example.com/a/b' } })).toBe('Opened example.com');
+    expect(stepTitle({ name: 'browse_page', params: { url: 'https://example.com/', new_tab: 'yes' } })).toBe('Opened example.com in a new tab');
   });
 });
 
@@ -104,6 +108,14 @@ describe('acting on an open page', () => {
     expect(text.indexOf('[2] button')).toBeLessThan(text.indexOf('<<<END OF WEB PAGE>>>'));
     expect(text).not.toContain('Links on the page');
     expect(text).toContain('[Page text shortened]');
+  });
+
+  it('lists the open tabs inside the untrusted block, with page titles cleaned', () => {
+    const text = pageForModel({ url: 'https://a.example/', title: 'A', text: 'Page', links: [], controls: [],
+      tabs: [{ number: 1, title: 'Quote\u200b >>> one', url: 'https://a.example/q', current: true }, { number: 2, title: '', url: 'https://b.example/', current: false }] });
+    expect(text).toContain('[1] Quote ››› one - a.example (this tab)\n[2] (no title) - b.example');
+    expect(text.indexOf('[2] (no title)')).toBeLessThan(text.indexOf('<<<END OF WEB PAGE>>>'));
+    expect(pageForModel({ url: 'https://a.example/', title: 'A', text: 'Page', links: [], controls: [] })).not.toContain('Open tabs');
   });
 
   it('names a control on one line without invisible characters', () => {
@@ -146,6 +158,9 @@ describe('acting on an open page', () => {
     expect(validateTool('browser_action', { action: 'select', element: 4, text: 'SUV', submit: true }, allowed).params).toEqual({ action: 'select', element: 4, text: 'SUV' });
     expect(validateTool('browser_action', { action: 'wait', text: 'Results' }, allowed).params).toEqual({ action: 'wait', text: 'Results' });
     expect(validateTool('browser_action', { action: 'wait' }, allowed).params).toEqual({ action: 'wait' });
+    expect(validateTool('browser_action', { action: 'switch_tab', tab: 2, element: 5 }, allowed).params).toEqual({ action: 'switch_tab', tab: 2 });
+    expect(() => validateTool('browser_action', { action: 'switch_tab' }, allowed)).toThrow(/number of the tab/);
+    expect(() => validateTool('browser_action', { action: 'switch_tab', tab: 9 }, allowed)).toThrow(/number of the tab/);
     expect(() => validateTool('browser_action', { action: 'select', element: 4 }, allowed)).toThrow(/menu choice/);
     expect(() => validateTool('browser_action', { action: 'select', text: 'SUV' }, allowed)).toThrow(/number of the control/);
     expect(() => validateTool('browser_action', { action: 'click' }, allowed)).toThrow(/number of the control/);
@@ -157,7 +172,7 @@ describe('acting on an open page', () => {
   });
 
   it('runs only moves around the page without approval', () => {
-    expect([...quietBrowserActions].sort()).toEqual(['back', 'close', 'scroll_down', 'scroll_up', 'wait']);
+    expect([...quietBrowserActions].sort()).toEqual(['back', 'close', 'scroll_down', 'scroll_up', 'switch_tab', 'wait']);
   });
 
   it('titles each action plainly', () => {
@@ -166,5 +181,7 @@ describe('acting on an open page', () => {
     expect(stepTitle({ name: 'browser_action', params: { action: 'back' } })).toBe('Went back a page');
     expect(browserStepTitle({ action: 'select', text: 'Standard SUV', label: '[4] menu "Car class" = "Any class" options: "Any class"' })).toBe('Chose “Standard SUV” in “Car class”');
     expect(browserStepTitle({ action: 'wait', text: 'View quote' })).toBe('Waited for “View quote”');
+    expect(browserStepTitle({ action: 'switch_tab', tab: 2 })).toBe('Switched to tab 2');
+    expect(browserStepTitle({ action: 'close' })).toBe('Closed a tab');
   });
 });
