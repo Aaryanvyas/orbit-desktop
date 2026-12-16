@@ -1,3 +1,4 @@
+import { responseReader } from './response-reader';
 import { streamCodex } from './codex-provider';
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
@@ -57,9 +58,19 @@ export function providerError(name: string, status?: number, detail = ''): strin
   return statusMessage(status, name);
 }
 
-async function errorDetail(response: Response) {
-  const reader = response.body?.getReader();
-  if (!reader) return '';
+function checkSignal(signal: AbortSignal, name = 'The server') {
+  if (!signal.aborted) return;
+  if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
+  throw new Error(name + ' took too long to respond. Try again in a moment.');
+}
+
+async function errorDetail(response: Response, signal: AbortSignal) {
+  if (!response.body) return '';
+  if ([401, 403, 429].includes(response.status)) {
+    void response.body.cancel().catch(() => undefined);
+    return '';
+  }
+  const reader = responseReader(response.body, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
   let result = '';
   const decoder = new TextDecoder();
   try {
@@ -72,13 +83,13 @@ async function errorDetail(response: Response) {
   } catch {
     return '';
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    reader.close();
   }
 }
 
 async function requestAt(url: string, key: string | undefined, signal: AbortSignal, body?: object,
   fetcher = fetch, connection?: Connection, auth?: Record<string, string>) {
+  checkSignal(signal, connection?.name);
   let response: Response;
   try {
     response = await fetcher(url, {
@@ -87,10 +98,7 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
       body: body ? JSON.stringify(body) : undefined,
     });
   } catch (error) {
-    if (signal.aborted) {
-      if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
-      throw new Error((connection?.name ?? 'The server') + ' took too long to respond. Try again in a moment.');
-    }
+    checkSignal(signal, connection?.name);
     // Keep the cause, such as a refused connection, a certificate or a proxy, so each gets its own line.
     if (connection) throw new Error(reachErrorMessage(error, connection.name) ?? providerError(connection.name));
     if (error instanceof Error && (error.cause as { code?: string } | undefined)?.code === 'ECONNREFUSED') {
@@ -99,15 +107,18 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
     throw new Error(reachErrorMessage(error, new URL(url).host)
       ?? 'Could not reach the configured model server. Check its address and connection.');
   }
+  if (signal.aborted) {
+    void response.body?.cancel().catch(() => undefined);
+    checkSignal(signal, connection?.name);
+  }
   if (!response.ok) {
     if (connection) {
-      const detail = [401, 403, 429].includes(response.status)
-        ? await response.body?.cancel().then(() => '', () => '')
-        : await errorDetail(response);
+      const detail = await errorDetail(response, signal);
+      checkSignal(signal, connection.name);
       throw new HttpStatusError(providerError(connection.name, response.status, detail), response.status,
         response.headers.get('retry-after'));
     }
-    await response.body?.cancel().catch(() => undefined);
+    void response.body?.cancel().catch(() => undefined);
     if (response.status === 401) throw new Error('The server rejected the API key.');
     if (response.status === 403) throw new Error('The server denied access to this model.');
     if (response.status === 429) throw new Error('The server is rate limited. Try again later.');
@@ -120,9 +131,9 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
 type ModelCatalog = { data?: { id?: unknown }[]; models?: { name?: unknown; model?: unknown }[] };
 
 /** Limit the response before parsing, including for a local service with no length header. */
-async function readCatalog(response: Response): Promise<ModelCatalog | undefined> {
-  const reader = response.body?.getReader();
-  if (!reader) return;
+async function readCatalog(response: Response, signal: AbortSignal): Promise<ModelCatalog | undefined> {
+  if (!response.body) return;
+  const reader = responseReader(response.body, signal);
   const limit = 4 * 1024 * 1024;
   const decoder = new TextDecoder('utf-8', { fatal: true });
   let bytes = 0, text = '';
@@ -139,15 +150,16 @@ async function readCatalog(response: Response): Promise<ModelCatalog | undefined
   } catch {
     return undefined;
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
+    reader.close();
   }
 }
 
 export async function listModels(connection: Connection, key?: string, timeoutMs = 8000): Promise<string[]> {
   if (connection.kind === 'codex') return [...new Set(['default', connection.model].filter(Boolean))];
-  const response = await request(connection, 'models', key, AbortSignal.timeout(timeoutMs));
-  const payload = await readCatalog(response);
+  const signal = AbortSignal.timeout(timeoutMs);
+  const response = await request(connection, 'models', key, signal);
+  const payload = await readCatalog(response, signal);
+  checkSignal(signal, connection.name);
   if (!Array.isArray(payload?.data)) throw new Error('The server did not return an OpenAI-compatible model list.');
   return modelNames(payload.data.map(item => item?.id));
 }
@@ -157,10 +169,13 @@ function modelNames(names: unknown[]): string[] {
     typeof name === 'string' && name.trim().length > 0 && name.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(name)))].slice(0, 200);
 }
 
-export async function probeLocalModels(kind: LocalProviderKind, fetcher = fetch): Promise<string[]> {
+export async function probeLocalModels(kind: LocalProviderKind, fetcher = fetch, parent?: AbortSignal): Promise<string[]> {
   const endpoint = kind === 'lmstudio' ? 'http://127.0.0.1:1234/v1/models' : 'http://127.0.0.1:11434/api/tags';
-  const response = await requestAt(endpoint, undefined, AbortSignal.timeout(1500), undefined, fetcher);
-  const payload = await readCatalog(response);
+  const timeout = AbortSignal.timeout(1500);
+  const signal = parent ? AbortSignal.any([parent, timeout]) : timeout;
+  const response = await requestAt(endpoint, undefined, signal, undefined, fetcher);
+  const payload = await readCatalog(response, signal);
+  checkSignal(signal, presets[kind].label);
   if (kind === 'lmstudio' && Array.isArray(payload?.data)) return modelNames(payload.data.map(item => item?.id));
   if (kind === 'ollama' && Array.isArray(payload?.models)) return modelNames(payload.models.map(item => item?.name ?? item?.model));
   throw new Error('The local server returned an unreadable model list. Check that the selected service is running.');
@@ -177,8 +192,8 @@ export async function sendSetupTest(connection: Connection, key?: string): Promi
 }
 
 export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources, meter = new UsageMeter()) {
-  const reader = body.getReader();
+  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources, meter = new UsageMeter(), signal?: AbortSignal) {
+  const reader = responseReader(body, signal);
   const decoder = new TextDecoder();
   const calls = new Map<number, ToolCall>();
   let buffer = '';
@@ -246,10 +261,10 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
       if (part.done) { if (buffer.trim()) packet(buffer.replace(/\r\n/g, '\n')); break; }
     }
   } finally {
-    await reader.cancel().catch(() => undefined);
-    reader.releaseLock();
-    emit(split.finish());
+    reader.close();
+    if (!signal?.aborted) emit(split.finish());
   }
+  signal?.throwIfAborted();
   if (requireEnd && !finished && !terminalPacket) throw new Error('The stream ended before the model finished.');
   if (report) reportSources(report, sources);
   else if (sources.size) {
@@ -262,7 +277,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
 
 /** Reads a searched reply from Anthropic's or Gemini's own API, with the cited pages listed after it. */
 export async function consumeNativeStream(kind: NativeKind, body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, report?: ReportSources, meter = new UsageMeter(kind)) {
+  onThinking: (text: string) => void = () => {}, report?: ReportSources, meter = new UsageMeter(kind), signal?: AbortSignal) {
   let content = '', thinking = '', ended = false;
   const sources = new Map<string, string>(), found = new Map<string, string>();
   const add = (into: Map<string, string>) => (url: unknown, title: unknown) => addSource(into, url, title);
@@ -277,7 +292,8 @@ export async function consumeNativeStream(kind: NativeKind, body: ReadableStream
   await readEvents(body, data => {
     if (kind === 'anthropic') anthropicEvent(data, sink, add(found)); else geminiEvent(data, sink);
     return kind === 'anthropic' && ended;
-  });
+  }, signal);
+  signal?.throwIfAborted();
   if (!ended) throw new Error('The stream ended before the model finished.');
   // Anthropic cites the pages it quotes. Without a citation, the pages it searched are the next best list.
   const cited = sources.size ? sources : found;
@@ -319,6 +335,10 @@ export function reasoning(connection: Connection) {
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
   wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void }) {
+  // A single turn is bounded even if the enclosing task has a much longer
+  // budget. The caller's Stop, setup deadline or silent-reply watch can win first.
+  signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
+  checkSignal(signal, connection.name);
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
   if (!connection.webSearch && requiresWebSearch(connection.kind, connection.model)) {
     throw new Error('This model always searches the web. Turn on web search or choose a different model.');
@@ -331,6 +351,7 @@ export async function streamChat(connection: Connection, key: string | undefined
       question.toolId || question.toolCalls?.length) throw new Error('Send a single web search question without files or task context.');
   }
   const content = await attachmentContent(visible, uploads);
+  checkSignal(signal, connection.name);
   if (connection.kind === 'codex' && content.some(Array.isArray)) {
     throw new Error('This connection accepts text and documents, not images. Choose another connection for images.');
   }
@@ -359,7 +380,9 @@ export async function streamChat(connection: Connection, key: string | undefined
     return (text: string) => {
       hadOutput = true;
       clearWait();
+      checkSignal(signal, connection.name);
       emit?.(text);
+      checkSignal(signal, connection.name);
     };
   }
   const search = webSearchFields(connection);
@@ -385,20 +408,18 @@ export async function streamChat(connection: Connection, key: string | undefined
         ...(tools?.length && !connection.webSearch ? { tools } : {}),
       });
     if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
-      await response.body?.cancel().catch(() => undefined);
+      void response.body?.cancel().catch(() => undefined);
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
     try {
       const meter = new UsageMeter(native);
-      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter)
-        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter);
+      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter, signal);
+      checkSignal(signal, connection.name);
       wait?.usage?.(meter.snapshot(connection));
       return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
     } catch (error) {
-      if (signal.aborted) {
-        if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
-        throw new Error(connection.name + ' took too long to respond. Try again in a moment.');
-      }
+      checkSignal(signal, connection.name);
       // Words that already arrived stay on screen; the line below them says the reply was cut off.
       if (hadOutput) throw new Error(replyCutOffMessage);
       throw new Error(reachErrorMessage(error, connection.name) ?? "The model sent a reply Orbit couldn't read. Check the server and try again.");

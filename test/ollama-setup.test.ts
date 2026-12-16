@@ -97,3 +97,35 @@ describe('Ollama setup', () => {
       .resolves.toEqual({ state: 'running', models: [model] });
   });
 });
+
+it('cancels the verification read after the last download event without waiting for the server', async () => {
+  const cancel = vi.fn();
+  const fetcher: typeof fetch = async (_url, init) => {
+    if (init?.method === 'POST') return feed([{ status: 'success' }]);
+    return new Response(new ReadableStream<Uint8Array>({
+      pull() { cancelOllamaPull(); }, cancel,
+    }, { highWaterMark: 0 }));
+  };
+  const report = vi.fn();
+  await expect(pullOllama(report, fetcher)).rejects.toThrow('Download canceled.');
+  expect(cancel).toHaveBeenCalledOnce();
+  expect(report).not.toHaveBeenCalledWith({ phase: 'ready', percent: 100 });
+});
+
+it('ends a silent pull without waiting two hours, then permits an explicit retry', async () => {
+  vi.useFakeTimers();
+  try {
+    const cancel = vi.fn();
+    const pending = pullOllama(() => {}, async () => new Response(new ReadableStream({ cancel })));
+    const checked = expect(pending).rejects.toThrow(/resume/);
+    await vi.advanceTimersByTimeAsync(120_001);
+    expect(cancel).toHaveBeenCalledOnce();
+    await checked;
+    const result = await pullOllama(() => {}, async (_url, init) => init?.method === 'GET' ? tags(model) : feed([{ status: 'success' }]));
+    expect(result.models).toEqual([model]);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally {
+    cancelOllamaPull();
+    vi.useRealTimers();
+  }
+});
