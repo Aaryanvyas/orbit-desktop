@@ -87,6 +87,7 @@ export class FleetService {
   #schedules: FleetSchedule[] = [];
   #scheduleTimer?: ReturnType<typeof setInterval>;
   #checking?: Promise<void>;
+  readonly #starting = new Map<string, Promise<void>>();
   readonly #closing = new Set<string>();
   readonly #now: () => number;
 
@@ -125,8 +126,9 @@ export class FleetService {
       this.#fleet.setConcurrency(saved.concurrency);
     }
     this.#fleet.load(await this.#store.loadTasks());
-    this.#fleet.start(1000);
     this.#schedules = await this.#store.loadSchedules();
+    await this.#recoverRuns();
+    this.#fleet.start(1000);
     await this.checkSchedules();
     this.#scheduleTimer = setInterval(() => { void this.checkSchedules(); }, 15_000);
   }
@@ -135,6 +137,7 @@ export class FleetService {
   async dispose() {
     clearInterval(this.#scheduleTimer);
     await this.#checking?.catch(() => undefined);
+    await Promise.allSettled(this.#starting.values());
     this.#fleet.dispose();
     this.#pages.clear();
     await this.#fleet.drain().catch(() => undefined);
@@ -185,6 +188,7 @@ export class FleetService {
     const schedule = this.#schedules.find(item => item.id === id);
     if (!schedule) throw new Error('That schedule is no longer in the fleet.');
     const now = this.#now();
+    if (action !== 'run' && this.#starting.has(schedule.id)) throw new Error('Wait for the run to start before changing its schedule.');
     if (action === 'enable') {
       schedule.enabled = true;
       schedule.nextRun = nextRun(schedule, now);
@@ -206,13 +210,14 @@ export class FleetService {
     const now = this.#now();
     let changed = false;
     for (const schedule of [...this.#schedules]) {
+      if (!this.#schedules.includes(schedule)) continue;
       const action = dueAction(schedule, now);
       if (action === 'wait') continue;
       changed = true;
-      const due = schedule.nextRun;
-      schedule.nextRun = nextRun(schedule, now);
-      if (action === 'skip') recordRun(schedule, { at: due, result: 'skipped', note: 'Orbit was closed at the scheduled time.' });
-      else await this.#startRun(schedule, now);
+      if (action === 'skip') {
+        recordRun(schedule, { at: schedule.nextRun, result: 'skipped', note: 'Orbit was closed at the scheduled time.' });
+        schedule.nextRun = nextRun(schedule, now);
+      } else await this.#startRun(schedule, now);
     }
     if (changed) {
       await this.#saveSchedules();
@@ -220,25 +225,61 @@ export class FleetService {
     }
   }
 
-  /** One run: skipped while the last run is unfinished, so runs never pile up. */
-  async #startRun(schedule: FleetSchedule, at: number) {
-    const lastTask = [...schedule.runs].reverse().find(run => run.taskId)?.taskId;
-    const previous = lastTask ? this.#fleet.task(lastTask) : undefined;
+  /** The timer and Run now share one reservation, including while the folder opens. */
+  #startRun(schedule: FleetSchedule, at: number): Promise<void> {
+    const starting = this.#starting.get(schedule.id);
+    if (starting) return starting;
+    if (schedule.enabled && schedule.nextRun <= at) schedule.nextRun = nextRun(schedule, at);
+    const run = this.#startOnce(schedule, at).finally(() => { this.#starting.delete(schedule.id); });
+    this.#starting.set(schedule.id, run);
+    return run;
+  }
+
+  /** Interrupted starts are reconciled by id, never repeated as a catch-up run. */
+  async #recoverRuns() {
+    let changed = false;
+    for (const schedule of this.#schedules) {
+      const pending = schedule.pendingRun;
+      if (!pending) continue;
+      recordRun(schedule, this.#fleet.task(pending.taskId)
+        ? { ...pending, result: 'started' }
+        : { at: pending.at, result: 'failed', note: 'Orbit closed before the run was saved. Check before trying again.' });
+      delete schedule.pendingRun;
+      changed = true;
+    }
+    if (changed) await this.#saveSchedules().catch(this.#onError);
+  }
+
+  /** Retain the most recent task id even when skips push its receipt out of history. */
+  async #startOnce(schedule: FleetSchedule, at: number) {
+    schedule.lastTaskId ??= [...schedule.runs].reverse().find(run => run.result === 'started' && run.taskId)?.taskId;
+    const previous = schedule.lastTaskId ? this.#fleet.task(schedule.lastTaskId) : undefined;
     if (previous && previous.status !== 'done' && previous.status !== 'stopped') {
       const working = previous.status === 'running' || previous.status === 'queued' || previous.status === 'waiting-key';
       recordRun(schedule, { at, result: 'skipped', note: working ? 'The previous run was still working.' : 'The previous run is waiting for you.' });
       return;
     }
+    const id = randomUUID();
+    schedule.pendingRun = { at, taskId: id };
     try {
-      const task = await this.createTask({ ...schedule.task, title: schedule.task.title ?? schedule.title });
+      // A task can only be created once its id and the new due time are durable.
+      await this.#saveSchedules();
+    } catch {
+      delete schedule.pendingRun;
+      recordRun(schedule, { at, result: 'failed', note: 'Orbit could not save the run. No task was started.' });
+      return;
+    }
+    try {
+      const task = await this.#createTask({ ...schedule.task, title: schedule.task.title ?? schedule.title }, id);
       recordRun(schedule, { at, result: 'started', taskId: task.id });
     } catch (error) {
       recordRun(schedule, { at, result: 'failed', note: error instanceof Error ? error.message.slice(0, 300) : 'The run could not start.' });
-    }
+    } finally { delete schedule.pendingRun; }
   }
 
   #saveSchedules() {
-    return this.#enqueue(() => this.#store.saveSchedules(this.#schedules));
+    const snapshot = structuredClone(this.#schedules);
+    return this.#enqueue(() => this.#store.saveSchedules(snapshot));
   }
 
   /** Screenshot harness only: show synthetic keys and tasks. The scheduler is not started. */
@@ -339,6 +380,10 @@ export class FleetService {
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
     workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown; browse?: unknown; readPage?: unknown }): Promise<FleetTask> {
+    return this.#createTask(input, randomUUID());
+  }
+
+  async #createTask(input: Parameters<FleetService['createTask']>[0], id: string): Promise<FleetTask> {
     if (typeof input.goal !== 'string') throw new Error('Describe the goal before starting the task.');
     const readPage = pageProposal(input);
     if (readPage && !this.#pageReader()) throw new Error('Turn on web pages in Settings first.');
@@ -352,7 +397,6 @@ export class FleetService {
       }
     }
     if (typeof input.goal === 'string' && !input.goal.trim()) throw new Error('Describe the goal before starting the task.');
-    const id = randomUUID();
     let copy: Awaited<ReturnType<typeof createWorktree>> | undefined;
     if (workspace && input.separate === true) {
       const title = typeof input.title === 'string' && input.title.trim() ? input.title : input.goal.trim().split('\n')[0];

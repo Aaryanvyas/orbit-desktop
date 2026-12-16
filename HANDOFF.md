@@ -2,6 +2,13 @@
 
 ## Fleet and continuity
 
+### One start per schedule
+
+Run now and the timer share a single start. Orbit saves the run id before
+opening the folder. After an interruption, check Run history: an existing task
+keeps its place and an uncertain start is marked failed instead of replayed.
+Unfinished tasks still block later runs after twenty skipped entries.
+
 ### Start in a shared folder
 
 A paired phone can opt in to a named, previously shared folder with
@@ -118,7 +125,6 @@ Choose Ask for delegated work in Task controls when you want to review a request
 ### Requests for other lanes
 
 - Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
-- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart.
 - Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.
 
 ## Drive for Windows

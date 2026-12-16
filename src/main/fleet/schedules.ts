@@ -60,6 +60,7 @@ export function createSchedule(task: ScheduleTask, repeat: Pick<FleetSchedule, '
 
 /** Adds a run to the history, keeping the newest. */
 export function recordRun(schedule: FleetSchedule, run: FleetScheduleRun) {
+  if (run.result === 'started' && run.taskId) schedule.lastTaskId = run.taskId;
   schedule.runs = [...schedule.runs, run].slice(-scheduleHistory);
 }
 

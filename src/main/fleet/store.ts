@@ -270,6 +270,9 @@ export function sanitizeSchedule(value: unknown): FleetSchedule | undefined {
       ...(workspace && task.separate === true ? { separate: true } : {}),
     },
     nextRun: count(item.nextRun),
+    ...(typeof item.lastTaskId === 'string' && idPattern.test(item.lastTaskId) ? { lastTaskId: item.lastTaskId } : {}),
+    ...(item.pendingRun && typeof item.pendingRun.taskId === 'string' && idPattern.test(item.pendingRun.taskId)
+      && count(item.pendingRun.at) > 0 ? { pendingRun: { at: item.pendingRun.at, taskId: item.pendingRun.taskId } } : {}),
     runs: Array.isArray(item.runs) ? item.runs.flatMap(run => {
       if (!run || typeof run !== 'object' || !runResults.includes(run.result)) return [];
       return [{ at: count(run.at), result: run.result,
