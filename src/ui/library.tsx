@@ -4,6 +4,7 @@ import { Icon } from './visuals';
 import { ErrorNote } from './error-note';
 import { moveFocus } from './keyboard';
 import { itemName } from './personal';
+import { phoneDot } from './phone-health';
 // Loaded on first use to keep the main bundle small.
 const Plugins = lazy(() => import('./plugins').then(module => ({ default: module.Plugins })));
 
@@ -125,11 +126,6 @@ function ago(time?: number) {
   if (!time) return 'Never connected';
   const minutes = Math.round((Date.now() - time) / 60_000);
   return minutes < 1 ? 'Seen just now' : minutes < 60 ? 'Seen ' + minutes + ' min ago' : 'Seen ' + new Date(time).toLocaleDateString();
-}
-
-export function phoneDot(status?: PhoneStatus): PhoneHealth {
-  if (status?.devices?.some(device => device.connected)) return { status: 'paired' };
-  return { status: status?.listening ? 'running' : 'unreachable' };
 }
 
 export const pairingExpiredNote = 'That pairing code expired. Choose Show pairing code to get a new one.';
