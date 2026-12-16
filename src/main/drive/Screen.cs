@@ -39,11 +39,14 @@ internal sealed class Indicator : Form {
 // A hollow, mouse-transparent frame. The caption is fixed local copy, not UI or model text.
 internal sealed class GuideFrame : Form {
     readonly Rectangle target, caption;
+    readonly string shape, mark;
     protected override bool ShowWithoutActivation { get { return true; } }
     protected override CreateParams CreateParams {
         get { var p = base.CreateParams; p.ExStyle |= 0x08080020; return p; }
     }
-    internal GuideFrame(Rectangle box, Rectangle tip) {
+    internal GuideFrame(Rectangle box, Rectangle tip, string shape, string mark) {
+        this.shape = shape;
+        this.mark = mark;
         AutoScaleMode = AutoScaleMode.None;
         StartPosition = FormStartPosition.Manual;
         TopMost = true;
@@ -59,9 +62,20 @@ internal sealed class GuideFrame : Form {
     protected override void OnPaint(PaintEventArgs e) {
         base.OnPaint(e);
         using (var pen = new Pen(Color.FromArgb(255, 191, 64), 3)) {
-            e.Graphics.DrawRectangle(pen, target.X + 1, target.Y + 1, target.Width - 3, target.Height - 3);
+            var border = new Rectangle(target.X + 1, target.Y + 1, target.Width - 3, target.Height - 3);
+            if (shape == "ring") e.Graphics.DrawEllipse(pen, border);
+            else e.Graphics.DrawRectangle(pen, border);
             e.Graphics.FillRectangle(pen.Brush, caption);
-            TextRenderer.DrawText(e.Graphics, "Click here", SystemFonts.MessageBoxFont, caption, Color.Black,
+            if (shape == "arrow") {
+                int x = Math.Min(Math.Max(caption.Left + caption.Width / 2, border.Left + 3), border.Right - 3);
+                bool above = caption.Top < border.Top;
+                int y = above ? border.Top : border.Bottom;
+                int dy = above ? -8 : 8;
+                e.Graphics.FillPolygon(pen.Brush, new [] {
+                    new Point(x, y), new Point(x - 7, y + dy), new Point(x + 7, y + dy)
+                });
+            }
+            TextRenderer.DrawText(e.Graphics, mark, SystemFonts.MessageBoxFont, caption, Color.Black,
                 TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
         }
     }
@@ -93,7 +107,7 @@ internal static partial class Drive {
     static string app, exe;
     static string requestedApp;
     static bool preview, guideOnly;
-    static GuideFrame guideFrame;
+    static readonly List<GuideFrame> guideFrames = new List<GuideFrame>();
 
     static void Require(bool ok) {
         if (!ok) throw new InvalidOperationException();
@@ -362,31 +376,62 @@ internal static partial class Drive {
             Console.Out.Flush();
         }
     }
-    internal static Rectangle[] GuideBounds(Target t, Rectangle monitor) {
-        Require(monitor.Contains(t.Center) && monitor.Width >= 140 && monitor.Height >= 80);
+    internal static Rectangle[] GuideBounds(Target t, Rectangle monitor, bool numbered = false) {
+        int tipWidth = numbered ? 34 : 130;
+        Require(monitor.Contains(t.Center) && monitor.Width >= tipWidth + 10 && monitor.Height >= 80);
         var box = Rectangle.Intersect(monitor,
             Rectangle.Inflate(new Rectangle(t.x, t.y, t.width, t.height), 5, 5));
         Require(box.Width >= 6 && box.Height >= 6);
-        int left = Math.Max(monitor.Left, Math.Min(t.Center.X - 65, monitor.Right - 130));
-        int top = box.Top - 38 >= monitor.Top ? box.Top - 38 : Math.Min(box.Bottom + 4, monitor.Bottom - 34);
-        return new [] { box, new Rectangle(left, top, 130, 34) };
+        int left = Math.Max(monitor.Left, Math.Min(t.Center.X - tipWidth / 2, monitor.Right - tipWidth));
+        int top = box.Top - 46 >= monitor.Top ? box.Top - 46 : box.Bottom + 12;
+        var tip = new Rectangle(left, top, tipWidth, 34);
+        Require(monitor.Contains(tip) && !box.IntersectsWith(tip));
+        return new [] { box, tip };
+    }
+    internal sealed class GuideMark {
+        public int Index;
+        public string Shape;
+    }
+    internal static List<GuideMark> GuideMarks(string line) {
+        Require(line.Length <= 66 && Regex.IsMatch(line, @"^point(?: [1-9]\d{0,2}:(?:box|ring|arrow)){1,3}\z"));
+        var result = new List<GuideMark>();
+        var seen = new HashSet<int>();
+        foreach (var piece in line.Substring(6).Split(' ')) {
+            var parts = piece.Split(':');
+            int index = Int32.Parse(parts[0]) - 1;
+            Require(index >= 0 && index < MaxItems && seen.Add(index));
+            result.Add(new GuideMark { Index = index, Shape = parts[1] });
+        }
+        return result;
     }
     static void PointOut(string line) {
-        Require(guideOnly && preview && snapshot != null && guideFrame == null);
-        var match = Regex.Match(line, @"^point ([1-9]\d{0,2})\z");
-        Require(match.Success);
-        int index = Int32.Parse(match.Groups[1].Value) - 1;
+        Require(guideOnly && preview && snapshot != null && guideFrames.Count == 0);
+        var marks = GuideMarks(line);
         var items = Inspect();
-        Require(index < items.Count && Fingerprint(items) == snapshot);
-        var t = items[index];
-        Hit(t, false);
-        var bounds = GuideBounds(t, Screen.FromPoint(t.Center).Bounds);
+        Require(Fingerprint(items) == snapshot);
+        var positions = new List<Rectangle[]>();
+        foreach (var mark in marks) {
+            Require(mark.Index < items.Count);
+            var t = items[mark.Index];
+            Require(!Editor(t));
+            Hit(t, false);
+            var bounds = GuideBounds(t, Screen.FromPoint(t.Center).Bounds, marks.Count > 1);
+            foreach (var other in positions)
+                Require(!bounds[0].IntersectsWith(other[0]) && !bounds[0].IntersectsWith(other[1])
+                    && !bounds[1].IntersectsWith(other[0]) && !bounds[1].IntersectsWith(other[1]));
+            positions.Add(bounds);
+        }
         CheckWindow();
         indicator.Invoke((Action)delegate {
             Require(!paused && GetForegroundWindow() == window);
-            guideFrame = new GuideFrame(bounds[0], bounds[1]);
-            guideFrame.Show();
-            guideFrame.Refresh();
+            for (int i = 0; i < marks.Count; i++) {
+                var bounds = positions[i];
+                var frame = new GuideFrame(bounds[0], bounds[1], marks[i].Shape,
+                    marks.Count == 1 ? "Click here" : (i + 1).ToString());
+                guideFrames.Add(frame);
+                frame.Show();
+                frame.Refresh();
+            }
         });
         snapshot = null;
         Emit(new { pointed = true }, true);

@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { driveKinds, isEditor, type DriveApps, type DriveKind } from '../../drive-types';
 import { appAllowed, neverDriven } from './apps';
 import { review } from './gate';
+import { guideTargets, type GuideMark } from './guide';
 import { driveLimits, privateText, type Action } from './planner';
 
 export interface Control {
@@ -193,11 +194,12 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (re
         throw invalid();
       }
     },
-    async point(action: Action) {
-      if (dry !== 'guide' || !current || !appAllowed(current, apps()) || action.op !== 'click') throw invalid();
-      review(current, action, true);
+    async point(marks: readonly GuideMark[]) {
+      if (dry !== 'guide' || !current || !appAllowed(current, apps())) throw invalid();
+      guideTargets(marks, current);
+      const line = 'point ' + marks.map(mark => mark.id + ':' + mark.shape).join(' ');
       current = undefined;
-      const result = await request('point ' + action.id, 20_000);
+      const result = await request(line, 20_000);
       if (closed || JSON.stringify(result) !== '{"pointed":true}') { close(); throw invalid(); }
     },
     async execute(action: Action, askEach: boolean) {

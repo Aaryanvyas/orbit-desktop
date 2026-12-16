@@ -1,10 +1,11 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
+import type { DriveApps, DriveOverlayPoints, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
 import { answerWindow, type WindowPermission } from './question';
 import { openScreen, RefusedWindow, type Control, type Reading } from './screen';
 import { review } from './gate';
+import { guideTargets, planGuide } from './guide';
 import { fastAction } from './fast';
 import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './planner';
 
@@ -28,7 +29,7 @@ function untilStop<T>(pending: Promise<T>, signal: AbortSignal) {
   });
 }
 
-export type DriveWatcher = (view: DriveView, avoid?: { x: number; y: number }) => void;
+export type DriveWatcher = (view: DriveView, avoid?: DriveOverlayPoints) => void;
 
 export class DriveSession {
   private enabled = false;
@@ -46,7 +47,8 @@ export class DriveSession {
   constructor(private readonly open = openScreen, private readonly next = plan,
     private readonly apps: () => DriveApps = () => ({ only: [], never: [] }),
     private readonly watch: DriveWatcher = () => {},
-    private readonly presented: (id: number, signal: AbortSignal) => Promise<void> = async () => {}) {}
+    private readonly presented: (id: number, signal: AbortSignal) => Promise<void> = async () => {},
+    private readonly guide = planGuide) {}
 
   get available() { return this.enabled && !this.active; }
   get busy() { return Boolean(this.active); }
@@ -112,9 +114,10 @@ export class DriveSession {
     let waiting: Promise<void> | undefined;
     let resume: (() => void) | undefined;
     let acknowledged = false;
-    const show = (state: DriveView['state'], next = '', message = '', target?: Control) => {
-      const avoid = target ? { x: target.x + Math.floor(target.width / 2), y: target.y + Math.floor(target.height / 2) } : undefined;
-      try { this.watch({ state, app, proposalId, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, steps: done.slice(-4), message }, avoid); } catch { /* display only */ }
+    const center = (target: Control) => ({ x: target.x + Math.floor(target.width / 2), y: target.y + Math.floor(target.height / 2) });
+    const show = (state: DriveView['state'], next = '', message = '', target?: Control | Control[], marks?: string[]) => {
+      const avoid = Array.isArray(target) ? target.map(center) : target ? center(target) : undefined;
+      try { this.watch({ state, app, proposalId, controlId: interactive ? controlId : undefined, preview: mode === 'dry' || mode === 'guide', guide: mode === 'guide', next, marks, steps: done.slice(-4), message }, avoid); } catch { /* display only */ }
     };
     const end = (state: DriveView['state'], message: string) => {
       proposalId = undefined;
@@ -193,6 +196,19 @@ export class DriveSession {
           proposalId = interactive ? ++this.serial : undefined;
           show('planning');
           check();
+          if (mode === 'guide') {
+            // Guide makes a separate, read-only proposal. It never obtains an input action.
+            const marks = await untilStop(this.guide(connection, readKey, goal, reading, stepSignal), stepSignal);
+            check();
+            if (!marks.length) return end('finished', 'Guide couldn’t find a control to point out. No input sent.');
+            const targets = guideTargets(marks, reading);
+            await port.point(marks);
+            check();
+            pointing = true;
+            show('guiding', '', '', targets, targets.map(target => target.label));
+            await sleep(8000, undefined, { signal: stepSignal });
+            return end('finished', 'Guide ended. No input sent.');
+          }
           let streamed = false;
           let planning = true;
           const action = await untilStop(this.next(connection, readKey, goal, reading, completed, stepSignal,
@@ -218,15 +234,6 @@ export class DriveSession {
           }
           const pointer = action.op === 'click' || action.op === 'scroll'
             ? reading.controls.find(item => item.id === action.id) : undefined;
-          if (mode === 'guide') {
-            if (action.op !== 'click') return end('finished', 'Guide found no single control to point out. No input sent.');
-            await port.point(action);
-            check();
-            pointing = true;
-            show('guiding', label, '', pointer);
-            await sleep(8000, undefined, { signal: stepSignal });
-            return end('finished', 'Guide ended. No input sent.');
-          }
           if (action.op === 'done') return end('finished', 'Finished in ' + app + ' after ' + completed.length + ' steps' + steps());
           show(step.ask ? 'confirm' : 'running', label, '', pointer);
           check();

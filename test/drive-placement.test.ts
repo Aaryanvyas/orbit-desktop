@@ -18,6 +18,7 @@ vi.mock('electron', () => ({
     isVisible = () => fake.active;
     isDestroyed = () => false;
     showInactive = () => { fake.active = true; };
+    hide = () => { fake.active = false; };
     loadURL = async () => {};
     on = vi.fn();
     destroy = vi.fn();
@@ -45,6 +46,18 @@ it.each([1.25, 1.5, 2])('only moves the companion away from the intended target 
   companion.update({ ...view, state: 'finished' });
   companion.hover(true);
   expect(fake.hover).toHaveBeenLastCalledWith(true, { forward: true });
+  companion.close();
+});
+
+it('places the companion clear of every Guide mark', async () => {
+  const companion = new DriveCompanion('app://test', () => ({ theme: 'dark' }));
+  fake.dip.mockImplementation(({ x, y }) => ({ x: x / 1.5, y: y / 1.5 }));
+  const view: DriveView = { state: 'guiding', app: 'Calculator', preview: true, steps: [], next: '', message: '',
+    marks: ['Plus', 'Equals', 'One'] };
+  companion.update(view, [{ x: 2100, y: 1080 }, { x: 300, y: 150 }, { x: 2100, y: 150 }]);
+  await Promise.resolve();
+  expect(fake.place).toHaveBeenLastCalledWith(expect.objectContaining({ x: 16, y: 674 }));
+  expect(fake.send).toHaveBeenCalledWith('orbit:driveView', view, { theme: 'dark' });
   companion.close();
 });
 

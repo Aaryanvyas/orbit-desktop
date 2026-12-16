@@ -94,6 +94,8 @@ internal static partial class Drive {
         }
         if (paused) return;
         CancelApproval();
+        foreach (var frame in guideFrames) frame.Close();
+        guideFrames.Clear();
         ThreadPool.QueueUserWorkItem(delegate {
             Show("Paused");
             Emit(new { paused = true });

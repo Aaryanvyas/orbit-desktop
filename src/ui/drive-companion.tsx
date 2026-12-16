@@ -42,6 +42,10 @@ export function DrivePanel({ view }: { view: DriveView }) {
     </header>
     <p className="drive-companion-heading" role="status">{text.heading}</p>
     {text.next && <p className="drive-companion-next" key={proposal}>{text.next}</p>}
+    {view.state === 'guiding' && Boolean(view.marks?.length) &&
+      <ol className="drive-companion-steps" aria-label="Guide steps">
+        {view.marks?.map((mark, index) => <li key={index}>{index + 1}. {mark}</li>)}
+      </ol>}
     {view.steps.length > 0 && text.working && <ol className="drive-companion-steps" aria-label="Steps completed">
       {view.steps.slice(-3).map((step, index) => <li key={index + step}>{step}</li>)}
     </ol>}

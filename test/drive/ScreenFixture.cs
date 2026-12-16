@@ -64,6 +64,15 @@ internal static partial class Drive {
         Check(!marker[0].IntersectsWith(marker[1]));
         var corner = GuideBounds(new Target { x = -1598, y = 2, width = 28, height = 18 }, bounds);
         Check(bounds.Contains(corner[0]) && bounds.Contains(corner[1]) && corner[1].Top > corner[0].Bottom);
+        var marks = GuideMarks("point 1:box 2:ring 150:arrow");
+        Check(marks.Count == 3 && marks[0].Index == 0 && marks[1].Shape == "ring" && marks[2].Index == 149);
+        Check(GuideBounds(items[1], bounds, true)[1].Width == 34);
+        foreach (string bad in new [] { "point 1:box 1:ring", "point 0:ring", "point 151:box",
+                                       "point 1:box 2:ring 3:arrow 4:box", "point 1:text", "point 1:box\n" }) {
+            bool refused = false;
+            try { GuideMarks(bad); } catch (InvalidOperationException) { refused = true; }
+            Check(refused);
+        }
         guideOnly = preview = true;
         snapshot = "no input";
         bool denied = false;

@@ -9,8 +9,10 @@
 2. Enter a short request. The model sees numbered controls with their kind and a short name. Names that
    look like addresses, links, long numbers or private text are hidden, and field values, document text
    and window titles are never sent. Optional images show a masked overview.
-3. Keep **Dry-run** (the default) for one proposed step with no input. **Guide** draws a
-   click-through outline and “Click here” caption for up to eight seconds. You do the clicking.
+3. Keep **Dry-run** (the default) for one proposed step with no input. **Guide** can mark up to
+   three visible controls with boxes, rings or arrows, in the order listed in the companion.
+   The click-through marks last up to eight seconds. Esc or moving the mouse dismisses them.
+   Guide never clicks or types.
 4. **Ask each step** waits for a physical F8 press and release for each step. **Drive** can follow a
    direct, low-risk click or scroll you name in Settings. It briefly shows the target first. Planned
    actions, typing, keystrokes and changes such as Save, Delete, Send and Pay always require F8.
@@ -86,8 +88,10 @@ Windows account and a model you are allowed to use. Do not enter credentials or 
 
 1. Build and launch Orbit. Put Calculator behind it. Open Settings → Drive for Windows. Confirm
    Drive is off initially, then enable it. Dry-run “Click plus” must not change Calculator.
-2. Choose Guide. Check the border and caption, move to dismiss and confirm no click occurred.
-   Repeat without moving: it should disappear after eight seconds.
+2. Choose Guide. Check a single direct highlight and caption, then a request that points out
+   two or three Calculator controls. Verify their numbered marks match the companion and do not
+   intercept input. Try Esc and mouse movement to dismiss. Repeat without moving: the marks should
+   disappear after eight seconds. No input should occur in any run.
 3. In Ask each step, review a Calculator operation. Move during the F8 prompt: the old step must
    not run. Resume from the lower button; only a fresh F8 press and release may run the new step.
    Use Pause and Stop separately. Check that Esc twice works even while paused.

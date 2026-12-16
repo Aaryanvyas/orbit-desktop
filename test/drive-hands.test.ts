@@ -78,14 +78,16 @@ it.runIf(process.platform === 'win32')('only points once at an inspected target 
   child.stdout.write('{"app":"Calculator","exe":"CalculatorApp.exe"}\n');
   await Promise.resolve();
   const { id: _id, ...item } = button;
-  child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item], png: '' }) + '\n');
+  child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe',
+    items: [item, { ...item, label: 'Minus', x: 500 }], png: '' }) + '\n');
   await read;
   await expect(port.execute(click, true)).rejects.toThrow();
-  const shown = port.point(click);
-  expect(child.stdin.read().toString()).toBe('identify\nread\npoint 1\n');
+  await expect(port.point([{ id: 4, shape: 'box' }])).rejects.toThrow();
+  const shown = port.point([{ id: 1, shape: 'box' }, { id: 2, shape: 'arrow' }]);
+  expect(child.stdin.read().toString()).toBe('identify\nread\npoint 1:box 2:arrow\n');
   child.stdout.write('{"pointed":true}\n');
   await shown;
-  await expect(port.point(click)).rejects.toThrow();
+  await expect(port.point([{ id: 1, shape: 'ring' }])).rejects.toThrow();
   port.close();
 });
 
