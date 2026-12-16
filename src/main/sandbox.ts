@@ -167,12 +167,17 @@ async function grantSandbox(folders: readonly string[], sid: string) {
 export async function prepareSandbox(dataFolder: string, directory: string, expectedId?: string): Promise<CommandSandbox> {
   const workspace = await Workspace.open(directory, expectedId);
   const sid = workspaceSid(workspace.id);
-  const temp = path.join(dataFolder, 'sandbox', 'temp', sid);
+  // Windows may expose the app data root by its short name. Resolve that
+  // trusted root once, then require a direct path for every scratch component.
+  await mkdir(dataFolder, { recursive: true });
+  const data = await Workspace.open(dataFolder);
+  const temp = path.join(data.directory, 'sandbox', 'temp', sid);
   await mkdir(temp, { recursive: true });
   const scratch = await Workspace.open(temp);
   if (path.relative(temp, scratch.directory)) throw new Error('Choose a local temporary folder.');
   await grantSandbox([temp, workspace.directory], sid);
   await Workspace.open(directory, workspace.id);
+  await Workspace.open(dataFolder, data.id);
   await Workspace.open(temp, scratch.id);
   return { temp, sid };
 }

@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
@@ -42,6 +42,7 @@ describe.runIf(process.platform === 'win32')('sandboxed commands', () => {
   it('writes inside the task folder and temp, reads anywhere, and cannot write outside', async () => {
     const work = path.join(base, 'work');
     const sandbox = await prepareSandbox(path.join(base, 'data'), work);
+    expect(sandbox.temp).toBe(path.join(await realpath(path.join(base, 'data')), 'sandbox', 'temp', sandbox.sid));
     const target = path.join(outside, 'keep.txt');
     const command = [
       "Set-Content -Path .\\made.txt -Value 'inside'",
