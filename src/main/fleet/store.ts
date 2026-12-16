@@ -210,7 +210,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     ...budgetOf(task),
     status: waiting || (uncertain && status !== 'stopped') ? 'needs-attention' : resumes ? 'queued' : interrupted ? 'paused' : status,
     health: healthValues.includes(task.health as FleetHealth) ? task.health as FleetHealth : 'healthy',
-    healthNote: note ?? text(task.healthNote, 300),
+    healthNote: readPage && approval ? 'Waiting for page review on the PC.' : note ?? text(task.healthNote, 300),
     checkpoint: text(task.checkpoint, 4000),
     turns: Array.isArray(task.turns) ? task.turns.map(sanitizeTurn).filter((turn): turn is FleetTurn => Boolean(turn)).slice(-200) : [],
     interventions: count(task.interventions),
@@ -249,6 +249,8 @@ export function sanitizeSchedule(value: unknown): FleetSchedule | undefined {
   const task = item.task;
   if (!task || typeof task !== 'object' || typeof task.goal !== 'string' || !task.goal.trim() || typeof task.model !== 'string' || !task.model.trim()) return undefined;
   if (!providerValues.includes(task.provider)) return undefined;
+  let readPage: string | undefined;
+  try { readPage = pageProposal(task); } catch { return undefined; }
   const day = Number.isInteger(item.day) && (item.day as number) >= 0 && (item.day as number) <= 6 ? item.day as number : 1;
   const workspace = typeof task.workspace === 'string' && task.workspace ? text(task.workspace, 1024) : undefined;
   return {
@@ -261,6 +263,7 @@ export function sanitizeSchedule(value: unknown): FleetSchedule | undefined {
     task: {
       ...(typeof task.title === 'string' && task.title ? { title: text(task.title, 120) } : {}),
       goal: text(task.goal, 8000),
+      ...(readPage ? { readPage } : {}),
       provider: task.provider,
       model: text(task.model, 256),
       ...(Number.isSafeInteger(task.maxTurns) ? { maxTurns: task.maxTurns } : {}),

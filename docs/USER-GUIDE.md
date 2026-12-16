@@ -123,6 +123,8 @@ When a folder task's folder is inside a Git repository, tick **Work in a separat
 
 Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget, so the budget limits what one run can spend. A run is skipped while the previous one is unfinished. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens. The **Schedules** tab shows the next run and the history, with **Run now**, **Turn off** and **Remove**.
 
+**Read the same public page each time.** Turn on web pages in Settings. In **New task**, leave the folder empty, pick a specific built-in provider, and select **Read one public page**. Enter its direct HTTPS address. Set **Repeat** if needed. Each run waits at the PC: check the full address and recipient, then choose **Read and share once** or **Decline and stop**. One decision covers one model request, not automatic retries. Nothing opens just because a schedule came due or a paired phone proposed an address.
+
 ### Run a task from a terminal
 
 `Orbit --task "<goal>" --model <name>` runs one fleet task without opening a window, using the keys in Task fleet, or the keys saved in Settings when the fleet has none, and prints the result. With `--provider lmstudio` or `--provider ollama` it runs on the local server and needs no key. Run it from the folder that holds `Orbit.exe`, or give its full path. It works while the Orbit window is open, and the run is not added to your task list.

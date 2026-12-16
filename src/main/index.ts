@@ -88,6 +88,7 @@ import { createMcpClient } from './mcp/http';
 import { McpOAuth, safeEndpoint } from './mcp/oauth';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
+import { ProtocolError } from './bridge/protocol';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { hostname } from 'node:os';
 import { accentNames, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolName, type ToolStep, type Zoom } from '../shared';
@@ -1213,7 +1214,11 @@ async function startBridge() {
     publish: (task, event) => bridge?.publish(task, event),
     fleet: {
       tasks: () => requireFleet().snapshot().tasks,
-      start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
+      start: input => {
+        if (input.readPage && !state.browsePages) throw new ProtocolError('denied', 'Turn on web pages in Settings on the PC first.');
+        return requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider,
+          ...(input.readPage ? { readPage: input.readPage } : {}) });
+      },
       startShared: (input, grant) => requireFleet().createSharedTask(input, grant),
       control: (id, action) => requireFleet().control(id, action),
       steer: (id, text) => requireFleet().steer(id, text),
@@ -2194,7 +2199,11 @@ function handleIpc() {
   channel('fleetUpdateKey', (id, patch) => requireFleet().updateKey(id, (patch ?? {}) as Parameters<FleetService['updateKey']>[1]));
   channel('fleetRemoveKey', id => requireFleet().removeKey(id));
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
-  channel('fleetDecide', (id, approvalId, approved) => requireFleet().approve(id, approvalId, approved));
+  channel('fleetDecide', (id, approvalId, approved) => {
+    const owner = requireFleet();
+    if (approved === true && owner.hasPageReview(id) && !window?.isFocused()) throw new Error('Review this page on the PC first.');
+    return owner.approve(id, approvalId, approved);
+  });
   channel('fleetPickWorkspace', async () => {
     const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };

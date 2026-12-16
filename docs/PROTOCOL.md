@@ -157,7 +157,7 @@ The phone can see and control the desktop task fleet through the same paired, en
 | Request | Fields | Result |
 | --- | --- | --- |
 | `fleet.list` | none | An array of fleet task views (up to 50) |
-| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. This method never selects a workspace. |
+| `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters), `readPage` (optional, see below) | The new task view. Starts are rate limited with the same limit as coding tasks. This route has no workspace or interactive browser. |
 | `fleet.startShared` | `goal`, `model`, `provider?`, `title?` as above, `folder`, `folderName`, `maxTurns?`, `budgetHours?` | A new task in the explicitly selected shared folder. See below. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 | `fleet.steer` | `task` (id), `text` (up to 2000 characters) | `{}`. The task reads the guidance on its next turn and keeps it in its instructions, as when it is added on the desktop. Refused with `denied` and a plain reason when the task has ended, is waiting for an answer, or already has five unread notes. Older desktops answer `unsupported`. |
@@ -185,6 +185,27 @@ browser or approval option on this route. Older shares without a recorded identi
 need to be removed and shared again on the PC. A denied, unsupported or interrupted
 start must not be retried automatically or silently changed to `fleet.start`.
 Refresh the list and let the owner check whether the task already started.
+
+### Proposing a public page
+
+Send `readPage` only when the current encrypted `hello` reply includes
+`result.fleetReadPage: true`. This signals support, not permission. Older versions
+can ignore extra fields. Do not retry a page request as an ordinary text task.
+
+```json
+{ "id": 11, "type": "fleet.start", "goal": "Summarize the bulletin", "provider": "ollama", "model": "local", "readPage": "https://example.com/news" }
+```
+
+Use a built-in provider by name, not `any` or `custom`, and a direct public HTTPS
+address (up to 511 characters; ASCII host and simple path, no port, sign-in,
+query or fragment). A missing Fleet grant returns `fleet-disabled`. With web pages
+off, the PC returns `denied`. A malformed proposal returns `bad-request`.
+
+The new task waits in `needs-attention` for a local decision on the PC. No page
+request, browser session or provider call starts on receipt. There is no phone
+approval or input operation for this page. The phone may stop the task. A fresh
+review is required after resume. The task view omits the page field, approval id
+and page body, so put no private information in the title or goal.
 
 ### Answering a Fleet question
 

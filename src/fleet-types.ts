@@ -151,6 +151,7 @@ export interface FleetSchedule {
     model: string;
     maxTurns?: number;
     budgetHours?: number;
+    readPage?: string;
     workspace?: string;
     autonomy?: FleetAutonomy;
     /** Set when the owner confirmed automatic changes for this folder when saving the schedule. */

@@ -124,6 +124,7 @@ Choose Ask for delegated work in Task controls when you want to review a request
 
 ### Requests for other lanes
 
+- Android phone steering: offer the optional Fleet page address only when the handshake advertises `fleetReadPage`. Show the PC review as waiting, never as a question the phone can approve. See [the public-page request](docs/PROTOCOL.md#proposing-a-public-page).
 - Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
 - Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.
 
@@ -526,6 +527,15 @@ automatic changes. The reader sends a single anonymous request, pins a public ad
 and parses plain text or inert HTML without redirects, browser storage or subrequests.
 Only the task answer is kept, not the raw page. Check with an approved public bulletin
 on Windows; mismatched origins, revocation and a failed read must not start another read.
+
+### Read-only Fleet pages
+
+**Read one public page** works without a folder and asks at the PC on every run,
+including repeats. Paired clients can propose the same one-page read through
+[`fleet.start`](docs/PROTOCOL.md#proposing-a-public-page). The phone has no browser
+grant. One review covers one model request. A retry or continuation needs another
+review. Check a missed schedule, a second run, Stop, and web access off with a
+disposable public bulletin on a Windows PC. Use the paired app when it exposes the field.
 
 ### Browser and command review
 

@@ -102,6 +102,37 @@ describe('pairing', () => {
     await expect(again.request('hello', { protocol: 1 })).resolves.toMatchObject({ desk: { name: 'TEST-PC' } });
   });
 
+  it('forwards one page proposal over the paired link, but approval stays on the PC', async () => {
+    const current = await setup({ fleetAccess: true });
+    const fleet = new Fleet({ pool: new KeyPool(), runTurn: async () => { throw new Error('No turn before review'); } });
+    current.desk.deps.fleet = {
+      tasks: () => fleet.snapshot().tasks,
+      start: async input => fleet.create({ ...input, provider: 'ollama' }),
+      control: (id, action) => fleet[action](id),
+      steer: () => {}, answer: (id, text, revision) => fleet.answer(id, text, revision),
+    };
+    const { client, hello } = await pairPhone(current);
+    expect(hello).toMatchObject({ fleetReadPage: true });
+    const input = { goal: 'Summarize a bulletin', model: 'sample', provider: 'ollama', readPage: 'https://example.com/news' };
+    const view = await client.request<FleetTaskView>('fleet.start', input);
+    const pending = fleet.require(view.id);
+    expect(pending.readPage).toBe(input.readPage);
+    expect(pending.approval?.kind).toBe('browse_page');
+    expect(view.status).toBe('needs-attention');
+    expect(view.healthNote).toContain('review on the PC');
+    expect(view).not.toHaveProperty('approval');
+    expect(view).not.toHaveProperty('questionRevision');
+    expect(JSON.stringify(view)).not.toContain(input.readPage);
+    expect(JSON.stringify(view)).not.toContain(pending.approval!.id);
+    await expect(client.request('fleet.answer', { task: view.id, text: 'Proceed' })).rejects.toMatchObject({ code: 'denied' });
+    await expect(client.request('fleet.control', { task: view.id, action: 'resume' })).rejects.toThrow();
+    expect(pending.status).toBe('needs-attention');
+    expect(pending.turns).toHaveLength(0);
+    await client.request('fleet.control', { task: view.id, action: 'stop' });
+    expect(pending.status).toBe('stopped');
+    fleet.dispose();
+  });
+
   it('binds an encrypted answer to a live question across reconnects and competing devices', async () => {
     const current = await setup({ fleetAccess: true });
     const fleet = new Fleet({ pool: new KeyPool(), clock: () => 100,

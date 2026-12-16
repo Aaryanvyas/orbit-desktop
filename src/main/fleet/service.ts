@@ -157,6 +157,8 @@ export class FleetService {
   async createSchedule(input: Parameters<FleetService['createTask']>[0] & ScheduleInput): Promise<FleetSchedule> {
     if (this.#schedules.length >= maxSchedules) throw new Error(`Fleet keeps up to ${maxSchedules} schedules. Remove one first.`);
     const repeat = readRepeat(input);
+    const readPage = pageProposal(input);
+    if (readPage && !this.#pageReader()) throw new Error('Turn on web pages in Settings first.');
     if (typeof input.goal !== 'string' || !input.goal.trim()) throw new Error('Describe the goal before saving the schedule.');
     if (input.goal.length > fleetLimits.maxGoalLength) throw new Error(`The goal is longer than ${fleetLimits.maxGoalLength} characters.`);
     const provider = taskProvider(input.provider);
@@ -174,6 +176,7 @@ export class FleetService {
       model: input.model.trim(),
       ...(typeof input.maxTurns === 'number' && Number.isFinite(input.maxTurns) ? { maxTurns: Math.floor(input.maxTurns) } : {}),
       ...(budgetHours ? { budgetHours } : {}),
+      ...(readPage ? { readPage } : {}),
       ...(workspace ? { workspace: workspace.directory } : {}),
       ...(workspace && input.autonomy === 'auto' ? { autonomy: 'auto' as const, confirmedWorkspace: workspace.directory } : {}),
       ...(workspace && input.separate === true ? { separate: true } : {}),
@@ -532,6 +535,9 @@ export class FleetService {
       if (!text || !this.#pageReader() || pageProposal(task) !== task.readPage || kind !== task.provider) {
         throw new Error('Review the page again on this PC.');
       }
+      // Consume the text before dispatch. Keep only a cancellation marker for Settings.
+      this.#pages.set(task.id, '');
+      messages.splice(0, messages.length - 1);
       const last = messages[messages.length - 1];
       last.text = text + '\n\n' + last.text;
     }
@@ -546,7 +552,7 @@ export class FleetService {
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
     // A fixed page task never interprets calls or commands in either the response or the page.
-    if (task.readPage) return { text, tokens: result.tokens ?? 0 };
+    if (task.readPage) return { text: result.content || '', tokens: result.tokens ?? 0 };
     const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal, browser,
       beforeEffect: request.beforeEffect });
     return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
@@ -561,6 +567,10 @@ export class FleetService {
     const secret = await this.#savedKeys?.read(connectionId);
     if (!secret) throw new Error('The key saved in Settings is gone. Remove it from the pool or save it again in Settings.');
     return secret;
+  }
+
+  hasPageReview(id: unknown) {
+    return typeof id === 'string' && Boolean(this.#fleet.task(id)?.readPage);
   }
 
   /** A Settings revocation also aborts outstanding page reads and provider requests. */

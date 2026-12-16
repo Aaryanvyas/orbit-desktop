@@ -135,7 +135,10 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const [autonomy, setAutonomy] = useState<'review' | 'auto'>('review');
   const [autoAccepted, setAutoAccepted] = useState(false);
   const [separate, setSeparate] = useState(false);
-  const [browse, setBrowse] = useState<'off' | 'ask' | 'allow'>('off');
+  const [browse, setBrowse] = useState<'off' | 'ask' | 'allow' | 'read'>('off');
+  const [readPage, setReadPage] = useState('');
+  const reading = browsePages && browse === 'read' && !folder;
+  const needsProvider = taskProvider === 'any' || taskProvider === 'custom';
   const [discarding, setDiscarding] = useState<string>();
   const [repeat, setRepeat] = useState<ScheduleRepeat | 'once'>('once');
   const [time, setTime] = useState('09:00');
@@ -340,7 +343,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
           <span className="fleet-folder-row">
             <span className="fleet-folder-path" title={folder}>{folder || 'No folder chosen'}</span>
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetPickWorkspace(), value => { if (value) { setFolder(value); setAutoAccepted(false); } })}>Choose folder</button>
+            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetPickWorkspace(), value => { if (value) { setFolder(value); setAutoAccepted(false); setBrowse('off'); setReadPage(''); } })}>Choose folder</button>
             {folder && <button className="secondary" disabled={busy} onClick={() => { setFolder(''); setAutoAccepted(false); }}>Clear</button>}
           </span>
         </div>
@@ -358,14 +361,21 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
               <span>{separate ? 'I understand Fleet will change files in its copy of this folder without asking.' : 'I understand Fleet will change files in this folder without asking.'}</span></label>
           </div>}
         </fieldset>}
-        {browsePages && repeat === 'once' && <fieldset className="fleet-wide fleet-autonomy">
+        {browsePages && (repeat === 'once' || !folder) && <fieldset className="fleet-wide fleet-autonomy">
           <legend>Web pages</legend>
           <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'off'} onChange={() => setBrowse('off')}/>
             <span><strong>Don't open web pages</strong></span></label>
-          <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'ask'} onChange={() => setBrowse('ask')}/>
+          {!folder && <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'read'} onChange={() => setBrowse('read')}/>
+            <span><strong>Read one public page</strong> <small>{repeat === 'once' ? 'Review the address on this PC first.' : 'Each run waits for a new review on this PC.'} No sign-in, links or clicks.</small></span></label>}
+          {reading && <label>Page address
+            <input type="url" value={readPage} autoComplete="off" spellCheck={false} maxLength={511} aria-required="true"
+              placeholder="https://example.com/news" onChange={event => setReadPage(event.target.value)}/>
+            <small>{needsProvider ? 'Choose a specific built-in provider for the page text.' : 'Use a direct https address without a query or fragment.'}</small>
+          </label>}
+          {repeat === 'once' && <><label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'ask'} onChange={() => setBrowse('ask')}/>
             <span><strong>Open pages, ask me first</strong> <small>Each page, click, typed text and menu choice waits for your approval.</small></span></label>
           <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'allow'} onChange={() => setBrowse('allow')}/>
-            <span><strong>Open pages without asking</strong> <small>Fleet can read many pages. Confirm each click, entry or menu choice.</small></span></label>
+            <span><strong>Open pages without asking</strong> <small>Fleet can read many pages. Confirm each click, entry or menu choice.</small></span></label></>}
         </fieldset>}
         <details className="fleet-wide fleet-options">
           <summary>Title, limits and schedule
@@ -387,7 +397,10 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             </label>
             <div className="fleet-wide fleet-repeat">
               <label>Repeat
-                <select value={repeat} onChange={event => setRepeat(event.target.value as ScheduleRepeat | 'once')}>
+                <select value={repeat} onChange={event => {
+                  setRepeat(event.target.value as ScheduleRepeat | 'once');
+                  if (browse !== 'read') setBrowse('off');
+                }}>
                   <option value="once">Run once, now</option>
                   <option value="hourly">Every hour</option>
                   <option value="daily">Every day</option>
@@ -408,14 +421,15 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           </div>
         </details>
         <div className="fleet-actions">
-          <button className="primary" disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
+          <button className="primary" disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (reading && (!readPage.trim() || needsProvider)) || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
             const input = {
               title, goal, model, provider: taskProvider, maxTurns,
               ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
               ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
-              ...(browsePages && repeat === 'once' && browse !== 'off' ? { browse } : {}),
+              ...(reading ? { readPage: readPage.trim() } : {}),
+              ...(browsePages && repeat === 'once' && (browse === 'ask' || browse === 'allow') ? { browse } : {}),
             };
-            const done = () => { setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
+            const done = () => { setBrowse('off'); setReadPage(''); setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
             if (repeat === 'once') void run(() => window.orbit.fleetCreateTask(input), done);
             else void run(() => window.orbit.fleetCreateSchedule({ ...input, repeat, time, ...(repeat === 'weekly' ? { day } : {}) }), done);
           }}>{repeat === 'once' ? 'Start task' : 'Save schedule'}</button>
@@ -492,6 +506,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           <header>
             <div className="fleet-task-title"><strong>{schedule.title}</strong>
               <small>{describeRepeat(schedule)} · {schedule.enabled ? 'Next run ' + formatRunTime(schedule.nextRun, now) : 'Off'}</small>
+              {schedule.task.readPage && <small>Review on this PC each run: {schedule.task.readPage}</small>}
               <small>{schedule.task.model}{schedule.task.budgetHours ? ` · ${schedule.task.budgetHours} h budget per run` : ''}{schedule.task.workspace ? (schedule.task.separate ? ' · Separate copy of ' : ' · ') + schedule.task.workspace : ''}</small>
             </div>
             <span className="fleet-row-actions">
@@ -546,6 +561,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             <button className="secondary" aria-label={'Remove ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
+        {task.readPage && !task.approval && <p className="fleet-folder-note">Read only: <code>{task.readPage}</code></p>}
         {task.browse && <p className="fleet-folder-note">{task.browse === 'allow' ? 'Opens pages automatically. Page input waits for approval.' : 'Web pages wait for your approval.'}</p>}
         {task.workspace && !task.worktree && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}
         {task.worktree && <div className="fleet-copy">
@@ -575,8 +591,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           <strong>{task.approval.summary}</strong>
           <pre>{task.approval.detail}</pre>
           <span className="fleet-row-actions">
-            <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, true))}>Approve</button>
-            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, false))}>Decline</button>
+            <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, true))}>{task.readPage ? 'Read and share once' : 'Approve'}</button>
+            <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, false))}>{task.readPage ? 'Decline and stop' : 'Decline'}</button>
           </span>
         </div>}
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}
