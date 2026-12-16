@@ -246,6 +246,9 @@ workflow has read-only repository access. It cannot tag, draft or publish a rele
 
 ### December 16: desktop connections and updates
 
+- First run uses a two-step solar track. On compact windows the same controls stack in reading order;
+  Back, Skip setup, test feedback and the editable example follow the same paths as before.
+
 - **ChatGPT plan connection:** choose the signed-in CLI in Settings or first-run setup. Use
   `default` for the plan's default model or enter a supported model ID. The same provider
   is available explicitly in Fleet and the headless provider list. The CLI owns sign-in;
