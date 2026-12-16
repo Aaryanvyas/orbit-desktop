@@ -83,6 +83,32 @@ describe('fleet scheduler', () => {
     expect(new Set(env.requests.map(request => request.task.id)).size).toBe(4);
   });
 
+  it('contains a failing turn, storage callback and observer without losing peer progress', async () => {
+    const updates: string[] = [];
+    const fleet = new Fleet({
+      pool: new KeyPool(), maxErrors: 1, onError: () => { throw new Error('Observer absent'); },
+      persist: task => {
+        if (task.id === 'one') throw new Error('Unavailable');
+        updates.push(task.status);
+        return Promise.resolve();
+      },
+      runTurn: async ({ task }) => {
+        if (task.id === 'one') throw new Error('Unavailable');
+        return { text: 'Complete.\nSTATUS: DONE', tokens: 3 };
+      },
+    });
+    fleet.subscribe(() => { throw new Error('Broken observer'); });
+    fleet.subscribe(async () => { throw new Error('Late observer failure'); });
+    fleet.subscribe(() => updates.push('notified'));
+    for (const id of ['one', 'two']) fleet.create({ id, goal, provider: 'ollama', model: 'local' });
+    await settle(fleet);
+    expect(fleet.task('one')?.status).toBe('needs-attention');
+    expect(fleet.task('two')?.status).toBe('done');
+    expect(fleet.snapshot().totals.running).toBe(0);
+    expect(updates).toContain('done');
+    expect(updates.at(-1)).toBe('notified');
+  });
+
   it('gives every running task its own key', async () => {
     const env = setup({ keys: 3, concurrency: 8 });
     env.respondWith(request => new Promise((_resolve, reject) => {

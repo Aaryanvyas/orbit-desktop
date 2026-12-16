@@ -2,6 +2,13 @@
 
 ## Fleet and continuity
 
+### Keep tasks independent
+
+A review only starts when a Fleet slot is free. If all slots are busy, the
+request stays visible and needs another explicit approval. Removing or finishing
+a separate copy waits for that task alone. Passive cards never replace the goal
+used for project notes or continuity.
+
 ### Answer the question you reviewed
 
 The desktop and paired phones now submit the displayed question revision. Only the
@@ -94,9 +101,8 @@ Choose Ask for delegated work in Task controls when you want to review a request
 
 ### Requests for other lanes
 
-- Continuity: skip display-only user questions in `lastGoal` so a web search cannot replace the latest task goal or change which project notes apply.
 - Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
-- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart. Count approved operations under the concurrency limit and wait only for the removed task's cleanup.
+- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart.
 - Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.
 
 ## Drive for Windows

@@ -55,6 +55,9 @@ describe('chat continuity', () => {
   it('finds the goal in the latest user message', () => {
     expect(lastGoal([{ role: 'user', text: 'first' }, { role: 'assistant', text: 'ok' }, { role: 'user', text: 'second' }])).toBe('second');
     expect(lastGoal([])).toBe('');
+    const lookup = { role: 'user', text: 'What is the weather?', displayOnly: true };
+    expect(lastGoal([{ role: 'user', text: 'Summarize notes.md' }, lookup])).toBe('Summarize notes.md');
+    expect(lastGoal([lookup])).toBe('');
   });
 });
 

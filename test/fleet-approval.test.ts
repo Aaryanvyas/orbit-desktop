@@ -72,6 +72,27 @@ describe('fleet approvals and tool results', () => {
     expect(task.error).toBe('Reached the limit of 1 turn. Resume to continue.');
   });
 
+  it('keeps an approval pending when a peer occupies the only slot', async () => {
+    const { fleet } = setup();
+    fleet.setConcurrency(1);
+    const one = fleet.create({ goal: 'First', provider: 'ollama', model: 'm' });
+    const two = fleet.create({ goal: 'Second', provider: 'ollama', model: 'm' });
+    one.approval = approval;
+    two.approval = { ...approval, id: 'second' };
+    one.status = two.status = 'needs-attention';
+    const calls: string[] = [];
+    const execute = async () => { calls.push('first'); return 'saved'; };
+    fleet.runApprovedStep(one.id, execute);
+    expect(() => fleet.runApprovedStep(two.id, execute)).toThrow('slots are busy');
+    expect(two.approval?.id).toBe('second');
+    expect(fleet.snapshot().totals.running).toBe(1);
+    await fleet.drainTask(one.id);
+    expect(calls).toEqual(['first']);
+    fleet.runApprovedStep(two.id, async () => 'reviewed again');
+    await fleet.drain();
+    expect(two.pendingNudge).toContain('reviewed again');
+  });
+
   it('refuses to begin a step when nothing is waiting', () => {
     const env = setup();
     const task = env.fleet.create({ goal: 'Audit the billing service for retry bugs', provider: 'openai', model: 'm' });
