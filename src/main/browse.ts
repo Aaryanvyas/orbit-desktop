@@ -114,6 +114,26 @@ export function checkBrowseUrl(value: string): { url: string } | { error: string
   return { url: url.toString() };
 }
 
+/**
+ * A parser can request an image before the tab's address commits. Use the browser's
+ * initiating origin (retained across redirects), never a guessed URL or referrer.
+ */
+export function allowsTabImage(request: {
+  url: string;
+  initiatorOrigin?: string;
+  frame?: { isDestroyed(): boolean; detached: boolean; parent: unknown } | null;
+  webContents?: { isDestroyed(): boolean; mainFrame: unknown };
+}, owned: boolean) {
+  if (!owned || !request.initiatorOrigin) return false;
+  try {
+    const { frame, webContents } = request;
+    if (!webContents || webContents.isDestroyed() || !frame || frame.isDestroyed() ||
+        frame.detached || frame.parent !== null || frame !== webContents.mainFrame) return false;
+    const target = checkBrowseUrl(request.url);
+    return 'url' in target && new URL(target.url).origin === request.initiatorOrigin;
+  } catch { return false; } // The requesting frame may disappear during navigation.
+}
+
 /** The site an address belongs to, as the owner sees it on the approval card. */
 export function siteOf(value: string) {
   try { return new URL(value).host; } catch { return value.slice(0, 80); }

@@ -514,6 +514,10 @@ The image expires after 90 seconds and never enters saved uploads. A changed pag
 or Stop invalidates sharing. Verify the chart preview and refreshed approval on a Windows PC
 with a disposable page and a vision model. The Electron check uses an in-memory chart, not a live site.
 
+For an early chart request, the live tab's main frame and browser-reported
+origin must match the image site. The address bar can still be empty at that
+point. Missing frame information or a different origin blocks the image.
+
 ### A single public page from the command line
 
 Enable web pages in Settings. Supply an exact `--read-page` and separate `--allow-origin`

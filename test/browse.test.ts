@@ -1,10 +1,38 @@
 import { describe, expect, it } from 'vitest';
-import { actionProblem, checkBrowseUrl, cleanPageText, controlLine, isPrivateAddress, matchOption, pageForModel, quietBrowserActions, siteOf } from '../src/main/browse';
+import { actionProblem, allowsTabImage, checkBrowseUrl, cleanPageText, controlLine, isPrivateAddress, matchOption, pageForModel, quietBrowserActions, siteOf } from '../src/main/browse';
 import { browseTool, browserActionTool, toolDefinitions, validateTool } from '../src/main/tools';
 import { permissionFor } from '../src/preferences';
 import { browserStepTitle, siteName, stepTitle } from '../src/ui/work-activity';
 
 const refused = (url: string) => 'error' in checkBrowseUrl(url);
+
+describe('private tab image requests', () => {
+  const frame = { isDestroyed: () => false, detached: false, parent: null };
+  const contents = { isDestroyed: () => false, mainFrame: frame, getURL: () => '' };
+  const image = { url: 'https://example.com/chart.svg', initiatorOrigin: 'https://example.com', frame, webContents: contents };
+
+  it('uses the live main frame and browser origin before the address commits', () => {
+    expect(allowsTabImage(image, true)).toBe(true);
+    expect(allowsTabImage(image, false)).toBe(false);
+    expect(allowsTabImage({ ...image, webContents: undefined }, true)).toBe(false);
+    expect(allowsTabImage({ ...image, webContents: { ...contents, isDestroyed: () => true } }, true)).toBe(false);
+    expect(allowsTabImage({ ...image, frame: { ...frame } }, true)).toBe(false);
+    expect(allowsTabImage({ ...image, frame: null }, true)).toBe(false);
+    for (const other of [{ ...frame, parent: frame }, { ...frame, detached: true }, { ...frame, isDestroyed: () => true }]) {
+      expect(allowsTabImage({ ...image, frame: other, webContents: { ...contents, mainFrame: other } }, true)).toBe(false);
+    }
+  });
+
+  it('refuses a missing or foreign origin, including a redirect, even when the tab URL matches', () => {
+    const loaded = { ...image, webContents: { ...contents, getURL: () => image.url } };
+    for (const initiatorOrigin of [undefined, '', 'null', 'https://example.org', 'http://example.com', 'https://example.com:8443']) {
+      expect(allowsTabImage({ ...loaded, initiatorOrigin }, true)).toBe(false);
+    }
+    expect(allowsTabImage({ ...loaded, url: 'https://example.org/next.svg' }, true)).toBe(false);
+    expect(allowsTabImage({ ...loaded, url: 'https://localhost/a.svg', initiatorOrigin: 'https://localhost' }, true)).toBe(false);
+    expect(allowsTabImage({ ...loaded, get frame(): never { throw new Error('Tab closed'); } }, true)).toBe(false);
+  });
+});
 
 describe('web page addresses', () => {
   it('opens public http and https pages and drops the fragment', () => {
