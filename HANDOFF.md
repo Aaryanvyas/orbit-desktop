@@ -10,6 +10,14 @@ different endpoint, fallback model or web search. Earlier chats without a matchi
 need fresh attachments. The 12 MB batch limit applies after resizing; newer photos take priority.
 On Windows, check paste, drag and drop, a temporary chat and switching models before Send.
 
+### Web search
+
+Turn on **Search the web** in Chat or Task controls. Each direct question goes to the selected
+provider on its own, without earlier turns, project notes, uploads, tools or automatic retries.
+The answer stays out of task context. Expand **Cited pages** to copy an address. Search results
+without citations are labeled separately. No sources means a live lookup is unconfirmed.
+Verify Stop and a provider that returns no pages with disposable questions only.
+
 ## Sessions and review
 
 ### Choose changes in a review

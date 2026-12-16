@@ -772,6 +772,16 @@ label.upload-review { cursor:pointer; }
 .image-viewer img { display:block; width:auto; height:auto; max-width:100%; max-height:calc(100vh - 112px); object-fit:contain; }
 .image-viewer section > div { display:flex; gap:8px; align-items:center; }
 
+.web-answer { display:grid; gap:var(--space-2); min-width:0; }
+.web-answer-text { white-space:pre-wrap; overflow-wrap:anywhere; }
+.web-answer small, .web-answer li div { color:var(--muted); font-size:var(--type-note); }
+.web-answer details { background:var(--surface); padding:var(--space-3); border-radius:var(--radius-control); }
+.web-answer summary { color:var(--accent); cursor:pointer; }
+.web-answer ol { margin:var(--space-2) 0 0; padding-inline-start:var(--space-5); }
+.web-answer li { padding-top:var(--space-2); overflow-wrap:anywhere; }
+.web-answer li div { display:flex; align-items:center; gap:var(--space-2); }
+.web-answer li span[dir] { min-width:0; user-select:text; }
+.web-answer li button { flex:none; }
 .message-actions { display:flex; align-items:center; gap:4px; min-height:32px; margin-top:4px;
   opacity:0; transition:opacity var(--motion-tap) var(--easing); }
 .assistant-row:is(:hover,:focus-within,.last-reply) .message-actions,

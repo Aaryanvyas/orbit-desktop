@@ -18,7 +18,8 @@ import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } f
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
-import { defaultContinuity, maxQueued } from '../shared';
+import { defaultContinuity, maxQueued, searchConfirmation, searchInputIssue } from '../shared';
+import { SearchAnswer } from './search-answer';
 import { replyWatch } from '../continuity-status';
 import { chatMarkdown } from '../chat-export';
 import type { ChatMatch } from './chat-search';
@@ -294,8 +295,9 @@ function App() {
     changed();
     return () => width.removeEventListener('change', changed);
   }, []);
-  const currentCanvas = useMemo(() => latestCanvas(thread?.messages ?? []), [thread?.messages]);
-  const versions = useMemo(() => canvas ? canvasVersions(thread?.messages ?? [], canvas) : [], [canvas, thread?.messages]);
+  const canvasMessages = useMemo(() => thread?.messages.filter(message => !message.search) ?? [], [thread?.messages]);
+  const currentCanvas = useMemo(() => latestCanvas(canvasMessages), [canvasMessages]);
+  const versions = useMemo(() => canvas ? canvasVersions(canvasMessages, canvas) : [], [canvas, canvasMessages]);
   const canvasIndex = canvas ? Math.max(0, versions.findIndex(item => item.source === canvas.source)) : 0;
   useEffect(() => {
     const width = matchMedia('(max-width: 1099px)');
@@ -502,11 +504,16 @@ function App() {
     void submit(next.value, true);
   }, [pending, thread, connection, approval, queue, view, keeping, voice.recording, uploadDraft.reading]);
 
-  async function submit(text = draft, queued = false) {
+  async function submit(supplied?: string, queued = false) {
+    const text = supplied ?? draft;
     let value = text.trim();
     const uploads = queued ? [] : uploadDraft.files;
     if ((!value && !uploads.length) || pending || approval || uploadDraft.reading || keeping || voice.recording) return;
     if (!queued && needsConsent) { setStatus('Review the attached files before sending.'); return; }
+    if (destination?.webSearch) {
+      const issue = searchInputIssue(value, supplied === undefined && !queued);
+      if (issue) { setStatus(issue); return; }
+    }
     if (!queued && value.startsWith('!')) {
       if (!thread || thread.mode !== 'act') { setStatus('Open an Act task to request a command.'); return; }
       const result = await window.orbit.command(thread.id, value.slice(1));
@@ -545,6 +552,7 @@ function App() {
     if (!queued) { drafts.current.discard(draftSlot(target.id, target.projectId)); setDraft(''); }
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
     const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id),
+      ...(!queued && destination?.webSearch ? { searchConfirmation: searchConfirmation(destination, text.trim()) } : {}),
       ...(uploads.length ? { uploadConfirmation } : {}), ...(queued ? { fromQueue: true } : {}) });
     if (result.ok) { if (queued) queueRetries.current = 0; record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
     else if (queued && queueRetries.current < 3) {
@@ -603,6 +611,7 @@ function App() {
     if (event.key === 'Tab' && !event.shiftKey && !event.altKey && !event.ctrlKey && visiblePending && thread && draft.trim() && !token && !event.nativeEvent.isComposing) {
       event.preventDefault();
       if (draft.trim().startsWith('/') || draft.trim().startsWith('!')) { setStatus('Queue a message without a command.'); return; }
+      if (destination?.webSearch) { setStatus('Wait for the current search, then send your question.'); return; }
       if (attachments.length || uploadDraft.files.length) { setStatus('Remove attachments before queuing a text follow-up.'); return; }
       setStatus('');
       const waiting = queue.filter(item => item.id === thread.id).map(item => item.value);
@@ -614,7 +623,7 @@ function App() {
     }
     if (shortcut(event.nativeEvent) === 'edit-last' && !draft && !pending && mode === 'chat') {
       const last = [...visibleMessages].reverse().find(message => message.role === 'user');
-      if (last) { event.preventDefault(); setEditingMessage({ id: last.id, text: last.text }); }
+      if (last && !last.displayOnly) { event.preventDefault(); setEditingMessage({ id: last.id, text: last.text }); }
       return;
     }
     if (token && !event.nativeEvent.isComposing) {
@@ -1475,6 +1484,11 @@ function App() {
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'
                 ? <SummaryNotice key={message.id} text={message.text} replaced={thread?.summary?.text === message.text ? thread.summary.replaced : undefined}/>
+                : message.search && message.role === 'assistant'
+                ? <div key={message.id} className="assistant-row" role="article" aria-label="Web search" data-message-id={message.id} tabIndex={-1}>
+                    <span className="assistant-marker"><Icon name="search"/></span>
+                    <div className="answer"><SearchAnswer text={message.text} report={message.search}/></div>
+                  </div>
                 : message.role === 'tool'
                 ? <ToolOutput key={message.id} step={thread?.steps?.find(step => step.callId === message.toolId)} text={message.text}/>
                 : message.role === 'user' ? <div key={message.id} className="user-row" role="article" aria-label="You" data-message-id={message.id} tabIndex={-1}>
@@ -1494,7 +1508,7 @@ function App() {
                       {activeTree && <BranchArrows siblings={siblingsOf(activeTree, message.id)} id={message.id}
                         onMove={offset => void changeBranch(message, offset)} disabled={Boolean(pending)}/>}
                       <CopyMessage text={message.text} label="Copy message"/>
-                      {mode === 'chat' && <button type="button" className="icon-plain" aria-label="Edit" title="Edit"
+                      {mode === 'chat' && !message.displayOnly && <button type="button" className="icon-plain" aria-label="Edit" title="Edit"
                         disabled={Boolean(pending)} onClick={() => setEditingMessage({ id: message.id, text: message.text })}><Icon name="edit" size={17}/></button>}
                       {activeTree && thread && <RewindMenu checkpoints={rewindCheckpoints(activeTree, thread.steps ?? [], message.id).length}
                         messages={rewoundMessages(activeTree, message.id).filter(turn => turn.role !== 'tool' && !turn.displayOnly).length}
@@ -1575,7 +1589,9 @@ function App() {
                   {watch && <ReplyWatch message={{ status: 'streaming', ...watch }} settings={data.continuity ?? defaultContinuity} retryAt={watch.retryAt}/>}
                   {!streamText && !watch?.retryAt && <ThoughtLine running/>}
                   {waitingForModel && <p className="muted" role="status">Still waiting for the model.</p>}
-                  {streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText} streaming/></div></>}
+                  {destination?.webSearch
+                    ? streamText ? <div className="web-answer-text">{streamText}</div> : <p role="status">Waiting for search results…</p>
+                    : streamText && <><ThoughtLine text={streamThinking}/><div className="markdown"><RenderMessage text={streamText} streaming/></div></>}
                   <div className="message-actions" aria-hidden="true"/>
                 </div>
               </div> : null}</>}
@@ -1674,7 +1690,7 @@ function App() {
                   {visiblePending || recovering ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(recovering ? thread!.id : pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || needsConsent || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
                 </div>
               </div>}
-            </form><div className="composer-caption">{data.vimKeys && vim.mode === 'normal' ? 'Normal mode. Press i to type.' : visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
+            </form><div className="composer-caption">{destination?.webSearch ? 'Web search · Only your question goes to ' + destination.name + '. No chat history, files or actions.' : data.vimKeys && vim.mode === 'normal' ? 'Normal mode. Press i to type.' : visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>
           </div></div>
           {(files || preview) && <aside className="side-panel" aria-label="Workspace file preview"><div className="panel-heading"><h2>{preview?.title ?? 'Workspace files'}</h2><button className="icon-plain" aria-label="Close preview" title="Close preview" onClick={() => { setFiles(undefined); setPreview(undefined); }}><Icon name="close" size={16}/></button></div>{preview ? <>{preview.rich ? <div className="markdown side-review scroll"><RenderMessage text={preview.text}/></div> : <pre className="scroll">{preview.text}</pre>}{files && <div className="approval-actions"><button className="secondary" onClick={() => setPreview(undefined)}>Back to files</button><button className="primary" disabled={attachments.length >= 4 || attachments.includes(preview.title)} onClick={() => { setAttachments(current => [...current, preview.title]); setPreview(undefined); setFiles(undefined); }}>Attach</button></div>}</> : <div className="panel-files scroll">{files?.filter(item => item.kind === 'file').map(item => <button key={item.path} onClick={() => void showFile(item.path)}><Icon name="file" size={16}/>{item.path}</button>)}{!files?.some(item => item.kind === 'file') && <p className="muted">No files to preview.</p>}</div>}</aside>}
           {canvas && versions.length > 0 && <Suspense fallback={null}><Canvas key={canvas.key} versions={versions} selected={canvasIndex}

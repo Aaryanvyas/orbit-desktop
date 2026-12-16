@@ -1,9 +1,10 @@
 import { streamCodex } from './codex-provider';
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
-import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchLimits, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
+import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
 import { reachErrorMessage, replyCutOffMessage, statusMessage } from '../friendly-error';
-import { presets, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
+import { addSource, reportSources, type ReportSources } from './search-sources';
+import { presets, requiresWebSearch, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 type Packet = { choices?: { finish_reason?: unknown; delta?: {
@@ -174,7 +175,7 @@ export async function sendSetupTest(connection: Connection, key?: string): Promi
 }
 
 export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, requireEnd = false) {
+  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources) {
   const reader = body.getReader();
   const decoder = new TextDecoder();
   const calls = new Map<number, ToolCall>();
@@ -191,8 +192,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
       const citation = item && typeof item === 'object' ? (item as { type?: unknown; url_citation?: { url?: unknown; title?: unknown } }) : undefined;
       if (citation?.type !== 'url_citation') continue;
       const { url, title } = citation.url_citation ?? {};
-      if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url) || sources.has(url) || sources.size >= 20) continue;
-      sources.set(url, typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
+      addSource(sources, url, title);
     }
   };
   const split = new ThinkingSplitter();
@@ -250,7 +250,8 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     emit(split.finish());
   }
   if (requireEnd && !finished && !terminalPacket) throw new Error('The stream ended before the model finished.');
-  if (sources.size) {
+  if (report) reportSources(report, sources);
+  else if (sources.size) {
     const list = sourceList(sources);
     content += list;
     onDelta(list);
@@ -260,13 +261,10 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
 
 /** Reads a searched reply from Anthropic's or Gemini's own API, with the cited pages listed after it. */
 export async function consumeNativeStream(kind: NativeKind, body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}) {
+  onThinking: (text: string) => void = () => {}, report?: ReportSources) {
   let content = '', thinking = '', ended = false, input = 0, output = 0, total: number | undefined;
   const sources = new Map<string, string>(), found = new Map<string, string>();
-  const add = (into: Map<string, string>) => (url: unknown, title: unknown) => {
-    if (typeof url !== 'string' || url.length > 2048 || !/^https?:\/\//i.test(url) || into.has(url) || into.size >= nativeSearchLimits.sources) return;
-    into.set(url, typeof title === 'string' ? title.replace(/\s+/g, ' ').trim().slice(0, 200) : '');
-  };
+  const add = (into: Map<string, string>) => (url: unknown, title: unknown) => addSource(into, url, title);
   const sink = {
     text: (text: string) => { content += text; check(); onDelta(text); },
     thinking: (text: string) => { thinking += text; check(); onThinking(text); },
@@ -282,7 +280,8 @@ export async function consumeNativeStream(kind: NativeKind, body: ReadableStream
   if (!ended) throw new Error('The stream ended before the model finished.');
   // Anthropic cites the pages it quotes. Without a citation, the pages it searched are the next best list.
   const cited = sources.size ? sources : found;
-  if (cited.size) {
+  if (report) reportSources(report, sources, found);
+  else if (cited.size) {
     const listed = sourceList(cited);
     content += listed;
     onDelta(listed);
@@ -303,7 +302,8 @@ export function sourceList(sources: Map<string, string>) {
 /** Request fields that ask the provider to search the web. Empty when web search is off or unavailable. */
 export function webSearchFields(connection: Connection) {
   if (!connection.webSearch || webSearchProblem(connection.kind, connection.model)) return {};
-  if (connection.kind === 'openrouter') return { plugins: [{ id: 'web', max_results: 5 }] };
+  if (connection.kind === 'openrouter') return /:online(?:$|:)/i.test(connection.model)
+    ? {} : { plugins: [{ id: 'web', max_results: 5 }] };
   return { web_search_options: {} };
 }
 
@@ -318,8 +318,18 @@ export function reasoning(connection: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources }) {
   const visible = messages.filter(message => message.status !== 'error' && !message.displayOnly);
+  if (!connection.webSearch && requiresWebSearch(connection.kind, connection.model)) {
+    throw new Error('This model always searches the web. Turn on web search or choose a different model.');
+  }
+  if (connection.webSearch) {
+    const problem = webSearchProblem(connection.kind, connection.model);
+    if (problem) throw new Error(problem);
+    const question = visible[0];
+    if (uploads || visible.length !== 1 || question.role !== 'user' || !question.id || question.attachments?.length ||
+      question.toolId || question.toolCalls?.length) throw new Error('Send a single web search question without files or task context.');
+  }
   const content = await attachmentContent(visible, uploads);
   if (connection.kind === 'codex' && content.some(Array.isArray)) {
     throw new Error('This connection accepts text and documents, not images. Choose another connection for images.');
@@ -365,16 +375,17 @@ export async function streamChat(connection: Connection, key: string | undefined
         // Fleet can reach the same LM Studio endpoint through a custom connection.
         ...(providerUrl(connection.kind, connection.url) === presets.lmstudio.url ? { stream_options: { include_usage: true } } : {}),
         messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
-        // OpenAI search models take no function tools, so a searched reply goes without them.
-        ...(tools?.length && !('web_search_options' in search) ? { tools } : {}),
+        // A search can never run a task tool, even through a general model gateway.
+        ...(tools?.length && !connection.webSearch ? { tools } : {}),
       });
     if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
       await response.body?.cancel().catch(() => undefined);
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
     try {
-      return native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking))
-        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true);
+      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources)
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources);
+      return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
     } catch (error) {
       if (signal.aborted) {
         if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');

@@ -77,7 +77,7 @@ export function TaskControls({ thread, connection, close, save, reads }: {
     <small>Each run includes retries.{task ? ' The clock pauses for approvals.' : ''} Resume starts a fresh budget.</small>
     <label>Search the web<input type="checkbox" checked={Boolean(value.webSearch)} disabled={Boolean(searchProblem) && !value.webSearch}
       aria-describedby="web-search-note" onChange={event => set({ ...value, webSearch: event.target.checked || undefined })}/></label>
-    <small id="web-search-note">{searchProblem ? searchProblem : 'The provider runs the search and may charge for it. Replies list the pages they cite.'}</small>
+    <small id="web-search-note">{searchProblem ? searchProblem : 'The provider runs the search and may charge for it. Only your question is shared. No chat history, files or actions.'}</small>
     <label>Reply style<select value={value.output ?? ''} onChange={event => set({ ...value, output: event.target.value as Options['output'] })}>
       <option value="">Default</option><option value="concise">Concise</option><option value="detailed">Detailed</option></select></label>
     <details className="task-model-options">
