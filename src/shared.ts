@@ -323,6 +323,7 @@ export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
+  driveControl(action: 'pause' | 'resume', controlId: number): Promise<Reply<void>>;
   driveCompanionHover(over: boolean): Promise<Reply<void>>;
   onDriveView(listener: (view: DriveView, look: { theme: string; accent?: string }) => void): () => void;
   driveApps(apps: import('./drive-types').DriveApps): Promise<Reply<import('./drive-types').DriveApps>>;

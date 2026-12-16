@@ -22,9 +22,11 @@ export const isEditor = (control: { kind: DriveKind }) => editorKinds.includes(c
 
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
-  state: 'reading' | 'planning' | 'guiding' | 'confirm' | 'running' | 'finished' | 'stopped';
+  state: 'reading' | 'planning' | 'paused' | 'guiding' | 'confirm' | 'running' | 'finished' | 'stopped';
   app: string;
   guide?: boolean;
+  /** Only the companion may return this short-lived control version. It never approves input. */
+  controlId?: number;
   preview: boolean;
   /** The step the model is writing, as it streams in, or the step about to run. */
   next: string;
@@ -33,6 +35,7 @@ export interface DriveView {
 }
 
 const headings: Record<DriveView['state'], string> = {
+  paused: 'Paused. Resume to read the window again.',
   reading: 'Reading the window', planning: 'Choosing the next step', confirm: 'Press F8 to allow this step',
   guiding: 'Click the highlighted control yourself', running: 'Working', finished: 'Finished', stopped: 'Stopped',
 };
@@ -45,7 +48,7 @@ export function companionText(view: DriveView) {
     title: where,
     heading: headings[view.state],
     next: ended ? view.message : view.next,
-    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'confirm' ? 'Move the mouse or press Esc twice to skip it.' : 'Move the mouse or press Esc twice to stop.',
+    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'paused' ? 'Resume never approves a step.' : 'Move to pause. Esc twice to stop.',
     working: !ended,
   };
 }

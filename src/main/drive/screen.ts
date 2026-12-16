@@ -79,7 +79,7 @@ export class ScreenReader {
 }
 
 // One short-lived child per explicit session. No filesystem or chat history is involved.
-export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () => void = () => {},
+export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: (reason?: 'pause') => void = () => {},
   app = 'any', dry: boolean | 'guide' = true) {
   if (!enabled || signal.aborted || process.platform !== 'win32' || (app !== 'any' && !appName(app))) throw invalid();
   const child = spawn(join(__dirname, 'OrbitDrive.exe'), ['--session', app, dry === 'guide' ? 'guide' : dry ? 'preview' : 'input'], {
@@ -91,6 +91,7 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
   let timeout: NodeJS.Timeout;
   let closed = false;
   let paused = false;
+  let pauseTimeout: NodeJS.Timeout | undefined;
   let current: Reading | undefined;
   function close() {
     if (closed) return;
@@ -98,8 +99,8 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
     clearTimeout(timeout);
     signal.removeEventListener('abort', close);
     current = undefined;
-    if (paused) setTimeout(() => child.kill(), 1200).unref();
-    else child.kill();
+    clearTimeout(pauseTimeout);
+    child.kill();
     pending?.reject(invalid());
     pending = undefined;
     buffer = '';
@@ -121,7 +122,17 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
       try {
         const reply = JSON.parse(buffer.slice(0, end));
         buffer = buffer.slice(end + 1);
-        if (reply?.paused === true) { paused = true; return lost(); }
+        if (reply?.paused === true) {
+          if (dry || paused || Object.keys(reply).length !== 1) return lost();
+          clearTimeout(pauseTimeout);
+          clearTimeout(timeout);
+          paused = true;
+          current = undefined;
+          pending?.reject(invalid());
+          pending = undefined;
+          interrupt('pause');
+          continue;
+        }
         if (!pending || reply?.error) return lost();
         pending.resolve(reply);
         pending = undefined;
@@ -130,7 +141,7 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
     }
   });
   function request(line: string, ms: number) {
-    if (pending || closed || signal.aborted) throw invalid();
+    if (pending || closed || signal.aborted || paused !== (line === 'resume')) throw invalid();
     return new Promise<unknown>((resolve, reject) => {
       pending = { resolve, reject };
       timeout = setTimeout(lost, ms);
@@ -139,15 +150,27 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
   }
   return {
     close,
+    pause() {
+      if (dry || closed || paused || signal.aborted) throw invalid();
+      current = undefined;
+      pauseTimeout = setTimeout(lost, 2500);
+      child.stdin.write('pause\n');
+    },
+    async resume() {
+      if (dry || !paused) throw invalid();
+      const reply = await request('resume', 5000);
+      if (closed || JSON.stringify(reply) !== '{"resumed":true}') { close(); throw invalid(); }
+      paused = false;
+    },
     async read(vision: boolean) {
       current = undefined;
       try {
         // Large windows such as web pages can take a few seconds to read twice.
         const raw = await request(vision ? 'read-image' : 'read', 20_000);
-        if (closed) throw invalid();
+        if (closed || paused) throw invalid();
         current = reader.decode(raw, vision);
         return current;
-      } catch { close(); throw invalid(); }
+      } catch { if (!paused) close(); throw invalid(); }
     },
     async point(action: Action) {
       if (dry !== 'guide' || !current || action.op !== 'click') throw invalid();

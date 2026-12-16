@@ -1184,6 +1184,8 @@ function handleIpc() {
     else disableDrive();
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); }, 'drive');
+  channel('driveCompanionReady', () => companion.ready(), 'companion');
+  channel('driveControl', (action, id) => drive.control(action, id), 'companion');
   channel('driveCompanionHover', over => companion.hover(over === true), 'companion');
   channel('driveTasks', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');

@@ -93,19 +93,35 @@ internal static partial class Drive {
             return;
         }
         if (paused) return;
+        CancelApproval();
+        ThreadPool.QueueUserWorkItem(delegate {
+            Show("Paused");
+            Emit(new { paused = true });
+        });
+    }
+    // Hook callbacks run on the indicator thread. Never wait on the worker or a pipe here.
+    static void CancelApproval() {
         paused = true;
         reviewing = confirming = approved = false;
         Answer.Set();
-        ThreadPool.QueueUserWorkItem(delegate {
-            Emit(new { paused = true });
-            Show("Paused - restart in Orbit");
-            Thread.Sleep(1000);
-            Environment.Exit(0);
+    }
+    static void Resume() {
+        Require(paused && !preview && window != IntPtr.Zero);
+        snapshot = null;
+        indicator.Invoke((Action)delegate {
+            Answer.Reset();
+            reviewing = confirming = approved = false;
+            Require(GetForegroundWindow() == window);
+            paused = false;
         });
+        Ready();
+        Show("Screen on");
+        Require(!paused);
+        Emit(new { resumed = true });
     }
     static void Show(string text) {
         indicator.Invoke((Action)delegate {
-            indicator.Status.Text = "Orbit Drive   /   " + text;
+            indicator.Status.Text = "Orbit Drive   /   " + (paused ? "Paused" : text);
             indicator.Refresh();
         });
     }

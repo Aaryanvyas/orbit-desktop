@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Drawing;
 using System.Drawing.Imaging;
@@ -339,18 +340,31 @@ internal static partial class Drive {
         snapshot = null;
         Emit(new { pointed = true });
     }
-    static void Work() {
+    // Pause must also interrupt a blocking F8 review. Never let a resume overtake
+    // the worker that is unwinding a previous reading or pending input.
+    static readonly BlockingCollection<string> Commands = new BlockingCollection<string>(2);
+    static void Receive() {
         try {
             for (string line; (line = Console.ReadLine()) != null;) {
-                Require(!paused);
-                if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
-                else if (guideOnly) PointOut(line);
-                else { Require(!preview); Execute(line); }
+                if (line == "pause" && !preview)
+                    indicator.Invoke((Action)delegate { Interrupt(false); });
+                else Require(Commands.TryAdd(line));
             }
-        } catch {
-            if (paused) Thread.Sleep(1100);
-            else Emit(new { error = true });
-        }
+        } catch { }
+        finally { Environment.Exit(0); }
+    }
+    static void Work() {
+        try {
+            foreach (string line in Commands.GetConsumingEnumerable()) {
+                if (line == "resume") { Resume(); continue; }
+                if (paused) continue;
+                try {
+                    if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
+                    else if (guideOnly) PointOut(line);
+                    else { Require(!preview); Execute(line); }
+                } catch { if (!paused) throw; }
+            }
+        } catch { Emit(new { error = true }); }
         finally { Environment.Exit(0); }
     }
     [STAThread]
@@ -385,6 +399,7 @@ internal static partial class Drive {
                 Listen();
                 watch.Start();
                 new Thread(Work) { IsBackground = true }.Start();
+                new Thread(Receive) { IsBackground = true }.Start();
             };
             Application.Run(indicator);
             watch.Dispose();

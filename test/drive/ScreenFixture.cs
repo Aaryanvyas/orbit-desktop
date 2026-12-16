@@ -94,9 +94,15 @@ internal static partial class Drive {
         Check(SafeName("Google Chrome\u00ae") == "Google Chrome" && SafeName(null) == "");
         Check(Label("  Save\n as ") == "Save as" && Label(new string('a', 140)).Length == 100);
         Check(Never.Contains("powershell") && Never.Contains("ORBIT") && !Never.Contains("notepad"));
-        paused = true;
         reviewing = true;
-        Check(!ApprovalKey(119, false, false));
+        Check(ApprovalKey(119, false, false));
+        CancelApproval();
+        Check(paused && !confirming && !reviewing && !approved && Answer.IsSet);
+        Check(!ApprovalKey(119, true, false) && !ApprovalKey(119, false, false));
+        preview = true;
+        bool readOnly = false;
+        try { Resume(); } catch (InvalidOperationException) { readOnly = true; }
+        Check(readOnly && paused && !approved);
         Console.WriteLine("Screen masking, identity, confirmation and stop checks passed.");
     }
 }

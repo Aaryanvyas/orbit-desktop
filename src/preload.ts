@@ -7,10 +7,12 @@ const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
+  driveControl: (action, id) => ipcRenderer.invoke('orbit:driveControl', action, id),
   driveCompanionHover: over => ipcRenderer.invoke('orbit:driveCompanionHover', over),
   onDriveView(listener) {
     const handler = (_event: unknown, view: DriveView, look: { theme: string; accent?: string }) => listener(view, look);
     ipcRenderer.on('orbit:driveView', handler);
+    void ipcRenderer.invoke('orbit:driveCompanionReady');
     return () => ipcRenderer.removeListener('orbit:driveView', handler);
   },
   driveApps: apps => ipcRenderer.invoke('orbit:driveApps', apps),
