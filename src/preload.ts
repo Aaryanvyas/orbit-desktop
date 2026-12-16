@@ -3,6 +3,11 @@ import type { DriveView } from './drive-types';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { OllamaProgress, Orbit, StreamEvent, Thread } from './shared';
 
+// A one-way visual hint, with no native controls exposed to the page.
+ipcRenderer.on('orbit:mica', (_event, enabled) => {
+  document.documentElement?.toggleAttribute('data-mica', enabled === true);
+});
+
 const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
