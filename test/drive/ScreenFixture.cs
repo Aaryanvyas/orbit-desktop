@@ -79,6 +79,19 @@ internal static partial class Drive {
         try { Execute("auto click 1"); } catch (InvalidOperationException) { denied = true; }
         Check(denied);
         preview = guideOnly = false;
+        semanticOnly = true;
+        bool rawInputDenied = false;
+        try { Execute("ask click 1"); } catch (InvalidOperationException) { rawInputDenied = true; }
+        Check(rawInputDenied && SemanticId("ask click 1") == 1);
+        foreach (var bad in new [] { "auto click 1", "ask scroll 1 2", "ask press 1 Enter", "ask click 151", "ask click 1\n" }) {
+            bool refused = false;
+            try { SemanticId(bad); } catch (InvalidOperationException) { refused = true; }
+            Check(refused);
+        }
+        app = "Calculator";
+        Check(SemanticTarget(items[1]) && !SemanticTarget(items[0]));
+        Check(!SemanticTarget(new Target { kind = "button", label = "Save" }));
+        semanticOnly = false;
         snapshot = null;
         int samples = 0;
         Func<Target, Bitmap> sample = delegate(Target t) {

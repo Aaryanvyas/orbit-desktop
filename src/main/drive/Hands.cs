@@ -169,7 +169,7 @@ internal static partial class Drive {
         if (t.kind == "tab" || t.kind == "tree item") return true;
         return t.kind == "button" && Moves.Contains(label);
     }
-    static void Hit(Target t, bool focus) {
+    static AutomationElement Hit(Target t, bool focus) {
         var e = focus ? AutomationElement.FocusedElement
             : Owner(AutomationElement.FromPoint(new System.Windows.Point(t.Center.X, t.Center.Y)), t.identity);
         Require(e != null && e.Current.ProcessId == pid && !e.Current.IsPassword && e.Current.IsEnabled
@@ -181,6 +181,7 @@ internal static partial class Drive {
             Require(!bounds.IsEmpty && (int)bounds.X == t.x && (int)bounds.Y == t.y
                 && (int)bounds.Width == t.width && (int)bounds.Height == t.height);
         }
+        return e;
     }
     static void Inject(Target t, bool focus, params Input[] events) {
         Require(!paused);
@@ -221,8 +222,46 @@ internal static partial class Drive {
         if (ticks != 0) Inject(t, false, new Input { mouseFlags = 0x800, wheel = ticks * 120, mouseTag = Tag });
         else Inject(t, false, new Input { mouseFlags = 2, mouseTag = Tag }, new Input { mouseFlags = 4, mouseTag = Tag });
     }
+    internal static int SemanticId(string line) {
+        var match = Regex.Match(line, @"^ask click ([1-9]\d{0,2})\z");
+        Require(match.Success);
+        int id = Int32.Parse(match.Groups[1].Value);
+        Require(id <= MaxItems);
+        return id;
+    }
+    internal static bool SemanticTarget(Target target) {
+        return (target.kind == "button" || target.kind == "tab") && Automatic("click", target)
+            && !Risky.IsMatch(target.label)
+            && !Regex.IsMatch(target.label, "password|secret|credential|token|passcode", RegexOptions.IgnoreCase);
+    }
+    static object SemanticPattern(Target target, AutomationElement element) {
+        object pattern;
+        var kind = target.kind == "tab" ? SelectionItemPattern.Pattern : InvokePattern.Pattern;
+        Require(element.TryGetCurrentPattern(kind, out pattern));
+        Require(pattern is InvokePattern || pattern is SelectionItemPattern);
+        return pattern;
+    }
+    static void ExecuteSemantic(string line) {
+        Require(semanticOnly && !preview && !guideOnly && snapshot != null && !paused);
+        int id = SemanticId(line);
+        var items = Inspect();
+        Require(id <= items.Count && Fingerprint(items) == snapshot);
+        var item = items[id - 1];
+        Require(SemanticTarget(item));
+        SemanticPattern(item, Hit(item, false));
+        Review("Use " + item.kind + " " + item.label + " without moving the pointer");
+        Require(Fingerprint(Inspect()) == snapshot);
+        var pattern = SemanticPattern(item, Hit(item, false));
+        Ready();
+        Require(!paused && GetForegroundWindow() == window);
+        if (pattern is InvokePattern) ((InvokePattern)pattern).Invoke();
+        else ((SelectionItemPattern)pattern).Select();
+        snapshot = null;
+        Require(!paused);
+        Emit(new { executed = true }, true);
+    }
     static void Execute(string line) {
-        Require(!preview && !guideOnly && snapshot != null && !paused && line.Length <= 128);
+        Require(!semanticOnly && !preview && !guideOnly && snapshot != null && !paused && line.Length <= 128);
         var m = Regex.Match(line, @"^(ask|auto) (click|type|press|scroll|wait) ([1-9]\d{0,3})(?: (.+))?\z");
         Require(m.Success);
         bool ask = m.Groups[1].Value == "ask";

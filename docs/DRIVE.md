@@ -26,6 +26,17 @@
    control back; in Guide or preview it ends the session. The original two-minute deadline and
    12-step cap still apply. Start again to change windows or after changing the display layout.
 
+### Use a control without moving the pointer
+
+In Windows Settings, choose **Pointer-free** and name one visible navigation button or tab,
+such as “Click Back” or “Select the Home tab”. The app must be directly behind Orbit. After
+the review appears, press and release F8 on the PC, or choose Reject. Orbit uses the control's
+Windows accessibility action rather than moving the pointer or pressing an app key.
+It stops after one control. This does not need a model, screenshot or key.
+
+Pointer-free will stop on unsupported controls, changes such as Save or Delete, another window,
+mouse movement or Stop. It never falls back to clicking and cannot be invoked from a task.
+
 ### Ask about a window
 
 In a Windows chat, send **What’s on my screen?** on its own. Check the model and destination in
@@ -95,7 +106,9 @@ Windows account and a model you are allowed to use. Do not enter credentials or 
 3. In Ask each step, review a Calculator operation. Move during the F8 prompt: the old step must
    not run. Resume from the lower button; only a fresh F8 press and release may run the new step.
    Use Pause and Stop separately. Check that Esc twice works even while paused.
-4. With an approved model, use a harmless multi-step Calculator goal. Check streaming in the
+4. In Calculator, choose Pointer-free and “Click plus.” Confirm F8 activates only the single
+   named control, with the pointer still in its original spot. Reject once and try an unsupported
+   or risky control to confirm neither runs. Separately, use an approved model for a harmless multi-step goal. Check streaming in the
    corner, reject a proposal, and verify it never runs. In a second run, check the last three steps,
    button-only hit areas and that an intended target is never covered by the companion.
 5. Arrange two monitors with one to the left or above the primary. Repeat Guide and an approved

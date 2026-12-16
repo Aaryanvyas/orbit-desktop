@@ -89,6 +89,10 @@ The parent checks its lists before requesting any controls or masked pixels, the
 again on receipt and before input. Policy changes stop active work. Private editor names
 cannot become generic typing targets. Disabling task access cancels a pending task review.
 
+**Pointer-free:** A local Settings-only mode confirms one visible navigation button or tab in
+a verified foreground window, then uses its Windows accessibility action without moving the
+pointer. No model, screenshot or fallback input. F8 is required for every start.
+
 ### Live checks for a Windows PC session
 
 CI uses mock screen, UI Automation, input and provider fixtures. **Physical Windows checks are
@@ -100,7 +104,8 @@ Use a standard account, disposable windows and demo data only.
    the companion list. Check Esc, pointer dismissal and eight-second expiry. No input is sent.
 3. Ask: move during review. Pause/Resume must discard the old step and require fresh F8. Test
    Stop and Esc twice while paused, plus the two-minute and 12-step ceilings.
-4. Drive: check the streamed proposal, Reject before input, the last three completed steps,
+4. Pointer-free: confirm one Calculator button using F8, and verify the pointer stays put.
+   Reject and try a risky control. In Drive, check the streamed proposal and the last three completed steps,
    click-through outside buttons and companion movement away from the target.
 5. Two displays: test 125%, 150% and 200%, negative origins and a spanning window. Check both
    the outline and a harmless approved click. Changing the layout must invalidate stale input.
