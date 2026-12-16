@@ -239,3 +239,9 @@ Live checks:
 The four built-in read operations run directly on bounded workspace snapshots, without launching a shell.
 Stop and deadlines discard late results. Directory results are sorted, and sign-in records stay out of
 workspace listings and reads. Reviewed scripts still use the separate Windows command runner.
+
+### Desktop input review
+
+Task requests preview by default. For live input, confirm task clicks and keyboard actions with F8
+on the PC. Drive checks both the program and the app lists after planning, and honors Stop up to
+the input handoff. The direct Settings shortcut still handles a simple named control.

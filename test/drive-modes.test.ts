@@ -67,3 +67,40 @@ it('does not send an app the lists refuse or act on a late result after disablin
   expect(port.execute).not.toHaveBeenCalled();
   await expect(run()).rejects.toThrow();
 });
+
+it('requires confirmation for a planned click even when the control is routine', async () => {
+  const { session, port, run } = fixture();
+  session.enable(true);
+  expect(await run({ ...request, mode: 'drive', goal: 'Add two numbers' })).toContain('Finished');
+  expect(port.execute).toHaveBeenCalledWith(click, true);
+});
+
+it('checks the app list again if the owner changed it while planning', async () => {
+  const { session, port, next, run, apps } = fixture();
+  session.enable(true);
+  next.mockReset().mockImplementationOnce(async () => { apps.never = ['Calculator']; return click; });
+  expect(await run({ ...request, mode: 'drive' })).toContain('not allowed');
+  expect(port.execute).not.toHaveBeenCalled();
+});
+
+it('stops before sending a new program reading to the planner', async () => {
+  const { session, port, next, run } = fixture();
+  session.enable(true);
+  const controls = [{ id: 1, label: 'Plus', kind: 'button' }];
+  port.read.mockResolvedValueOnce({ app: 'Calculator', exe: 'CalculatorApp.exe', controls })
+    .mockResolvedValueOnce({ app: 'Calculator', exe: 'Other.exe', controls });
+  expect(await run({ ...request, mode: 'drive' })).toContain('stopped');
+  expect(next).toHaveBeenCalledOnce();
+  expect(port.execute).toHaveBeenCalledOnce();
+});
+
+it('honors a pause delivered at the transition to input', async () => {
+  const { port, open, next, apps } = fixture();
+  const session = new DriveSession(open, next, () => apps, view => {
+    if (view.state === 'running') session.stop();
+  });
+  session.enable(true);
+  expect(await session.run({ ...request, mode: 'drive' }, local, vi.fn(), vi.fn())).toContain('Paused');
+  expect(port.execute).not.toHaveBeenCalled();
+  expect(session.available).toBe(true);
+});

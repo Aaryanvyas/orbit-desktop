@@ -380,7 +380,7 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     try {
       run.throwIfAborted();
       // The same session, rules and helper as Settings. The task's own connection and saved key plan each step.
-      return await drive.runForTask({ mode: step.params.preview === 'yes' ? 'dry' : 'drive', goal: String(step.params.goal), vision: false },
+      return await drive.runForTask({ mode: step.params.preview !== 'no' ? 'dry' : 'drive', goal: String(step.params.goal), vision: false },
         { ...connection }, (id, binding) => storage.key(id, binding), () => owner.minimize());
     } finally {
       signal?.removeEventListener('abort', stop);

@@ -59,7 +59,7 @@ it('tells the companion each stage of a run without screen text', async () => {
   const session = new DriveSession(vi.fn(() => port), next as never, undefined, view => views.push(structuredClone(view)));
   expect(await session.runForTask({ mode: 'drive', goal: 'Click Back', vision: false }, local, vi.fn(), vi.fn()))
     .toBe('Finished in File Explorer after 1 steps: Back · click 1.');
-  expect(views.map(view => view.state)).toEqual(['reading', 'planning', 'planning', 'planning', 'running',
+  expect(views.map(view => view.state)).toEqual(['reading', 'planning', 'planning', 'planning', 'confirm',
     'reading', 'planning', 'planning', 'planning', 'finished']);
   expect(views[3].next).toBe('click 1');
   expect(views[4]).toMatchObject({ app: 'File Explorer', next: 'Back · click 1' });
