@@ -100,6 +100,54 @@ async function check(win) {
     assert.equal(await run("document.getElementById('message-box').value"), '');
     return win.close();
   }
+  if (stage === 'sessions') {
+    const original = '.chat-history-title[title="Example edits"]';
+    const source = join(profile, 'sample', 'notes.txt');
+    const command = async text => {
+      await until("document.querySelector('#message-box')?.value === ''", 'empty composer');
+      await run("document.querySelector('#message-box').focus()");
+      await contents.insertText(text);
+      await until("!!document.querySelector('.send-button:enabled')", 'send command');
+      await click('button[aria-label="Send message"]');
+    };
+    await until("!!document.querySelector('.chat-history-title')", 'saved task');
+    await click(original);
+    await until("!!document.querySelector('.scope-bar')", 'task folder');
+    await command('/undo');
+    const choices = '[aria-label="Changes to include"] input';
+    await until('document.querySelectorAll(' + JSON.stringify(choices) + ').length === 2', 'two changes');
+    await click('.review-card details.tool-output > summary');
+    await run('document.querySelectorAll(' + JSON.stringify(choices) + ')[1].click()');
+    await until("document.querySelector('.approval-actions .primary')?.textContent === 'Approve 1 of 2'", 'partial decision');
+    await click('.diff-button');
+    await until("document.querySelector('.diff-panel')?.textContent.includes('First')", 'selected preview');
+    assert.equal(await run("document.querySelector('.diff-panel')?.textContent.includes('Last')"), false);
+    await click(choices);
+    await until("document.querySelector('.approval-actions .primary')?.disabled", 'empty selection disabled');
+    await click(choices);
+    await until("!!document.querySelector('.approval-actions .primary:enabled')", 'explicit approval');
+    assert.equal(await readFile(source, 'utf8'), 'Updated\r\nKeep\r\nChanged\r\n');
+    await click('.approval-actions .primary');
+    await wait(async () => (await saved()).threads[0].steps[1]?.checkpoint, 'first review receipt');
+    assert.equal(await readFile(source, 'utf8'), 'First\r\nKeep\r\nChanged\r\n');
+    await until("!!document.querySelector('.send-button:not([aria-label=Stop])') && !document.querySelector('.approval-actions')", 'ready to undo');
+    await command('/undo');
+    await until("!!document.querySelector('.approval-actions .primary:enabled')", 'restore review');
+    assert.equal(await readFile(source, 'utf8'), 'First\r\nKeep\r\nChanged\r\n');
+    await click('.approval-actions .primary');
+    await wait(async () => (await saved()).threads[0].steps[2]?.checkpoint, 'restore receipt');
+    await until("!!document.querySelector('.send-button:not([aria-label=Stop])') && !document.querySelector('.approval-actions')", 'ready to branch');
+    await command('/branch Alternate route');
+    await until("document.querySelector('.chat-history-title[aria-current=page]')?.textContent === 'Alternate route'", 'independent session');
+    const copy = (await saved()).threads.find(item => item.title === 'Alternate route');
+    assert.equal(copy.mode, 'plan');
+    assert.ok(!copy.steps && !copy.queued && !copy.resume);
+    await command('/resume Example edits');
+    await until("document.querySelector('.palette-list [role=option]')?.textContent === 'Example edits'", 'saved session picker');
+    await click('.palette-list [role=option]');
+    await until("document.querySelector('.chat-history-title[aria-current=page]')?.textContent === 'Example edits'", 'return to original');
+    return win.close();
+  }
   if (stage === 'stall') {
     await send('stall');
     await status('Watching');

@@ -2,7 +2,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { randomUUID } from 'node:crypto';
 import { join, resolve } from 'node:path';
 import { once } from 'node:events';
 
@@ -141,6 +142,30 @@ try {
   assert.equal(counts.get('follow'), 1, 'The follow-up was sent exactly once');
   assert.equal(unexpected, 0, 'The original model and endpoint are the only permitted destinations.');
   console.log('Continuity passed across ten launches, six status labels, two refusals and a queued follow-up after a crash.');
+
+  // A real file, isolated in the temporary profile. Start with an existing, legacy checkpoint.
+  const id = randomUUID(), step = randomUUID(), turn = randomUUID();
+  const workspace = join(profile, 'sample');
+  const receipt = join(profile, 'checkpoints', id, step);
+  await mkdir(workspace);
+  await mkdir(receipt, { recursive: true });
+  const stat = await lstat(workspace, { bigint: true });
+  const workspaceId = stat.dev + ':' + stat.ino;
+  const change = { path: 'notes.txt', before: 'First\r\nKeep\r\nLast\r\n', after: 'Updated\r\nKeep\r\nChanged\r\n' };
+  await writeFile(join(workspace, change.path), change.after);
+  await writeFile(join(receipt, 'changes.json'), JSON.stringify({ workspace: workspaceId, changes: [change] }));
+  const task = { id, mode: 'act', title: 'Example edits', updated: Date.now(), workspace, workspaceId,
+    messages: [{ id: turn, role: 'user', text: 'Review the draft', status: 'done' },
+      { id: randomUUID(), role: 'assistant', text: 'The draft is ready.', status: 'done' }],
+    steps: [{ id: step, turn, status: 'approved', checkpoint: true, output: 'Updated notes.txt.',
+      name: 'edit_file', params: { path: 'notes.txt' } }],
+  };
+  const beforeRequests = [...counts];
+  await stage('sessions', false, { ...config, threads: [task] });
+  assert.deepEqual([...counts], beforeRequests, 'Reviewing and navigating must not send messages');
+  assert.equal(unexpected, 0);
+  assert.equal(await readFile(join(workspace, change.path), 'utf8'), change.after);
+  console.log('Session selection, reviewed undo, branch and resume passed.');
 } finally {
   server.closeAllConnections();
   server.close();

@@ -58,6 +58,7 @@ export function forkChat(thread: Thread, id: string, now: number): Thread {
   if (thread.temporary || thread.mode !== 'chat') throw new Error('Choose a saved chat to fork.');
   const copy = structuredClone(thread);
   delete copy.resume;
+  delete copy.queued;
   return { ...copy, id, title: ('Fork of ' + thread.title).slice(0, 100), updated: now, archived: false, pinned: false };
 }
 
