@@ -91,14 +91,18 @@ async function stage(name, enabled = true, seed) {
   if (name === 'budget') data.threads.unshift({ id: 'budget', mode: 'chat', title: 'One minute', updated: Date.now(),
     options: { budgetMinutes: 1 }, connectionId: 'local', messages: [] });
   await writeFile(file, JSON.stringify(data));
+  await runElectron('scripts/continuity-app.cjs', '--stage=' + name);
+}
+
+async function runElectron(script, flag) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [resolve('scripts/continuity-app.cjs'), '--user-data-dir=' + profile, '--stage=' + name],
+  const child = spawn(electron, [resolve(script), '--user-data-dir=' + profile, flag],
     { env, stdio: 'inherit', windowsHide: true });
   const timer = setTimeout(() => child.kill(), 125_000);
   try {
     const [code] = await once(child, 'exit');
-    assert.equal(code, 0, 'Electron did not finish ' + name);
+    assert.equal(code, 0, 'Electron did not finish ' + flag);
   } finally { clearTimeout(timer); }
 }
 try {
@@ -185,6 +189,7 @@ try {
   assert.equal(unexpected, 0);
   assert.equal(await readFile(join(workspace, change.path), 'utf8'), change.after);
   console.log('Session selection, reviewed undo, branch and resume passed.');
+  await runElectron('scripts/motion-app.cjs', '--motion-zoom=2');
 } finally {
   server.closeAllConnections();
   server.close();

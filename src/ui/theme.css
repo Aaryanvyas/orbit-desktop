@@ -1366,7 +1366,7 @@ button.context-ring { padding:0; width:24px; height:24px; }
   @keyframes panel-in { from { opacity:.76; transform:translateX(var(--panel-entry)); } }
   .workspace > .sidebar { --panel-entry:calc(-1 * var(--space-3)); }
   .side-panel,.canvas-panel { --panel-entry:var(--space-3); }
-  .workspace > .sidebar,.side-panel,.canvas-panel { animation:panel-in var(--motion-panel) var(--easing); }
+  :is(.workspace > .sidebar,.side-panel,.canvas-panel)[data-panel-entering] { animation:panel-in var(--motion-panel) var(--easing); }
 }
 
 @keyframes reveal-surface { from { opacity:.62; } }

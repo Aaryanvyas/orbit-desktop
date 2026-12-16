@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Icon, RenderMessage } from './visuals';
 import { Syntax } from './syntax';
+import { usePanelEntry } from './use-message-entry';
 import { ErrorNote } from './error-note';
 import { previewErrorMessage } from '../friendly-error';
 import type { CanvasItem } from './canvas-content';
@@ -30,7 +31,8 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
   const [editing, setEditing] = useState(unsavedSource !== undefined && unsavedSource !== source);
   const [draft, setDraft] = useState(unsavedSource ?? source);
   const [saving, setSaving] = useState(false);
-  const panel = useRef<HTMLElement>(null);
+  const panel = useRef<HTMLElement | null>(null);
+  const panelEntry = usePanelEntry(panel);
   const drag = useRef<{ x: number; width: number }>();
   const dirty = editing && draft !== source;
   const previewing = item.kind === 'page' && mode === 'preview' && !editing;
@@ -75,7 +77,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
   }
   const lines = source.split('\n').length;
 
-  return <aside className="canvas-panel" aria-label="Canvas" ref={panel}>
+  return <aside className="canvas-panel" aria-label="Canvas" ref={panelEntry}>
     <div className="canvas-handle" tabIndex={0} role="separator" aria-label="Resize canvas" aria-orientation="vertical"
       onPointerDown={event => {
         if (!panel.current || event.button !== 0) return;

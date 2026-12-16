@@ -207,8 +207,6 @@ async function check(win) {
     await click('.diff-button');
     await until("document.querySelector('.diff-panel')?.textContent.includes('First')", 'selected preview');
     assert.equal(await run("document.querySelector('.diff-panel')?.textContent.includes('Last')"), false);
-    assert.equal(await run("getComputedStyle(document.querySelector('.diff-panel')).animationName"),
-      await run("matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches") ? 'panel-in' : 'none');
     await click(choices);
     await until("document.querySelector('.approval-actions .primary')?.disabled", 'empty selection disabled');
     await click(choices);
