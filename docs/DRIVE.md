@@ -51,22 +51,26 @@ dry run. Every live task step waits for F8. Stopping the task or turning off tas
 
 ## Optional voice input
 
-Use a configured connection with a compatible `/audio/transcriptions` endpoint and a supported
-transcription model. Built-in OpenAI and compatible custom connections expose the control. No service
-is selected as a fallback. The PC needs Windows speech recognition in the current language and microphone
-access. The initial request vocabulary uses plain English text.
+**On this PC** is the default. It uses the Windows speech recognizer installed for the chosen
+speech language. Check Windows Settings > Time & language > Speech or add a speech pack if
+none is listed. Voice stays on the PC: Orbit receives the text, not an audio clip. No provider
+connection or key is needed to dictate. A connection is needed only if you then start a request
+that uses a model.
 
-Hold **Hold to talk** with the pointer or focus it and hold Space. Wait for the microphone indicator.
-Speak one short, non-sensitive phrase and release. Windows checks it on the PC. Rejected, uncertain or
-multiple phrases stop there. Inspect the local preview and discard the clip if there might be private
-speech or background audio. Only **Send audio to transcribe** sends the recognized phrase as audio
-to the configured provider. Recognition can miss words. No automatic filter can certify arbitrary audio
-as safe. Never dictate credentials, private information or secrets.
+Hold **Hold to talk** with the pointer or focus it and hold Space. Wait for the microphone
+indicator. Speak one short, non-sensitive phrase and release. Windows checks it on the PC.
+Rejected, uncertain or multiple phrases stop there. Check the words, then choose **Use this text**
+or **Discard**. The text fills the request box but cannot start a screen session.
 
-The provider transcript fills the request box for review. It cannot start a screen session. Recording
-is limited to 12 seconds and local review to 30 seconds. Changing focus cancels voice input. No clip or
-transcript is written to chat history or a recording file. Provider handling of submitted data depends
-on the service selected.
+On a connection with a compatible audio transcription endpoint you can instead select
+**With the selected connection** and choose a transcription model. Only **Send audio to
+transcribe** sends the clip to that connection. Listen for background speech yourself: detection
+can miss words, and no automatic filter can certify audio as safe. Never dictate credentials,
+private information or secrets. No recording is sent if local recognition fails.
+
+Recording lasts up to 12 seconds; local review lasts up to 30 seconds. Changing focus
+cancels voice input. Neither the clip nor its text is written to a recording or added to chat.
+If you choose provider transcription, its handling of the clip depends on the selected service.
 
 ## Implementation
 
@@ -102,9 +106,10 @@ Windows account and a model you are allowed to use. Do not enter credentials or 
    request during the reply and verify it does not retry.
 8. Enable task access. Check the local approval card and preview before a harmless task. Stop it
    during review, then repeat with task access turned off mid-review. Neither may run the old step.
-9. Use push-to-talk in a quiet room with the test phrase “click plus”. Discard once. Repeat and
-   send the reviewed clip to the configured transcription service. Confirm the transcript only
-   fills the request box and that leaving Settings turns Drive off.
+9. Test **On this PC** with “click plus” and an installed second speech language. Confirm no
+   provider request, discard once and then use the reviewed text. If testing provider transcription,
+   explicitly select it and send a harmless reviewed clip. Neither path starts Drive. Leaving Settings
+   cancels recording or review.
 
 Record the Windows version, display layout and scaling, app, observed result and any failures.
 Keep screenshots, voice clips, private labels and provider details out of the test record.

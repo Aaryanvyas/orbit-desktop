@@ -99,7 +99,9 @@ Use a standard account, disposable windows and demo data only.
 7. Ask “What’s on my screen?” in Chat. Test cancel, a one-time masked reading and Stop.
    Expect a text answer only, no clicks and no saved screenshot.
 8. Verify a task cannot start without local approval and that Stop or disabling access cancels review.
-9. Test voice preview, discard and approved transcription. A transcript cannot start a session.
+9. Test local voice review in two installed Windows speech languages, then discard and use the
+   text. Only the separately selected provider mode may share a reviewed clip. A transcript cannot
+   start a session.
 
 ### Freefall parity
 
