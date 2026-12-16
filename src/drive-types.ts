@@ -26,6 +26,9 @@ export const isEditor = (control: { kind: DriveKind }) => editorKinds.includes(c
 
 export type DriveOverlayPoints = { x: number; y: number } | { x: number; y: number }[];
 
+export interface DriveLauncherOptions { tray: boolean; shortcut: boolean }
+export const driveShortcut = 'Control+Alt+Shift+D';
+
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
   state: 'reading' | 'planning' | 'paused' | 'guiding' | 'confirm' | 'running' | 'finished' | 'stopped';

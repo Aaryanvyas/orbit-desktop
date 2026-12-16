@@ -19,6 +19,12 @@ const orbit: Orbit = {
   driveApps: apps => ipcRenderer.invoke('orbit:driveApps', apps),
   driveDemo: example => ipcRenderer.invoke('orbit:driveDemo', example),
   driveTasks: value => ipcRenderer.invoke('orbit:driveTasks', value),
+  driveLauncher: options => ipcRenderer.invoke('orbit:driveLauncher', options),
+  onDriveSettings(listener) {
+    const handler = () => listener();
+    ipcRenderer.on('orbit:driveSettings', handler);
+    return () => ipcRenderer.removeListener('orbit:driveSettings', handler);
+  },
   driveVoice: (action, options) => ipcRenderer.invoke('orbit:driveVoice', action, options),
   driveSpeechLanguages: () => ipcRenderer.invoke('orbit:driveSpeechLanguages'),
   showHistoryFile: () => ipcRenderer.invoke('orbit:showHistoryFile'),

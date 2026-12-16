@@ -105,6 +105,12 @@ function App() {
   const pendingSearchFocus = useRef<{ threadId: string; messageId: string }>();
   const [showJumpToLatest, setShowJumpToLatest] = useState(false);
   const historyAnchor = useRef<{ top: number; height: number }>();
+  const [driveFocus, setDriveFocus] = useState(false);
+  useEffect(() => window.orbit.onDriveSettings(() => {
+    setNarrowSidebar(false);
+    setView('settings');
+    setDriveFocus(true);
+  }), []);
   const [narrowSidebar, setNarrowSidebar] = useState(false);
   const [sidebarWidth, setSidebarWidth] = useState<number>();
   const sidebarResize = useRef<{ x: number; width: number }>();
@@ -1418,7 +1424,7 @@ function App() {
           </div>}
         </header>
         {view === 'settings' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading settings…</div></section>}>
-            <Settings data={data} voiceMissing={voice.count === 0}
+            <Settings data={data} focusDrive={driveFocus} onDriveFocus={() => setDriveFocus(false)} voiceMissing={voice.count === 0}
               update={next => setData(current => ({ ...next, threads: current.threads }))}
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}

@@ -5,7 +5,7 @@ import type { ReplyJournal } from '../shared';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
 import { actPlan, stillCurrentPlan, taskHookTrust, taskToolInMode } from './task-policy';
-import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
+import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Tray, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
@@ -27,6 +27,7 @@ import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
 import { isScreenQuestion, questionAllowed, screenMessages } from './drive/question';
 import { DriveCompanion } from './drive/companion';
+import { DriveLauncher, launcherOptions } from './drive/launcher';
 import { driveApps } from './drive/apps';
 import { driveDemo } from './drive/demo';
 import { checkGoal } from './drive/planner';
@@ -142,7 +143,38 @@ let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
 const companion = new DriveCompanion(origin, () => ({ theme: state.theme, accent: state.accent }));
-const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), (view, avoid) => companion.update(view, avoid),
+const driveLauncher = new DriveLauncher((key, action) => globalShortcut.register(key, action), key => globalShortcut.unregister(key),
+  async (open, stop) => {
+    const icon = await app.getFileIcon(process.execPath, { size: 'small' });
+    if (icon.isEmpty()) throw new Error('Drive icon unavailable.');
+    const tray = new Tray(icon);
+    tray.on('click', open);
+    return {
+      update(status) {
+        tray.setToolTip('Orbit Drive · ' + status);
+        tray.setContextMenu(Menu.buildFromTemplate([
+          { label: 'Drive · ' + status, enabled: false },
+          { label: 'Open Drive Settings', click: open },
+          { label: 'Stop Drive', click: stop },
+        ]));
+      },
+      close() { tray.destroy(); },
+    };
+  }, () => {
+    const target = window;
+    if (!target || target.isDestroyed()) return;
+    talk.discard();
+    drive.stop();
+    if (target.isMinimized()) target.restore();
+    target.show();
+    target.focus();
+    target.webContents.send('orbit:driveSettings');
+  }, () => { talk.discard(); drive.stop(); });
+let changingDriveLauncher = false;
+const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), (view, avoid) => {
+  driveLauncher.update(view.state);
+  companion.update(view, avoid);
+},
   (id, signal) => companion.presented(id, signal));
 const talk = new PushToTalk();
 function disableDrive() {
@@ -1205,6 +1237,25 @@ function handleIpc() {
     else disableDrive();
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); }, 'drive');
+  channel('driveLauncher', async value => {
+    if (fixtureMode || process.platform !== 'win32' || !window?.isFocused() || changingDriveLauncher)
+      throw new Error('Open Drive Settings on Windows to change the tray or shortcut.');
+    if (!value || typeof value !== 'object' || Object.keys(value).length !== 2
+        || !Object.hasOwn(value, 'tray') || !Object.hasOwn(value, 'shortcut')
+        || typeof (value as { tray?: unknown }).tray !== 'boolean' || typeof (value as { shortcut?: unknown }).shortcut !== 'boolean')
+      throw new Error('Choose on or off for the Drive tray and shortcut.');
+    changingDriveLauncher = true;
+    const before = launcherOptions(state.driveLauncher);
+    try {
+      const result = await driveLauncher.apply(launcherOptions(value));
+      state.driveLauncher = result.options;
+      await persist();
+      return result;
+    } catch (error) {
+      state.driveLauncher = (await driveLauncher.apply(before)).options;
+      throw error;
+    } finally { changingDriveLauncher = false; }
+  });
   channel('drivePresented', id => companion.acknowledge(id), 'companion');
   channel('driveCompanionReady', () => companion.ready(), 'companion');
   channel('driveControl', (action, id) => drive.control(action, id), 'companion');
@@ -2899,6 +2950,7 @@ async function ready() {
   else {
     window = makeWindow();
     window.once('closed', () => { window = undefined; quickWindow.close(); companion.close(); app.quit(); });
+    if (process.platform === 'win32') state.driveLauncher = (await driveLauncher.apply(launcherOptions(state.driveLauncher))).options;
     const options = state.quickAsk ?? quickDefault;
     if (!quickHotkey.apply(options)) {
       state.quickAsk = { ...options, enabled: false };
@@ -2994,6 +3046,7 @@ if (headless) {
     for (const command of commands.values()) command.abort();
     void bridge?.close().catch(() => undefined);
     quickHotkey.close();
+    driveLauncher.close();
     quickWindow.close();
     companion.close();
     if (!uploads || closingUploads) return;

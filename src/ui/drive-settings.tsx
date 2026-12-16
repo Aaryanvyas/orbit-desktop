@@ -1,9 +1,10 @@
 import { useEffect, useState } from 'react';
-import type { DriveApps, DriveRequest } from '../drive-types';
+import type { DriveApps, DriveLauncherOptions, DriveRequest } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
 import { DriveDemoPanel } from './drive-demo';
+import { DriveLauncherPanel } from './drive-launcher';
 
 const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
 
@@ -32,8 +33,9 @@ export function DriveAppLists({ apps, onSaved }: { apps?: DriveApps; onSaved: (a
   </div>;
 }
 
-export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { connection?: Connection; apps?: DriveApps;
-  onApps: (apps: DriveApps) => void; tasks?: boolean; onTasks?: (value: boolean) => void }) {
+export function DriveSettings({ connection, apps, onApps, tasks, onTasks, launcherOptions, onLauncher }: { connection?: Connection; apps?: DriveApps;
+  onApps: (apps: DriveApps) => void; tasks?: boolean; onTasks?: (value: boolean) => void;
+  launcherOptions?: DriveLauncherOptions; onLauncher?: (value: DriveLauncherOptions) => void }) {
   const [enabled, setEnabled] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState('');
@@ -65,9 +67,10 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
 
   return <section className="setting-card" aria-labelledby="drive-title">
     <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span>
-      <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
+      <div><h2 id="drive-title" tabIndex={-1}>Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
     </div>
     <DriveDemoPanel/>
+    <DriveLauncherPanel value={launcherOptions} onSaved={onLauncher}/>
     <DriveAppLists apps={apps} onSaved={onApps}/>
     <label className="checkbox"><input type="checkbox" checked={Boolean(tasks)} aria-describedby="drive-tasks-note" onChange={event => {
       const value = event.target.checked;
