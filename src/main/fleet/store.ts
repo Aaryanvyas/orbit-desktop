@@ -3,6 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promise
 import { join } from 'node:path';
 import type { ProviderKind } from '../../shared';
 import { fleetLimits, steerLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
+import { pageProposal, pageReview } from '../page-scope';
 import type { PoolRecord } from './keys';
 import { interruptionNote, interruptionNudge } from './monitor';
 
@@ -179,7 +180,11 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
   const uncertain = task.effectInFlight === true || (task.effectInFlight !== false && !task.approval && !task.question && status === 'running' &&
     (task.healthNote === 'Running the approved step.' || task.autonomy === 'auto' || task.browse === 'allow'));
   const canWait = !uncertain && status !== 'done' && status !== 'stopped';
-  const approval = canWait ? sanitizeApproval(task.approval) : undefined;
+  // No stored grant or body: rebuild the page review from the proposal. An uncertain read still waits for Resume.
+  let readPage: string | undefined;
+  try { readPage = pageProposal(task); } catch { return undefined; }
+  const approval = !canWait ? undefined : readPage
+    ? pageReview({ id: task.id, readPage, provider: task.provider ?? '', model: task.model ?? '' }) : sanitizeApproval(task.approval);
   const question = !approval && canWait ? text(task.question, 2000) : '';
   const waiting = Boolean(approval || question.trim());
   const resumes = !uncertain && !waiting && status === 'running';
@@ -198,6 +203,7 @@ export function sanitizeTask(value: unknown): FleetTask | undefined {
     ...(typeof task.workspace === 'string' && task.workspace && worktreeOf(task.worktree) ? { worktree: worktreeOf(task.worktree) } : {}),
     autonomy: !uncertain && task.autonomy === 'auto' && typeof task.workspaceId === 'string' && /^\d+:\d+$/.test(task.workspaceId) ? 'auto' : 'review',
     ...(task.browse === 'ask' || task.browse === 'allow' ? { browse: uncertain ? 'ask' as const : task.browse } : {}),
+    ...(readPage ? { readPage } : {}),
     ...(approval ? { approval } : {}),
     maxTurns: Math.min(Math.max(count(task.maxTurns) || 40, 1), 200),
     ...(count(task.turnGrant) > 0 ? { turnGrant: Math.min(count(task.turnGrant), 200) } : {}),

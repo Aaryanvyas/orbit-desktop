@@ -3,6 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { FleetSnapshot, FleetTask } from '../fleet-types';
 import { isKeylessProvider } from '../shared';
+import { pageProposal, publicPage, matchesPageReview } from './page-scope';
 
 export interface HeadlessArgs {
   goal: string;
@@ -13,6 +14,8 @@ export interface HeadlessArgs {
   hours?: number;
   output?: string;
   auto: boolean;
+  readPage?: string;
+  allowOrigin?: string;
 }
 
 export const headlessHelp = [
@@ -24,6 +27,8 @@ export const headlessHelp = [
   '  --provider <name>    openai, anthropic, google, openrouter, custom, lmstudio, ollama, codex or any (default any)',
   '  --folder <path>      Folder the task may read; changes wait for approval unless --auto',
   '  --auto               Apply changes in the folder without asking; other commands still wait for approval',
+  '  --read-page <url>    Read one public https page, without a folder or interactive controls',
+  '  --allow-origin <url> Confirm its exact https origin once. Requires --read-page and a specific --provider.',
   '  --turns <n>          Turn limit (default 40)',
   '  --hours <n>          Time budget in hours',
   '  --output <file>      Also write the result to this file',
@@ -31,7 +36,7 @@ export const headlessHelp = [
   'Exit codes: 0 done, 2 waiting for you (an approval, a question or the time budget), 1 failed.',
 ].join('\n');
 
-const valueFlags = ['model', 'provider', 'folder', 'turns', 'hours', 'output'] as const;
+const valueFlags = ['model', 'provider', 'folder', 'turns', 'hours', 'output', 'read-page', 'allow-origin'] as const;
 
 /**
  * Reads `--task` and its options from the command line. Undefined when Orbit should open normally.
@@ -44,7 +49,7 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
   let auto = false;
   for (let i = index; i < argv.length; i++) {
     const arg = argv[i];
-    const match = /^--([a-z]+)(?:=([\s\S]*))?$/.exec(arg);
+    const match = /^--([a-z-]+)(?:=([\s\S]*))?$/.exec(arg);
     if (!match) continue;
     const [, name, inline] = match;
     if (name === 'auto') { auto = true; continue; }
@@ -52,6 +57,7 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
     const value = inline ?? argv[i + 1];
     if (inline === undefined) i++;
     if (value === undefined || (inline === undefined && value.startsWith('--'))) return { error: `--${name} needs a value.\n\n${headlessHelp}` };
+    if (values[name] !== undefined) return { error: 'Give --' + name + ' only once.' };
     values[name] = value;
   }
   const goal = values.task?.trim();
@@ -65,11 +71,13 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
     return value;
   };
   try {
+    const page = scopedPage({ readPage: values['read-page'], allowOrigin: values['allow-origin'], provider: values.provider?.trim().toLowerCase(),
+      model: values.model, folder: values.folder, auto });
     const turns = number('turns');
     const hours = number('hours');
     if (auto && !values.folder) return { error: '--auto needs a --folder to work in.' };
     return {
-      goal, model: values.model.trim(), auto,
+      goal, model: values.model.trim(), auto, ...page,
       ...(values.provider ? { provider: values.provider.trim().toLowerCase() } : {}),
       ...(values.folder ? { folder: resolve(cwd, values.folder) } : {}),
       ...(turns ? { turns: Math.floor(turns) } : {}),
@@ -81,12 +89,22 @@ export function parseHeadlessArgs(argv: readonly string[], cwd = process.cwd()):
   }
 }
 
+function scopedPage(args: Omit<HeadlessArgs, 'goal'>) {
+  if (args.readPage === undefined && args.allowOrigin === undefined) return;
+  const readPage = pageProposal({ ...args, workspace: args.folder, autonomy: args.auto ? 'auto' : 'review' });
+  if (!readPage || args.allowOrigin !== publicPage(readPage).origin) {
+    throw new Error('Give --read-page and its exact --allow-origin, for example https://example.com without a path.');
+  }
+  return { readPage, allowOrigin: args.allowOrigin };
+}
+
 /** The part of the fleet a headless run uses. */
 export interface HeadlessFleet {
   start(): Promise<void>;
   dispose(): Promise<void>;
   snapshot(): FleetSnapshot;
   createTask(input: Record<string, unknown>): Promise<FleetTask>;
+  approve?(id: string, approvalId: string, approved: boolean): void;
   useSavedKey(connectionId: string): Promise<void>;
 }
 
@@ -101,6 +119,9 @@ export interface HeadlessDeps {
 /** Whether a task needs nothing more from Orbit: finished, or waiting for the owner. */
 export function headlessOutcome(task: FleetTask): { code: 0 | 1 | 2; note: string } | undefined {
   if (task.status === 'done') return { code: 0, note: '' };
+  if (task.approval?.kind === 'browse_page' || task.approval?.kind === 'browser_action') {
+    return { code: 2, note: task.error || 'Another browser step needs a new review. Start it on the PC.' };
+  }
   if (task.approval?.kind === 'run_command') {
     const command = (task.approval.detail || task.approval.summary).split(/\r?\n/)[0].slice(0, 200);
     return { code: 2, note: 'The task stopped before a command that needs your approval: ' + command + '. Fleet runs only commands that read files on its own, even with --auto. Start the task in Task fleet to approve it.' };
@@ -132,6 +153,7 @@ export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promi
   const directory = await mkdtemp(join(tmpdir(), 'orbit-task-'));
   let fleet: HeadlessFleet | undefined;
   try {
+    const page = scopedPage(args);
     await mkdir(join(directory, 'fleet'), { recursive: true });
     // A profile with no fleet keys yet can still run on the keys saved in Settings.
     await copyFile(join(deps.userData, 'fleet', 'pool.json'), join(directory, 'fleet', 'pool.json')).catch(() => undefined);
@@ -153,12 +175,19 @@ export async function runHeadless(args: HeadlessArgs, deps: HeadlessDeps): Promi
     }
     const task = await fleet.createTask({
       goal: args.goal, model: args.model, provider: args.provider ?? 'any',
+      ...(page ? { readPage: page.readPage } : {}),
       ...(args.turns ? { maxTurns: args.turns } : {}),
       ...(args.hours ? { budgetHours: args.hours } : {}),
       ...(args.folder ? { workspace: args.folder, autonomy: args.auto ? 'auto' : 'review' } : {}),
       // Typing --auto with a folder is the confirmation the desktop asks for with a checkbox.
       ...(args.folder && args.auto ? { confirmedWorkspace: args.folder } : {}),
     });
+    // Consume the two explicit flags only for this job's initial, exact read. Never decide later actions.
+    if (page) {
+      if (!fleet.approve || !task.approval || task.provider !== args.provider || task.model !== args.model ||
+          !matchesPageReview(task, task.approval, page.readPage)) throw new Error('The task did not match the page you approved.');
+      fleet.approve(task.id, task.approval.id, true);
+    }
     deps.error(`Running "${task.title}" with ${args.model}…\n`);
     for (;;) {
       await new Promise(done => setTimeout(done, deps.pollMs ?? 500));

@@ -57,6 +57,7 @@ import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImage
 import { checkUploadBudget, confirmUploads, uploadsForReply } from './attachment-turns';
 import { checkSearch, searchQuestion } from './search-question';
 import { importLimits, parseAgentSession } from './agent-import';
+import { readPublicPage } from './read-page';
 import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
@@ -2022,7 +2023,7 @@ function handleIpc() {
   channel('browsePages', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.browsePages = value;
-    if (!value) closeAllPages();
+    if (!value) { closeAllPages(); fleet?.revokePages(); }
     await persist();
   });
   channel('startAct', id => startAct(findThread(id)));
@@ -3047,6 +3048,7 @@ async function ready() {
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
     // Fleet tasks share the chat browser and its guards, and only while web pages are on in Settings.
+    pageReader: () => state.browsePages ? readPublicPage : undefined,
     browser: () => state.browsePages ? { open: openPage, act: actOnPage, page: openedPage, close: closePages } : undefined,
     secrets: {
       store: (id, secret, binding) => storage.storeKey(id, secret, binding),
@@ -3135,9 +3137,10 @@ if (headless) {
       const keys = new Storage(app.getPath('userData'));
       // Read-only: a headless run never rewrites the profile, even while the window has it open.
       const connections = await keys.savedConnections();
+      const pageReader = headless.readPage && await keys.savedBrowsing() ? readPublicPage : undefined;
       return runHeadless(headless, {
         userData: app.getPath('userData'),
-        makeFleet: directory => new FleetService({ directory, userData: app.getPath('userData'), secrets: {
+        makeFleet: directory => new FleetService({ directory, userData: app.getPath('userData'), pageReader: () => pageReader, secrets: {
           store: async () => { throw new Error('Add keys in the Orbit window.'); },
           read: (id, binding) => keys.key(id, binding),
           forget: async () => undefined,

@@ -4,6 +4,7 @@ import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetAp
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
 import { assess, extractCheckpoint, interruptionNote, interruptionNudge, nudgeFor, nudges, parseStatus } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
+import { pageReview } from '../page-scope';
 import { friendlyError } from '../../friendly-error';
 
 export interface TurnRequest {
@@ -72,6 +73,7 @@ export interface CreateTaskInput {
   worktree?: FleetWorktree;
   autonomy?: FleetAutonomy;
   browse?: FleetBrowse;
+  readPage?: string;
   /** Optional time budget in hours (0.1 to 72). Absent or zero means no budget. */
   budgetHours?: number;
 }
@@ -173,6 +175,7 @@ export class Fleet {
       ...(input.workspace && input.worktree ? { worktree: input.worktree } : {}),
       autonomy: input.autonomy ?? 'review',
       ...(input.browse ? { browse: input.browse } : {}),
+      ...(input.readPage ? { readPage: input.readPage } : {}),
       maxTurns,
       ...(budgetMs ? { budgetMs, budgetUsedMs: 0 } : {}),
       status: 'queued',
@@ -188,6 +191,7 @@ export class Fleet {
       updatedAt: now,
       lastActivity: now,
     };
+    if (task.readPage) this.#applyOutcome(task, { approval: pageReview(task) });
     this.#tasks.set(task.id, task);
     this.#save(task);
     this.#notify();
@@ -228,6 +232,7 @@ export class Fleet {
     // Older saved tasks can still carry the initial instruction after a completed turn.
     if (task.pendingNudge === nudges.start && task.turns.at(-1)?.status === 'done') task.pendingNudge = nudges.next;
     task.pendingNudge ||= task.turns.length ? nudges.next : nudges.start;
+    if (task.readPage) this.#applyOutcome(task, { approval: pageReview(task) });
     this.#save(task);
     this.#notify();
   }
@@ -555,6 +560,10 @@ export class Fleet {
     }).catch(() => {
       // A failed operation might already have changed the folder or page.
       if (task.effectInFlight) this.#interruptEffect(task);
+      if (task.readPage && !controller.signal.aborted) {
+        this.#applyOutcome(task, { approval: pageReview(task) });
+        task.error = 'This page could not be read safely. Review the address and try again, or stop the task.';
+      }
       this.#save(task);
     }).finally(() => {
       this.#controllers.delete(id);

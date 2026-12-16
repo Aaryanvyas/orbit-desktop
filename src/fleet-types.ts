@@ -84,6 +84,8 @@ export interface FleetTask {
   autonomy: FleetAutonomy;
   /** Whether the task may open public web pages, and whether opening, clicking and typing ask first. Absent means no web pages. */
   browse?: FleetBrowse;
+  /** A single proposed page. Never a stored permission to open it. */
+  readPage?: string;
   question?: string;
   /** One opaque receipt per question, even if the next one has identical wording. */
   questionRevision?: string;
