@@ -53,7 +53,9 @@ pauses Drive, Esc twice stops it and F8 allows one asked step.
 
 **#112 Guide:** In Settings, choose Guide and name one control. The read-only helper marks it with
 a click-through outline and caption for up to eight seconds. Moving the pointer dismisses it.
-No control is clicked, and tasks cannot request this mode.
+No control is clicked, and tasks cannot request this mode. Guide can now show up to three numbered
+boxes, rings or arrows with an ordered companion list. It plans marks separately from input,
+checks all target identities again and clears all marks on Esc, pointer movement or eight seconds.
 
 **#115 Companion:** Pause or move the mouse to cancel the current reading, plan or F8 prompt.
 Resume is separate from Pause, stays with the same window and reads it again. Every step
@@ -87,7 +89,8 @@ still required**; see [the full procedure](docs/DRIVE.md#live-checks-for-a-windo
 Use a standard account, disposable windows and demo data only.
 
 1. Build and launch. Confirm Drive starts off, Dry-run is selected and “Click plus” sends no input.
-2. Guide: verify the Calculator outline, caption, pointer dismissal and eight-second expiry.
+2. Guide: verify one Calculator highlight and a numbered set of two or three marks, linked to
+   the companion list. Check Esc, pointer dismissal and eight-second expiry. No input is sent.
 3. Ask: move during review. Pause/Resume must discard the old step and require fresh F8. Test
    Stop and Esc twice while paused, plus the two-minute and 12-step ceilings.
 4. Drive: check the streamed proposal, Reject before input, the last three completed steps,

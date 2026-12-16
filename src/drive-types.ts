@@ -22,6 +22,8 @@ const editorKinds: readonly DriveKind[] = ['text field', 'document'];
 /** Text fields and documents: the only controls that take typing and keys. */
 export const isEditor = (control: { kind: DriveKind }) => editorKinds.includes(control.kind);
 
+export type DriveOverlayPoints = { x: number; y: number } | { x: number; y: number }[];
+
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
   state: 'reading' | 'planning' | 'paused' | 'guiding' | 'confirm' | 'running' | 'finished' | 'stopped';
@@ -34,6 +36,8 @@ export interface DriveView {
   preview: boolean;
   /** The step the model is writing, as it streams in, or the step about to run. */
   next: string;
+  /** Ordered names for the read-only marks shown in the selected window. */
+  marks?: string[];
   steps: string[];
   message: string;
 }
@@ -41,7 +45,7 @@ export interface DriveView {
 const headings: Record<DriveView['state'], string> = {
   paused: 'Paused. Resume to read the window again.',
   reading: 'Reading the window', planning: 'Choosing the next step', confirm: 'Press F8 to allow this step',
-  guiding: 'Click the highlighted control yourself', running: 'Working', finished: 'Finished', stopped: 'Stopped',
+  guiding: 'Follow the numbered marks yourself', running: 'Working', finished: 'Finished', stopped: 'Stopped',
 };
 
 /** The companion's wording for a view, kept here so it can be tested without a window. */
@@ -52,7 +56,7 @@ export function companionText(view: DriveView) {
     title: where,
     heading: headings[view.state],
     next: ended ? view.message : view.next,
-    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'paused' ? 'Resume needs a new review.' : 'Move to pause. Esc twice to stop.',
+    hint: ended ? '' : view.state === 'guiding' ? 'Move or press Esc to dismiss. Guide never clicks.' : view.state === 'paused' ? 'Resume needs a new review.' : 'Move to pause. Esc twice to stop.',
     working: !ended,
   };
 }

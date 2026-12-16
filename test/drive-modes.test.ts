@@ -3,6 +3,7 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { DriveSession } from '../src/main/drive/session';
 import type { Action } from '../src/main/drive/planner';
+import type { GuideMark } from '../src/main/drive/guide';
 import { DriveSettings } from '../src/ui/drive-settings';
 
 const local = { kind: 'ollama' as const, id: 'test', name: 'Test', model: 'fixture', url: '' };
@@ -17,9 +18,10 @@ function fixture() {
   const next = vi.fn().mockResolvedValueOnce(click).mockResolvedValue({ op: 'done' });
   const open = vi.fn(() => port);
   const apps = { only: [] as string[], never: [] as string[] };
-  const session = new DriveSession(open, next, () => apps);
+  const guide = vi.fn().mockResolvedValue([{ id: 1, shape: 'box' }]);
+  const session = new DriveSession(open, next, () => apps, undefined, undefined, guide);
   const run = (raw: unknown = request) => session.run(raw, local, vi.fn(), vi.fn());
-  return { session, next, port, run, open, apps };
+  return { session, next, port, run, open, apps, guide };
 }
 
 it('has no capture entry point until enabled and refuses invalid modes or extra fields', async () => {
@@ -106,27 +108,39 @@ it('honors a pause delivered at the transition to input', async () => {
 });
 
 it('opens Guide with no input capability and dismisses a real highlight on Stop', async () => {
-  const { port, next, apps, open } = fixture();
-  const session = new DriveSession(open, next, () => apps, view => {
-    if (view.state === 'guiding') session.stop();
-  });
+  const { port, next, apps, open, guide: propose } = fixture();
+  port.read.mockResolvedValueOnce({ app: 'Calculator', exe: 'CalculatorApp.exe', controls: [
+    { id: 1, label: 'Plus', kind: 'button', x: 0, y: 0, width: 30, height: 20 },
+    { id: 2, label: 'Equals', kind: 'button', x: 100, y: 100, width: 30, height: 20 },
+  ] });
+  const marks: GuideMark[] = [{ id: 1, shape: 'arrow' }, { id: 2, shape: 'ring' }];
+  propose.mockResolvedValueOnce(marks);
+  const session = new DriveSession(open, next, () => apps, (view, avoid) => {
+    if (view.state === 'guiding') {
+      expect(view.marks).toEqual(['Plus', 'Equals']);
+      expect(avoid).toEqual([{ x: 15, y: 10 }, { x: 115, y: 110 }]);
+      session.stop();
+    }
+  }, undefined, propose);
   session.enable(true);
   const guide = { ...request, mode: 'guide' };
   expect(await session.run(guide, local, vi.fn(), vi.fn())).toContain('Guide dismissed');
   expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', 'guide', expect.any(Function));
-  expect(port.point).toHaveBeenCalledWith(click);
+  expect(port.point).toHaveBeenCalledWith(marks);
+  expect(next).not.toHaveBeenCalled();
   expect(port.execute).not.toHaveBeenCalled();
   expect(port.close).toHaveBeenCalledOnce();
   await expect(session.runForTask(guide, local, vi.fn(), vi.fn())).rejects.toThrow();
   expect(open).toHaveBeenCalledOnce();
 });
 
-it('never substitutes input for a missing or non-click Guide target', async () => {
-  const { session, run, port, next } = fixture();
+it('never substitutes input for an empty or unverifiable Guide proposal', async () => {
+  const { session, run, port, next, guide } = fixture();
   session.enable(true);
-  next.mockReset().mockResolvedValueOnce({ op: 'wait', ms: 100 }).mockResolvedValueOnce({ op: 'click', id: 2 });
-  expect(await run({ ...request, mode: 'guide' })).toContain('no single control');
+  guide.mockReset().mockResolvedValueOnce([]).mockResolvedValueOnce([{ id: 2, shape: 'box' }]);
+  expect(await run({ ...request, mode: 'guide' })).toContain('couldn’t find a control');
   expect(await run({ ...request, mode: 'guide' })).toContain('stopped');
+  expect(next).not.toHaveBeenCalled();
   expect(port.point).not.toHaveBeenCalled();
   expect(port.execute).not.toHaveBeenCalled();
 });
