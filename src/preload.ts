@@ -27,6 +27,8 @@ const orbit: Orbit = {
     ipcRenderer.on('orbit:driveSettings', handler);
     return () => ipcRenderer.removeListener('orbit:driveSettings', handler);
   },
+  driveAppNotes: value => ipcRenderer.invoke('orbit:driveAppNotes', value),
+  driveDrafts: value => ipcRenderer.invoke('orbit:driveDrafts', value),
   driveVoice: (action, options) => ipcRenderer.invoke('orbit:driveVoice', action, options),
   driveSpeechLanguages: () => ipcRenderer.invoke('orbit:driveSpeechLanguages'),
   showHistoryFile: () => ipcRenderer.invoke('orbit:showHistoryFile'),

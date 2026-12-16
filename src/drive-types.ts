@@ -4,6 +4,7 @@ export interface DriveRequest {
   goal: string;
   vision: boolean;
   speakGuide?: boolean;
+  useNotes?: boolean;
 }
 
 export type DriveVoiceOptions = { source: 'pc'; language: string } | { source: 'service'; model: string };
@@ -21,6 +22,8 @@ export type DriveSetup = {
   model: 'ready' | 'missing-model' | 'missing-key' | 'invalid-destination';
   recipient?: string;
 };
+
+export interface DriveAppNote { program: string; note: string }
 
 /** What a UI Automation control is, in plain words. Text fields and documents never share their contents. */
 export const driveKinds = ['button', 'link', 'menu item', 'tab', 'list item', 'tree item', 'checkbox', 'radio button',
@@ -42,6 +45,7 @@ export interface DriveTiming {
   total: number;
   completed: number;
 }
+export interface DriveDraft { name: string; goal: string }
 
 /** What Drive is doing now, for the companion window. Control names and step lines only, never screen text. */
 export interface DriveView {
