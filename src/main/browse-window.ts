@@ -1,12 +1,18 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BrowserWindow, session } from 'electron';
-import { browseLimits, checkBrowseUrl, isPrivateAddress, refusedControlKinds, type BrowserAction, type PageControl, type PageRead } from './browse';
+import { actionProblem, browseLimits, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
+
+/**
+ * For the browser's end-to-end test only: answer name lookups and serve a made-up public site from memory, so the test
+ * never reaches the network. Nothing in the app sets these, and every guard still runs on the addresses they return.
+ */
+export const browseTestHooks: { lookup?: (host: string) => Promise<{ address: string }[]>; prepare?: (session: Electron.Session) => void } = {};
 
 /** Fails when a site name resolves to this computer or the local network, so a public name can't point inward. */
 async function checkHost(url: string) {
   const host = new URL(url).hostname.replace(/^\[|\]$/g, '');
-  const addresses = await lookup(host, { all: true, verbatim: true }).catch(() => { throw new Error('Orbit could not find that site.'); });
+  const addresses = await (browseTestHooks.lookup ? browseTestHooks.lookup(host) : lookup(host, { all: true, verbatim: true })).catch(() => { throw new Error('Orbit could not find that site.'); });
   if (!addresses.length || addresses.some(entry => isPrivateAddress(entry.address))) {
     throw new Error('Orbit does not open pages on this computer or your local network.');
   }
@@ -18,7 +24,8 @@ const extractor = `(() => {
     const style = getComputedStyle(node);
     if (style.display === 'none' || style.visibility === 'hidden' || node.getAttribute('aria-hidden') === 'true' || node.hidden) return true;
   } return false; };
-  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'OBJECT', 'CANVAS']);
+  // A menu's choices are listed with its control, so they are left out of the text.
+  const skip = new Set(['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE', 'SVG', 'IFRAME', 'OBJECT', 'CANVAS', 'SELECT', 'DATALIST']);
   const block = /^(P|DIV|SECTION|ARTICLE|LI|UL|OL|H[1-6]|TR|TABLE|BR|HEADER|FOOTER|MAIN|NAV|ASIDE|PRE|BLOCKQUOTE|DT|DD|FIGCAPTION|FORM)$/;
   const parts = [];
   let size = 0;
@@ -46,21 +53,40 @@ const extractor = `(() => {
     seen.add(href);
     links.push({ text: (anchor.innerText || anchor.getAttribute('aria-label') || '').slice(0, 300), url: href.slice(0, 2048) });
   }
+  const roles = { checkbox: 'checkbox', radio: 'radio button', switch: 'switch', tab: 'tab', menuitem: 'menu item', menuitemradio: 'menu item',
+    menuitemcheckbox: 'menu item', option: 'option', combobox: 'dropdown', link: 'link', gridcell: 'calendar day', treeitem: 'item' };
   const kindOf = element => {
     const tag = element.tagName, type = (element.getAttribute('type') || '').toLowerCase(), role = element.getAttribute('role');
+    const field = tag === 'INPUT' || tag === 'SELECT' || tag === 'TEXTAREA';
+    // A role the site gave a link, button or box says what it really is, such as a day in a calendar or a choice in a list.
+    if (!field && roles[role]) return roles[role];
+    if (!field && (element.hasAttribute('data-date') || element.hasAttribute('data-day'))) return 'calendar day';
     if (tag === 'A') return 'link';
-    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' && ['button', 'submit', 'reset', 'image'].includes(type))) return 'button';
+    const popup = element.getAttribute('aria-haspopup');
+    if (tag === 'BUTTON' || role === 'button' || (tag === 'INPUT' && ['button', 'submit', 'reset', 'image'].includes(type))) return popup && popup !== 'false' ? 'dropdown' : 'button';
     if (tag === 'SELECT') return 'menu';
     if (tag === 'TEXTAREA') return 'text area';
-    if (tag === 'INPUT') return type === 'password' ? 'password field' : type === 'file' ? 'file picker' : type === 'checkbox' ? 'checkbox'
-      : type === 'radio' ? 'radio button' : type === 'search' ? 'search field' : type === 'email' ? 'email field' : type === 'number' ? 'number field' : 'text field';
+    if (tag === 'INPUT') {
+      const dates = { date: 'date field', time: 'time field', 'datetime-local': 'date and time field', month: 'month field', week: 'week field' };
+      if (dates[type]) return dates[type];
+      if (type === 'password') return 'password field';
+      if (type === 'file') return 'file picker';
+      if (type === 'checkbox') return role === 'switch' ? 'switch' : 'checkbox';
+      if (type === 'radio') return 'radio button';
+      // A field that suggests choices while you type: an address search, a city or an airport.
+      if (role === 'combobox' || element.hasAttribute('list') || element.hasAttribute('aria-autocomplete')) return 'combo box';
+      return type === 'search' ? 'search field' : type === 'email' ? 'email field' : type === 'number' ? 'number field' : type === 'tel' ? 'phone field' : 'text field';
+    }
     if (element.isContentEditable) return 'editable area';
-    return role === 'checkbox' ? 'checkbox' : role === 'tab' ? 'tab' : role === 'menuitem' ? 'menu item' : role === 'link' ? 'link' : 'button';
+    return popup && popup !== 'false' ? 'dropdown' : 'button';
   };
   document.querySelectorAll('[data-orbit-ref]').forEach(element => element.removeAttribute('data-orbit-ref'));
   // Keep the controls nearest to what is on screen, so scrolling brings new ones into reach. Number them top to bottom.
   const found = [];
-  const candidates = document.querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, [contenteditable=""], [contenteditable=true], [role=button], [role=link], [role=checkbox], [role=tab], [role=menuitem]');
+  const candidates = document.querySelectorAll('a[href], button, input:not([type=hidden]), select, textarea, [contenteditable=""], [contenteditable=true], '
+    + '[role=button], [role=link], [role=checkbox], [role=radio], [role=switch], [role=tab], [role=menuitem], [role=menuitemradio], [role=menuitemcheckbox], '
+    + '[role=option], [role=combobox], [role=gridcell][tabindex], [role=gridcell][aria-label], [role=treeitem], [aria-haspopup]:not([aria-haspopup=false]), '
+    + '[data-date][tabindex], [data-day][tabindex], td[data-date], td[data-day]');
   for (const element of candidates) {
     const box = element.getBoundingClientRect();
     if (box.width < 1 || box.height < 1 || element.disabled || hidden(element)) continue;
@@ -71,13 +97,21 @@ const extractor = `(() => {
   const controls = [];
   for (const { element } of chosen) {
     const kind = kindOf(element);
-    const label = (element.getAttribute('aria-label') || element.innerText || element.getAttribute('placeholder') || element.getAttribute('title')
-      || (element.labels && element.labels[0] && element.labels[0].innerText) || element.getAttribute('name') || (kind === 'button' ? element.value : '') || '').trim().slice(0, 200);
-    const value = kind === 'checkbox' || kind === 'radio button' ? (element.checked ? 'checked' : 'not checked')
-      : /field|text area/.test(kind) && kind !== 'password field' ? (element.value || '').slice(0, 120) : kind === 'menu' ? (element.selectedOptions[0]?.innerText || '') : '';
+    const labelledBy = (element.getAttribute('aria-labelledby') || '').split(/\\s+/).map(id => id && document.getElementById(id)).filter(Boolean)
+      .map(node => node.innerText || node.textContent || '').join(' ');
+    const fieldLabel = /^(INPUT|SELECT|TEXTAREA)$/.test(element.tagName) && element.labels && element.labels[0] ? element.labels[0].innerText : '';
+    const label = (element.getAttribute('aria-label') || labelledBy || fieldLabel || element.innerText || element.getAttribute('placeholder') || element.getAttribute('title')
+      || element.getAttribute('name') || (kind === 'button' ? element.value : '') || '').trim().slice(0, 200);
+    const state = element.getAttribute('aria-checked') ?? element.getAttribute('aria-selected') ?? element.getAttribute('aria-pressed');
+    const value = element.tagName === 'INPUT' && (element.type === 'checkbox' || element.type === 'radio') ? (element.checked ? 'checked' : 'not checked')
+      : /^(checkbox|radio button|switch|option|calendar day|menu item|tab)$/.test(kind) && state ? (state === 'true' ? (kind === 'option' || kind === 'calendar day' || kind === 'tab' ? 'selected' : 'checked') : state === 'false' ? '' : state)
+      : /field|text area|combo box/.test(kind) && kind !== 'password field' ? (element.value || '').slice(0, 120)
+      : kind === 'menu' ? (element.selectedOptions[0]?.innerText || '')
+      : kind === 'dropdown' && element.getAttribute('aria-expanded') === 'true' ? 'open' : '';
+    const options = kind === 'menu' ? [...element.options].filter(option => !option.disabled && !option.hidden).map(option => (option.label || option.innerText || option.value).trim().slice(0, 120)) : undefined;
     const ref = controls.length + 1;
     element.setAttribute('data-orbit-ref', String(ref));
-    controls.push({ ref, kind, label, ...(value ? { value } : {}) });
+    controls.push({ ref, kind, label, ...(value ? { value } : {}), ...(options && options.length ? { options } : {}) });
   }
   return { url: location.href, title: document.title.slice(0, 500), text: parts.join(''), links, controls };
 })()`;
@@ -101,6 +135,7 @@ class PageSession {
   readonly #window: BrowserWindow;
   readonly #session: Electron.Session;
   #controls: PageControl[] = [];
+  readonly #pending = new Set<number>();
   #idle?: NodeJS.Timeout;
   closed = false;
 
@@ -113,8 +148,14 @@ class PageSession {
     this.#session.on('will-download', event => event.preventDefault());
     this.#session.webRequest.onBeforeRequest((details, decide) => {
       const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
+      if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:')) this.#pending.add(details.id);
       decide({ cancel: !allowed });
     });
+    // Count requests in flight, so a click that loads results in the background is waited for like a page load.
+    const done = (details: { id: number }) => { this.#pending.delete(details.id); };
+    this.#session.webRequest.onCompleted(done);
+    this.#session.webRequest.onErrorOccurred(done);
+    browseTestHooks.prepare?.(this.#session);
     this.#window = new BrowserWindow({
       show: false, width: 1280, height: 900, paintWhenInitiallyHidden: false, focusable: false,
       webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
@@ -154,6 +195,15 @@ class PageSession {
     while (contents.isLoading() && Date.now() < deadline) {
       signal?.throwIfAborted();
       await wait(100);
+    }
+    // Then wait for background requests to finish, for a short while. A page that keeps a connection open won't hold Orbit up.
+    const quiet = Math.min(deadline, Date.now() + browseLimits.networkMs);
+    let idleSince = this.#pending.size ? 0 : Date.now();
+    while (Date.now() < quiet && (!idleSince || Date.now() - idleSince < 300)) {
+      signal?.throwIfAborted();
+      await wait(100);
+      if (this.#pending.size) idleSince = 0;
+      else if (!idleSince) idleSince = Date.now();
     }
     await wait(browseLimits.settleMs);
     signal?.throwIfAborted();
@@ -198,7 +248,16 @@ class PageSession {
   async act(action: BrowserAction, ref: number | undefined, text: string, submit: boolean, expected: string | undefined, signal?: AbortSignal): Promise<PageRead> {
     this.#touch();
     const contents = this.#window.webContents;
-    if (action === 'scroll_down' || action === 'scroll_up') {
+    if (action === 'wait') {
+      // Wait for some words to appear, or a few seconds when none are given, without touching the page.
+      const deadline = Date.now() + (text ? browseLimits.waitMs : 3000);
+      const wanted = JSON.stringify(text.trim().toLowerCase().slice(0, 200));
+      while (Date.now() < deadline) {
+        signal?.throwIfAborted();
+        if (text && await contents.executeJavaScript(`(document.body?.innerText || '').toLowerCase().includes(${wanted})`, false)) break;
+        await wait(250);
+      }
+    } else if (action === 'scroll_down' || action === 'scroll_up') {
       await contents.executeJavaScript(`window.scrollBy(0, ${action === 'scroll_down' ? '' : '-'}Math.round(innerHeight * 0.8))`, false);
     } else if (action === 'back') {
       if (!contents.navigationHistory.canGoBack()) throw new Error('There is no earlier page in this task.');
@@ -207,12 +266,26 @@ class PageSession {
       const control = ref === undefined ? undefined : this.control(ref);
       // The owner approved this exact control. If the page moved on since, nothing happens.
       if (!control || (expected !== undefined && controlKey(control) !== expected)) throw new Error('The page changed since it was read. Read it again before acting.');
-      if (action === 'type' && (refusedControlKinds.includes(control.kind) || !/field|text area|editable area/.test(control.kind))) {
-        throw new Error('Orbit types only into text fields, and never into password fields or file pickers.');
-      }
+      const problem = actionProblem(action, control);
+      if (problem) throw new Error(problem);
       const place = await contents.executeJavaScript(locate(control.ref), false) as { x: number; y: number; reachable: boolean } | undefined;
       if (!place) throw new Error('The page changed since it was read. Read it again before acting.');
-      if (action === 'click') {
+      const target = `document.querySelector('[data-orbit-ref="${control.ref}"]')`;
+      if (action === 'select') {
+        const options = await contents.executeJavaScript(`[...${target}.options].map(option => ({ label: (option.label || option.innerText || '').trim(), value: option.value, off: option.disabled || option.hidden }))`, false) as { label: string; value: string; off: boolean }[];
+        const index = matchOption(options.map(option => option.off ? { label: '', value: '' } : option), text);
+        if (index === undefined) throw new Error('That menu has no single choice matching "' + text.slice(0, 80) + '". Its choices: ' + options.filter(option => !option.off).map(option => option.label).slice(0, 25).join(', '));
+        // Set it the way a person's choice would, so the page's own scripts see the change.
+        await contents.executeJavaScript(`(() => { const element = ${target}; element.focus(); element.selectedIndex = ${index};
+          element.dispatchEvent(new Event('input', { bubbles: true })); element.dispatchEvent(new Event('change', { bubbles: true })); })()`, false);
+      } else if (action === 'type' && dateFieldFormats[control.kind]) {
+        // Date pickers drawn by the system can't be typed into reliably. Set the value directly, as the field's own picker would.
+        const accepted = await contents.executeJavaScript(`(() => { const element = ${target}; element.focus();
+          Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(element, ${JSON.stringify(text.trim())});
+          element.dispatchEvent(new Event('input', { bubbles: true })); element.dispatchEvent(new Event('change', { bubbles: true }));
+          element.blur(); return element.value; })()`, false) as string;
+        if (accepted !== text.trim()) throw new Error('That field takes a ' + control.kind.replace(' field', '') + ' written as ' + dateFieldFormats[control.kind] + '.');
+      } else if (action === 'click') {
         if (place.reachable) {
           for (const type of ['mouseMove', 'mouseDown', 'mouseUp'] as const) {
             contents.sendInputEvent({ type, x: place.x, y: place.y, button: 'left', clickCount: 1 });

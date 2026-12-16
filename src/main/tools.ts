@@ -1,3 +1,4 @@
+import { browserActions, controlActions } from './browse';
 import type { Mode, ToolCall, ToolStep, ToolName } from '../shared';
 import { todoReminder, type Todo } from '../todos';
 import { isMcpToolName } from './mcp/names';
@@ -58,10 +59,11 @@ export const browseTool: ExtraTool = {
 export const browserActionTool: ExtraTool = {
   name: 'browser_action',
   description: 'Act on the web page this task opened with browse_page, then read it again. Use a control number from the latest reading. '
-    + 'click presses a link, button, checkbox or tab. type replaces the text in a field; set submit to press Enter afterwards. '
-    + 'scroll_down, scroll_up and back move around; close closes the page. Clicks and typing need the owner\'s approval unless allowed.',
+    + 'click presses a link, button, checkbox, radio button, option, calendar day or tab. type replaces the text in a field; set submit to press Enter afterwards. '
+    + 'Type dates into date fields as YYYY-MM-DD. select chooses a menu option by its text. wait waits up to 10 seconds for the given text to appear, or 3 seconds without text. '
+    + 'scroll_down, scroll_up and back move around; close closes the page. Clicks, typing and choices need the owner\'s approval unless allowed.',
   parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
-    action: { type: 'string', enum: ['click', 'type', 'scroll_down', 'scroll_up', 'back', 'close'] },
+    action: { type: 'string', enum: [...browserActions] },
     element: { type: 'number', minimum: 1, maximum: 200 }, text: { type: 'string', maxLength: 2000 }, submit: { type: 'boolean' },
   } },
 };
@@ -114,18 +116,20 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
     const args = argumentsValue as Record<string, unknown> | null;
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
     const action = args.action;
-    const known = ['click', 'type', 'scroll_down', 'scroll_up', 'back', 'close'];
-    if (typeof action !== 'string' || !known.includes(action) || Object.keys(args).some(key => !['action', 'element', 'text', 'submit'].includes(key))) {
-      throw new Error('The browser_action tool needs an action: click, type, scroll_down, scroll_up, back or close.');
+    if (typeof action !== 'string' || !(browserActions as readonly string[]).includes(action) || Object.keys(args).some(key => !['action', 'element', 'text', 'submit'].includes(key))) {
+      throw new Error('The browser_action tool needs an action: ' + browserActions.slice(0, -1).join(', ') + ' or close.');
     }
-    const needsElement = action === 'click' || action === 'type';
+    const needsElement = (controlActions as readonly string[]).includes(action);
     if (needsElement && (typeof args.element !== 'number' || !Number.isSafeInteger(args.element) || args.element < 1 || args.element > 200)) {
       throw new Error('Give the number of the control to ' + action + ', from the latest reading of the page.');
     }
     if (action === 'type' && (typeof args.text !== 'string' || args.text.length > 2000)) throw new Error('Give the text to type, up to 2000 characters.');
+    if (action === 'select' && (typeof args.text !== 'string' || !args.text.trim() || args.text.length > 200)) throw new Error('Give the text of the menu choice to select.');
+    if (action === 'wait' && args.text !== undefined && (typeof args.text !== 'string' || args.text.length > 200)) throw new Error('Give up to 200 characters of text to wait for.');
     if (args.submit !== undefined && typeof args.submit !== 'boolean') throw new Error('submit must be true or false.');
-    return { name, params: { action, ...(needsElement ? { element: args.element as number } : {}),
-      ...(action === 'type' ? { text: args.text as string, ...(args.submit ? { submit: 'yes' } : {}) } : {}) } };
+    const text: Record<string, string> = action === 'type' || action === 'select' || (action === 'wait' && typeof args.text === 'string' && args.text.trim()) ? { text: args.text as string } : {};
+    return { name, params: { action, ...(needsElement ? { element: args.element as number } : {}), ...text,
+      ...(action === 'type' && args.submit ? { submit: 'yes' } : {}) } };
   }
   if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
     // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.

@@ -28,6 +28,8 @@ export function browserStepTitle(params: Record<string, string | number>) {
   switch (params.action) {
     case 'click': return 'Clicked ' + controlName(params.label);
     case 'type': return 'Typed in ' + controlName(params.label);
+    case 'select': return 'Chose “' + short(String(params.text ?? ''), 40) + '” in ' + controlName(params.label);
+    case 'wait': return params.text ? 'Waited for “' + short(String(params.text), 40) + '”' : 'Waited for the page';
     case 'scroll_down': return 'Scrolled down';
     case 'scroll_up': return 'Scrolled up';
     case 'back': return 'Went back a page';

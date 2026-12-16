@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkBrowseUrl, cleanPageText, controlLine, isPrivateAddress, pageForModel, quietBrowserActions, siteOf } from '../src/main/browse';
+import { actionProblem, checkBrowseUrl, cleanPageText, controlLine, isPrivateAddress, matchOption, pageForModel, quietBrowserActions, siteOf } from '../src/main/browse';
 import { browseTool, browserActionTool, toolDefinitions, validateTool } from '../src/main/tools';
 import { permissionFor } from '../src/preferences';
 import { browserStepTitle, siteName, stepTitle } from '../src/ui/work-activity';
@@ -111,11 +111,43 @@ describe('acting on an open page', () => {
     expect(controlLine({ ref: 4, kind: 'checkbox', label: '', value: 'checked' })).toBe('[4] checkbox = "checked"');
   });
 
+  it('lists a menu\'s choices and the format a date field takes', () => {
+    const options = Array.from({ length: 30 }, (_, index) => 'Choice ' + (index + 1));
+    expect(controlLine({ ref: 5, kind: 'menu', label: 'Car class', value: 'Choice 1', options })).toBe('[5] menu "Car class" = "Choice 1" options: '
+      + options.slice(0, 25).map(option => '"' + option + '"').join(', ') + ' and 5 more');
+    expect(controlLine({ ref: 6, kind: 'date field', label: 'Pick-up' })).toBe('[6] date field "Pick-up" (type as YYYY-MM-DD)');
+  });
+
+  it('matches a menu choice by label, then value, then one partial label', () => {
+    const options = [{ label: 'Any class', value: '' }, { label: 'Standard SUV', value: 'suv' }, { label: 'Full-size SUV', value: 'fsuv' }, { label: 'Economy', value: 'eco' }];
+    expect(matchOption(options, ' standard suv ')).toBe(1);
+    expect(matchOption(options, 'ECO')).toBe(3);
+    expect(matchOption(options, 'full')).toBe(2);
+    expect(matchOption(options, 'SUV')).toBe(1);
+    expect(matchOption(options, 'su')).toBeUndefined();
+    expect(matchOption(options, '')).toBeUndefined();
+  });
+
+  it('types only into fields and chooses only from menus', () => {
+    expect(actionProblem('type', { ref: 1, kind: 'combo box', label: 'City' })).toBeUndefined();
+    expect(actionProblem('type', { ref: 1, kind: 'date field', label: 'From' })).toBeUndefined();
+    expect(actionProblem('type', { ref: 1, kind: 'password field', label: 'Password' })).toMatch(/never into password/);
+    expect(actionProblem('type', { ref: 1, kind: 'button', label: 'Go' })).toMatch(/only into text fields/);
+    expect(actionProblem('select', { ref: 1, kind: 'dropdown', label: 'Class' })).toMatch(/only on a menu/);
+    expect(actionProblem('select', { ref: 1, kind: 'menu', label: 'Class' })).toBeUndefined();
+    expect(actionProblem('click', { ref: 1, kind: 'calendar day', label: 'January 12' })).toBeUndefined();
+  });
+
   it('accepts only well-formed actions', () => {
     const allowed = ['browser_action'];
     expect(validateTool('browser_action', { action: 'click', element: 3 }, allowed)).toEqual({ name: 'browser_action', params: { action: 'click', element: 3 } });
     expect(validateTool('browser_action', { action: 'type', element: 2, text: 'tides', submit: true }, allowed).params).toEqual({ action: 'type', element: 2, text: 'tides', submit: 'yes' });
     expect(validateTool('browser_action', { action: 'scroll_down', element: 9 }, allowed).params).toEqual({ action: 'scroll_down' });
+    expect(validateTool('browser_action', { action: 'select', element: 4, text: 'SUV', submit: true }, allowed).params).toEqual({ action: 'select', element: 4, text: 'SUV' });
+    expect(validateTool('browser_action', { action: 'wait', text: 'Results' }, allowed).params).toEqual({ action: 'wait', text: 'Results' });
+    expect(validateTool('browser_action', { action: 'wait' }, allowed).params).toEqual({ action: 'wait' });
+    expect(() => validateTool('browser_action', { action: 'select', element: 4 }, allowed)).toThrow(/menu choice/);
+    expect(() => validateTool('browser_action', { action: 'select', text: 'SUV' }, allowed)).toThrow(/number of the control/);
     expect(() => validateTool('browser_action', { action: 'click' }, allowed)).toThrow(/number of the control/);
     expect(() => validateTool('browser_action', { action: 'type', element: 1 }, allowed)).toThrow(/text to type/);
     expect(() => validateTool('browser_action', { action: 'download' }, allowed)).toThrow(/needs an action/);
@@ -125,12 +157,14 @@ describe('acting on an open page', () => {
   });
 
   it('runs only moves around the page without approval', () => {
-    expect([...quietBrowserActions].sort()).toEqual(['back', 'close', 'scroll_down', 'scroll_up']);
+    expect([...quietBrowserActions].sort()).toEqual(['back', 'close', 'scroll_down', 'scroll_up', 'wait']);
   });
 
   it('titles each action plainly', () => {
     expect(browserStepTitle({ action: 'click', label: '[3] button "Search"' })).toBe('Clicked “Search”');
     expect(browserStepTitle({ action: 'type', label: '[1] search field "Search Wikipedia"' })).toBe('Typed in “Search Wikipedia”');
     expect(stepTitle({ name: 'browser_action', params: { action: 'back' } })).toBe('Went back a page');
+    expect(browserStepTitle({ action: 'select', text: 'Standard SUV', label: '[4] menu "Car class" = "Any class" options: "Any class"' })).toBe('Chose “Standard SUV” in “Car class”');
+    expect(browserStepTitle({ action: 'wait', text: 'View quote' })).toBe('Waited for “View quote”');
   });
 });
