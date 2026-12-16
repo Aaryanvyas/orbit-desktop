@@ -1,3 +1,4 @@
+import { partialReview } from './hunk-review';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal } from '../shared';
@@ -431,7 +432,9 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
     await applyChanges(scope, app.getPath('userData'), thread.id, step.id, step.changes);
     step.checkpoint = true;
     const names = step.changes.map(change => change.path).join(', ');
-    return (step.name === 'restore' ? 'Restored ' : 'Updated ') + names + '.';
+    const count = step.selectedHunks;
+    const note = count ? ' The owner approved ' + count.accepted + ' of ' + count.total + ' changes. Leave the others as they are.' : '';
+    return (step.name === 'restore' ? 'Restored ' : 'Updated ') + names + '.' + note;
   }
   return performRead(scope, step.name as ToolName, step.params);
 }
@@ -1049,9 +1052,10 @@ async function recoverChats() {
 }
 
 /** The one approval gate. The desktop window and a paired phone both answer through it; the first answer wins. */
-async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean) {
+async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean, selection?: unknown) {
   if (streams.has(thread.id)) throw new Error('Wait for the current response.');
   if (approved && step.risks?.length && !confirmRisk) throw new Error('Confirm the risky command before it runs.');
+  if (selection !== undefined) Object.assign(step, partialReview(thread, step, approved, selection));
   const now = Date.now();
   const limit = step.name === 'restore' ? undefined : approvalDeadline(thread.options?.budgetMinutes, step.budgetLeftMs, now);
   const budget = runBudget(limit, () => commands.get(thread.id)?.abort());
@@ -2089,11 +2093,11 @@ function handleIpc() {
     } finally { streams.delete(thread.id); }
     return thread;
   });
-  channel('decideTool', async (threadId, id, approved, feedback, confirmRisk) => {
+  channel('decideTool', async (threadId, id, approved, feedback, confirmRisk, selection) => {
     const thread = findThread(threadId);
     const step = thread.steps?.find(item => item.id === expectText(id, 128));
     if (!step || typeof approved !== 'boolean') throw new Error('Choose a pending operation.');
-    return decideTool(thread, step, approved, feedback === undefined ? '' : expectText(feedback, 2000, true), confirmRisk === true);
+    return decideTool(thread, step, approved, feedback === undefined ? '' : expectText(feedback, 2000, true), confirmRisk === true, selection);
   });
   channel('copy', text => clipboard.writeText(expectText(text, 1_000_000, true)), 'either');
   channel('proposeSave', async (value, format) => {

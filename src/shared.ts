@@ -56,6 +56,7 @@ export interface ToolStep {
   output?: string;
   changes?: WorkspaceChange[];
   checkpoint?: boolean;
+  selectedHunks?: { accepted: number; total: number };
   /** The user message whose reply produced this step. Rewind uses it to find later checkpoints. */
   turn?: string;
   /** An approval suspends the clock. Its answer spends the remaining time. */
@@ -417,7 +418,7 @@ export interface Orbit {
   skillProblem(): Promise<Reply<{ message: string; detail?: string } | undefined>>;
   files(id: string, deep?: boolean): Promise<Reply<{ path: string; kind: 'file' | 'folder' }[]>>;
   preview(id: string, path: string): Promise<Reply<string>>;
-  decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean): Promise<Reply<Thread>>;
+  decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean, selection?: import('./hunks').HunkSelection): Promise<Reply<Thread>>;
   approveReads(value: boolean): Promise<Reply<void>>;
   browsePages(value: boolean): Promise<Reply<void>>;
   /** Installed plugins, each checked against the digest pinned at install. */

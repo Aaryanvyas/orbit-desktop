@@ -48,6 +48,7 @@ import { ContextRing, StepStatus } from './utility-panels';
 import { WorkActivity, siteName, stepTitle } from './work-activity';
 import { canvasVersions, codeCanvases, latestCanvas, replyCanvas, type CanvasItem } from './canvas-content';
 import { ChangePreview } from './diff';
+import { useHunkReview } from './hunk-review';
 import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { vimKey, vimStart, type VimState } from './vim';
@@ -301,6 +302,8 @@ function App() {
   const visiblePending = Boolean(pendingAction && pendingAction === active);
   const mode = thread?.mode ?? 'chat';
   const approval = thread?.steps?.find(step => step.status === 'pending');
+  const review = useHunkReview(approval);
+  const previewChanges = review?.preview ?? approval?.changes;
   useLayoutEffect(() => {
     if (!approval || visiblePending || view !== 'thread' || opening || searchTarget || showJumpToLatest) return;
     const review = log.current?.querySelector<HTMLElement>('[aria-label="Review decision"]')?.closest('.approval');
@@ -1041,7 +1044,8 @@ function App() {
     setCommandOutput('');
     setRunningCommand(approved && step.name === 'run_command');
     setStreamText(''); setPending(thread.id); setStatus('');
-    const result = await window.orbit.decideTool(thread.id, step.id, approved, feedback, confirmRisk)
+    const result = await Promise.resolve(approved ? review?.selection?.(thread.id) : undefined)
+      .then(selection => window.orbit.decideTool(thread.id, step.id, approved, feedback, confirmRisk, selection))
       .catch(() => ({ ok: false as const, error: 'Orbit could not confirm the decision. Check the task before trying again.' }));
     if (result.ok) record(result.value); else setStatus(result.error);
     if (stream.current.frame) cancelAnimationFrame(stream.current.frame);
@@ -1559,9 +1563,10 @@ function App() {
               {approval && !visiblePending && <section className="approval review-card" aria-labelledby="review-operation-title">
                 <p className="review-step" role="status">Waiting for your approval</p>
                 <div className="section-label"><div><h2 id="review-operation-title">{approval.changes ? (approval.name === 'restore' ? 'Restore workspace files' : approval.name === 'edit_file' ? 'Edit a workspace file' : 'Write a workspace file') : approval.name === 'delegate' ? 'Ask ' + approval.params.agent : approval.name === 'browse_page' ? 'Open a web page' : approval.name === 'browser_action' ? (approval.params.action === 'type' ? 'Type on a web page' : approval.params.action === 'select' ? 'Choose on a web page' : 'Click on a web page') : approval.name === 'drive_app' ? (approval.params.preview !== 'no' ? 'Preview a step with Drive' : 'Control an app with Drive') : approval.name.startsWith('mcp__') ? 'Call an external tool' : approval.name === 'run_command' ? (approval.shell ? 'Run a PowerShell command' : 'Run a workspace inspection') : approval.name === 'read_file' ? 'Read a workspace file' : approval.name === 'search_files' ? 'Search the workspace' : 'List workspace files'}</h2><p>{approval.changes ? 'Review the proposed changes before approving' : approval.name === 'delegate' ? approval.params.provider + ' · ' + approval.params.model : approval.name === 'browse_page' ? siteName(approval.params.url) + ' · Opens in a private window with no saved sign-ins' : approval.name === 'browser_action' ? String(approval.params.site ?? 'The open page') + ' · This can send something to the site' : approval.name === 'drive_app' ? 'The window directly behind Orbit · Orbit minimizes while Drive works' : approval.name.startsWith('mcp__') ? approval.params.server + ' · ' + approval.params.tool : approval.name === 'run_command' ? (thread?.workspace ?? '') + (approval.shell ? ' · Runs in the sandbox' : '') : 'Read only'}</p></div></div>
-                {approval.changes ? <><ChangePreview changes={approval.changes}/><button className="secondary diff-button" onClick={() => { setFiles(undefined); setPreview(undefined); setCanvas(undefined); setDiffOpen(!diffOpen); }}>{diffOpen ? 'Close review panel' : 'Open review panel'}</button></> : approval.name === 'delegate' ? <pre className="command-console">{approval.params.task}</pre> : approval.name === 'browse_page' ? <p className="path-text">{approval.params.url}</p> : approval.name === 'browser_action' ? <><p className="path-text">{approval.params.label}</p>{(approval.params.action === 'type' || approval.params.action === 'select') && <pre className="command-console">{approval.params.text}</pre>}{approval.params.submit === 'yes' && <p className="muted">Then presses Enter.</p>}</> : approval.name === 'drive_app' ? <><pre className="command-console">{approval.params.goal}</pre><p className="muted">{approval.params.preview !== 'no' ? 'Plans one step without touching the app.' : 'Confirm each click or keystroke with F8 on the PC. Move the mouse to pause, or press Esc twice to stop.'}</p></> : approval.name.startsWith('mcp__') ? <pre className="command-console">{approval.params.arguments}</pre> : approval.name === 'run_command' ? <><pre className="command-console">{approval.params.command}</pre><RiskList risks={approval.risks}/></> : <p className="path-text">{approval.params.path ?? '.'}</p>}{approval.params.pattern && <p className="muted">{approval.params.pattern}</p>}
+                {previewChanges ? <>{review?.choices}{previewChanges.length ? <ChangePreview changes={previewChanges}/> : <p role="status">Choose at least one change or reject the proposal.</p>}<button className="secondary diff-button" onClick={() => { setFiles(undefined); setPreview(undefined); setCanvas(undefined); setDiffOpen(!diffOpen); }}>{diffOpen ? 'Close review panel' : 'Open review panel'}</button></> : approval.name === 'delegate' ? <pre className="command-console">{approval.params.task}</pre> : approval.name === 'browse_page' ? <p className="path-text">{approval.params.url}</p> : approval.name === 'browser_action' ? <><p className="path-text">{approval.params.label}</p>{(approval.params.action === 'type' || approval.params.action === 'select') && <pre className="command-console">{approval.params.text}</pre>}{approval.params.submit === 'yes' && <p className="muted">Then presses Enter.</p>}</> : approval.name === 'drive_app' ? <><pre className="command-console">{approval.params.goal}</pre><p className="muted">{approval.params.preview !== 'no' ? 'Plans one step without touching the app.' : 'Confirm each click or keystroke with F8 on the PC. Move the mouse to pause, or press Esc twice to stop.'}</p></> : approval.name.startsWith('mcp__') ? <pre className="command-console">{approval.params.arguments}</pre> : approval.name === 'run_command' ? <><pre className="command-console">{approval.params.command}</pre><RiskList risks={approval.risks}/></> : <p className="path-text">{approval.params.path ?? '.'}</p>}{approval.params.pattern && <p className="muted">{approval.params.pattern}</p>}
                 <Suspense fallback={<p className="muted" role="status">Opening review controls…</p>}>
                   <ApprovalActions key={approval.id} feedback={feedback} setFeedback={setFeedback}
+                    approvalLabel={review?.label} noSelection={previewChanges?.length === 0}
                     confirming={riskConfirm?.threadId === thread?.id && riskConfirm?.stepId === approval.id}
                     setConfirming={show => setRiskConfirm(show && thread ? { threadId: thread.id, stepId: approval.id } : undefined)}
                     requiresConfirmation={Boolean(approval.risks?.length)}
@@ -1660,7 +1665,7 @@ function App() {
               else canvasDrafts.current.set(key, source);
             }}
             resize={resizeCanvas} storeWidth={rememberCanvasWidth}/></Suspense>}
-          {diffOpen && approval?.changes && <aside className="side-panel diff-panel" aria-label="Change review"><div className="panel-heading"><h2>Review changes</h2><button className="icon-plain" aria-label="Close review panel" title="Close review panel" onClick={() => setDiffOpen(false)}><Icon name="close" size={16}/></button></div><div className="scroll"><ChangePreview changes={approval.changes}/></div></aside>}
+          {diffOpen && previewChanges && <aside className="side-panel diff-panel" aria-label="Change review"><div className="panel-heading"><h2>Review changes</h2><button className="icon-plain" aria-label="Close review panel" title="Close review panel" onClick={() => setDiffOpen(false)}><Icon name="close" size={16}/></button></div><div className="scroll">{previewChanges.length ? <ChangePreview changes={previewChanges}/> : <p role="status">No changes selected.</p>}</div></aside>}
         </>}
       </main>
     </div>
