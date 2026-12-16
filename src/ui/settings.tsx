@@ -8,6 +8,7 @@ import { Icon } from './visuals';
 import { quickConflict, quickDefault, quickKeys, type QuickOptions } from '../quick-ask';
 import { connectionTestMessage, connectionTestSuccess, shortcutMessage } from '../friendly-error';
 import { voiceHint } from './voice-input';
+import { DriveSettings } from './drive-settings';
 import { codeFonts, codeSizes, fontNameLimit, interfaceFonts, sanitizeFontName, type FontPrefs } from '../preferences';
 
 const otherFont = '\u0000other';
@@ -177,6 +178,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         </form>
         <button className="secondary setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
+      <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}/>
       <section className="setting-card">
         <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2>Workspace approvals</h2><p>Orbit asks before edits and commands unless you allow a tool in Task controls.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {

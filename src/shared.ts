@@ -306,6 +306,9 @@ export interface StreamEvent {
 }
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 export interface Orbit {
+  driveEnable(enabled: boolean): Promise<Reply<void>>;
+  driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
+  driveStop(): Promise<Reply<void>>;
   showHistoryFile(): Promise<Reply<void>>;
   quickPreferences(options: QuickOptions): Promise<Reply<{ options: QuickOptions; notice?: string }>>;
   quickInfo(): Promise<Reply<QuickInfo>>;

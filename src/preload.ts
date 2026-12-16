@@ -3,6 +3,9 @@ import { contextBridge, ipcRenderer } from 'electron';
 import type { Orbit, StreamEvent, Thread } from './shared';
 
 const orbit: Orbit = {
+  driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
+  driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
+  driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
   showHistoryFile: () => ipcRenderer.invoke('orbit:showHistoryFile'),
   quickPreferences: options => ipcRenderer.invoke('orbit:quickPreferences', options),
   quickInfo: () => ipcRenderer.invoke('orbit:quickInfo'),
