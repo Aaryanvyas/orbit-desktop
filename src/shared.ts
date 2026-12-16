@@ -460,7 +460,8 @@ export interface Orbit {
   skillProblem(): Promise<Reply<{ message: string; detail?: string } | undefined>>;
   files(id: string, deep?: boolean): Promise<Reply<{ path: string; kind: 'file' | 'folder' }[]>>;
   preview(id: string, path: string): Promise<Reply<string>>;
-  decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean, selection?: import('./hunks').HunkSelection): Promise<Reply<Thread>>;
+  decideTool(thread: string, id: string, approved: boolean, feedback?: string, confirmRisk?: boolean, selection?: import('./hunks').HunkSelection, pageReceipt?: string): Promise<Reply<Thread>>;
+  previewBrowser(thread: string, id: string): Promise<Reply<{ receipt: string; image: string; host: string; model: string; expiresAt: number }>>;
   approveReads(value: boolean): Promise<Reply<void>>;
   browsePages(value: boolean): Promise<Reply<void>>;
   /** Installed plugins, each checked against the digest pinned at install. */

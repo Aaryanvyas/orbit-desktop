@@ -20,7 +20,7 @@ export interface PageControl { ref: number; kind: string; label: string; value?:
 export interface PageTab { number: number; title: string; url: string; current: boolean }
 export interface PageRead { url: string; title: string; text: string; links: { text: string; url: string }[]; controls?: PageControl[]; tabs?: PageTab[] }
 
-export const browserActions = ['click', 'type', 'select', 'wait', 'scroll_down', 'scroll_up', 'back', 'switch_tab', 'close'] as const;
+export const browserActions = ['click', 'type', 'select', 'screenshot', 'wait', 'scroll_down', 'scroll_up', 'back', 'switch_tab', 'close'] as const;
 export type BrowserAction = typeof browserActions[number];
 /** Actions that only move around the page Orbit already opened. They change nothing on the site, so they need no approval. */
 export const quietBrowserActions: readonly BrowserAction[] = ['wait', 'scroll_down', 'scroll_up', 'back', 'switch_tab', 'close'];

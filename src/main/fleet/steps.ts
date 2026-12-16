@@ -191,6 +191,7 @@ async function browseStep(task: FleetTask, browser: FleetBrowser, name: 'browse_
       params: page, requestedAt: Date.now() } };
   }
   const action = String(params.action) as BrowserAction;
+  if (action === 'screenshot') return { toolResult: 'Screenshots require a local Act task and a separate preview on the PC.' };
   const open = browser.page(browserOwner(task));
   if (!open) return { toolResult: 'No page is open in this task. Open one with browse_page first.' };
   let step: Record<string, string | number> = { ...params, site: siteOf(open.url()) };

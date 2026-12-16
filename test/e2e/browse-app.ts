@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { app } from 'electron';
+import { app, nativeImage } from 'electron';
 import { pageForModel, type BrowserAction, type PageRead } from '../../src/main/browse';
 import { actOnPage, browseTestHooks, closeAllPages, closePages, controlKey, openPage, openedPage } from '../../src/main/browse-window';
 import type { FleetTask } from '../../src/fleet-types';
@@ -19,6 +19,13 @@ async function serve(request: Request) {
   const url = new URL(request.url);
   if (url.host !== site) return new Response('Not here', { status: 404 });
   if (url.pathname === '/') return new Response(await readFile(join(folder, 'index.html')), { headers: { 'content-type': 'text/html' } });
+  if (url.pathname === '/chart') {
+    const chart = '<!doctype html><body style="background:#75481a"><h1>Quarterly usage</h1>'
+      + '<img alt="Chart" src="/graphic.svg" onload="document.title = &quot;Loaded chart&quot;">';
+    return new Response(chart, { headers: { 'content-type': 'text/html' } });
+  }
+  if (url.pathname === '/graphic.svg') return new Response('<svg xmlns="http://www.w3.org/2000/svg" width="400" height="200"><rect width="400" height="200" fill="red"/></svg>',
+    { headers: { 'content-type': 'image/svg+xml' } });
   if (url.pathname === '/api/places') {
     await wait(1500); // Longer than the settle time, so only waiting for the request finds the list.
     const all = ['Phoenix Sky Harbor Airport (PHX)', 'Phoenix Downtown', 'Phoenix North', 'Tucson Airport (TUS)'];
@@ -73,7 +80,20 @@ async function run() {
   // Guards still hold with the test site in place.
   await assert.rejects(openPage(owner, 'http://localhost:9/'), /this computer or your local network/);
 
+  const chart = await openPage(owner, 'https://' + site + '/chart');
+  assert.equal(chart.title, 'Loaded chart');
+  const tab = openedPage(owner)!;
+  const view = tab.revision();
+  const image = nativeImage.createFromBuffer(await tab.capture(view));
+  console.log('Browser viewport:', image.getSize());
+  assert.ok(image.getSize().width >= 1000, 'Capture a readable viewport');
+  assert.ok(image.getSize().height >= 700);
+  const pixel = image.crop({ x: 145, y: 170, width: 1, height: 1 }).toBitmap();
+  assert.ok(pixel[2] > 240 && pixel[1] < 10, 'Capture includes the actual red chart, not a blank background');
+  await assert.rejects(actOnPage(owner, 'screenshot', undefined, '', false, undefined), /on the PC/);
   const page: PageRead = await openPage(owner, 'https://' + site + '/');
+  await assert.rejects(tab.capture(view), /page changed/);
+  await assert.rejects(tab.capture(tab.revision()), /private field/);
   reading = pageForModel(page);
   assert.match(reading, /\[\d+\] combo box "Pick-up location"/);
   assert.match(reading, /date field "Pick-up date" \(type as YYYY-MM-DD\)/);

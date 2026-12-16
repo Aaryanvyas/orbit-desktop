@@ -15,7 +15,8 @@ import { continuationFor, continuationLimit, continuityOptions, instructionFor, 
 import { defaultContinuity, maxQueued, recommendedOllamaModel } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
-import { browseTool, browserActionTool, delegateTool, driveTool } from './tools';
+import { browseTool, pageActions, delegateTool, driveTool } from './tools';
+import { acceptsFrame, describeBrowserFrame } from './browser-vision';
 import { actionProblem, browseNote, checkBrowseUrl, controlActions, controlLine, pageForModel, quietBrowserActions, siteOf, type BrowserAction } from './browse';
 import { actOnPage, closeAllPages, closePages, controlKey, openPage, openedPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
@@ -222,6 +223,7 @@ function replyBusy(thread: Thread) {
     (!!thread.resume && thread.messages.at(-1)?.status === 'streaming');
 }
 function stopTask(id: string) {
+  closePages(id);
   const thread = state.threads.find(item => item.id === id);
   if (thread?.resume) {
     const tail = thread.messages.at(-1);
@@ -383,7 +385,19 @@ function appendToolResult(thread: Thread, step: ToolStep, result: string) {
     text: step.callId ? step.output : 'Orbit tool result (' + step.name + '):\n' + step.output, toolId: step.callId });
 }
 
-async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeof runBudget>) {
+function browserReview(thread: Thread, step: ToolStep) {
+  const page = openedPage(thread.id);
+  const selected = state.connections.find(item => item.id === thread.connectionId);
+  const connection = selected && selectedModel(thread, { ...selected, model: thread.model ?? selected.model });
+  if (!state.browsePages || !state.threads.includes(thread) || thread.mode !== 'act' || !thread.steps?.includes(step) ||
+      step.name !== 'browser_action' || step.params.action !== 'screenshot' ||
+      permissionFor(thread.options, 'browse_page') === 'deny' || permissionFor(thread.options, 'browser_action') === 'deny' ||
+      !connection || !acceptsFrame(connection) || !page || !page.revision() || page.revision() !== step.params.view ||
+      siteOf(page.url()) !== step.params.site) throw new Error('This page or task changed. Request a new screenshot.');
+  return { page, connection };
+}
+
+async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeof runBudget>, pageReceipt?: unknown) {
   if (step.name === 'delegate') {
     const { agent, connection, task } = consumeDelegation(step);
     const signal = commands.get(thread.id)?.signal;
@@ -402,6 +416,19 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
   if (step.name === 'browser_action') {
     if (thread.mode !== 'act' || !state.browsePages) throw new Error('Web pages are turned off in Settings.');
     run.throwIfAborted();
+    if (step.params.action === 'screenshot') {
+      const signal = commands.get(thread.id)?.signal;
+      if (!signal || !pageReceipt) throw new Error('Review the screenshot on the PC first.');
+      const { connection } = browserReview(thread, step);
+      const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+      run.throwIfAborted();
+      signal.throwIfAborted();
+      const current = browserReview(thread, step);
+      if (current.connection.id !== connection.id || providerBinding(current.connection) !== providerBinding(connection))
+        throw new Error('The connection changed. Request a new screenshot.');
+      const png = current.page.preview.take(step.id, current.page.revision(), current.connection, pageReceipt);
+      return describeBrowserFrame(current.connection, key, png, signal);
+    }
     const element = typeof step.params.element === 'number' ? step.params.element : undefined;
     const page = await actOnPage(thread.id, String(step.params.action) as BrowserAction, element, String(step.params.text ?? ''),
       step.params.submit === 'yes', typeof step.params.key === 'string' ? step.params.key : undefined, commands.get(thread.id)?.signal,
@@ -475,10 +502,11 @@ async function performTool(thread: Thread, step: ToolStep, run: ReturnType<typeo
   return performRead(scope, step.name as ToolName, step.params);
 }
 
-async function completeTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, run: ReturnType<typeof runBudget>) {
+async function completeTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, run: ReturnType<typeof runBudget>, pageReceipt?: unknown) {
   if (step.status !== 'pending') throw new Error('This approval is no longer pending.');
   step.status = approved ? 'running' : 'rejected';
   if (!approved) {
+    if (step.name === 'browser_action' && step.params.action === 'screenshot') openedPage(thread.id)?.preview.clear();
     appendToolResult(thread, step, 'The owner rejected this step. Do not request the same step again. Try another approach or ask the owner how to continue.' + (feedback ? ' Feedback: ' + feedback : ''));
     await persist();
     return;
@@ -497,7 +525,7 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
     }
     commands.get(thread.id)?.signal.throwIfAborted();
     run.throwIfAborted();
-    const output = await performTool(thread, step, run);
+    const output = await performTool(thread, step, run, pageReceipt);
     step.status = step.commandState === 'stopped' ? 'interrupted' :
       step.commandState === 'failed' || step.commandState === 'timed-out' ? 'failed' : 'approved';
     appendToolResult(thread, step, output);
@@ -665,7 +693,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
     const browsing = thread.mode === 'act' && Boolean(runtime.data.browsePages) && permissionFor(thread.options, 'browse_page') !== 'deny';
     const extraTools = [...externalTools.map(tool => ({ name: tool.name, description: tool.description, parameters: tool.inputSchema })),
       ...(subAgents.length ? [delegateTool(subAgents, subAgentReads(thread, connection).length > 0)] : []), ...(skills.length ? [skillTool(skills)] : []),
-      ...(browsing ? [browseTool, browserActionTool] : []),
+      ...(browsing ? [browseTool, pageActions(acceptsFrame(connection))] : []),
       // Drive for tasks is opt-in in Settings and only on Windows. Each request waits for the owner.
       ...(thread.mode === 'act' && runtime.data.driveTasks && process.platform === 'win32' && permissionFor(thread.options, 'drive_app') !== 'deny' ? [driveTool] : [])];
     const allowed = [...toolNames(thread.mode, milestone), ...extraTools.map(tool => tool.name)];
@@ -731,7 +759,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         const instruction = comparison ? undefined : instructionFor(thread.mode);
         const externalNote = externalTools.length && !comparison ? externalToolNote(externalTools) : undefined;
         const system = [await runtime.prompt(thread), thread.options?.output && 'Use a ' + thread.options.output + ' writing style.', instruction, externalNote, subAgents.length && !comparison ? subAgentNote(subAgents, subAgentReads(thread, connection).length > 0) : undefined, skills.length && !comparison ? skillNote(skills) : undefined,
-          browsing && !comparison ? browseNote : undefined]
+          browsing && !comparison ? browseNote + (acceptsFrame(connection) ? ' Use browser_action screenshot only for needed visual details. The owner must preview and share it.' : '') : undefined]
           .filter(Boolean).join('\n\n');
         const stopAt = comparison ? thread.messages.findIndex(message => message.id === comparison.originalId) : -1;
         const turns = trimmedTurns(contextTurns(thread.messages.slice(0, stopAt), activeSummary(thread.messages, thread.summary)));
@@ -928,7 +956,11 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           const action = String(step.params.action) as BrowserAction;
           const page = openedPage(thread.id);
           let problem = page ? '' : 'No page is open in this task. Open one with browse_page first.';
-          if (page && controlActions.includes(action)) {
+          if (page && action === 'screenshot') {
+            if (!acceptsFrame(connection) || !page.revision() || !page.url().startsWith('https:'))
+              problem = 'A screenshot requires an open secure page and a model that reads images.';
+            else step.params = { action, site: siteOf(page.url()), view: page.revision() };
+          } else if (page && controlActions.includes(action)) {
             // The card names the exact control, and the step only runs on that same control.
             const control = page.control(Number(step.params.element));
             if (!control) problem = 'There is no control ' + step.params.element + ' in the latest reading. Read the page again.';
@@ -1093,7 +1125,7 @@ async function recoverChats() {
 }
 
 /** The one approval gate. The desktop window and a paired phone both answer through it; the first answer wins. */
-async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean, selection?: unknown) {
+async function decideTool(thread: Thread, step: ToolStep, approved: boolean, feedback: string, confirmRisk: boolean, selection?: unknown, pageReceipt?: unknown) {
   if (streams.has(thread.id)) throw new Error('Wait for the current response.');
   if (approved && step.risks?.length && !confirmRisk) throw new Error('Confirm the risky command before it runs.');
   if (selection !== undefined) Object.assign(step, partialReview(thread, step, approved, selection));
@@ -1102,7 +1134,7 @@ async function decideTool(thread: Thread, step: ToolStep, approved: boolean, fee
   const budget = runBudget(limit, () => commands.get(thread.id)?.abort());
   const connection = state.connections.find(item => item.id === thread.connectionId);
   try {
-    await completeTool(thread, step, approved, feedback, budget);
+    await completeTool(thread, step, approved, feedback, budget, pageReceipt);
   } finally { budget.dispose(); }
   if (budget.elapsed()) {
     pauseForBudget(thread, connection && selectedModel(thread, connection));
@@ -1973,6 +2005,7 @@ function handleIpc() {
   channel('browsePages', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     state.browsePages = value;
+    if (!value) closeAllPages();
     await persist();
   });
   channel('startAct', id => startAct(findThread(id)));
@@ -2175,11 +2208,23 @@ function handleIpc() {
     } finally { streams.delete(thread.id); }
     return thread;
   });
-  channel('decideTool', async (threadId, id, approved, feedback, confirmRisk, selection) => {
+  channel('previewBrowser', async (threadId, id) => {
+    const thread = findThread(threadId);
+    const step = thread.steps?.find(item => item.id === id);
+    if (!window?.isFocused() || !step || step.status !== 'pending') throw new Error('Open the pending review on the PC.');
+    const { page } = browserReview(thread, step);
+    const png = await page.capture(String(step.params.view));
+    const current = browserReview(thread, step);
+    if (step.status !== 'pending' || current.page !== page) throw new Error('This review is no longer available.');
+    return page.preview.stage(step.id, page.revision(), current.connection, png);
+  });
+  channel('decideTool', async (threadId, id, approved, feedback, confirmRisk, selection, pageReceipt) => {
     const thread = findThread(threadId);
     const step = thread.steps?.find(item => item.id === expectText(id, 128));
     if (!step || typeof approved !== 'boolean') throw new Error('Choose a pending operation.');
-    return decideTool(thread, step, approved, feedback === undefined ? '' : expectText(feedback, 2000, true), confirmRisk === true, selection);
+    if (approved && step.name === 'browser_action' && step.params.action === 'screenshot' && (!window?.isFocused() || !pageReceipt))
+      throw new Error('Review the screenshot on the PC first.');
+    return decideTool(thread, step, approved, feedback === undefined ? '' : expectText(feedback, 2000, true), confirmRisk === true, selection, pageReceipt);
   });
   channel('copy', text => clipboard.writeText(expectText(text, 1_000_000, true)), 'either');
   channel('proposeSave', async (value, format) => {

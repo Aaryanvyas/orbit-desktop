@@ -99,6 +99,16 @@ describe('fleet tasks on web pages', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('never grants screenshots through a Fleet page or approval', async () => {
+    const { browser, calls } = fakeBrowser();
+    const task = taskFor('allow');
+    await browser.open('fleet:' + task.id, 'https://rentals.example/', undefined, false);
+    const shot = await step(task, 'browser_action', { action: 'screenshot' }, browser);
+    expect(shot.approval).toBeUndefined();
+    expect(shot.toolResult).toMatch(/separate preview/);
+    expect(calls).toHaveLength(1);
+  });
+
   it('opens allowed pages, moves between tabs and closes the browser on finish', async () => {
     const { browser, calls } = fakeBrowser();
     const task = taskFor('allow');

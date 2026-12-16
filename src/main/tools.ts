@@ -57,19 +57,23 @@ export const browseTool: ExtraTool = {
 };
 
 /** Acts on the page browse_page opened. Offered with browse_page. */
-export const browserActionTool: ExtraTool = {
-  name: 'browser_action',
-  description: 'Act on the web page this task opened with browse_page, then read it again. Use a control number from the latest reading. '
-    + 'click presses a link, button, checkbox, radio button, option, calendar day or tab. type replaces the text in a field; set submit to press Enter afterwards. '
-    + 'Type dates into date fields as YYYY-MM-DD. select chooses a menu option by its text. wait waits up to 10 seconds for the given text to appear, or 3 seconds without text. '
-    + 'scroll_down, scroll_up and back move around. switch_tab with tab shows another open tab; close closes the current tab. '
-    + 'Clicks, typing and choices need the owner\'s approval unless allowed.',
-  parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
-    action: { type: 'string', enum: [...browserActions] },
-    element: { type: 'number', minimum: 1, maximum: 200 }, text: { type: 'string', maxLength: 2000 }, submit: { type: 'boolean' },
-    tab: { type: 'number', minimum: 1, maximum: browseLimits.tabs },
-  } },
-};
+export const browserActionTool = pageActions(false);
+export function pageActions(vision: boolean): ExtraTool {
+  return {
+    name: 'browser_action',
+    description: 'Act on the web page this task opened with browse_page, then read it again. Use a control number from the latest reading. '
+      + 'click presses a link, button, checkbox, radio button, option, calendar day or tab. type replaces the text in a field; set submit to press Enter afterwards. '
+      + 'Type dates into date fields as YYYY-MM-DD. select chooses a menu option by its text. wait waits up to 10 seconds for the given text to appear, or 3 seconds without text. '
+      + 'scroll_down, scroll_up and back move around. switch_tab with tab shows another open tab; close closes the current tab. '
+      + 'Clicks, typing and choices always need approval.'
+      + (vision ? ' For a visual layout, screenshot asks the owner to review one picture of the active tab.' : ''),
+    parameters: { type: 'object', additionalProperties: false, required: ['action'], properties: {
+      action: { type: 'string', enum: browserActions.filter(action => vision || action !== 'screenshot') },
+      element: { type: 'number', minimum: 1, maximum: 200 }, text: { type: 'string', maxLength: 2000 }, submit: { type: 'boolean' },
+      tab: { type: 'number', minimum: 1, maximum: browseLimits.tabs },
+    } },
+  };
+}
 
 /** Controls the app behind Orbit with Drive. Offered in Act on Windows when the owner turned on Drive for tasks. */
 export const driveTool: ExtraTool = {
@@ -136,6 +140,7 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
     if (typeof action !== 'string' || !(browserActions as readonly string[]).includes(action) || Object.keys(args).some(key => !['action', 'element', 'text', 'submit', 'tab'].includes(key))) {
       throw new Error('The browser_action tool needs an action: ' + browserActions.slice(0, -1).join(', ') + ' or close.');
     }
+    if (action === 'screenshot' && Object.keys(args).length !== 1) throw new Error('A screenshot takes no extra arguments.');
     const needsElement = (controlActions as readonly string[]).includes(action);
     if (needsElement && (typeof args.element !== 'number' || !Number.isSafeInteger(args.element) || args.element < 1 || args.element > 200)) {
       throw new Error('Give the number of the control to ' + action + ', from the latest reading of the page.');
@@ -224,7 +229,7 @@ export function agentInstructions(mode: Mode, instructions: string, level: numbe
 
 /** True when the owner rejected this same request, with the same parameters, since their last message. */
 export function repeatsRejected(steps: readonly ToolStep[] | undefined, call: Pick<ToolStep, 'name' | 'params' | 'turn'>) {
-  const key = (params: ToolStep['params']) => JSON.stringify(Object.entries(params ?? {}).sort(([a], [b]) => a.localeCompare(b)));
+  const key = (params: ToolStep['params']) => call.name === 'browser_action' && params.action === 'screenshot' ? 'screenshot' : JSON.stringify(Object.entries(params ?? {}).sort(([a], [b]) => a.localeCompare(b)));
   const wanted = key(call.params);
   return (steps ?? []).some(step => step.status === 'rejected' && step.turn === call.turn && step.name === call.name && key(step.params) === wanted);
 }

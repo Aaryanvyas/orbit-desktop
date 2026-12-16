@@ -475,6 +475,15 @@ Task requests preview by default. For live input, confirm task clicks and keyboa
 on the PC. Drive checks both the program and the app lists after planning, and honors Stop up to
 the input handoff. The direct Settings shortcut still handles a simple named control.
 
+### Browser screenshots
+
+With web pages on, ask a desktop Act task to describe a chart on a public HTTPS page.
+Use **Preview on this PC**, check the destination and **Share once**. The isolated description
+request has no tools, search or prior conversation. Only text goes back into the task.
+The image expires after 90 seconds and never enters saved uploads. A changed page, connection
+or Stop invalidates sharing. Verify the chart preview and refreshed approval on a Windows PC
+with a disposable page and a vision model. The Electron check uses an in-memory chart, not a live site.
+
 ### Browser and command review
 
 Allowing page opens does not authorize input. Chat and Fleet require a separate review of each
