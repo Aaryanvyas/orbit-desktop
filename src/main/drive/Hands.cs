@@ -173,6 +173,11 @@ internal static partial class Drive {
             && !e.Current.IsOffscreen && String.Join(",", e.GetRuntimeId()) == t.identity);
         Require(e.Current.ControlType.ProgrammaticName == t.type && Label(e.Current.Name) == t.label);
         if (focus) Require(Editor(t));
+        else {
+            var bounds = e.Current.BoundingRectangle;
+            Require(!bounds.IsEmpty && (int)bounds.X == t.x && (int)bounds.Y == t.y
+                && (int)bounds.Width == t.width && (int)bounds.Height == t.height);
+        }
     }
     static void Inject(Target t, bool focus, params Input[] events) {
         Require(!paused);
@@ -187,13 +192,26 @@ internal static partial class Drive {
         up.keyFlags |= 2;
         Inject(t, true, down, up);
     }
+    // Choose the center of the exact integer bin for this physical pixel.
+    // Reject gaps, unsupported ranges and points that would not round-trip.
+    static int Normalize(int pixel, int origin, int span) {
+        long offset = (long)pixel - origin;
+        Require(span > 0 && span <= 65536 && offset >= 0 && offset < span);
+        long first = (offset * 65536 + span - 1) / span;
+        long last = ((offset + 1) * 65536 + span - 1) / span - 1;
+        long value = (first + last) / 2;
+        Require(value >= 0 && value <= 65535 && value * span / 65536 == offset);
+        return (int)value;
+    }
+    static Input PointerMove(Point p, Rectangle desktop, Rectangle[] displays) {
+        Require(desktop.Contains(p) && OnDisplay(p, displays));
+        return new Input { mouseFlags = 0xC001, mouseTag = Tag,
+            x = Normalize(p.X, desktop.Left, desktop.Width),
+            y = Normalize(p.Y, desktop.Top, desktop.Height) };
+    }
     static void Pointer(Target t, int ticks) {
-        var desktop = SystemInformation.VirtualScreen;
         var p = t.Center;
-        Require(desktop.Contains(p) && Screen.FromHandle(window).Bounds.Contains(p));
-        var move = new Input { mouseFlags = 0xC001, mouseTag = Tag,
-            x = (int)(((long)(p.X - desktop.Left) * 65536 + 32768) / desktop.Width),
-            y = (int)(((long)(p.Y - desktop.Top) * 65536 + 32768) / desktop.Height) };
+        var move = PointerMove(p, SystemInformation.VirtualScreen, layout);
         Inject(t, false, move);
         Point now;
         Require(GetCursorPos(out now) && now == p && Fingerprint(Inspect()) == snapshot);

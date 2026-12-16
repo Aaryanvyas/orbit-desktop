@@ -1,0 +1,63 @@
+import { beforeEach, expect, it, vi } from 'vitest';
+import type { DriveView } from '../src/drive-types';
+import { DriveCompanion } from '../src/main/drive/companion';
+import { DriveSession } from '../src/main/drive/session';
+
+const fake = vi.hoisted(() => ({
+  dip: vi.fn(), hover: vi.fn(), send: vi.fn(), place: vi.fn(), active: false,
+  area: { x: 0, y: 0, width: 1600, height: 900 },
+}));
+vi.mock('electron', () => ({
+  screen: { getPrimaryDisplay: () => ({ workArea: fake.area }), screenToDipPoint: fake.dip },
+  BrowserWindow: class {
+    setAlwaysOnTop = vi.fn();
+    setContentProtection = vi.fn();
+    setIgnoreMouseEvents = fake.hover;
+    setBounds = fake.place;
+    getBounds = () => ({ ...fake.place.mock.calls.at(-1)![0] });
+    isVisible = () => fake.active;
+    isDestroyed = () => false;
+    showInactive = () => { fake.active = true; };
+    loadURL = async () => {};
+    on = vi.fn();
+    destroy = vi.fn();
+    webContents = { send: fake.send, on: vi.fn(), setWindowOpenHandler: vi.fn() };
+  },
+}));
+
+beforeEach(() => { vi.clearAllMocks(); fake.active = false; });
+
+it.each([1.25, 1.5, 2])('only moves the companion away from the intended target at %sx', async scale => {
+  const companion = new DriveCompanion('app://test', () => ({ theme: 'dark' }));
+  const view: DriveView = { state: 'confirm', preview: false, app: 'Calculator', steps: [], next: 'Plus', message: '' };
+  fake.dip.mockImplementation(({ x, y }) => ({ x: x / scale, y: y / scale }));
+  companion.update(view);
+  await Promise.resolve();
+  expect(fake.place).toHaveBeenLastCalledWith(expect.objectContaining({ x: 1244, y: 674 }));
+  companion.hover(true);
+  companion.update(view, { x: -400 * scale, y: 720 * scale });
+  expect(fake.place).toHaveBeenLastCalledWith(expect.objectContaining({ x: 1244, y: 674 }));
+  companion.update(view, { x: 1400 * scale, y: 720 * scale });
+  await Promise.resolve();
+  expect(fake.hover).toHaveBeenLastCalledWith(true, { forward: true });
+  expect(fake.place).toHaveBeenLastCalledWith(expect.objectContaining({ x: 16, y: 16 }));
+  expect(fake.send).toHaveBeenLastCalledWith('orbit:driveView', view, { theme: 'dark' });
+  companion.update({ ...view, state: 'finished' });
+  companion.hover(true);
+  expect(fake.hover).toHaveBeenLastCalledWith(true, { forward: true });
+  companion.close();
+});
+
+it('uses the physical center only for overlay placement and executes by control number', async () => {
+  const port = { close: vi.fn(), pause: vi.fn(), resume: vi.fn(), point: vi.fn(), execute: vi.fn(),
+    read: vi.fn().mockResolvedValue({ app: 'Calculator', exe: 'CalculatorApp.exe', controls: [
+      { id: 1, kind: 'button', label: 'Plus', x: -1523, y: -251, width: 81, height: 41, focused: false },
+    ] }) };
+  const next = vi.fn().mockResolvedValueOnce({ op: 'click', id: 1 }).mockResolvedValueOnce({ op: 'done' });
+  const watch = vi.fn();
+  const drive = new DriveSession(() => port, next, undefined, watch);
+  const local = { kind: 'ollama' as const, id: 'test', name: 'Test', model: 'fixture', url: '' };
+  await drive.runForTask({ mode: 'drive', goal: 'Click Plus', vision: false }, local, vi.fn(), vi.fn());
+  expect(watch).toHaveBeenCalledWith(expect.objectContaining({ state: 'confirm' }), { x: -1483, y: -231 });
+  expect(port.execute).toHaveBeenCalledWith({ op: 'click', id: 1 }, true);
+});

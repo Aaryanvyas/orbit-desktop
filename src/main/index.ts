@@ -138,7 +138,7 @@ let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
 const companion = new DriveCompanion(origin, () => ({ theme: state.theme, accent: state.accent }));
-const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), view => companion.update(view));
+const drive = new DriveSession(undefined, undefined, () => driveApps(state.driveApps), (view, avoid) => companion.update(view, avoid));
 const talk = new PushToTalk();
 function disableDrive() {
   talk.discard();
