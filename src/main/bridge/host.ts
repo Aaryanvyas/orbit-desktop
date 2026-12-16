@@ -5,12 +5,15 @@ import { createTwoFilesPatch, formatPatch } from 'diff';
 import { currentPlan, type StreamEvent, type Thread, type ToolStep, type WorkspaceChange } from '../../shared';
 import { fleetQuestionLimit, ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
+import type { SharedFleetStart } from './protocol';
+import type { FleetFolderGrant } from '../fleet/service';
 
 /** The parts of the app the phone host needs. index.ts supplies them; tests supply fakes. */
-/** What the phone may do with the desktop fleet. Text-only tasks, no keys, no folders. */
+/** A separate shared-folder start takes a live PC grant, never a path from the phone. */
 export interface FleetBridge {
   tasks(): FleetTask[];
   start(input: FleetStartInput): Promise<FleetTask>;
+  startShared?(input: SharedFleetStart, grant: FleetFolderGrant): Promise<FleetTask>;
   control(id: string, action: FleetAction): void;
   /** Adds the owner's guidance; the task reads it on its next turn. Throws a plain message when it can't. */
   steer(id: string, text: string): void;
@@ -226,6 +229,17 @@ export class PhoneHost implements DeskHost {
   fleetTasks(): FleetTaskView[] { return this.sharedFleetTasks().slice(0, 50).map(fleetView); }
 
   async startFleet(input: FleetStartInput): Promise<FleetTaskView> { return fleetView(await this.fleet().start(input)); }
+
+  async startSharedFleet(input: SharedFleetStart, grant: FleetFolderGrant): Promise<FleetTaskView> {
+    const fleet = this.fleet();
+    if (!fleet.startShared) throw new ProtocolError('unsupported', 'Update Orbit on the PC to start a task in this folder.');
+    if (!this.deps.allows(grant.path) || !grant.current()) throw new ProtocolError('denied', 'This folder is no longer shared.');
+    try {
+      return fleetView(await fleet.startShared(input, grant));
+    } catch {
+      throw new ProtocolError('denied', 'Check the folder and task settings on the PC before starting again.');
+    }
+  }
 
   controlFleet(id: string, action: FleetAction) {
     if (!this.sharedFleetTasks().some(task => task.id === id)) throw new ProtocolError('not-found', 'This task is not shared.');

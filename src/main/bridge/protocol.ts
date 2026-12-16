@@ -1,3 +1,5 @@
+import { fleetLimits } from '../../fleet-types';
+
 /** Orbit Desk phone protocol, version 1. See docs/PROTOCOL.md. */
 export const protocolVersion = 1;
 export const prologue = Buffer.from('orbit-desk/1', 'ascii');
@@ -6,7 +8,7 @@ export const qrPrefix = 'orbit-desk:1:';
 
 export type TaskState = 'working' | 'waiting' | 'finished' | 'idle';
 
-export interface FolderView { id: string; name: string }
+export interface FolderView { id: string; name: string; fleet?: true }
 export interface TaskSummary {
   id: string; title: string; folder: string; mode: 'plan' | 'act';
   state: TaskState; updated: number; pending: number;
@@ -46,6 +48,9 @@ export interface FleetTaskView {
   questionRevision?: string;
 }
 export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
+export interface SharedFleetStart {
+  goal: string; model: string; provider: string; title?: string; maxTurns?: number; budgetHours?: number;
+}
 export type FleetAction = 'pause' | 'resume' | 'stop';
 
 export interface MessageView { id: string; role: 'user' | 'assistant' | 'tool'; text: string; status: string }
@@ -80,6 +85,7 @@ export type Request =
   | { id: number; type: 'task.stop'; task: string }
   | { id: number; type: 'fleet.list' }
   | ({ id: number; type: 'fleet.start' } & FleetStartInput)
+  | ({ id: number; type: 'fleet.startShared'; folder: string; folderName: string } & SharedFleetStart)
   | { id: number; type: 'fleet.control'; task: string; action: FleetAction }
   | { id: number; type: 'fleet.steer'; task: string; text: string }
   | { id: number; type: 'fleet.answer'; task: string; text: string; questionRevision?: string };
@@ -125,6 +131,23 @@ export function parseRequest(raw: Buffer): Request {
       return { ...base, type: 'fleet.start', goal: text(input.goal, 8000, 'goal'), model: text(input.model, 256, 'model'),
         provider: input.provider === undefined ? 'any' : text(input.provider, 32, 'provider'),
         ...(input.title === undefined ? {} : { title: text(input.title, 120, 'title', true) }) };
+    case 'fleet.startShared': {
+      const allowed = ['id', 'type', 'goal', 'model', 'provider', 'title', 'folder', 'folderName', 'maxTurns', 'budgetHours'];
+      if (Object.keys(input).some(key => !allowed.includes(key))) throw new ProtocolError('bad-request', 'Choose a shared folder without extra permissions.');
+      const { maxTurns, budgetHours } = input;
+      if (maxTurns !== undefined && (typeof maxTurns !== 'number' || !Number.isInteger(maxTurns) || maxTurns < 1 || maxTurns > fleetLimits.maxTurns)) {
+        throw new ProtocolError('bad-request', 'Choose a valid turn limit.');
+      }
+      if (budgetHours !== undefined && (typeof budgetHours !== 'number' || !Number.isFinite(budgetHours)
+          || budgetHours < fleetLimits.minBudgetHours || budgetHours > fleetLimits.maxBudgetHours)) {
+        throw new ProtocolError('bad-request', 'Choose a valid time budget.');
+      }
+      return { ...base, type: 'fleet.startShared', folder: id(input.folder, 'folder'), folderName: text(input.folderName, 80, 'folder name'),
+        goal: text(input.goal, fleetLimits.maxGoalLength, 'goal'), model: text(input.model, 256, 'model'),
+        provider: input.provider === undefined ? 'any' : text(input.provider, 32, 'provider'),
+        ...(input.title === undefined ? {} : { title: text(input.title, fleetLimits.maxTitleLength, 'title', true) }),
+        ...(maxTurns !== undefined ? { maxTurns } : {}), ...(budgetHours !== undefined ? { budgetHours } : {}) };
+    }
     case 'fleet.control': {
       if (input.action !== 'pause' && input.action !== 'resume' && input.action !== 'stop') throw new ProtocolError('bad-request', 'Choose pause, resume or stop.');
       return { ...base, type: 'fleet.control', task: id(input.task, 'task'), action: input.action };

@@ -22,7 +22,8 @@ export function parseBridgeConfig(text: string): BridgeConfig {
   for (const raw of Array.isArray(data.folders) ? data.folders.slice(0, 20) : []) {
     const item = raw as Record<string, unknown>;
     if (typeof item?.id === 'string' && idPattern.test(item.id) && typeof item.path === 'string' && isAbsolute(item.path) && item.path.length < 1024) {
-      config.folders.push({ id: item.id, path: item.path, name: typeof item.name === 'string' ? item.name.slice(0, 80) : 'Folder' });
+      config.folders.push({ id: item.id, path: item.path, name: typeof item.name === 'string' ? item.name.slice(0, 80) : 'Folder',
+        ...(typeof item.workspaceId === 'string' && /^\d{1,24}:\d{1,24}$/.test(item.workspaceId) ? { workspaceId: item.workspaceId } : {}) });
     }
   }
   for (const raw of Array.isArray(data.devices) ? data.devices.slice(0, 20) : []) {
