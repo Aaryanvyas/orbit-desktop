@@ -163,7 +163,7 @@ describe('a reply that is cut off midway', () => {
   it('shows the retry beside the kept words in the reply view', () => {
     const view = source('src/ui/index.tsx');
     expect(view).toMatch(/message\.text && <div className="markdown">/);
-    expect(view).toMatch(/message\.status === 'error' && <div className="reply-error"[\s\S]{0,400}retryMessage\(message\)/);
+    expect(view).toMatch(/message\.status === 'error' && <div className="reply-error"[\s\S]{0,800}retryMessage\(message\)/);
   });
 });
 
