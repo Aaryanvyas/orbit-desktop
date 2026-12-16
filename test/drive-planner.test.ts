@@ -32,6 +32,13 @@ function provider(delta: object) {
       { headers: { 'content-type': 'text/event-stream' } }));
 }
 
+it('accepts short multilingual goals without changing the executable action grammar', () => {
+  for (const goal of ['Ouvrir Présentation', '設定を開く', 'إظهار الأزرار', '42']) expect(checkGoal(goal)).toBe(goal);
+  for (const goal of ['a\u202eb', 'Click\n設定', 'ＰＡＳＳＷＯＲＤ', '文字1234', '\u0301'])
+    expect(() => checkGoal(goal)).toThrow();
+  expect(() => parseAction('type 3 "Bonjour é"')).toThrow();
+});
+
 it('plans through a local provider without touching saved keys', async () => {
   const read = vi.fn();
   const fetcher = provider({ content: 'click 1' });

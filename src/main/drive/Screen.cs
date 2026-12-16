@@ -422,7 +422,13 @@ internal static partial class Drive {
     [STAThread]
     static void Main(string[] args) {
         try {
-            if (args.Length == 1 && args[0] == "--talk") { Talk(); return; }
+            if (args.Length == 1 && (args[0] == "--talk" || args[0] == "--speech-languages")
+                || args.Length == 2 && args[0] == "--talk-local") {
+                Console.OutputEncoding = new UTF8Encoding(false);
+                if (args[0] == "--speech-languages") SpeechLanguages();
+                else Talk(args.Length == 2, args.Length == 2 ? args[1] : "");
+                return;
+            }
             Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
                 && (args[2] == "preview" || args[2] == "guide" || args[2] == "input"));
             requestedApp = args[1];

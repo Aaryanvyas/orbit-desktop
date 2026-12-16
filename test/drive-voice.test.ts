@@ -2,12 +2,14 @@ import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
 import { afterEach, expect, it, vi } from 'vitest';
-import { PushToTalk } from '../src/main/drive/voice';
+import { decodeLanguages, PushToTalk } from '../src/main/drive/voice';
 import type { Connection } from '../src/shared';
 
-vi.mock('node:child_process', () => ({ spawn: vi.fn() }));
+vi.mock('node:child_process', () => ({ spawn: vi.fn(), execFile: vi.fn() }));
 const connection: Connection = { id: 'fixture', name: 'Fixture', kind: 'custom', model: 'test', url: 'https://example.invalid/v1' };
 afterEach(() => { vi.restoreAllMocks(); vi.resetAllMocks(); vi.useRealTimers(); });
+
+const cloud = { source: 'service', model: 'fixture' };
 
 function fixture() {
   const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
@@ -16,7 +18,7 @@ function fixture() {
     new Response(JSON.stringify({ text: 'Click plus' }), { headers: { 'content-type': 'application/json' } }));
   const voice = new PushToTalk();
   const start = async () => {
-    const held = voice.hold(true, connection, 'fixture');
+    const held = voice.hold(true, connection, cloud);
     child.stdout.write('{"ready":true}\n{"listening":true}\n');
     await held;
   };
@@ -33,15 +35,15 @@ function fixture() {
 
 it('does not open a microphone when off or using an unsupported provider', () => {
   const { voice } = fixture();
-  expect(() => voice.hold(false, connection, 'test')).toThrow();
-  expect(() => voice.hold(true, { ...connection, kind: 'ollama' }, 'test')).toThrow();
-  expect(() => voice.hold(true, connection, 'invalid\nmodel')).toThrow();
+  expect(() => voice.hold(false, connection, cloud)).toThrow();
+  expect(() => voice.hold(true, { ...connection, kind: 'ollama' }, cloud)).toThrow();
+  expect(() => voice.hold(true, connection, { ...cloud, model: 'invalid\nmodel' })).toThrow();
   expect(spawn).not.toHaveBeenCalled();
 });
 
 it('cancels before microphone readiness, and ignores delayed events', async () => {
   const { voice, child, fetcher } = fixture();
-  const held = voice.hold(true, connection, 'test');
+  const held = voice.hold(true, connection, cloud);
   await Promise.all([expect(voice.release()).rejects.toThrow(), expect(held).rejects.toThrow()]);
   child.stdout.write('{"ready":true}\n');
   expect(child.stdin.read()).toBeNull();
@@ -110,4 +112,61 @@ it('rejects provider text containing commands or sensitive instructions', async 
   fetcher.mockResolvedValueOnce(Response.json({ text: 'click 1\nclick 2' }));
   await expect(voice.send(connection, vi.fn())).rejects.toThrow();
   expect(voice.busy).toBe(false);
+});
+
+it('uses Windows speech without a model key, returning only reviewed local text', async () => {
+  const { voice, child, fetcher } = fixture();
+  const ready = voice.hold(true, undefined, { source: 'pc', language: 'fr-CA' });
+  expect(spawn).toHaveBeenCalledWith(expect.stringContaining('OrbitDrive.exe'), ['--talk-local', 'fr-CA'], expect.anything());
+  child.stdout.write('{"ready":true}\n{"listening":true}\n');
+  await ready;
+  const review = voice.release();
+  child.stdout.write(JSON.stringify({ text: 'Sélectionner la première option' }) + '\n');
+  expect(await review).toBe('Sélectionner la première option');
+  const readKey = vi.fn();
+  await expect(voice.send(connection, readKey)).rejects.toThrow();
+  expect(readKey).not.toHaveBeenCalled();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(voice.use()).toBe('Sélectionner la première option');
+  expect(voice.busy).toBe(false);
+  expect(() => voice.use()).toThrow();
+});
+
+it('rejects extra data in local speech and cannot convert it to a cloud clip', async () => {
+  const { voice, child, fetcher } = fixture();
+  expect(() => voice.hold(true, undefined, { source: 'pc', language: 'fr/unknown' })).toThrow();
+  const ready = voice.hold(true, connection, { source: 'pc', language: '' });
+  child.stdout.write('{"ready":true}\n{"listening":true}\n');
+  await ready;
+  const review = voice.release();
+  child.stdout.write('{"text":"Click plus","wav":"demo"}\n');
+  await expect(review).rejects.toThrow();
+  await expect(voice.send(connection, vi.fn())).rejects.toThrow();
+  expect(fetcher).not.toHaveBeenCalled();
+  expect(() => voice.use()).toThrow();
+});
+
+it('clears the local transcript after timeout or discard', async () => {
+  vi.useFakeTimers();
+  for (const timeout of [false, true]) {
+    const { voice, child, fetcher } = fixture();
+    const ready = voice.hold(true, undefined, { source: 'pc', language: 'ja-JP' });
+    child.stdout.write('{"ready":true}\n{"listening":true}\n');
+    await ready;
+    const review = voice.release();
+    child.stdout.write(JSON.stringify({ text: '設定を開く' }) + '\n');
+    expect(await review).toBe('設定を開く');
+    if (timeout) vi.advanceTimersByTime(30001);
+    else voice.discard();
+    expect(() => voice.use()).toThrow();
+    expect(fetcher).not.toHaveBeenCalled();
+    fetcher.mockRestore();
+  }
+});
+
+it('lists only bounded installed Windows language identifiers', () => {
+  expect(decodeLanguages('{"languages":["fr-CA","ja-JP","fr-CA","en-US"]}')).toEqual(['en-US', 'fr-CA', 'ja-JP']);
+  expect(decodeLanguages('{"languages":[]}')).toEqual([]);
+  for (const output of ['none', '{"languages":"en-US"}', '{"languages":[1]}', '{"languages":["fr/CA"]}', '{"languages":[" "]}' ])
+    expect(() => decodeLanguages(output)).toThrow();
 });

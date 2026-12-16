@@ -329,7 +329,8 @@ export interface Orbit {
   onDriveView(listener: (view: DriveView, look: { theme: string; accent?: string }) => void): () => void;
   driveApps(apps: import('./drive-types').DriveApps): Promise<Reply<import('./drive-types').DriveApps>>;
   driveTasks(value: boolean): Promise<Reply<void>>;
-  driveVoice(action: 'hold' | 'release' | 'discard' | 'send', model?: string): Promise<Reply<string>>;
+  driveVoice(action: 'hold' | 'release' | 'discard' | 'use' | 'send', options?: import('./drive-types').DriveVoiceOptions): Promise<Reply<string>>;
+  driveSpeechLanguages(): Promise<Reply<string[]>>;
   showHistoryFile(): Promise<Reply<void>>;
   quickPreferences(options: QuickOptions): Promise<Reply<{ options: QuickOptions; notice?: string }>>;
   quickInfo(): Promise<Reply<QuickInfo>>;

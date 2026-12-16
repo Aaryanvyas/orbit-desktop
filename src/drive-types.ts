@@ -5,6 +5,8 @@ export interface DriveRequest {
   vision: boolean;
 }
 
+export type DriveVoiceOptions = { source: 'pc'; language: string } | { source: 'service'; model: string };
+
 /** Apps Drive may use. An empty `only` list means any app that is not in `never` or always refused. */
 export interface DriveApps {
   only: string[];

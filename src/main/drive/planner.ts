@@ -22,8 +22,9 @@ const command = /\b(?:run|execute|powershell|terminal|cmd|shell|script|regedit|a
 
 export function checkGoal(value: unknown): string {
   if (typeof value !== 'string' || value.length > 240 || !value.trim() || value !== value.trim()
-      || !/^[a-zA-Z0-9 .,?!'"+()-]+$/.test(value) || privateText.test(value) || command.test(value)
-      || /[a-z]\d|\d[a-z]/i.test(value)) throw refused();
+      || !/^[\p{L}\p{M}0-9 .,?!'’"+()-]+$/u.test(value) || !/[0-9\p{L}]/u.test(value)
+      || privateText.test(value.normalize('NFKC')) || command.test(value.normalize('NFKC'))
+      || /\p{L}\d|\d\p{L}/u.test(value)) throw refused();
   return value;
 }
 

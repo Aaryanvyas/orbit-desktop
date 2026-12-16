@@ -64,11 +64,29 @@ internal static partial class Drive {
 
     // Only an accepted single utterance is eligible for local review.
     // No file-backed input, raw microphone stream or recognition log.
-    static void Talk() {
+    static void SpeechLanguages() {
+        Require(Console.IsOutputRedirected);
+        var cultures = new System.Collections.Generic.SortedSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in SpeechRecognitionEngine.InstalledRecognizers()) {
+            if (item.Culture.Name.Length > 0) cultures.Add(item.Culture.Name);
+        }
+        Emit(new { languages = cultures });
+    }
+
+    static SpeechRecognitionEngine SpeechEngine(string language) {
+        if (language == "") return new SpeechRecognitionEngine();
+        Require(language.Length <= 24);
+        foreach (var item in SpeechRecognitionEngine.InstalledRecognizers())
+            if (String.Equals(item.Culture.Name, language, StringComparison.OrdinalIgnoreCase))
+                return new SpeechRecognitionEngine(item);
+        throw new InvalidOperationException();
+    }
+
+    static void Talk(bool local, string language) {
         Require(Console.IsInputRedirected && Console.IsOutputRedirected);
         Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
         Desktop();
-        using (var recognizer = new SpeechRecognitionEngine())
+        using (var recognizer = SpeechEngine(language))
         using (var done = new ManualResetEventSlim()) {
             recognizer.LoadGrammar(new DictationGrammar());
             RecognitionResult result = null;
@@ -105,6 +123,11 @@ internal static partial class Drive {
             Require(!rejected && accepted == 1 && result != null && result.Audio != null
                 && result.Confidence >= 0.65 && result.Text.Length <= 240
                 && result.Audio.Duration.TotalSeconds <= 12);
+            if (local) {
+                // The local utterance leaves this process as text only.
+                Emit(new { text = result.Text });
+                return;
+            }
             using (var audio = new MemoryStream()) {
                 result.Audio.WriteToWaveStream(audio);
                 Require(audio.Length > 44 && audio.Length <= 768000);

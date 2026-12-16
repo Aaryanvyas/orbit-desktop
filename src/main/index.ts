@@ -28,7 +28,7 @@ import { isScreenQuestion, questionAllowed, screenMessages } from './drive/quest
 import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
 import { checkGoal } from './drive/planner';
-import { PushToTalk } from './drive/voice';
+import { PushToTalk, speechLanguages } from './drive/voice';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
@@ -1213,15 +1213,21 @@ function handleIpc() {
     await persist();
     return state.driveApps;
   });
-  channel('driveVoice', async (action, model) => {
+  channel('driveSpeechLanguages', () => {
+    if (fixtureMode || process.platform !== 'win32' || !drive.available || !window?.isFocused() || talk.busy)
+      throw new Error('Open Drive Settings to check speech languages.');
+    return speechLanguages();
+  });
+  channel('driveVoice', async (action, options) => {
     if (action === 'discard') { talk.discard(); return ''; }
     const connection = state.connections.find(item => item.id === state.activeConnection);
-    if (fixtureMode || !drive.available || !window?.isFocused() || !connection || dictationSession !== undefined) {
+    if (fixtureMode || !drive.available || !window?.isFocused() || dictationSession !== undefined) {
       talk.discard();
       throw new Error('Enable Drive with a compatible connection and stop voice typing first.');
     }
-    if (action === 'hold') { await talk.hold(drive.available, connection, model); return ''; }
+    if (action === 'hold') { await talk.hold(drive.available, connection, options); return ''; }
     if (action === 'release') return talk.release();
+    if (action === 'use') return talk.use();
     if (action === 'send') return talk.send(connection, (id, binding) => storage.key(id, binding));
     talk.discard();
     throw new Error('Unsupported voice request.');
