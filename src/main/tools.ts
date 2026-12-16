@@ -71,6 +71,19 @@ export const browserActionTool: ExtraTool = {
   } },
 };
 
+/** Controls the app behind Orbit with Drive. Offered in Act on Windows when the owner turned on Drive for tasks. */
+export const driveTool: ExtraTool = {
+  name: 'drive_app',
+  description: 'Control the Windows app directly behind Orbit with Drive, for one short goal such as "Open the Downloads folder" or '
+    + '"Click the Insert tab". Orbit minimizes, reads the app\'s buttons, links, tabs and fields by name (never their contents), '
+    + 'and takes up to 12 steps toward the goal. Typing only uses words from the goal. Set preview to plan one step without '
+    + 'touching the app. The owner approves each request, and risky clicks, typing and Enter also wait for them on the PC. '
+    + 'Plain letters, numbers and basic punctuation only; never passwords, codes or private details.',
+  parameters: { type: 'object', additionalProperties: false, required: ['goal'], properties: {
+    goal: { type: 'string', maxLength: 240 }, preview: { type: 'boolean' },
+  } },
+};
+
 export function toolDefinitions(mode: Mode, level: number, extra: readonly ExtraTool[] = []) {
   const builtIn = toolNames(mode, level).map(name => {
     const spec = definitions[name];
@@ -137,6 +150,14 @@ export function validateTool(name: unknown, argumentsValue: unknown, allowed: re
     const text: Record<string, string> = action === 'type' || action === 'select' || (action === 'wait' && typeof args.text === 'string' && args.text.trim()) ? { text: args.text as string } : {};
     return { name, params: { action, ...(needsElement ? { element: args.element as number } : {}), ...text,
       ...(action === 'type' && args.submit ? { submit: 'yes' } : {}), ...(action === 'switch_tab' ? { tab: args.tab as number } : {}) } };
+  }
+  if (name === 'drive_app' && allowed.includes('drive_app')) {
+    const args = argumentsValue as Record<string, unknown> | null;
+    if (!args || typeof args !== 'object' || Array.isArray(args) || Object.keys(args).some(key => key !== 'goal' && key !== 'preview')
+      || typeof args.goal !== 'string' || !args.goal.trim() || args.goal.length > 240 || (args.preview !== undefined && typeof args.preview !== 'boolean')) {
+      throw new Error('The drive_app tool needs one short goal.');
+    }
+    return { name, params: { goal: args.goal.trim(), ...(args.preview ? { preview: 'yes' } : {}) } };
   }
   if (typeof name === 'string' && isMcpToolName(name) && allowed.includes(name)) {
     // The server checks its own arguments. Orbit only requires a JSON object and keeps it for approval.

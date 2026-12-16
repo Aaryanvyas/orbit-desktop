@@ -39,7 +39,7 @@ export interface GitChanges { repository: boolean; branch?: string; files: GitCh
 export interface ToolStep {
   id: string;
   /** A built-in tool, a restore, or an MCP tool (mcp__server__tool). */
-  name: ToolName | 'restore' | 'delegate' | 'use_skill' | 'browse_page' | 'browser_action' | `mcp__${string}`;
+  name: ToolName | 'restore' | 'delegate' | 'use_skill' | 'browse_page' | 'browser_action' | 'drive_app' | `mcp__${string}`;
   params: Record<string, string | number>;
   callId?: string;
   status: 'pending' | 'running' | 'approved' | 'rejected' | 'failed' | 'interrupted' | 'blocked';
@@ -274,6 +274,8 @@ export interface AppData {
   sandboxCommands?: boolean;
   /** Apps Drive may use from Settings and from tasks. Shells, sign-in prompts and password managers are always refused. */
   driveApps?: import('./drive-types').DriveApps;
+  /** Let tasks in Act offer the model drive_app, which controls the app behind Orbit after each approval. Windows only, off by default. */
+  driveTasks?: boolean;
   /** Underline misspelled words in text boxes, using the Windows spell checker on this computer. */
   spellcheck?: boolean;
   /** Vim-style Normal and Insert modes in the message box. */
@@ -312,6 +314,7 @@ export interface Orbit {
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
   driveApps(apps: import('./drive-types').DriveApps): Promise<Reply<import('./drive-types').DriveApps>>;
+  driveTasks(value: boolean): Promise<Reply<void>>;
   driveVoice(action: 'hold' | 'release' | 'discard' | 'send', model?: string): Promise<Reply<string>>;
   showHistoryFile(): Promise<Reply<void>>;
   quickPreferences(options: QuickOptions): Promise<Reply<{ options: QuickOptions; notice?: string }>>;
