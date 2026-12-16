@@ -19,6 +19,9 @@ describe('model-picker D2 UX', () => {
     expect(html).toContain('Current connection');
     expect(html).toContain('Local model');
     expect(html).toContain('Manage connections');
+    expect(html).toContain('Loading models…');
+    expect(html).not.toContain('No available model matches');
+    expect(html).not.toContain('No models here yet.');
   });
   it('offers setup for no connections', () => {
     const html = renderToStaticMarkup(createElement(ModelMenu, {

@@ -53,13 +53,14 @@ import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathO
 import { vimKey, vimStart, type VimState } from './vim';
 import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
 import { Library, Phone, phoneDot } from './library';
-import { Palette, type PaletteAction } from './palette';
+import type { PaletteAction } from './palette';
 import { shortcut } from './shortcuts';
 import { fontVariables } from '../preferences';
-import { moveFocus, nextIndex } from './keyboard';
+import { keepDialogFocus, moveFocus, nextIndex } from './keyboard';
 import { takeRestoredFocus } from './focus-return';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
 import './theme.css';
+import './menus-and-dialogs.css';
 import { ErrorBoundary } from './error-boundary';
 
 /** A tool result inside the transcript, named for the file, search or command it came from. */
@@ -75,6 +76,7 @@ const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
+const Palette = lazy(() => import('./palette').then(({ Palette }) => ({ default: Palette })));
 const TaskControls = lazy(() => import('./task-controls').then(({ TaskControls }) => ({ default: TaskControls })));
 const Fleet = lazy(() => import('./fleet').then(({ Fleet }) => ({ default: Fleet })));
 
@@ -1227,7 +1229,8 @@ function App() {
   useEffect(() => {
     if (!saveProposal && !taskDialog && !projectDialog && memoryDraft === undefined) return;
     const previous = document.activeElement as HTMLElement | null;
-    document.querySelector<HTMLElement>('.modal .secondary, .modal input')?.focus();
+    document.querySelector<HTMLElement>(taskDialog === 'rename' || projectDialog === 'new'
+      ? '.modal input' : memoryDraft !== undefined ? '.modal textarea' : '.modal .secondary')?.focus();
     return () => previous?.focus();
   }, [saveProposal, taskDialog, projectDialog, memoryDraft !== undefined]);
   useEffect(() => {
@@ -1653,16 +1656,16 @@ function App() {
     {whatsNew && <WhatsNew carriedSettings={upgradedCleanly} close={closeWhatsNew}/>}
     {dropping && <DropOverlay/>}
     {viewImage && !saveProposal && <ImageViewer file={viewImage} close={() => setViewImage(undefined)} save={() => void saveImage()}/>}
-    {saveProposal && <div className="overlay"><section className="modal" role="dialog" aria-modal="true" aria-label="Approve file export"><h2>Save this file?</h2><p className="path-text">{saveProposal.path}</p><div className="form-actions"><button type="button" className="secondary" onClick={() => void decideSave(false)}>Cancel</button><button type="button" className="primary" onClick={() => void decideSave(true)}>Approve</button></div></section></div>}
-    {memoryDraft !== undefined && <div className="overlay"><form className="modal" role="dialog" aria-modal="true" aria-label="Remember this"
+    {saveProposal && <div className="overlay" onKeyDown={keepDialogFocus}><section className="modal" role="dialog" aria-modal="true" aria-label="Approve file export"><h2>Save this file?</h2><p className="path-text">{saveProposal.path}</p><div className="form-actions"><button type="button" className="secondary" onClick={() => void decideSave(false)}>Cancel</button><button type="button" className="primary" onClick={() => void decideSave(true)}>Approve</button></div></section></div>}
+    {memoryDraft !== undefined && <div className="overlay" onKeyDown={keepDialogFocus}><form className="modal" role="dialog" aria-modal="true" aria-label="Remember this"
       onSubmit={event => { event.preventDefault(); void remember(); }}>
       <h2>Remember this</h2><textarea aria-label="Memory" autoFocus rows={4} maxLength={300} value={memoryDraft}
         onChange={event => setMemoryDraft(event.target.value)}/>
       <div className="form-actions"><button type="button" className="secondary" onClick={() => setMemoryDraft(undefined)}>Cancel</button>
         <button className="primary" disabled={!memoryDraft.trim()}>Save</button></div>
     </form></div>}
-    {taskDialog && <div className="overlay"><form className="modal" role="dialog" aria-modal="true" aria-label={taskDialog === 'rename' ? 'Rename chat' : 'Delete chat?'} onSubmit={event => { event.preventDefault(); void manageTask(); }}><h2>{taskDialog === 'rename' ? 'Rename chat' : 'Delete chat?'}</h2>{taskDialog === 'rename' ? <label className="feedback">Title<input value={titleDraft} maxLength={100} onChange={event => setTitleDraft(event.target.value)}/></label> : <p className="muted">This deletes "{managed?.title}" and its files. You can't undo this.</p>}<div className="form-actions"><button type="button" className="secondary" onClick={() => setTaskDialog(undefined)}>Cancel</button><button className={'primary' + (taskDialog === 'delete' ? ' destructive' : '')} disabled={taskDialog === 'rename' && !titleDraft.trim()}>{taskDialog === 'rename' ? 'Rename' : 'Delete'}</button></div></form></div>}
-    {projectDialog && <div className="overlay"><form className="modal" role="dialog" aria-modal="true"
+    {taskDialog && <div className="overlay" onKeyDown={keepDialogFocus}><form className="modal" role="dialog" aria-modal="true" aria-label={taskDialog === 'rename' ? 'Rename chat' : 'Delete chat?'} onSubmit={event => { event.preventDefault(); void manageTask(); }}><h2>{taskDialog === 'rename' ? 'Rename chat' : 'Delete chat?'}</h2>{taskDialog === 'rename' ? <label className="feedback">Title<input value={titleDraft} maxLength={100} onChange={event => setTitleDraft(event.target.value)}/></label> : <p className="muted">This deletes "{managed?.title}" and its files. You can't undo this.</p>}<div className="form-actions"><button type="button" className="secondary" onClick={() => setTaskDialog(undefined)}>Cancel</button><button className={'primary' + (taskDialog === 'delete' ? ' destructive' : '')} disabled={taskDialog === 'rename' && !titleDraft.trim()}>{taskDialog === 'rename' ? 'Rename' : 'Delete'}</button></div></form></div>}
+    {projectDialog && <div className="overlay" onKeyDown={keepDialogFocus}><form className="modal" role="dialog" aria-modal="true"
       aria-label={projectDialog === 'new' ? 'New project' : 'Delete project?'} onSubmit={event => { event.preventDefault(); void manageProject(); }}>
       <h2>{projectDialog === 'new' ? 'New project' : 'Delete project?'}</h2>
       {projectDialog === 'new' ? <><label className="feedback">Name<input value={newProjectName} onChange={event => setNewProjectName(event.target.value)}
@@ -1672,7 +1675,9 @@ function App() {
           disabled={projectDialog === 'new' && !newProjectName.trim()}>{projectDialog === 'new' ? 'Create' : 'Delete'}</button>
       </div>
     </form></div>}
-    {paletteOpen && <Palette actions={actions} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>}
+    {paletteOpen && <Suspense fallback={<div className="overlay"><p className="modal muted" role="status">Opening search…</p></div>}>
+      <Palette actions={actions} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>
+    </Suspense>}
     {controlsOpen && thread && <Suspense fallback={null}><TaskControls key={thread.id} thread={thread} reads={!!data.approveReads} connection={connection}
       save={record} close={() => { setControlsOpen(false); focusComposer(); }}/></Suspense>}
     {shortcutsOpen && <Suspense fallback={null}><ShortcutsSheet close={() => setShortcutsOpen(false)}/></Suspense>}

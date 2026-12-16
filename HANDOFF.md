@@ -248,6 +248,8 @@ Live checks:
 | #88 | Browser tabs: `browse_page` with `new_tab` opens a page beside the current one, up to 4 per task; `browser_action switch_tab` moves between them and `close` closes the current tab. Each reading lists the open tabs. A link that opens a new window now opens a tab without leaving the current page. A task's tabs share one empty session, cleared when the last tab closes. Up to 4 tasks keep a browser open at once. The Electron browser test covers both kinds of new tab. |
 | #89 | Fleet tasks can use the browser. A one-time task has a *Web pages* choice when web pages are on in Settings: off, ask first (each page and each click, typing or choice waits in Approvals), or allow (the task browses without asking; password fields, file pickers and private addresses stay refused). Each task gets its own empty browser, closed when it finishes. Up to 6 tasks keep a browser open at once. Repeating tasks, phone-started tasks and `--task` runs don't browse yet. The Electron browser test runs three Fleet tasks through the made-up rental site at the same time. |
 
+- Menus and dialogs share the Observatory scale and keep Tab inside modal decisions. Model search distinguishes loading, failure and no matches. Task controls leave permissions visible and tuck optional model overrides into a named disclosure.
+
 ### Leftover branches
 
 | PR | What |

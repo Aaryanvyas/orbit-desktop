@@ -170,7 +170,7 @@ describe('Palette', () => {
     const chat = { id: 'c1', title: 'Budget plan', mode: 'chat' as const, updated: 1, messages: [] };
     const html = renderToStaticMarkup(<Palette actions={[]} chats={[chat]} openChat={noop} close={noop}/>);
     expect(html).not.toContain('Budget plan');
-    expect(html).toContain('No chats or actions match &quot;&quot;. Try fewer or different words.');
+    expect(html).toContain('No chats or actions to show yet.');
     expect(html).toContain('aria-expanded="false"');
     expect(html).not.toContain('aria-activedescendant');
   });

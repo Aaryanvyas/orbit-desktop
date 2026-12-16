@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { chatSearch, type ChatMatch } from './chat-search';
 import type { Thread } from '../shared';
-import { nextIndex } from './keyboard';
+import { keepDialogFocus, nextIndex } from './keyboard';
 import { Icon, type IconName } from './visuals';
 
 export const paletteOptionId = (index: number) => 'palette-option-' + index;
@@ -31,8 +31,8 @@ export function Palette({ actions, chats, openChat, close }: {
     navigatingToChat.current = Boolean(action.id);
     close(); action.run();
   }
-  return <div className="overlay palette-overlay"><section className="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
-    <div className="palette-search"><Icon name="search"/><input ref={search} type="search" value={query} placeholder="Find an action" aria-label="Find an action"
+  return <div className="overlay palette-overlay" onKeyDown={keepDialogFocus}><section className="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
+    <div className="palette-search"><Icon name="search"/><input ref={search} type="search" value={query} placeholder="Find a chat or action" aria-label="Find a chat or action"
       role="combobox" aria-expanded={list.length > 0} aria-controls="palette-list" aria-autocomplete="list"
       aria-activedescendant={list.length ? paletteOptionId(current) : undefined} onChange={event => { setQuery(event.target.value); select(0); }} onKeyDown={event => {
       if (!list.length) return;
@@ -40,12 +40,16 @@ export function Palette({ actions, chats, openChat, close }: {
       if (next !== undefined) {
         event.preventDefault();
         select(next);
+        document.getElementById(paletteOptionId(next))?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
       } else if (event.key === 'Enter') { event.preventDefault(); run(list[current]); }
     }}/><button className="icon-plain" aria-label="Close command palette" title="Close command palette" onClick={close}><Icon name="close" size={16}/></button></div>
     <div className="palette-list scroll" id="palette-list" role="listbox" aria-label="Results">{list.map((action, index) => <button key={action.id ?? action.label}
       id={paletteOptionId(index)} role="option" aria-selected={index === current} className={index === current ? 'current' : ''} onMouseEnter={() => select(index)} onClick={() => run(action)}>
       <Icon name={action.icon} size={17}/><span>{action.label}{action.snippet && <small>{action.snippet.before}
         <mark>{action.snippet.match}</mark>{action.snippet.after}</small>}</span>{action.keys && <kbd>{action.keys}</kbd>}</button>)}
-      {!list.length && <p className="muted">No chats or actions match "{query}". Try fewer or different words.</p>}</div>
+    </div>
+    {!list.length && <p className="palette-empty muted" role="status">{query.trim()
+      ? 'No chats or actions match “' + query + '”. Try fewer or different words.'
+      : 'No chats or actions to show yet.'}</p>}
   </section></div>;
 }

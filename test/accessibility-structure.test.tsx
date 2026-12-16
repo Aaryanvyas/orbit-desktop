@@ -104,7 +104,9 @@ describe('theme for zoom and high contrast', () => {
   });
 
   it('lets menus and fixed width fields shrink at high zoom', () => {
-    expect(css).toMatch(/\.flyout \{[^}]*width:232px; max-width:calc\(100vw - 16px\)/);
+    const menus = readFileSync(resolve('src/ui', 'menus-and-dialogs.css'), 'utf8');
+    expect(menus).toMatch(/> \.flyout \{[^}]*max-width:calc\(100vw - var\(--space-4\)\)/);
+    expect(css).toMatch(/--space-4:\s*16px;/);
     expect(css).toMatch(/\.task-controls input:not\(\[type=checkbox\]\) \{ width:210px; max-width:100%; \}/);
   });
 });
