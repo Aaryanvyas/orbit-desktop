@@ -1,5 +1,23 @@
 # Handoff
 
+## Drive for Windows
+
+1. Screen adds a session-scoped Windows helper, a visible indicator and a numbered UI Automation reading.
+   Supported foreground apps are Windows Calculator, Notepad and Paint. Unknown apps, dialogs, protected
+   windows, elevated sessions and non-default desktops fail closed. The optional image is a masked overview
+   up to 800 px. Only reduced button brightness and numbered rectangles survive. Edit values, document
+   content and titles are excluded. Text-only mode omits images and repeated frames stay local.
+   Build with `npm run build` on Windows. Run the fixture tests with `npm test -- drive`.
+   The provider adapter accepts a single in-memory reading with no tools, web search or history.
+   No user entry point is enabled at this stage.
+
+Local verification on Windows included the dependency audit, typecheck, lint, build, 1,788 passing tests
+(27 skipped), continuity and browser checks. The native fixture exercises the mask with synthetic pixels.
+The provider test intercepts requests. Live desktop capture and hosted providers were not exercised.
+
+Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
+after the previous PR passes CI and merges.
+
 Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is built locally only. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
 
 ## Merged

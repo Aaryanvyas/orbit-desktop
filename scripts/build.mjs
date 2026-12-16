@@ -22,3 +22,4 @@ for (const [name, entry] of [['main', 'src/main/index.ts'], ['preload', 'src/pre
     }
   });
 }
+await import('./build-drive.mjs');
