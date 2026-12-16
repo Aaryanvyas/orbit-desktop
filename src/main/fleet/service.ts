@@ -35,8 +35,6 @@ export interface FleetServiceOptions {
   now?: () => number;
   /** Keys saved with model connections in Settings. The fleet reads them when a turn starts and never copies them. */
   savedKeys?: SavedKeys;
-  /** Whether approved PowerShell commands run in the write-restricted sandbox, read when each command starts. */
-  sandbox?: () => boolean;
   /** The private browser, while web pages are on in Settings. Tasks use it only when the owner let them. */
   browser?: () => FleetBrowser | undefined;
 }
@@ -64,7 +62,6 @@ function isPooled(value: unknown): value is PooledProvider {
 export class FleetService {
   readonly #store: FleetStore;
   readonly #userData: string;
-  readonly #sandbox: () => boolean;
   readonly #browser: () => FleetBrowser | undefined;
   readonly #secrets: SecretStore;
   readonly #savedKeys?: SavedKeys;
@@ -81,7 +78,6 @@ export class FleetService {
   constructor(options: FleetServiceOptions) {
     this.#store = new FleetStore(options.directory);
     this.#userData = options.userData;
-    this.#sandbox = options.sandbox ?? (() => false);
     this.#browser = options.browser ?? (() => undefined);
     this.#secrets = options.secrets;
     this.#savedKeys = options.savedKeys;
@@ -462,7 +458,7 @@ export class FleetService {
     const task = this.#fleet.task(id);
     if (!task) throw new Error('That task is no longer in the fleet.');
     const snapshot = { ...task, approval };
-    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, this.#sandbox(), this.#browserFor(task)));
+    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, this.#browserFor(task)));
   }
 
   #savePool() {

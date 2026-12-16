@@ -2,15 +2,25 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { launcherScript, prepareSandbox, sandboxEnvironment, sandboxSid } from '../src/main/sandbox';
+import { launcherScript, prepareSandbox, sandboxEnvironment, workspaceSid } from '../src/main/sandbox';
 import { runShellCommand } from '../src/main/shell';
 
 describe('sandbox launcher', () => {
+  it('assigns stable and distinct write scopes to verified folders', () => {
+    const first = workspaceSid('1:20');
+    expect(workspaceSid('1:20')).toBe(first);
+    expect(workspaceSid('1:21')).not.toBe(first);
+    expect(workspaceSid('2:20')).not.toBe(first);
+    expect(() => workspaceSid('')).toThrow('verified workspace');
+    expect(() => launcherScript('')).toThrow('verified workspace');
+  });
+
   it('restricts writes to the sandbox SID and keeps the command out of the visible script', () => {
-    const script = launcherScript();
+    const sandboxSid = workspaceSid('1:20');
+    const script = launcherScript(sandboxSid);
     expect(script).toContain("'" + sandboxSid + "', 'S-1-5-12', 'S-1-1-0'");
     expect(script).toContain('Remove-Item Env:ORBIT_SANDBOX_SOURCE, Env:ORBIT_SANDBOX_COMMAND');
-    const env = sandboxEnvironment({ PATH: 'x' }, { temp: 'T' }, 'ENCODED');
+    const env = sandboxEnvironment({ PATH: 'x' }, { temp: 'T', sid: sandboxSid }, 'ENCODED');
     expect(env).toMatchObject({ PATH: 'x', TEMP: 'T', TMP: 'T', ORBIT_SANDBOX_COMMAND: 'ENCODED' });
     expect(env.npm_config_cache).toBe(path.join('T', 'npm-cache'));
   });

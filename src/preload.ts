@@ -133,7 +133,6 @@ const orbit: Orbit = {
   installPlugin: digest => ipcRenderer.invoke('orbit:installPlugin', digest),
   pluginEnabled: (name, value) => ipcRenderer.invoke('orbit:pluginEnabled', name, value),
   removePlugin: name => ipcRenderer.invoke('orbit:removePlugin', name),
-  sandboxCommands: value => ipcRenderer.invoke('orbit:sandboxCommands', value),
   spellcheck: value => ipcRenderer.invoke('orbit:spellcheck', value),
   vimKeys: value => ipcRenderer.invoke('orbit:vimKeys', value),
   setQueued: (id, values) => ipcRenderer.invoke('orbit:setQueued', id, values),

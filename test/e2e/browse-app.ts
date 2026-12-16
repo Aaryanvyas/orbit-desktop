@@ -165,7 +165,7 @@ async function fleetInParallel() {
         assert.equal(outcome.approval.params.element, args.element);
         assert.equal(outcome.approval.params.text, args.text);
         assert.equal(outcome.approval.params.site, site);
-        return executeApproval(task, outcome.approval, '', new AbortController().signal, false, browser);
+        return executeApproval(task, outcome.approval, '', new AbortController().signal, browser);
       }
       assert.equal(outcome.approval, undefined);
       return outcome.toolResult ?? outcome.text ?? '';

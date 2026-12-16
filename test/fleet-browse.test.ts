@@ -58,7 +58,7 @@ describe('fleet tasks on web pages', () => {
       params: { url: 'https://rentals.example/phoenix', new_tab: 'yes' } });
     expect((await step(task, 'browse_page', { url: 'http://192.168.1.1/' }, browser)).toolResult).toMatch(/local network/);
     expect(calls).toEqual([]);
-    const text = await executeApproval(task, outcome.approval!, '', new AbortController().signal, false, browser);
+    const text = await executeApproval(task, outcome.approval!, '', new AbortController().signal, browser);
     expect(text).toContain('<<<WEB PAGE>>>');
     expect(calls).toEqual(['open fleet:' + task.id + ' https://rentals.example/phoenix true']);
     await expect(executeApproval(task, outcome.approval!, '', new AbortController().signal)).rejects.toThrow(/turned off/);
@@ -77,7 +77,7 @@ describe('fleet tasks on web pages', () => {
     expect((await step(task, 'browser_action', { action: 'type', element: 2, text: 'secret' }, browser)).toolResult).toMatch(/never into password fields/);
     expect((await step(task, 'browser_action', { action: 'click', element: 9 }, browser)).toolResult).toMatch(/no control 9/);
     expect((await step(task, 'browser_action', { action: 'scroll_down' }, browser)).toolResult).toContain('Find a car');
-    await executeApproval(task, click.approval!, '', new AbortController().signal, false, browser);
+    await executeApproval(task, click.approval!, '', new AbortController().signal, browser);
     expect(calls.slice(1)).toEqual(['act fleet:' + task.id + ' scroll_down', 'act fleet:' + task.id + ' click 3 ' + click.approval!.params.key]);
   });
 
@@ -92,10 +92,10 @@ describe('fleet tasks on web pages', () => {
     expect(calls).toHaveLength(1);
     const reviewed = typing.approval!;
     const changed = { ...reviewed, params: { ...reviewed.params, text: 'Tucson' } };
-    await expect(executeApproval(task, changed, '', new AbortController().signal, false, browser)).rejects.toThrow('new review');
+    await expect(executeApproval(task, changed, '', new AbortController().signal, browser)).rejects.toThrow('new review');
     const page = browser.page;
     browser.page = owner => ({ ...page(owner)!, url: () => 'https://rentals.example/other' });
-    await expect(executeApproval(task, click.approval!, '', new AbortController().signal, false, browser)).rejects.toThrow('new review');
+    await expect(executeApproval(task, click.approval!, '', new AbortController().signal, browser)).rejects.toThrow('new review');
     expect(calls).toHaveLength(1);
   });
 

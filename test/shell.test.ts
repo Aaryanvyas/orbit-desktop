@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { afterEach, expect, it } from 'vitest';
-import { commandEnvironment, outputForModel, reviewShellCommand, runShellCommand } from '../src/main/shell';
+import { commandEnvironment, outputForModel, reviewShellCommand, reviewTaskCommand, runShellCommand } from '../src/main/shell';
 
 const root = 'C:\\work\\demo';
 const risks = (source: string) => {
@@ -9,6 +9,12 @@ const risks = (source: string) => {
   if (review.blocked) throw new Error('Expected a reviewable command: ' + review.blocked);
   return review.risks;
 };
+
+it('requires a task-local non-sensitive target before a shell review', () => {
+  expect(reviewTaskCommand('Get-Content notes.txt', root).blocked).toBeUndefined();
+  expect(reviewTaskCommand('Get-Content local.properties', root).blocked).toContain('non-sensitive');
+  expect(reviewTaskCommand('Get-Content D:\\sample\\notes.txt', root).blocked).toContain('task folder');
+});
 
 it('lets ordinary build and test commands through with no risk label', () => {
   for (const source of ['npm test', 'npm run build', 'git status', 'git diff --stat', 'dotnet build', 'python -m pytest -q', 'Get-ChildItem src -Recurse -Filter *.ts']) {

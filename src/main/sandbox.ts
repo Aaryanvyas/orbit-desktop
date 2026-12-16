@@ -1,18 +1,23 @@
 import { spawn } from 'node:child_process';
 import { mkdir } from 'node:fs/promises';
 import path from 'node:path';
+import { createHash } from 'node:crypto';
+import { Workspace } from './workspace';
 
 /**
- * Commands can run under a write-restricted Windows token. Reads and network work as usual, but a write
+ * Task commands run under a write-restricted Windows token. Reads and network work as usual, but a write
  * succeeds only where Orbit's sandbox SID is also allowed: the task folder, Orbit's sandbox temp folder,
  * and the few places Windows opens to everyone. The user's other files, the registry and other programs'
  * folders stay read-only to the command and anything it starts. No administrator rights or drivers are needed.
  */
-export const sandboxSid = 'S-1-5-21-2902510601-1937290931-2471104127-3389';
-// RESTRICTED and Everyone let the process start and use its session; neither grants writes to the user's files.
-const restrictingSids = [sandboxSid, 'S-1-5-12', 'S-1-1-0'];
+/** Derive the scope from the volume and directory identity, not a reusable folder name. */
+export function workspaceSid(id: string) {
+  if (!/^\d+:\d+$/.test(id)) throw new Error('Choose a verified workspace.');
+  const scope = createHash('sha256').update('orbit-workspace-v1:' + id).digest();
+  return 'S-1-5-21-' + [0, 4, 8].map(n => scope.readUInt32LE(n)).join('-') + '-3389';
+}
 
-export interface CommandSandbox { temp: string }
+export interface CommandSandbox { temp: string; sid: string }
 
 /** The launcher, compiled by PowerShell each time. It starts one process with the restricted token and returns its exit code. */
 export const launcherSource = String.raw`
@@ -89,7 +94,9 @@ public static class OrbitSandbox {
 }`;
 
 /** Runs in a normal PowerShell. It starts the real command, passed in ORBIT_SANDBOX_COMMAND, under the restricted token. */
-export function launcherScript() {
+export function launcherScript(scope: string) {
+  if (!/^S-1-5-21-(?:\d{1,10}-){3}3389$/.test(scope)) throw new Error('Choose a verified workspace.');
+  const restrictingSids = [scope, 'S-1-5-12', 'S-1-1-0'];
   return [
     "$ErrorActionPreference = 'Stop'",
     "$ProgressPreference = 'SilentlyContinue'",
@@ -118,7 +125,7 @@ const grantScript = [
   "$ErrorActionPreference = 'Stop'",
   "$ProgressPreference = 'SilentlyContinue'",
   'try {',
-  "$sid = New-Object Security.Principal.SecurityIdentifier '" + sandboxSid + "'",
+  "$sid = New-Object Security.Principal.SecurityIdentifier $env:ORBIT_SANDBOX_SCOPE",
   "foreach ($folder in ($env:ORBIT_GRANT -split \"`n\")) {",
   '  $acl = Get-Acl -LiteralPath $folder',
   '  $granted = $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]) | Where-Object {',
@@ -135,8 +142,10 @@ const grantScript = [
 const granted = new Set<string>();
 
 /** Lets sandboxed commands write in these folders by adding one access rule for Orbit's sandbox SID. */
-export async function grantSandbox(folders: readonly string[]) {
-  const missing = folders.map(folder => path.resolve(folder)).filter(folder => !granted.has(folder.toLowerCase()));
+async function grantSandbox(folders: readonly string[], sid: string) {
+  if (folders.some(folder => !path.isAbsolute(folder) || /[\r\n\0]/.test(folder))) throw new Error('Choose a local task folder.');
+  const key = (folder: string) => sid + ':' + folder.toLowerCase();
+  const missing = folders.map(folder => path.resolve(folder)).filter(folder => !granted.has(key(folder)));
   if (!missing.length) return;
   const root = process.env.SystemRoot ?? 'C:\\Windows';
   const executable = path.win32.resolve(root, 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
@@ -144,20 +153,26 @@ export async function grantSandbox(folders: readonly string[]) {
   await new Promise<void>((done, fail) => {
     const child = spawn(executable, ['-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', encoded], {
       shell: false, windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'],
-      env: { SystemRoot: root, WINDIR: root, PATH: path.win32.resolve(root, 'System32'), ORBIT_GRANT: missing.join('\n') },
+      env: { SystemRoot: root, WINDIR: root, PATH: path.win32.resolve(root, 'System32'), ORBIT_GRANT: missing.join('\n'), ORBIT_SANDBOX_SCOPE: sid },
     });
-    let error = '';
-    child.stderr.setEncoding('utf8').on('data', chunk => { error += chunk; });
+    child.stderr.on('error', () => fail(new Error('Could not read the sandbox status.')));
+    child.stderr.resume();
     child.once('error', () => fail(new Error('Windows PowerShell could not start.')));
-    child.once('close', code => code === 0 ? done() : fail(new Error('Orbit could not let the sandbox write in the task folder. ' + error.replace(/\s+/g, ' ').trim().slice(0, 200))));
+    child.once('close', code => code === 0 ? done() : fail(new Error('Orbit could not let the sandbox write in the task folder.')));
   });
-  for (const folder of missing) granted.add(folder.toLowerCase());
+  for (const folder of missing) granted.add(key(folder));
 }
 
 /** Makes Orbit's sandbox temp folder and lets sandboxed commands write there and in the task folder. */
-export async function prepareSandbox(dataFolder: string, directory: string): Promise<CommandSandbox> {
-  const temp = path.join(dataFolder, 'sandbox', 'temp');
+export async function prepareSandbox(dataFolder: string, directory: string, expectedId?: string): Promise<CommandSandbox> {
+  const workspace = await Workspace.open(directory, expectedId);
+  const sid = workspaceSid(workspace.id);
+  const temp = path.join(dataFolder, 'sandbox', 'temp', sid);
   await mkdir(temp, { recursive: true });
-  await grantSandbox([temp, directory]);
-  return { temp };
+  const scratch = await Workspace.open(temp);
+  if (path.relative(temp, scratch.directory)) throw new Error('Choose a local temporary folder.');
+  await grantSandbox([temp, workspace.directory], sid);
+  await Workspace.open(directory, workspace.id);
+  await Workspace.open(temp, scratch.id);
+  return { temp, sid };
 }
