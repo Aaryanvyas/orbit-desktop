@@ -500,6 +500,15 @@ The image expires after 90 seconds and never enters saved uploads. A changed pag
 or Stop invalidates sharing. Verify the chart preview and refreshed approval on a Windows PC
 with a disposable page and a vision model. The Electron check uses an in-memory chart, not a live site.
 
+### A single public page from the command line
+
+Enable web pages in Settings. Supply an exact `--read-page` and separate `--allow-origin`
+for one headless task with a named built-in provider. No folder, interactive controls or
+automatic changes. The reader sends a single anonymous request, pins a public address,
+and parses plain text or inert HTML without redirects, browser storage or subrequests.
+Only the task answer is kept, not the raw page. Check with an approved public bulletin
+on Windows; mismatched origins, revocation and a failed read must not start another read.
+
 ### Browser and command review
 
 Allowing page opens does not authorize input. Chat and Fleet require a separate review of each

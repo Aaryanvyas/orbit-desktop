@@ -131,6 +131,12 @@ Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Sav
 .\Orbit.exe --task "Summarize CHANGELOG.md in five bullets" --model gpt-5-mini --folder . --output summary.md
 ```
 
+**Read one public page.** Enable web pages in Settings. Give the exact URL and confirm its origin separately for this run. Choose a specific built-in provider and leave out `--folder` and `--auto`. The task can read public text, not click, sign in or follow redirects. Use a direct HTTPS page with a simple path and no query or fragment.
+
+```powershell
+.\Orbit.exe --task "Summarize this page" --provider ollama --model my-model --read-page https://example.com/ --allow-origin https://example.com
+```
+
 Options: `--provider`, `--folder`, `--auto` (apply changes in the folder without asking; a command other than reading files still stops the run with exit code 2, since there is no one to approve it), `--turns`, `--hours` and `--output`. Windows does not show a desktop app's output in an interactive console, so use `--output` or pipe the output. The exit code is 0 when the task finished, 2 when it waits for you (an approval, a question or the time budget), and 1 when it failed.
 
 ## Review and import

@@ -96,13 +96,21 @@ export class Storage {
     return { ...decoded, sessionOnly: false, keptCopy };
   }
 
-  /** The saved connections, read without repairing or moving the profile. Empty when it cannot be read. */
-  async savedConnections() {
+  /** Read without repairing or moving a profile in use by another window. */
+  private async readOnlyProfile() {
     try {
       const raw = new TextDecoder('utf-8', { fatal: true }).decode(await this.files.read(join(this.#dir, historyName)));
       const decoded = decodeHistory(raw);
-      return decoded.problem ? [] : decoded.data.connections;
-    } catch { return []; }
+      return decoded.problem ? undefined : decoded.data;
+    } catch { return undefined; }
+  }
+
+  async savedConnections() {
+    return (await this.readOnlyProfile())?.connections ?? [];
+  }
+
+  async savedBrowsing() {
+    return (await this.readOnlyProfile())?.browsePages === true;
   }
 
   private async keepProfile(source: string, bytes: Buffer): Promise<string | undefined> {

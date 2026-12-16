@@ -165,6 +165,17 @@ describe('Storage credentials', () => {
 describe('keys linked from Settings outside the window', () => {
   const connection = { id: 'c1', kind: 'openrouter' as const, name: 'OpenRouter', url: '', model: 'm', keyMask: '••••1234' };
 
+  it('honors only explicit web access without creating or repairing profile files', async () => {
+    const storage = new Storage(dir);
+    expect(await storage.savedBrowsing()).toBe(false);
+    expect(await readdir(dir)).toEqual([]);
+    await storage.write({ ...defaultData(), browsePages: true });
+    expect(await storage.savedBrowsing()).toBe(true);
+    await writeFile(join(dir, 'orbit-v1.json'), '{not json');
+    expect(await storage.savedBrowsing()).toBe(false);
+    expect(await readdir(dir)).toEqual(['orbit-v1.json']);
+  });
+
   it('reads saved connections without touching an unreadable profile', async () => {
     const storage = new Storage(dir);
     expect(await storage.savedConnections()).toEqual([]);
