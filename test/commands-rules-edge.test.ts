@@ -31,6 +31,7 @@ it('returns no personal commands when the folder is missing and skips bad files'
   await writeFile(path.join(commands, 'Bad Name.md'), 'spaces are not allowed');
   await writeFile(path.join(commands, 'huge.md'), 'x'.repeat(commandLimits.bytes + 1));
   await mkdir(path.join(commands, 'folder.md'));
+  await writeFile(path.join(commands, 'binary.md'), Buffer.from([65, 0, 66]));
   const found = await personalCommands(data);
   expect(found.map(command => command.name)).toEqual(['ok']);
 });
@@ -83,4 +84,49 @@ it('applies path-scoped notes only to matching files and honours disabled ids', 
   const personal = rules.find(rule => rule.name === 'Personal notes')!;
   expect(await projectNotes(data, scope, [personal.id], ['README.md'])).toBe('');
   expect(await projectNotes(data, undefined, [], [])).toBe('Personal notes for every project:\nPersonal rule');
+});
+
+it('does not inherit unrelated parent notes outside a repository', async () => {
+  const base = await folder();
+  const child = path.join(base, 'one');
+  await mkdir(child);
+  await writeFile(path.join(base, 'AGENTS.md'), 'Outside');
+  await writeFile(path.join(child, 'ORBIT.md'), 'Inside');
+  const scope = await Workspace.open(child);
+  expect(await projectNotes(path.join(base, 'profile'), scope)).toBe('Project notes from ORBIT.md:\nInside');
+});
+
+it('loads only the mentioned subtree, matches paths from its own folder and rechecks disabled notes', async () => {
+  const base = await folder();
+  const data = path.join(base, 'data');
+  const directory = path.join(base, 'project');
+  const notes = path.join(directory, 'pkg', 'src', 'AGENTS.md');
+  await mkdir(path.join(directory, 'pkg', 'src'), { recursive: true });
+  await mkdir(path.join(directory, '.git'));
+  await writeFile(path.join(directory, 'ORBIT.md'), 'Whole project');
+  await writeFile(path.join(directory, 'pkg', 'ORBIT.md'), 'Package');
+  await writeFile(notes, '---\npaths: [*.ts]\n---\nSource');
+  const scope = await Workspace.open(directory);
+  expect(await projectNotes(data, scope, [], ['README.md'])).not.toContain('Package');
+  const files = ['pkg/src/a.ts', 'pkg/src/b.ts'];
+  const rules = await discoverRules(data, scope, files);
+  expect(rules.map(rule => rule.name)).toEqual(['ORBIT.md', 'pkg/ORBIT.md', 'pkg/src/AGENTS.md']);
+  expect(await projectNotes(data, scope, [], files)).toContain('Source');
+  expect(await projectNotes(data, scope, [], ['pkg/src/index.md', 'other.ts'])).not.toContain('Source');
+  expect(await projectNotes(data, scope, [rules[1].id], files)).not.toContain('Package');
+  await writeFile(notes, 'Updated');
+  expect(await projectNotes(data, scope, [], files)).toContain('Updated');
+  expect(await projectNotes(data, scope, [rules[2].id], files)).not.toContain('Updated');
+});
+
+it('skips overlong scoped rules and never activates a folder rule from an invalid mention', async () => {
+  const base = await folder();
+  const directory = path.join(base, 'repo');
+  await mkdir(path.join(directory, 'pkg'), { recursive: true });
+  await mkdir(path.join(directory, '.git'));
+  await writeFile(path.join(directory, 'ORBIT.md'), '---\npaths: [' + 'z'.repeat(257) + ']\n---\nIgnored');
+  await writeFile(path.join(directory, 'pkg', 'AGENTS.md'), 'Out of scope');
+  const scope = await Workspace.open(directory);
+  const files = ['pkg/../readme', path.join(base, 'pkg', 'code'), 'pkg/.env'];
+  expect(await projectNotes(path.join(base, 'data'), scope, [], files)).toBe('');
 });
