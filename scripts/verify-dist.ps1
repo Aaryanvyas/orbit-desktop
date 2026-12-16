@@ -22,8 +22,20 @@ if ($verifyIcons) {
 using System;
 using System.Runtime.InteropServices;
 
-public static class OrbitPackageIcons
+public static class OrbitPackageNative
 {
+    [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    private static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string path, uint access, uint share,
+        IntPtr security, uint disposition, uint flags, IntPtr template);
+
+    public static Microsoft.Win32.SafeHandles.SafeFileHandle HoldFolder(string path)
+    {
+        // FILE_LIST_DIRECTORY with read/write sharing but no FILE_SHARE_DELETE.
+        var handle = CreateFile(path, 1, 3, IntPtr.Zero, 3, 0x02000000, IntPtr.Zero);
+        if (handle.IsInvalid) throw new System.ComponentModel.Win32Exception();
+        return handle;
+    }
+
     [DllImport("user32.dll", CharSet = CharSet.Unicode, ExactSpelling = true)]
     private static extern uint PrivateExtractIconsW(string file, int index, int width, int height,
         out IntPtr icon, out uint iconId, uint count, uint flags);
@@ -122,11 +134,16 @@ function Test-Package([string]$File) {
         $payload.Dispose()
     }
     if ($verifyIcons) {
-        $handle = [OrbitPackageIcons]::Extract($File)
+        $handle = [OrbitPackageNative]::Extract($File)
         try { Test-OrbitIcon $handle ([IO.Path]::GetFileName($File)) }
-        finally { if ($handle -ne [IntPtr]::Zero) { [void][OrbitPackageIcons]::DestroyIcon($handle) } }
+        finally { if ($handle -ne [IntPtr]::Zero) { [void][OrbitPackageNative]::DestroyIcon($handle) } }
     }
     Get-FileHash -LiteralPath $File -Algorithm SHA256
+}
+
+function Get-AppProcesses([string]$Prefix) {
+    Get-CimInstance Win32_Process -Filter "Name='Orbit.exe'" |
+        Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($Prefix, [StringComparison]::OrdinalIgnoreCase) }
 }
 
 function Test-App([string]$File, [string]$Arguments, [string]$Under, [bool]$CheckWindowIcon = $false) {
@@ -138,8 +155,7 @@ function Test-App([string]$File, [string]$Arguments, [string]$Under, [bool]$Chec
         $deadline = (Get-Date).AddSeconds(35)
         do {
             if ($launcher.HasExited) { throw "Orbit exited before starting a renderer ($($launcher.ExitCode))." }
-            $fixtureProcesses = @(Get-CimInstance Win32_Process -Filter "Name='Orbit.exe'" |
-                Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($prefix, [StringComparison]::OrdinalIgnoreCase) })
+            $fixtureProcesses = @(Get-AppProcesses $prefix)
             $renderer = $fixtureProcesses | Where-Object { $_.CommandLine -match '(?:^|\s)--type=renderer(?:\s|$)' }
             $ready = $renderer -and (Test-Path -LiteralPath (Join-Path $profile 'Code Cache') -PathType Container)
             if (!$ready) { Start-Sleep -Milliseconds 350 }
@@ -158,30 +174,56 @@ function Test-App([string]$File, [string]$Arguments, [string]$Under, [bool]$Chec
                 if ($window -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 150 }
             } until ($window -ne [IntPtr]::Zero -or (Get-Date) -ge $deadline)
             if ($window -eq [IntPtr]::Zero) { throw 'The installed Orbit window did not become interactive.' }
-            Test-OrbitIcon ([OrbitPackageIcons]::WindowIcon($window)) 'the installed Orbit window taskbar icon'
+            Test-OrbitIcon ([OrbitPackageNative]::WindowIcon($window)) 'the installed Orbit window taskbar icon'
             'Windows loaded the new icon for the installed Orbit window.'
         }
     } finally {
-        foreach ($proc in $fixtureProcesses) {
+        # Close the visible app first. Renderer processes may have changed since
+        # the first window check; never stop an unrelated or recycled process ID.
+        if (!$launcher.HasExited -and $launcher.CloseMainWindow()) { [void]$launcher.WaitForExit(5000) }
+        foreach ($proc in @(Get-AppProcesses $prefix)) {
             $child = Get-Process -Id $proc.ProcessId -ErrorAction SilentlyContinue
-            if ($child -and (!$child.CloseMainWindow() -or !$child.WaitForExit(2500))) {
-                Stop-Process -Id $child.Id -ErrorAction SilentlyContinue
-                [void]$child.WaitForExit(4000)
-            }
+            if (!$child) { continue }
+            try {
+                if ($child.HasExited -or $child.Path -ne $proc.ExecutablePath) { continue }
+                if (!$child.CloseMainWindow() -or !$child.WaitForExit(2500)) {
+                    if (!$child.HasExited) { $child.Kill() }
+                    if (!$child.WaitForExit(4000)) { throw 'The isolated process did not exit.' }
+                }
+            } catch [InvalidOperationException] {
+                if (!$child.HasExited) { throw }
+            } finally { $child.Dispose() }
         }
-        if (!$launcher.HasExited -and !$launcher.WaitForExit(3000)) { $launcher.Kill() }
+        if (!$launcher.HasExited -and !$launcher.WaitForExit(3000)) {
+            $launcher.Kill()
+            [void]$launcher.WaitForExit(4000)
+        }
         $launcher.Dispose()
+        $deadline = (Get-Date).AddSeconds(10)
+        while (@(Get-AppProcesses $prefix).Count) {
+            if ((Get-Date) -ge $deadline) { throw 'The isolated application did not finish closing.' }
+            Start-Sleep -Milliseconds 200
+        }
     }
 }
 
-function Remove-TestInstall([bool]$RemoveData) {
+function Remove-TestInstall([bool]$RemoveData, [bool]$LockFolder = $false) {
     $complete = Join-Path $fixture 'uninstall-complete'
     if (Test-Path -LiteralPath $complete) { Remove-Item -LiteralPath $complete }
     $arguments = $fixtureArg
     if ($RemoveData) { $arguments += ' --remove-data' }
-    Invoke-Package (Join-Path $installed 'Uninstall.exe') $arguments
+    # Recreate a transient folder lock longer than the former 2.1-second
+    # retry budget. The same worker must finish without a second launch.
+    if ($LockFolder) { $held = [OrbitPackageNative]::HoldFolder($installed) }
+    try {
+        Invoke-Package (Join-Path $installed 'Uninstall.exe') $arguments
+        if ($LockFolder) {
+            Start-Sleep -Milliseconds 3500
+            if (!(Test-Path -LiteralPath $installed)) { throw 'Fixture lock was not respected.' }
+        }
+    } finally { if ($LockFolder) { $held.Dispose() } }
 
-    $deadline = (Get-Date).AddSeconds(20)
+    $deadline = (Get-Date).AddSeconds(45)
     while (!(Test-Path -LiteralPath $complete) -and (Get-Date) -lt $deadline) { Start-Sleep -Milliseconds 300 }
     if (!(Test-Path -LiteralPath $complete)) {
         $errorFile = Join-Path $fixture 'package-error.txt'
@@ -233,9 +275,9 @@ function Test-HostedInstall {
             }
             if ($shell.CreateShortcut($removeLink).TargetPath -ne $uninstall) { throw 'Missing uninstall shortcut.' }
             foreach ($file in @($app, $uninstall)) {
-                $handle = [OrbitPackageIcons]::Extract($file)
+                $handle = [OrbitPackageNative]::Extract($file)
                 try { Test-OrbitIcon $handle ([IO.Path]::GetFileName($file)) }
-                finally { if ($handle -ne [IntPtr]::Zero) { [void][OrbitPackageIcons]::DestroyIcon($handle) } }
+                finally { if ($handle -ne [IntPtr]::Zero) { [void][OrbitPackageNative]::DestroyIcon($handle) } }
             }
             $config = Get-Content -LiteralPath (Join-Path $folder 'resources\app-update.yml')
             if ($config -notcontains 'provider: github' -or $config -notcontains 'owner: orcaonmars' -or
@@ -335,7 +377,8 @@ try {
     Invoke-Package $setup ($fixtureArg + ' --updated /S --force-run')
     if (Test-Path -LiteralPath $desktopLink) { throw 'An update recreated a removed desktop shortcut.' }
     Test-App $app ('"--user-data-dir=' + $profile + '"') $installed $true
-    Remove-TestInstall $false
+    Remove-TestInstall $false $true
+    'Uninstall waited for a temporary directory lock and resumed without a second launch.'
     Invoke-Package $setup $fixtureArg
     Remove-TestInstall $true
     'Isolated install, launch and uninstall passed. Uninstall kept data by default and honored explicit removal in a second fixture run.'

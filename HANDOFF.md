@@ -234,6 +234,8 @@ workflow has read-only repository access. It cannot tag, draft or publish a rele
   Wait for **CI** and **Windows package** to pass for the same `main` commit. Record that commit SHA
   and check the signing step's status. The job installs with `/S` on a fresh hosted Windows runner,
   checks the shortcuts, window and uninstaller, tests the portable ZIP and verifies the update feed.
+  A separate fixture holds the installed folder open for 3.5 seconds during removal. Setup and
+  uninstall retry transient locks for up to 12 seconds, rechecking the install marker each time.
 - Download the **Orbit-Windows-x64-X.Y.Z** artifact from that run within 14 days. Extract its outer
   archive. Compare `certutil -hashfile <filename> SHA256` for each of the three files against
   `SHA256SUMS.txt`. Do not re-sign or rename anything: `latest.yml` hashes the final installer.

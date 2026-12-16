@@ -202,20 +202,25 @@ internal static class OrbitLauncher
         return File.Exists(file) && IsPlainPath(file) && new FileInfo(file).Length <= 256 && File.ReadAllText(file) == value;
     }
 
-    private static void MoveDirectory(string source, string target)
+    private static void MoveDirectory(string source, string target, bool installed = false)
     {
-        // Windows can briefly hold files for scanning immediately after extraction. Retry only
-        // transient permission or sharing failures, keeping both paths fixed throughout.
+        // A recently closed Electron tree or a scanner may still hold the installed
+        // directory. Allow a bounded wait only for access and sharing errors. Recheck
+        // ownership on each retry, never switch paths or remove a live installation.
+        var elapsed = Stopwatch.StartNew();
+        int limit = installed ? 12000 : 2100;
         for (int attempt = 0; ; attempt++)
         {
+            if (installed && !HasMarker(source, Marker, MarkerValue))
+                throw new IOException("The installation changed while waiting for Windows.");
             try { Directory.Move(source, target); return; }
             catch (IOException error)
             {
                 int code = error.HResult & 0xffff;
-                if (attempt == 6 || (code != 5 && code != 32 && code != 33)) throw;
+                if (elapsed.ElapsedMilliseconds >= limit || (code != 5 && code != 32 && code != 33)) throw;
             }
-            catch (UnauthorizedAccessException) { if (attempt == 6) throw; }
-            Thread.Sleep(100 * (attempt + 1));
+            catch (UnauthorizedAccessException) { if (elapsed.ElapsedMilliseconds >= limit) throw; }
+            Thread.Sleep(Math.Min(500, 100 * (attempt + 1)));
         }
     }
 
@@ -307,7 +312,7 @@ internal static class OrbitLauncher
                 }
                 if (!HasMarker(destination, Marker, MarkerValue)) throw new IOException("Installation changed.");
             }
-            if (Directory.Exists(destination)) MoveDirectory(destination, previous);
+            if (Directory.Exists(destination)) MoveDirectory(destination, previous, true);
             try { MoveDirectory(staging, destination); }
             catch
             {
@@ -452,7 +457,7 @@ internal static class OrbitLauncher
             }
         }
         string stage = Path.Combine(locations.Programs, "Orbit-removed-" + Guid.NewGuid().ToString("N"));
-        MoveDirectory(destination, stage);
+        MoveDirectory(destination, stage, true);
         try { DeleteTree(stage); }
         catch
         {
