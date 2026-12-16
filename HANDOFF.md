@@ -1,5 +1,11 @@
 # Handoff
 
+## Task engine
+
+### Planning stays read-only
+
+Plan can inspect workspace files, update its checklist and gather delegated advice, but it never launches project hooks. Approving a plan checks that its latest reply, folder, controls and model connection are still current when Act starts. Previously staged steps still have to pass the current mode and permission checks.
+
 ## Drive for Windows
 
 Drive reads the window behind Orbit through UI Automation and acts on it with gated mouse and keyboard

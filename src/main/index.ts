@@ -3,6 +3,7 @@ import { bookmark, budgetConnection, checkpointWriter, closingReply, continuatio
 import type { ReplyJournal } from '../shared';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
+import { actPlan, stillCurrentPlan, taskHookTrust, taskToolInMode } from './task-policy';
 import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
@@ -78,7 +79,7 @@ import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { PhoneHost } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { hostname } from 'node:os';
-import { accentNames, currentPlan, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolName, type ToolStep, type Zoom } from '../shared';
+import { accentNames, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolName, type ToolStep, type Zoom } from '../shared';
 
 const milestone = 5;
 
@@ -447,8 +448,10 @@ async function completeTool(thread: Thread, step: ToolStep, approved: boolean, f
   try {
     await persist();
     taskChanged(thread);
-    if (permissionFor(thread.options, step.name) === 'deny') throw new Error('This tool is now blocked.');
-    if (thread.options?.trusted && (await hookFile(await taskWorkspace(thread))).digest !== thread.options.trusted) {
+    if (!taskToolInMode(thread.mode, step.name) || permissionFor(thread.options, step.name) === 'deny')
+      throw new Error('This tool is now blocked.');
+    const trust = taskHookTrust(thread);
+    if (trust && (await hookFile(await taskWorkspace(thread))).digest !== trust) {
       throw new Error('Project hooks changed. Review the hooks and request the step again.');
     }
     commands.get(thread.id)?.signal.throwIfAborted();
@@ -755,8 +758,9 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           const decision = continuationFor({ goal: lastGoal(thread.messages), replies: runReplies, latest, used: continuations,
             allowed: turn < 7 && !signal.aborted && enabled() });
           if (decision.action === 'stop') {
-            if (thread.options?.trusted && thread.mode !== 'chat' && turn < 7 && enabled() && continuations < continuationLimit) {
-              const next = await runHooks(await taskWorkspace(thread), thread.options.trusted, 'Stop', { text: assistant.text }, signal);
+            const trust = taskHookTrust(thread);
+            if (trust && turn < 7 && enabled() && continuations < continuationLimit) {
+              const next = await runHooks(await taskWorkspace(thread), trust, 'Stop', { text: assistant.text }, signal);
               if (next) { continuations++; pendingNudge = next; continue; }
             }
             if ((turn >= 7 || continuations >= continuationLimit) && enabled() && parseStatus(latest) === 'continue') {
@@ -785,8 +789,10 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           ? permissionFor({ policy: runtime.data.externalPolicy }, externalKey(mcpTool.server, mcpTool.tool, mcpTool.config))
           : permissionFor(thread.options, step.name, runtime.data.approveReads);
         try {
+          if (!taskToolInMode(thread.mode, step.name)) throw new Error('This tool is not available in the current mode.');
           if (policy === 'deny') throw new Error('Blocked by your tool settings.');
-          if (thread.options?.trusted) await runHooks(await taskWorkspace(thread), thread.options.trusted, 'PreToolUse',
+          const trust = taskHookTrust(thread);
+          if (trust) await runHooks(await taskWorkspace(thread), trust, 'PreToolUse',
             { tool: step.name, input: step.params }, signal);
         } catch (error) {
           budget.throwIfAborted();
@@ -1064,14 +1070,17 @@ async function decideTool(thread: Thread, step: ToolStep, approved: boolean, fee
 
 async function startAct(thread: Thread) {
   if (replyBusy(thread)) throw new Error('Finish the pending Plan review first.');
-  const plan = currentPlan(thread);
-  const connection = state.connections.find(item => item.id === (thread.connectionId ?? state.activeConnection));
-  if (!plan || !connection) throw new Error('A numbered plan and model connection are required.');
+  const plan = actPlan(thread);
+  const connectionForPlan = () => state.connections.find(item => item.id === (thread.connectionId ?? state.activeConnection));
+  const connection = connectionForPlan();
+  if (!plan || !connection) throw new Error('A numbered plan, workspace and model connection are required.');
   await taskWorkspace(thread);
-  if (replyBusy(thread) || currentPlan(thread) !== plan) throw new Error('The plan changed. Review it before starting Act.');
+  if (!state.threads.includes(thread) || replyBusy(thread) || !stillCurrentPlan(thread, plan) || connectionForPlan() !== connection) {
+    throw new Error('The plan changed. Review it before starting Act.');
+  }
   thread.mode = 'act';
-  thread.plan = plan;
-  appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan });
+  thread.plan = plan.text;
+  appendTurn(thread, { id: randomUUID(), role: 'user', status: 'done', text: 'I accept the following plan. Propose the first step.\n\n' + plan.text });
   return respond(thread, connection);
 }
 
@@ -1816,7 +1825,7 @@ function handleIpc() {
     const review = reviewTaskCommand(command, scope.directory);
     if (review.blocked) throw new Error(review.blocked);
     if (permissionFor(thread.options, 'run_command') === 'deny') throw new Error('Commands are disabled for this task.');
-    await runHooks(scope, thread.options?.trusted, 'PreToolUse', { tool: 'run_command', input: { command } });
+    await runHooks(scope, taskHookTrust(thread), 'PreToolUse', { tool: 'run_command', input: { command } });
     if (replyBusy(thread) || thread.steps?.some(step => step.status === 'pending' || step.status === 'running'))
       throw new Error('Finish the current step first.');
     (thread.steps ??= []).push({ id: randomUUID(), name: 'run_command', status: 'pending',
