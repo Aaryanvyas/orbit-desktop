@@ -57,10 +57,16 @@ function draftConnection(kind: Connection['kind'] = 'lmstudio'): Connection {
   return { id: '', kind, name: presets[kind].label, url: presets[kind].url, model: kind === 'codex' ? 'default' : '' };
 }
 
-export default function Settings({ data, voiceMissing, update, close, runSetup, unarchive, deleteChat, openWhatsNew }: {
+export default function Settings({ data, voiceMissing, update, close, runSetup, unarchive, deleteChat, openWhatsNew, focusDrive, onDriveFocus }: {
   data: AppData; voiceMissing: boolean; update: (next: AppData) => void; close: () => void; runSetup: () => void;
+  focusDrive?: boolean; onDriveFocus?: () => void;
   unarchive: (chat: Thread) => void | Promise<string | undefined>; deleteChat: (chat: Thread) => void; openWhatsNew?: () => void;
 }) {
+  useEffect(() => {
+    if (!focusDrive) return;
+    document.getElementById('drive-title')?.focus();
+    onDriveFocus?.();
+  }, [focusDrive, onDriveFocus]);
   const [quickBusy, setQuickBusy] = useState(false);
   const quick = data.quickAsk ?? quickDefault;
   async function updateQuick(options: QuickOptions) {
@@ -222,7 +228,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
       </section>
       <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}
         apps={data.driveApps} onApps={driveApps => update({ ...data, driveApps })}
-        tasks={data.driveTasks} onTasks={driveTasks => update({ ...data, driveTasks })}/>
+        tasks={data.driveTasks} onTasks={driveTasks => update({ ...data, driveTasks })}
+        launcherOptions={data.driveLauncher} onLauncher={driveLauncher => update({ ...data, driveLauncher })}/>
       <section className="setting-card" role="group" aria-labelledby="settings-approvals">
         <div className="section-label"><span className="section-icon"><Icon name="folder"/></span><div><h2 id="settings-approvals">Workspace approvals</h2><p>Choose which edits can proceed in Task controls. Commands always wait for approval.</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={Boolean(data.approveReads)} onChange={event => {
