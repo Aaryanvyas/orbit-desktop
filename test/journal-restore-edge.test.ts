@@ -89,3 +89,50 @@ it('refuses discontinuous history between two receipts', async () => {
   await applyChanges(scope, profile, task, second, [await previewWrite(scope, 'a.txt', 'four')]);
   await expect(prepareRestore(scope, profile, task, [first, second])).rejects.toThrow('discontinuous');
 });
+
+it('pins the reviewed bytes, refuses a simultaneous edit and releases the file for reviewed undo and redo', async () => {
+  const { scope, directory, profile } = await setup();
+  await writeFile(path.join(directory, 'draft.txt'), 'original');
+  const proposal = await previewWrite(scope, 'draft.txt', 'reviewed');
+  const pending = applyChanges(scope, profile, task, first, [proposal]);
+  proposal.after = 'later text';
+  await expect(applyChanges(scope, profile, task, second, [proposal])).rejects.toThrow('Another task');
+  await pending;
+  const saved = JSON.parse(await readFile(path.join(profile, 'checkpoints', task, first, 'changes.json'), 'utf8'));
+  expect(saved).toMatchObject({ version: 1, task, step: first, changes: [{ after: 'reviewed' }] });
+  const undo = await prepareRestore(scope, profile, task, [first]);
+  expect(await scope.text('draft.txt')).toBe('reviewed');
+  await applyChanges(scope, profile, task, second, undo);
+  expect(await scope.text('draft.txt')).toBe('original');
+  const redo = await prepareRestore(scope, profile, task, [second]);
+  expect(redo).toEqual([{ path: 'draft.txt', before: 'original', after: 'reviewed' }]);
+  expect(await prepareRestore(scope, profile, task, [first, second])).toEqual([]);
+});
+
+it('accepts legacy checkpoints, but stops on a damaged, misplaced or unknown version', async () => {
+  const { scope, directory, profile } = await setup();
+  await writeFile(path.join(directory, 'draft.txt'), 'one');
+  await applyChanges(scope, profile, task, first, [await previewWrite(scope, 'draft.txt', 'two')]);
+  const file = path.join(profile, 'checkpoints', task, first, 'changes.json');
+  const saved = JSON.parse(await readFile(file, 'utf8'));
+  for (const patch of [{ version: 9 }, { version: undefined }, { step: second }, { task: second },
+    { changes: [{ ...saved.changes[0], before: 'other' }] }, { changes: [] }]) {
+    await writeFile(file, JSON.stringify({ ...saved, ...patch }));
+    await expect(prepareRestore(scope, profile, task, [first])).rejects.toThrow('damaged');
+  }
+  await writeFile(file, JSON.stringify({ workspace: saved.workspace, changes: saved.changes }));
+  expect(await prepareRestore(scope, profile, task, [first])).toEqual([{ path: 'draft.txt', before: 'two', after: 'one' }]);
+  expect(await scope.text('draft.txt')).toBe('two');
+});
+
+it('bounds undo before reading receipts and rejects duplicate or ambiguous writes as one unit', async () => {
+  const { scope, directory, profile } = await setup();
+  await expect(prepareRestore(scope, profile, task, Array(129).fill(first))).rejects.toThrow('more recent');
+  await expect(prepareRestore(scope, profile, task, [first, first])).rejects.toThrow('damaged');
+  const file = await previewWrite(scope, 'new.txt', 'new');
+  for (const other of [file, { ...file, path: './new.txt' }, { ...file, path: 'b.txt', after: '\ud800' }]) {
+    await expect(applyChanges(scope, profile, task, first, [file, other])).rejects.toThrow('damaged');
+  }
+  await expect(applyChanges(scope, profile, task, first, Array(129).fill(file))).rejects.toThrow('more recent');
+  await expect(readFile(path.join(directory, 'new.txt'))).rejects.toMatchObject({ code: 'ENOENT' });
+});

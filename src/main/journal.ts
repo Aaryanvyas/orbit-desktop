@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from 'node:crypto';
-import { link, mkdir, readFile, rename, rm, unlink, writeFile } from 'node:fs/promises';
+import { link, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 import type { Workspace } from './workspace';
+import { fileKey, newestFirst, saveCheckpoint, snapshot } from './checkpoints';
 
 import type { WorkspaceChange } from '../shared';
 
@@ -58,16 +59,24 @@ async function replace(workspace: Workspace, change: WorkspaceChange) {
   } finally { await rm(temp.location, { force: true }); }
 }
 
-function checkpointPath(directory: string, task: string, step: string) {
-  if (![task, step].every(id => /^[a-f0-9-]{36}$/i.test(id))) throw new Error('The checkpoint identity is invalid.');
-  return path.join(directory, 'checkpoints', task, step);
+// Overlapping tasks must not both pass the same precondition and replace each other's files.
+const writing = new Set<string>();
+
+export async function applyChanges(workspace: Workspace, directory: string, task: string, step: string, input: WorkspaceChange[]) {
+  const changes = snapshot(workspace, input);
+  const keys = changes.map(change => workspace.id + ':' + fileKey(change.path));
+  if (keys.some(key => writing.has(key))) throw new Error('Another task is updating this file. Review a fresh proposal.');
+  for (const key of keys) writing.add(key);
+  try {
+    for (const change of changes) await currentMatches(workspace, change);
+    await saveCheckpoint(workspace, directory, task, step, changes);
+    await applyBatch(workspace, changes);
+  } finally {
+    for (const key of keys) writing.delete(key);
+  }
 }
 
-export async function applyChanges(workspace: Workspace, directory: string, task: string, step: string, changes: WorkspaceChange[]) {
-  for (const change of changes) await currentMatches(workspace, change);
-  const folder = checkpointPath(directory, task, step);
-  await mkdir(folder, { recursive: true });
-  await writeFile(path.join(folder, 'changes.json'), JSON.stringify({ workspace: workspace.id, changes }), { flag: 'wx' });
+async function applyBatch(workspace: Workspace, changes: WorkspaceChange[]) {
   const completed: WorkspaceChange[] = [];
   try {
     for (const change of changes) { await replace(workspace, change); completed.push(change); }
@@ -84,13 +93,9 @@ export async function applyChanges(workspace: Workspace, directory: string, task
 
 export async function prepareRestore(workspace: Workspace, directory: string, task: string, steps: string[]) {
   const changes = new Map<string, WorkspaceChange>();
-  for (const step of steps.slice().reverse()) {
-    const receipt = JSON.parse(await readFile(path.join(checkpointPath(directory, task, step), 'changes.json'), 'utf8')) as {
-      workspace: string; changes: WorkspaceChange[];
-    };
-    if (receipt.workspace !== workspace.id) throw new Error('This checkpoint belongs to a different workspace.');
-    for (const old of receipt.changes) {
-      const key = process.platform === 'win32' ? old.path.toLowerCase() : old.path;
+  for await (const batch of newestFirst(workspace, directory, task, steps)) {
+    for (const old of batch) {
+      const key = fileKey(old.path);
       const existing = changes.get(key);
       if (existing && textDigest(existing.after) !== textDigest(old.after)) throw new Error('Checkpoint history is discontinuous.');
       if (existing) existing.after = old.before;
@@ -98,6 +103,7 @@ export async function prepareRestore(workspace: Workspace, directory: string, ta
     }
   }
   const review = [...changes.values()].filter(change => textDigest(change.before) !== textDigest(change.after));
+  if (review.length) snapshot(workspace, review);
   for (const change of review) await currentMatches(workspace, change);
   return review;
 }
