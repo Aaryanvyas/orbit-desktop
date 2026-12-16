@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { DriveRequest } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
+import { TalkButton } from './drive-voice';
 
 export function DriveSettings({ connection }: { connection?: Connection }) {
   const [enabled, setEnabled] = useState(false);
@@ -11,6 +12,7 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
   const [app, setApp] = useState<DriveRequest['app']>('Calculator');
   const [vision, setVision] = useState(false);
   const [goal, setGoal] = useState('');
+  const [speaking, setSpeaking] = useState(false);
 
   useEffect(() => () => { void window.orbit.driveEnable(false); }, []);
 
@@ -21,6 +23,7 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
     setMode('dry');
     setGoal('');
     setVision(false);
+    setSpeaking(false);
   }
 
   async function start() {
@@ -52,6 +55,7 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
         <label className="wide">What should Drive do?<input disabled={busy} value={goal} autoComplete="off" spellCheck={false}
           maxLength={240} placeholder="Click plus" onChange={event => setGoal(event.target.value)}/></label>
       </div>
+      {!busy && <TalkButton connection={connection} setGoal={setGoal} setActive={setSpeaking}/>}
       <label className="checkbox"><input type="checkbox" checked={vision} disabled={busy}
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
@@ -59,7 +63,7 @@ export function DriveSettings({ connection }: { connection?: Connection }) {
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>
-          : <button className="primary" disabled={!goal.trim() || !connection?.model} onClick={() => void start()}>
+          : <button className="primary" disabled={speaking || !goal.trim() || !connection?.model} onClick={() => void start()}>
             {mode === 'dry' ? 'Start dry-run' : mode === 'ask' ? 'Start with approvals' : 'Start Drive'}</button>}
       </div>
     </>}

@@ -4,13 +4,13 @@ import { join } from 'node:path';
 
 if (process.platform === 'win32') {
   const runtime = join(process.env.SystemRoot, 'Microsoft.NET', 'Framework64', 'v4.0.30319');
-  const references = ['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase']
+  const references = ['UIAutomationClient', 'UIAutomationTypes', 'WindowsBase', 'System.Speech']
     .map(name => '/reference:' + join(runtime, 'WPF', name + '.dll'));
   function compile(output, extra = []) {
     execFileSync(join(runtime, 'csc.exe'), ['/nologo', '/target:exe', '/platform:x64', '/optimize+',
       '/out:' + output, '/reference:System.Drawing.dll', '/reference:System.Windows.Forms.dll',
       '/reference:System.Web.Extensions.dll', ...references, join('src', 'main', 'drive', 'Screen.cs'),
-      join('src', 'main', 'drive', 'Hands.cs'), ...extra],
+      join('src', 'main', 'drive', 'Hands.cs'), join('src', 'main', 'drive', 'Voice.cs'), ...extra],
     { windowsHide: true, stdio: 'inherit' });
   }
   if (process.argv.includes('--test-screen')) {

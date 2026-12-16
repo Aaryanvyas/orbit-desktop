@@ -20,6 +20,8 @@ describe('Drive screen boundary', () => {
   it('sends changed frames once per session and keeps numbered text on every reading', () => {
     const screen = new ScreenReader();
     expect(screen.decode(raw, false).frame).toBeUndefined();
+    expect(screen.decode({ ...raw, png: '' }, false).controls[0].label).toBe('Plus');
+    expect(() => screen.decode({ ...raw, png: '' }, true)).toThrow();
     expect(screen.decode(raw, true).frame).toBeInstanceOf(Buffer);
     expect(screen.decode(raw, true)).toEqual({ app: raw.app, controls: [{ ...item, id: 1 }] });
     expect(screen.decode({ ...raw, png: png.replace('CAAAAC0', 'CAAAAD0') }, true).frame).toBeDefined();

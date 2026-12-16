@@ -42,6 +42,9 @@ internal static partial class Drive {
     [DllImport("user32", CharSet = CharSet.Unicode)]
     static extern bool GetUserObjectInformation(IntPtr obj, int index, StringBuilder name, int bytes, out int needed);
     [DllImport("user32")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr handle);
+    [DllImport("user32")] static extern bool ShowWindow(IntPtr handle, int command);
+    static IntPtr indicatorHandle;
     [DllImport("user32")] static extern uint GetWindowThreadProcessId(IntPtr window, out int pid);
     [DllImport("user32")] static extern IntPtr GetWindow(IntPtr window, uint relation);
     [DllImport("user32")] static extern IntPtr WindowFromPoint(Point point);
@@ -88,7 +91,7 @@ internal static partial class Drive {
         throw new InvalidOperationException();
     }
     static void CheckWindow() {
-        Require(!paused);
+        Require(!paused && IsWindowVisible(indicatorHandle));
         Desktop();
         uint affinity;
         int current;
@@ -202,7 +205,7 @@ internal static partial class Drive {
         }
     }
     static string snapshot;
-    static void ReadScreen() {
+    static void ReadScreen(bool image) {
         if (window == IntPtr.Zero) {
             Desktop();
             window = GetForegroundWindow();
@@ -212,7 +215,7 @@ internal static partial class Drive {
         }
         var items = Inspect();
         string before = Fingerprint(items);
-        string png = Frame(items, Screen.FromHandle(window).Bounds, Sample);
+        string png = image ? Frame(items, Screen.FromHandle(window).Bounds, Sample) : "";
         Require(before == Fingerprint(Inspect()) && !paused);
         snapshot = before;
         Emit(new { app, items, png });
@@ -224,7 +227,7 @@ internal static partial class Drive {
         try {
             for (string line; (line = Console.ReadLine()) != null;) {
                 Require(!paused);
-                if (line == "read") ReadScreen();
+                if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
                 else { Require(!preview); Execute(line); }
             }
         } catch {
@@ -236,6 +239,7 @@ internal static partial class Drive {
     [STAThread]
     static void Main(string[] args) {
         try {
+            if (args.Length == 1 && args[0] == "--talk") { Talk(); return; }
             Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
                 && (args[2] == "preview" || args[2] == "input"));
             requestedApp = args[1];
@@ -256,6 +260,9 @@ internal static partial class Drive {
                 } catch { Interrupt(false); }
             };
             indicator.Shown += delegate {
+                indicatorHandle = indicator.Handle;
+                if (!IsWindowVisible(indicatorHandle)) ShowWindow(indicatorHandle, 4);
+                if (!IsWindowVisible(indicatorHandle)) { indicator.Close(); return; }
                 indicator.Refresh();
                 Listen();
                 watch.Start();

@@ -35,7 +35,7 @@ export class ScreenReader {
     const { app, items, png } = raw as Record<string, unknown>;
     if (Object.keys(raw).length !== 3 || (app !== 'Notepad' && app !== 'Calculator' && app !== 'Paint')
         || !Array.isArray(items) || !items.length || items.length > 100
-        || typeof png !== 'string' || png.length > 512_000 || !/^[A-Za-z0-9+/]+={0,2}$/.test(png)) throw invalid();
+        || typeof png !== 'string' || png.length > 512_000) throw invalid();
     const controls = items.map((item, index): Control => {
       if (!item || typeof item !== 'object') throw invalid();
       const { kind, label, x, y, width, height, focused } = item;
@@ -45,6 +45,8 @@ export class ScreenReader {
           || width < 6 || height < 6) throw invalid();
       return { id: index + 1, kind, label, x, y, width, height, focused };
     });
+    if (!vision && png === '') return { app, controls };
+    if (!/^[A-Za-z0-9+/]+={0,2}$/.test(png)) throw invalid();
     const image = Buffer.from(png, 'base64');
     if (image.length < 24 || image.toString('hex', 0, 8) !== '89504e470d0a1a0a'
         || [16, 20].some(i => !image.readUInt32BE(i) || image.readUInt32BE(i) > 800)) throw invalid();
@@ -119,7 +121,7 @@ export function openScreen(enabled: boolean, signal: AbortSignal, interrupt: () 
     async read(vision: boolean) {
       current = undefined;
       try {
-        const raw = await request('read', 10_000);
+        const raw = await request(vision ? 'read-image' : 'read', 10_000);
         if (closed) throw invalid();
         current = reader.decode(raw, vision);
         return current;

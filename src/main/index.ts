@@ -23,6 +23,7 @@ import { verifyD2Canvas, verifyD2Sidebar, verifyD2Work, verifyD2Search } from '.
 import type { StreamEvent, WorkspaceChange } from '../shared';
 import { Dictation } from './dictation';
 import { DriveSession } from './drive/session';
+import { PushToTalk } from './drive/voice';
 import { randomUUID } from 'node:crypto';
 import { readFile, lstat, mkdir, writeFile } from 'node:fs/promises';
 import { basename, join, resolve, relative, extname, isAbsolute } from 'node:path';
@@ -130,6 +131,11 @@ let quickActive: string | undefined;
 let quickLast: string | undefined;
 const dictation = new Dictation();
 const drive = new DriveSession();
+const talk = new PushToTalk();
+function disableDrive() {
+  talk.discard();
+  drive.enable(false);
+}
 let dictationSession: number | undefined;
 const streams = new Map<string, AbortController>();
 const commands = new Map<string, AbortController>();
@@ -1133,13 +1139,27 @@ function handleIpc() {
   channel('driveEnable', value => {
     if (value !== false && (value !== true || fixtureMode || process.platform !== 'win32' || !window?.isFocused()))
       throw new Error('Drive needs the active Windows Settings page.');
-    drive.enable(value);
+    if (value === true) drive.enable(true);
+    else disableDrive();
   });
-  channel('driveStop', () => drive.stop());
+  channel('driveStop', () => { talk.discard(); drive.stop(); });
+  channel('driveVoice', async (action, model) => {
+    if (action === 'discard') { talk.discard(); return ''; }
+    const connection = state.connections.find(item => item.id === state.activeConnection);
+    if (fixtureMode || !drive.available || !window?.isFocused() || !connection || dictationSession !== undefined) {
+      talk.discard();
+      throw new Error('Enable Drive with a compatible connection and stop voice typing first.');
+    }
+    if (action === 'hold') { await talk.hold(drive.available, connection, model); return ''; }
+    if (action === 'release') return talk.release();
+    if (action === 'send') return talk.send(connection, (id, binding) => storage.key(id, binding));
+    talk.discard();
+    throw new Error('Unsupported voice request.');
+  });
   channel('driveRun', async request => {
     const owner = window;
     const connection = state.connections.find(item => item.id === state.activeConnection);
-    if (!owner?.isFocused() || fixtureMode || dictationSession !== undefined || !connection?.model)
+    if (!owner?.isFocused() || fixtureMode || talk.busy || dictationSession !== undefined || !connection?.model)
       throw new Error('Choose a model and stop voice typing before starting Drive.');
     const result = await drive.run(request, { ...connection }, (id, binding) => storage.key(id, binding),
       () => owner.minimize());
@@ -1153,7 +1173,7 @@ function handleIpc() {
     if (fixtureMode || !target?.isFocused() || typeof id !== 'number' || !Number.isSafeInteger(id) || id < 1) {
       throw new Error('Voice typing is unavailable.');
     }
-    if (dictationSession !== undefined) throw new Error('Voice typing is already active.');
+    if (dictationSession !== undefined || talk.busy) throw new Error('Voice typing is already active.');
     dictationSession = id;
     dictation.start(event => {
       if (event.type === 'done') dictationSession = undefined;
@@ -2184,7 +2204,7 @@ function makeWindow() {
     ]).popup({ window: result });
   });
   result.webContents.on('render-process-gone', (_event, details) => {
-    drive.enable(false);
+    disableDrive();
     dictation.close();
     dictationSession = undefined;
     diagnostics?.record('renderer-exited');
@@ -2194,13 +2214,17 @@ function makeWindow() {
     if (details.level === 'error' && details.message.startsWith(screenErrorMarker)) diagnostics?.record('renderer-error');
   });
   result.on('unresponsive', () => {
-    drive.enable(false);
+    disableDrive();
     diagnostics?.record('renderer-unresponsive');
     offerReload(result, rendererUnresponsiveMessage, 'Reload', 'Wait');
   });
   result.on('close', () => { dictation.close(); dictationSession = undefined; });
-  result.on('close', () => drive.enable(false));
-  result.webContents.on('did-start-loading', () => drive.enable(false));
+  result.on('close', disableDrive);
+  result.webContents.on('did-start-loading', disableDrive);
+  result.on('blur', () => talk.discard());
+  result.webContents.on('before-input-event', (_event, input) => {
+    if (input.key === 'Escape' || talk.sending) talk.discard();
+  });
   result.webContents.on('preload-error', () => diagnostics?.record('preload-failed'));
   result.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   result.webContents.on('will-navigate', event => event.preventDefault());
@@ -2802,7 +2826,7 @@ if (headless) {
   app.on('second-instance', () => { if (window?.isMinimized()) window.restore(); window?.focus(); });
   app.on('window-all-closed', () => { if (!fixtureMode) app.quit(); });
   app.on('before-quit', event => {
-    drive.enable(false);
+    disableDrive();
     closeAllPages();
     dictation.close();
     mcp?.dispose();

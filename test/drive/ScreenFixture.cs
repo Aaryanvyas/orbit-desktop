@@ -13,6 +13,9 @@ internal static partial class Drive {
         if (!ok) throw new InvalidOperationException("Screen fixture line " + line);
     }
     internal static void TestScreen() {
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(WaveHeader)) == 48);
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(WaveFormat)) == 18);
+        Check(System.Runtime.InteropServices.Marshal.SizeOf(typeof(Input)) == 40);
         var items = new List<Target> {
             new Target { kind = "editor", label = "Document", x = -1500, y = 50, width = 800, height = 400, identity = "local-only" },
             new Target { kind = "button", label = "Plus", x = -640, y = 50, width = 80, height = 80, identity = "button-id" },
