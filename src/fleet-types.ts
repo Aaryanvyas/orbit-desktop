@@ -88,6 +88,8 @@ export interface FleetTask {
   /** One opaque receipt per question, even if the next one has identical wording. */
   questionRevision?: string;
   approval?: FleetApproval;
+  /** Persisted before an action; a missing result requires review after interruption. */
+  effectInFlight?: boolean;
   /** The turn limit the owner set. It is shown as set; Resume grants extra turns in turnGrant. */
   maxTurns: number;
   /** Extra turns Resume has granted past maxTurns. Absent means none. */

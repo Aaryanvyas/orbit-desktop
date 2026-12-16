@@ -6,6 +6,9 @@ import type { FleetHealth } from '../../fleet-types';
  * the network or the clock, so every rule can be tested directly.
  */
 
+export const interruptionNote = 'Step interrupted. Check the result before resuming. Changes will wait for review.';
+export const interruptionNudge = 'The last step was interrupted. Check its result before proposing any more changes.';
+
 const stopwords = new Set([
   'about', 'above', 'after', 'again', 'against', 'along', 'also', 'although', 'always', 'another', 'around', 'because',
   'before', 'being', 'below', 'between', 'could', 'during', 'each', 'either', 'every', 'from', 'further', 'given',

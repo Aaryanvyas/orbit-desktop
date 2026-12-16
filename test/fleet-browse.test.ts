@@ -50,6 +50,24 @@ describe('fleet tasks on web pages', () => {
     expect((await step(taskFor('ask'), 'read_file', { path: 'a.txt' }, browser)).toolResult).toMatch(/could not be used/);
   });
 
+  it('does not open an automatic page if its checkpoint fails', async () => {
+    const { browser, calls } = fakeBrowser();
+    const outcome = await runStep({ task: taskFor('allow'), text: '', userData: '', browser,
+      signal: new AbortController().signal, calls: call('browse_page', { url: 'https://rentals.example/' }),
+      beforeEffect: async () => { throw new Error('No space'); } });
+    expect(outcome.toolResult).toContain('No space');
+    expect(calls).toEqual([]);
+  });
+
+  it('does not translate a lost response from an active operation into an automatic retry', async () => {
+    const { browser } = fakeBrowser();
+    const task = taskFor('allow');
+    browser.open = async () => { throw new Error('Lost response'); };
+    await expect(runStep({ task, text: '', userData: '', browser, signal: new AbortController().signal,
+      calls: call('browse_page', { url: 'https://rentals.example/' }),
+      beforeEffect: async () => { task.effectInFlight = true; } })).rejects.toThrow('Lost response');
+  });
+
   it('asks before opening a page, and refuses local addresses without asking', async () => {
     const { browser, calls } = fakeBrowser();
     const task = taskFor('ask');

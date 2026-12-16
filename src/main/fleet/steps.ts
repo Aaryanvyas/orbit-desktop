@@ -71,6 +71,7 @@ export interface StepContext {
   signal: AbortSignal;
   /** Present when the task may open web pages and web pages are on in Settings. */
   browser?: FleetBrowser;
+  beforeEffect?: () => Promise<void>;
 }
 
 export interface StepOutcome extends TurnOutcome {
@@ -102,7 +103,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
       browser?.close(browserOwner(task));
       return { text: String(params.summary) + '\nSTATUS: DONE' };
     }
-    if ((call.name === 'browse_page' || call.name === 'browser_action') && browser) return await browseStep(task, browser, call.name, params, context.signal);
+    if ((call.name === 'browse_page' || call.name === 'browser_action') && browser) return await browseStep(task, browser, call.name, params, context.signal, context.beforeEffect);
     if (!task.workspace) return { toolResult: 'That tool is not available to this task.' };
     const workspace = await Workspace.open(task.workspace, task.workspaceId);
     switch (call.name) {
@@ -121,6 +122,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
         const change = await preview(workspace, call.name, params);
         const summary = (call.name === 'write_file' ? 'Write ' : 'Edit ') + String(params.path);
         if (task.autonomy === 'auto' && !requiresReview(change.path)) {
+          await context.beforeEffect?.();
           context.signal.throwIfAborted();
           await apply(workspace, context.userData, task.id, [change]);
           return { toolResult: 'Updated ' + String(params.path) + '.' };
@@ -143,6 +145,8 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
         return { toolResult: 'That tool is not available to Fleet.' };
     }
   } catch (error) {
+    // Once an action starts, an error is not proof that nothing happened.
+    if (task.effectInFlight) throw error;
     return { toolResult: 'The tool could not run: ' + describeError(error) };
   }
 }
@@ -180,13 +184,16 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
 
 /** Opening pages may be automatic. Every interaction with a control waits for review. */
 async function browseStep(task: FleetTask, browser: FleetBrowser, name: 'browse_page' | 'browser_action', params: Record<string, string | number>,
-  signal: AbortSignal): Promise<StepOutcome> {
+  signal: AbortSignal, beforeEffect?: () => Promise<void>): Promise<StepOutcome> {
   const ask = task.browse !== 'allow';
   if (name === 'browse_page') {
     const checked = checkBrowseUrl(String(params.url));
     if ('error' in checked) return { toolResult: checked.error };
     const page = { url: checked.url, ...(params.new_tab === 'yes' ? { new_tab: 'yes' } : {}) };
-    if (!ask) return { toolResult: await runBrowse(task, browser, name, page, signal) };
+    if (!ask) {
+      await beforeEffect?.();
+      return { toolResult: await runBrowse(task, browser, name, page, signal) };
+    }
     return { approval: { id: randomUUID(), kind: name, summary: 'Open a web page' + (page.new_tab ? ' in a new tab' : ''), detail: checked.url,
       params: page, requestedAt: Date.now() } };
   }
