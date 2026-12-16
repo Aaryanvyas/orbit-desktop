@@ -1,0 +1,68 @@
+name: Windows package
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - '.github/workflows/windows-package.yml'
+      - 'packaging/**'
+      - 'scripts/**'
+      - 'package*.json'
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    if: github.event_name == 'pull_request' || github.ref == 'refs/heads/main'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Install locked dependencies
+        run: npm ci --ignore-scripts
+      - name: Test packaging receipts
+        run: node --test scripts/test-windows-artifacts.mjs
+      - name: Build the x64 installer and portable runtime
+        run: npm run dist
+      - name: Test signing with a disposable in-memory identity
+        shell: pwsh
+        run: ./scripts/sign-windows.ps1 -SelfTest
+      # No signing input on PRs, including PRs from this repository.
+      - name: Sign the installer when configured
+        id: signing
+        if: github.repository == 'orcaonmars/orbit-desktop' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        shell: pwsh
+        env:
+          ORBIT_WINDOWS_PFX_BASE64: ${{ secrets.ORBIT_WINDOWS_PFX_BASE64 }}
+          ORBIT_WINDOWS_PFX_PASSWORD: ${{ secrets.ORBIT_WINDOWS_PFX_PASSWORD }}
+        run: ./scripts/sign-windows.ps1
+      - name: Generate update metadata and checksums from final bytes
+        id: files
+        run: node scripts/windows-artifacts.mjs
+      - name: Silently install, open a window, uninstall and test the portable ZIP
+        shell: powershell
+        env:
+          SIGNING: ${{ steps.signing.outputs.mode || 'unsigned' }}
+        run: ./scripts/verify-dist.ps1 -Signing $env:SIGNING -HostedInstall
+      - name: Upload verified Windows files
+        if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Orbit-Windows-x64-${{ steps.files.outputs.version }}
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 14
+          path: |
+            ${{ steps.files.outputs.directory }}/${{ steps.files.outputs.setup }}
+            ${{ steps.files.outputs.directory }}/${{ steps.files.outputs.zip }}
+            ${{ steps.files.outputs.directory }}/latest.yml
+            ${{ steps.files.outputs.directory }}/SHA256SUMS.txt

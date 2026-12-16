@@ -16,15 +16,8 @@ Orbit Desktop is a Windows app for chatting with a model, running project tasks 
 
 **See the next step first.** Plan inspects your project. Act shows edits and commands for review by default. For a Windows app, Drive can preview a step without clicking anything.
 
-## Install from source on Windows x64
+## Install on Windows x64
 
-1. Install Node.js 24 with npm 11. [Download the source ZIP](https://github.com/orcaonmars/orbit-desktop/archive/refs/heads/main.zip) and extract it.
-2. Open PowerShell in the folder containing `package.json` and run:
+[Download the installer from the latest release](https://github.com/orcaonmars/orbit-desktop/releases) and run **Orbit-Setup**. Until the first release, sign in to GitHub, open the latest successful [Windows package](https://github.com/orcaonmars/orbit-desktop/actions/workflows/windows-package.yml) run on `main` and extract its artifact. No Node.js or PowerShell needed.
 
-   ```powershell
-   npm ci --ignore-scripts
-   npm run build
-   npm start
-   ```
-
-3. Choose a connection and test it. You can sign in with ChatGPT, use your own provider or run a local model with Ollama or LM Studio.
+**Build from source:** With Node.js 24 and npm 11, [download the source](https://github.com/orcaonmars/orbit-desktop/archive/refs/heads/main.zip), extract it and run `npm ci --ignore-scripts && npm run build && npm start` in Command Prompt from the folder containing `package.json`.

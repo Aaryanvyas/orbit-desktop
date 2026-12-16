@@ -28,6 +28,7 @@ internal static class OrbitLauncher
     private static int Main(string[] args)
     {
         bool isTest = args.Length >= 2 && args[0] == "--package-test";
+        bool silent = args.Contains("/S");
         Locations locations = null;
         try
         {
@@ -53,7 +54,7 @@ internal static class OrbitLauncher
                 }
                 finally { ScheduleWorkerCleanup(worker); }
             }
-            return StartUninstall(locations, args.Contains("--remove-data"));
+            return StartUninstall(locations, args.Contains("--remove-data"), silent);
 #else
             if (args.Contains("--verify-package"))
             {
@@ -68,7 +69,7 @@ internal static class OrbitLauncher
 #if SETUP
             bool updating = args.Contains("--updated");
             if (updating && (!args.Contains("/S") || !args.Contains("--force-run"))) return 2;
-            return Install(locations, updating);
+            return Install(locations, updating, silent);
 #else
             return LaunchPortable(locations, args);
 #endif
@@ -76,10 +77,10 @@ internal static class OrbitLauncher
         }
         catch (Exception error)
         {
-            if (!isTest)
+            if (!isTest && !silent)
                 MessageBox.Show("Orbit could not finish. Close any Orbit windows and check that the installation belongs to this Windows account.",
                     "Orbit", MessageBoxButtons.OK, MessageBoxIcon.Error);
-            else if (locations != null)
+            else if (isTest && locations != null)
                 File.WriteAllText(Path.Combine(locations.Fixture, "package-error.txt"), error.GetType().Name + ": " + error.Message);
             return 1;
         }
@@ -89,6 +90,7 @@ internal static class OrbitLauncher
     {
         internal string Programs;
         internal string Menu;
+        internal string Desktop;
         internal string Data;
         internal string Cache;
         internal string WorkerRoot;
@@ -101,6 +103,7 @@ internal static class OrbitLauncher
             return new Locations {
                 Programs = Path.Combine(local, "Programs"),
                 Menu = Environment.GetFolderPath(Environment.SpecialFolder.Programs),
+                Desktop = Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
                 Data = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "Orbit"),
                 Cache = Path.Combine(local, "Orbit", "portable"),
                 WorkerRoot = Path.GetFullPath(Path.GetTempPath()).TrimEnd(Path.DirectorySeparatorChar),
@@ -121,6 +124,7 @@ internal static class OrbitLauncher
                 Fixture = root,
                 Programs = Path.Combine(root, "Programs"),
                 Menu = Path.Combine(root, "Start Menu"),
+                Desktop = Path.Combine(root, "Desktop"),
                 Data = Path.Combine(root, "user-data"),
                 Cache = Path.Combine(root, "cache"),
                 WorkerRoot = root,
@@ -260,13 +264,13 @@ internal static class OrbitLauncher
         }
     }
 
-    private static int Install(Locations locations, bool updating)
+    private static int Install(Locations locations, bool updating, bool silent)
     {
         string destination = locations.InstallDirectory;
         // Only the existing, marked per-user install may accept an updater handoff.
         if (updating && !HasMarker(destination, Marker, MarkerValue))
             throw new IOException("The target is not an installed copy of Orbit.");
-        if (!updating && locations.Fixture == null &&
+        if (!silent && !updating && locations.Fixture == null &&
             MessageBox.Show("Install Orbit for this Windows account?\n\n" + destination, "Orbit Setup",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes)
             return 0;
@@ -275,6 +279,9 @@ internal static class OrbitLauncher
             throw new IOException("The destination is not an Orbit installation.");
         MakeDirectory(locations.Programs);
         MakeDirectory(locations.Menu);
+        bool createDesktop = !String.IsNullOrWhiteSpace(locations.Desktop) &&
+            (!updating || File.Exists(Path.Combine(locations.Desktop, "Orbit.lnk")));
+        if (createDesktop) MakeDirectory(locations.Desktop);
 
         string nonce = Guid.NewGuid().ToString("N");
         string staging = Path.Combine(locations.Programs, "Orbit-staging-" + nonce);
@@ -311,8 +318,9 @@ internal static class OrbitLauncher
         finally { CleanStage(staging, locations.Programs, "Orbit-staging-"); }
         CleanStage(previous, locations.Programs, "Orbit-previous-");
 
-        SetShortcut(locations, "Orbit.lnk", AppFile, true);
-        SetShortcut(locations, "Uninstall Orbit.lnk", Uninstaller, true);
+        SetShortcut(locations, locations.Menu, "Orbit.lnk", AppFile, true);
+        if (createDesktop) SetShortcut(locations, locations.Desktop, "Orbit.lnk", AppFile, true);
+        SetShortcut(locations, locations.Menu, "Uninstall Orbit.lnk", Uninstaller, true);
         SetRegistry(locations, true);
         if (locations.Fixture == null && updating)
         {
@@ -323,7 +331,7 @@ internal static class OrbitLauncher
             start.EnvironmentVariables.Remove("NODE_OPTIONS");
             using (Process.Start(start)) { }
         }
-        else if (locations.Fixture == null)
+        else if (!silent && locations.Fixture == null)
             MessageBox.Show("Orbit was installed for this Windows account.", "Orbit Setup", MessageBoxButtons.OK, MessageBoxIcon.Information);
         return 0;
     }
@@ -333,9 +341,10 @@ internal static class OrbitLauncher
         return Path.Combine(locations.InstallDirectory, "resources", "app", "dist", "ui", "orbit.ico");
     }
 
-    private static void SetShortcut(Locations locations, string name, string executable, bool install)
+    private static void SetShortcut(Locations locations, string folder, string name, string executable, bool install)
     {
-        string shortcut = Path.Combine(locations.Menu, name);
+        if (String.IsNullOrWhiteSpace(folder)) return;
+        string shortcut = Path.Combine(folder, name);
         string target = Path.Combine(locations.InstallDirectory, executable);
         bool exists = File.Exists(shortcut);
         if (exists && !IsPlainPath(shortcut)) return;
@@ -380,6 +389,7 @@ internal static class OrbitLauncher
             entry.SetValue("DisplayName", "Orbit Desktop");
             entry.SetValue("InstallLocation", locations.InstallDirectory);
             entry.SetValue("UninstallString", command);
+            entry.SetValue("QuietUninstallString", command + " /S");
             entry.SetValue("DisplayIcon", AppIconPath(locations));
             entry.SetValue("Publisher", "Orcaonmars");
             entry.SetValue("DisplayVersion", Version());
@@ -388,14 +398,14 @@ internal static class OrbitLauncher
         }
     }
 
-    private static int StartUninstall(Locations locations, bool removeFixtureData)
+    private static int StartUninstall(Locations locations, bool removeFixtureData, bool silent)
     {
         string destination = locations.InstallDirectory;
         string source = Assembly.GetExecutingAssembly().Location;
         if (!SamePath(source, Path.Combine(destination, Uninstaller)) || !HasMarker(destination, Marker, MarkerValue))
             throw new IOException("This is not an Orbit installation.");
         bool removeData = removeFixtureData && locations.Fixture != null;
-        if (locations.Fixture == null)
+        if (!silent && locations.Fixture == null)
         {
             if (MessageBox.Show("Remove Orbit Desktop from this Windows account?", "Uninstall Orbit",
                 MessageBoxButtons.YesNo, MessageBoxIcon.Question, MessageBoxDefaultButton.Button2) != DialogResult.Yes) return 0;
@@ -411,7 +421,7 @@ internal static class OrbitLauncher
             string worker = Path.Combine(stage, Uninstaller);
             File.Copy(source, worker);
             string test = locations.Fixture == null ? "" : "--package-test " + Quote(locations.Fixture) + " ";
-            string args = test + (removeData ? "--remove-data " : "") + "--finish-uninstall " +
+            string args = test + (silent ? "/S " : "") + (removeData ? "--remove-data " : "") + "--finish-uninstall " +
                 Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
             using (Process.Start(new ProcessStartInfo(worker, args) { WorkingDirectory = stage, UseShellExecute = false })) { }
         }
@@ -449,8 +459,10 @@ internal static class OrbitLauncher
             if (HasMarker(stage, Marker, MarkerValue) && !Directory.Exists(destination)) MoveDirectory(stage, destination);
             throw;
         }
-        SetShortcut(locations, "Orbit.lnk", AppFile, false);
-        SetShortcut(locations, "Uninstall Orbit.lnk", Uninstaller, false);
+        // Remove only shortcuts whose targets belong to this installation.
+        SetShortcut(locations, locations.Menu, "Orbit.lnk", AppFile, false);
+        SetShortcut(locations, locations.Desktop, "Orbit.lnk", AppFile, false);
+        SetShortcut(locations, locations.Menu, "Uninstall Orbit.lnk", Uninstaller, false);
         SetRegistry(locations, false);
         if (removeData && Directory.Exists(locations.Data)) DeleteTree(locations.Data);
         if (locations.Fixture != null) File.WriteAllText(Path.Combine(locations.Fixture, "uninstall-complete"), "Orbit uninstalled");
@@ -485,17 +497,22 @@ internal static class OrbitLauncher
     {
         try
         {
-            const string script = "Wait-Process -Id ([int]$env:ORBIT_WORKER_PID) -Timeout 20 -ErrorAction SilentlyContinue; " +
-                "Remove-Item -LiteralPath $env:ORBIT_WORKER_FILE -ErrorAction SilentlyContinue; " +
-                "$folder = Split-Path -LiteralPath $env:ORBIT_WORKER_FILE; " +
-                "if ([IO.Directory]::Exists($folder)) { [IO.Directory]::Delete($folder) }";
-            string shell = Path.Combine(Environment.SystemDirectory, @"WindowsPowerShell\v1.0\powershell.exe");
-            string encoded = Convert.ToBase64String(Encoding.Unicode.GetBytes(script));
-            var settings = new ProcessStartInfo(shell, "-NoProfile -NonInteractive -EncodedCommand " + encoded) {
-                UseShellExecute = false, CreateNoWindow = true,
+            // The temporary worker cannot delete its own mapped image. Use only Windows'
+            // built-in commands, with no user path or profile text in the command string.
+            string parent = Path.GetDirectoryName(worker);
+            const string prefix = "Orbit-uninstall-";
+            string leaf = Path.GetFileName(parent);
+            Guid nonce;
+            if (!leaf.StartsWith(prefix, StringComparison.Ordinal) ||
+                !Guid.TryParseExact(leaf.Substring(prefix.Length), "N", out nonce)) return;
+            string folder = prefix + nonce.ToString("N");
+            string relative = folder + @"\Uninstall.exe";
+            string command = "for /l %i in (1,1,200) do @(del /q " + relative +
+                " 2>nul & if not exist " + relative + " (rd " + folder + " 2>nul & exit /b))";
+            var settings = new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "cmd.exe"),
+                "/d /q /v:off /c " + command) {
+                WorkingDirectory = Path.GetDirectoryName(parent), UseShellExecute = false, CreateNoWindow = true,
             };
-            settings.EnvironmentVariables["ORBIT_WORKER_FILE"] = worker;
-            settings.EnvironmentVariables["ORBIT_WORKER_PID"] = Process.GetCurrentProcess().Id.ToString(CultureInfo.InvariantCulture);
             using (Process.Start(settings)) { }
         }
         catch (System.ComponentModel.Win32Exception) { }
