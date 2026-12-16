@@ -91,7 +91,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
         onChange={event => setVision(event.target.checked)}/> Include changed, masked images for a vision model</label>
       <p className="muted">{mode === 'dry' ? 'Preview one step without sending input.'
         : mode === 'guide' ? 'Highlight one control for you to click. Orbit sends no input.'
-        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Drive can scroll or follow a simple click you name. Confirm planned clicks and all keystrokes with F8.'}
+        : mode === 'ask' ? 'Press F8 to confirm each step.' : 'Drive can scroll or follow a simple click you name. Confirm each planned step with F8 or reject it in the corner.'}
         {' '}Move to pause. Press Esc twice to stop. Sessions end after 12 steps or two minutes.</p>
       <div className="form-actions">
         {busy ? <button className="secondary" onClick={() => void window.orbit.driveStop()}>Stop Drive</button>

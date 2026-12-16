@@ -50,7 +50,7 @@ it('words the companion from the view and shows only allowed step text while the
   expect(companionText({ ...view, state: 'finished', preview: true, message: 'Dry-run · x' }))
     .toMatchObject({ title: 'Previewing Chrome', next: 'Dry-run · x', hint: '', working: false });
   expect(streamedStep('click 4')).toBe('click 4');
-  expect(streamedStep('type 12 "hello"\nmore')).toBe('type 12 "hello"');
+  expect(streamedStep('type 12 "hello"\nmore')).toBe('Choosing the next step');
   expect(streamedStep('Sure! The user wants')).toBe('Choosing the next step');
 });
 
@@ -64,7 +64,7 @@ it('tells the companion each stage of a run without screen text', async () => {
     .toBe('Finished in File Explorer after 1 steps: Back · click 1.');
   expect(views.map(view => view.state)).toEqual(['reading', 'planning', 'planning', 'planning', 'confirm',
     'reading', 'planning', 'planning', 'planning', 'finished']);
-  expect(views[3].next).toBe('click 1');
+  expect(views[3].next).toBe('Back · click 1');
   expect(views[4]).toMatchObject({ app: 'File Explorer', next: 'Back · click 1' });
   expect(views.at(-1)).toMatchObject({ steps: ['Back · click 1'], message: expect.stringContaining('Finished') });
   expect(JSON.stringify(views)).not.toContain('Learn more');
@@ -83,7 +83,7 @@ it('keeps pause and resume in different places, and shows the last three complet
   expect(panel({ state: 'finished' })).not.toContain('<button');
 });
 
-function pauseFixture() {
+function pauseFixture(presented?: (id: number, signal: AbortSignal) => Promise<void>) {
   const views: DriveView[] = [];
   let notify!: (reason?: 'pause') => void;
   const port = { close: vi.fn(), pause: vi.fn(), resume: vi.fn(), point: vi.fn(), execute: vi.fn(),
@@ -92,7 +92,7 @@ function pauseFixture() {
   const session = new DriveSession((_enabled, _signal, interrupt) => {
     notify = interrupt!;
     return port;
-  }, next, undefined, view => views.push(view));
+  }, next, undefined, view => views.push(view), presented);
   session.enable(true);
   const request = { goal: 'Click Back', mode: 'drive', vision: false };
   const run = () => session.run(request, local, vi.fn(), vi.fn());
@@ -132,7 +132,7 @@ it('mouse takeover cancels an active review and Stop ends the paused session wit
   next.mockResolvedValueOnce({ op: 'click', id: 1 }).mockResolvedValueOnce({ op: 'click', id: 4 });
   port.execute.mockResolvedValueOnce(undefined).mockImplementationOnce(async () => { movement(); throw new Error(); });
   const pending = run();
-  await vi.waitFor(() => expect(views.at(-1)?.state).toBe('paused'), { timeout: 3000 });
+  await vi.waitFor(() => expect(views.at(-1)?.state).toBe('paused'), { timeout: 5000 });
   expect(views.at(-1)?.steps).toEqual(['Back · click 1']);
   const version = id();
   session.stop();
@@ -141,4 +141,73 @@ it('mouse takeover cancels an active review and Stop ends the paused session wit
   expect(port.resume).not.toHaveBeenCalled();
   expect(port.close).toHaveBeenCalledOnce();
   expect(session.available).toBe(true);
+});
+
+it('shows action words and public control labels only, never typed text, hidden labels or extra lines', () => {
+  expect(streamedStep('type 5 "draft text', explorer)).toBe('Search · type 5');
+  expect(streamedStep('click 1', explorer)).toBe('Back · click 1');
+  for (const text of ['click 6', 'click 151', 'click 1\nwait 100', 'click 1 extra', 'x'.repeat(129)])
+    expect(streamedStep(text, explorer)).toBe('Choosing the next step');
+});
+
+it.each(['stream', 'confirm', 'pause'] as const)('Reject during %s cancels the step before dispatch', async when => {
+  const { run, session, next, views, port, movement } = pauseFixture(async (_id, signal) =>
+    new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error()), { once: true })));
+  const reject = () => session.control('reject', views.at(-1)?.proposalId);
+  next.mockImplementationOnce(async (_c, _k, _g, _r, _done, _signal, progress) => {
+    progress('click');
+    progress('click 1');
+    if (when === 'pause') movement();
+    if (when !== 'confirm') reject();
+    return { op: 'click', id: 1 };
+  });
+  const pending = run();
+  if (when === 'confirm') {
+    await vi.waitFor(() => expect(views.at(-1)?.state).toBe('confirm'));
+    reject();
+  }
+  expect(await pending).toBe('Step rejected. Drive stopped.');
+  expect(port.close).toHaveBeenCalledOnce();
+  expect(port.execute).not.toHaveBeenCalled();
+  expect(views.at(-1)?.proposalId).toBeUndefined();
+});
+
+it('asks for every planned scroll and wait and ignores a previous step’s rejection', async () => {
+  const views: DriveView[] = [];
+  const port = { close: vi.fn(), point: vi.fn(), pause: vi.fn(), resume: vi.fn(), execute: vi.fn(),
+    read: vi.fn().mockResolvedValue(explorer) };
+  const next = vi.fn().mockResolvedValueOnce({ op: 'scroll', id: 5, ticks: -2 })
+    .mockResolvedValueOnce({ op: 'wait', ms: 200 }).mockResolvedValueOnce({ op: 'done' });
+  let stale: number | undefined;
+  const session = new DriveSession(() => port, next, undefined, view => {
+    views.push(view);
+    if (view.state === 'confirm') {
+      if (stale) session.control('reject', stale);
+      stale = view.proposalId;
+    }
+  });
+  const result = await session.runForTask({ mode: 'drive', goal: 'Scroll down', vision: false }, local, vi.fn(), vi.fn());
+  expect(result).toContain('Finished');
+  expect(port.execute.mock.calls.map(([, ask]) => ask)).toEqual([true, true]);
+  const approvals = views.filter(view => view.state === 'confirm');
+  expect(approvals[1].proposalId).not.toBe(approvals[0].proposalId);
+  expect(approvals[1].next).toBe('wait 200');
+  const html = renderToStaticMarkup(createElement(DrivePanel, { view: approvals[1] }));
+  expect(html).toContain('>Reject<');
+});
+
+it('keeps typed contents out of a preview and its companion history', async () => {
+  const { session, next, views, port } = pauseFixture();
+  next.mockResolvedValueOnce({ op: 'type', id: 5, text: 'draft text' });
+  const result = await session.run({ goal: 'type "draft text"', mode: 'dry', vision: false }, local, vi.fn(), vi.fn());
+  expect(result).toContain('Type in control 5');
+  expect(JSON.stringify(views)).not.toContain('draft text');
+  expect(port.execute).not.toHaveBeenCalled();
+});
+
+it('does not act when the corner cannot display the proposal', async () => {
+  const { run, next, port } = pauseFixture(async () => { throw new Error(); });
+  next.mockResolvedValue({ op: 'click', id: 1 });
+  expect(await run()).toContain('Drive stopped');
+  expect(port.execute).not.toHaveBeenCalled();
 });

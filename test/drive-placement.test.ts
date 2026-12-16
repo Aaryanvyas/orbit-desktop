@@ -61,3 +61,24 @@ it('uses the physical center only for overlay placement and executes by control 
   expect(watch).toHaveBeenCalledWith(expect.objectContaining({ state: 'confirm' }), { x: -1483, y: -231 });
   expect(port.execute).toHaveBeenCalledWith({ op: 'click', id: 1 }, true);
 });
+
+it('requires a receipt for the visible proposal only and cancels a pending receipt on Stop', async () => {
+  const companion = new DriveCompanion('app://test', () => ({ theme: 'dark' }));
+  const view: DriveView = { state: 'confirm', preview: false, app: 'Calculator', steps: [], next: 'Plus', message: '', proposalId: 2 };
+  const controller = new AbortController();
+  const seen = vi.fn();
+  const waiting = companion.presented(2, controller.signal).then(seen);
+  companion.update(view);
+  companion.acknowledge(2);
+  await Promise.resolve();
+  companion.acknowledge(1);
+  await Promise.resolve();
+  expect(seen).not.toHaveBeenCalled();
+  companion.acknowledge(2);
+  await waiting;
+  expect(seen).toHaveBeenCalledOnce();
+  const closed = companion.presented(3, controller.signal);
+  controller.abort();
+  await expect(closed).rejects.toThrow();
+  companion.close();
+});

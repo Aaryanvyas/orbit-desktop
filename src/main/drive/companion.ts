@@ -15,6 +15,7 @@ export class DriveCompanion {
   private loading?: Promise<void>;
   private latest?: DriveView;
   private hideTimer?: ReturnType<typeof setTimeout>;
+  private receipt?: { id: number; complete: () => void };
 
   constructor(private readonly origin: string, private readonly look: () => { theme: string; accent?: string }) {}
 
@@ -74,6 +75,28 @@ export class DriveCompanion {
       window.webContents.send('orbit:driveView', view, this.look());
     }).catch(() => undefined);
     if (view.state === 'finished' || view.state === 'stopped') this.hideTimer = setTimeout(() => this.close(), 6000);
+  }
+
+  /** A renderer receipt only proves the proposal appeared. It is not an approval. */
+  presented(id: number, signal: AbortSignal) {
+    signal.throwIfAborted();
+    return new Promise<void>((resolve, reject) => {
+      const clear = () => {
+        clearTimeout(timeout);
+        signal.removeEventListener('abort', cancel);
+        this.receipt = undefined;
+      };
+      const cancel = () => { clear(); reject(new Error('The Drive preview closed.')); };
+      const timeout = setTimeout(cancel, 5000);
+      signal.addEventListener('abort', cancel, { once: true });
+      this.receipt = { id, complete: () => { clear(); resolve(); } };
+    });
+  }
+
+  acknowledge(id: unknown) {
+    const view = this.latest;
+    if (this.window?.isVisible() && this.receipt && this.receipt.id === id && view?.proposalId === id &&
+        (view.state === 'confirm' || view.state === 'running')) this.receipt.complete();
   }
 
   /** Replay after the lazy renderer has subscribed, even if the first view arrived during loading. */

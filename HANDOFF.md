@@ -39,6 +39,11 @@ Only the companion converts a target to display-independent units to move clear.
 in monitor bounds ends the current run. The Windows fixture covers 125%, 150% and 200%,
 a negative origin, a seam, gaps and a window spanning two displays.
 
+**Review a step:** The corner shows the action and control as the request streams, without
+typed text or raw replies. Reject ends the run, including after moving the pointer pauses it.
+Every planned step, including a scroll or wait, needs a fresh F8. Only an exact, direct,
+low-risk navigation request from Settings can proceed without that key.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.

@@ -12,11 +12,19 @@ export default function DriveCompanion() {
     document.documentElement.dataset.theme = look.theme;
     document.documentElement.dataset.accent = look.accent ?? 'sun';
   }, [look]);
+  useEffect(() => {
+    if (!view || (view.state !== 'confirm' && view.state !== 'running')) return;
+    const id = view.proposalId;
+    if (id === undefined) return;
+    const frame = requestAnimationFrame(() => void window.orbit.drivePresented(id));
+    return () => cancelAnimationFrame(frame);
+  }, [view]);
   return view ? <DrivePanel view={view}/> : null;
 }
 
 export function DrivePanel({ view }: { view: DriveView }) {
   const id = view.controlId;
+  const proposal = view.proposalId;
   const paused = view.state === 'paused';
   const text = companionText(view);
   const hover = (over: boolean) => void window.orbit.driveCompanionHover(over);
@@ -33,12 +41,14 @@ export function DrivePanel({ view }: { view: DriveView }) {
         onClick={() => void window.orbit.driveStop()}><Icon name="stop" size={14}/>Stop</button>}
     </header>
     <p className="drive-companion-heading" role="status">{text.heading}</p>
-    {text.next && <p className="drive-companion-next" key={text.next}>{text.next}</p>}
+    {text.next && <p className="drive-companion-next" key={proposal}>{text.next}</p>}
     {view.steps.length > 0 && text.working && <ol className="drive-companion-steps" aria-label="Steps completed">
       {view.steps.slice(-3).map((step, index) => <li key={index + step}>{step}</li>)}
     </ol>}
     {text.hint && <footer>
       <p className="drive-companion-hint">{text.hint}</p>
+      {proposal !== undefined && <button type="button" {...buttons} className="drive-companion-stop reject"
+        aria-label="Reject this step and stop Drive" onClick={() => void window.orbit.driveControl('reject', proposal)}>Reject</button>}
       {/* Mouse movement pauses immediately. Never put Resume under the old Pause button. */}
       {paused && id !== undefined && <button type="button" {...buttons} className="drive-companion-stop resume"
         onClick={() => void window.orbit.driveControl('resume', id)}>Resume</button>}

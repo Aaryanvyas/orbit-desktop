@@ -27,6 +27,8 @@ export interface DriveView {
   guide?: boolean;
   /** Only the companion may return this short-lived control version. It never approves input. */
   controlId?: number;
+  /** Only Reject can use this identifier. A proposal is never permission. */
+  proposalId?: number;
   preview: boolean;
   /** The step the model is writing, as it streams in, or the step about to run. */
   next: string;
@@ -48,7 +50,7 @@ export function companionText(view: DriveView) {
     title: where,
     heading: headings[view.state],
     next: ended ? view.message : view.next,
-    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'paused' ? 'Resume never approves a step.' : 'Move to pause. Esc twice to stop.',
+    hint: ended ? '' : view.state === 'guiding' ? 'Move to dismiss. Orbit never clicks in Guide.' : view.state === 'paused' ? 'Resume needs a new review.' : 'Move to pause. Esc twice to stop.',
     working: !ended,
   };
 }
