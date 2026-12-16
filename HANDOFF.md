@@ -89,6 +89,9 @@ The parent checks its lists before requesting any controls or masked pixels, the
 again on receipt and before input. Policy changes stop active work. Private editor names
 cannot become generic typing targets. Disabling task access cancels a pending task review.
 
+**Check Drive setup** shows the selected connection destination and can check the normal,
+unlocked Windows desktop without capturing it. It does not contact the provider.
+
 ### Live checks for a Windows PC session
 
 **Try Drive without sharing your screen** in Settings uses three demo fixtures and the action

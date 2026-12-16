@@ -29,6 +29,7 @@ import { isScreenQuestion, questionAllowed, screenMessages } from './drive/quest
 import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
 import { driveDemo } from './drive/demo';
+import { driveSetup } from './drive/setup';
 import { checkGoal } from './drive/planner';
 import { PushToTalk, speechLanguages } from './drive/voice';
 import { randomUUID } from 'node:crypto';
@@ -1199,6 +1200,13 @@ function handleIpc() {
       throw new Error('Drive needs the active Windows Settings page.');
     if (value === true) drive.enable(true);
     else disableDrive();
+  });
+  channel('driveSetup', check => {
+    if (typeof check !== 'boolean' || (check && (!window?.isFocused() || drive.busy || talk.busy))) {
+      throw new Error('Finish the current session before checking Drive.');
+    }
+    const connection = state.connections.find(item => item.id === state.activeConnection);
+    return driveSetup(connection, check, !fixtureMode && process.platform === 'win32');
   });
   channel('driveStop', () => { talk.discard(); drive.stop(); }, 'drive');
   channel('drivePresented', id => companion.acknowledge(id), 'companion');

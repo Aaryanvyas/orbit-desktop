@@ -467,6 +467,13 @@ internal static partial class Drive {
     [STAThread]
     static void Main(string[] args) {
         try {
+            if (args.Length == 1 && args[0] == "--check-desktop") {
+                Require(Console.IsOutputRedirected);
+                Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
+                Desktop();
+                Emit(new { desktop = true });
+                return;
+            }
             if (args.Length == 1 && (args[0] == "--talk" || args[0] == "--speech-languages")
                 || args.Length == 2 && args[0] == "--talk-local") {
                 Console.OutputEncoding = new UTF8Encoding(false);

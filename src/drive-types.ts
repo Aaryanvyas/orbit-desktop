@@ -15,6 +15,12 @@ export interface DriveApps {
   never: string[];
 }
 
+export type DriveSetup = {
+  desktop: 'unchecked' | 'ready' | 'unavailable' | 'unsupported';
+  model: 'ready' | 'missing-model' | 'missing-key' | 'invalid-destination';
+  recipient?: string;
+};
+
 /** What a UI Automation control is, in plain words. Text fields and documents never share their contents. */
 export const driveKinds = ['button', 'link', 'menu item', 'tab', 'list item', 'tree item', 'checkbox', 'radio button',
   'combo box', 'text field', 'document'] as const;
