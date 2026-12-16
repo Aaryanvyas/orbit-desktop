@@ -139,6 +139,22 @@ async function check(win) {
     assert.equal((await saved()).firstRun, false);
     assert.equal(await run("document.querySelector('.onboarding') === null"), true);
     assert.equal(await run("document.getElementById('message-box').value"), '');
+    // Exercise the real preload and renderer even on runners without a system backdrop.
+    for (const mica of [true, false]) {
+      contents.send('orbit:mica', mica);
+      await until("document.documentElement.hasAttribute('data-mica') === " + mica, 'window material');
+      const shell = await run(`(() => {
+        const style = selector => getComputedStyle(document.querySelector(selector));
+        return { allowed: matchMedia('(forced-colors:none) and (prefers-reduced-transparency:no-preference)').matches,
+          clear: style('html').backgroundColor === 'rgba(0, 0, 0, 0)',
+          covered: style('#orbit-main').backgroundImage.includes('52px'),
+          caption: style('.thread-bar').webkitAppRegion, button: style('.thread-bar button').webkitAppRegion };
+      })()`);
+      assert.equal(shell.clear, mica && shell.allowed);
+      assert.equal(shell.covered, shell.clear);
+      assert.equal(shell.caption, 'drag');
+      assert.equal(shell.button, 'no-drag');
+    }
     return win.close();
   }
   if (stage === 'sessions') {

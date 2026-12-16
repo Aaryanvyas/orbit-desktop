@@ -9,6 +9,7 @@ import { actPlan, stillCurrentPlan, taskHookTrust, taskToolInMode } from './task
 import { app, Notification, BrowserWindow, clipboard, dialog, globalShortcut, ipcMain, Menu, Tray, nativeImage, nativeTheme, protocol, session, shell, type IpcMainInvokeEvent } from 'electron';
 import { QuickRegistration, quickConflict, quickDefault, quickOptions, quickThread } from '../quick-ask';
 import { QuickWindow } from './quick-window';
+import { createShellWindow } from './window-material';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
@@ -129,6 +130,7 @@ protocol.registerSchemesAsPrivileged([
 app.enableSandbox();
 
 let window: BrowserWindow | undefined;
+let refreshTitle: (() => void) | undefined;
 let updates: Awaited<ReturnType<typeof installedUpdater>> | undefined;
 let diagnostics: DesktopDiagnostics | undefined;
 let storage: Storage;
@@ -1485,7 +1487,7 @@ function handleIpc() {
     if (typeof value !== 'string' || !Object.hasOwn(themeNames, value)) throw new Error('Unknown theme.');
     state.theme = value as Theme;
     nativeTheme.themeSource = state.theme === 'midnight' ? 'dark' : state.theme;
-    window?.setTitleBarOverlay(titleOverlay());
+    refreshTitle?.();
     await persist();
   });
   channel('accent', async value => {
@@ -2523,26 +2525,22 @@ function serveAssets() {
   });
 }
 
-function titleOverlay() {
-  if (state.theme === 'midnight') return { color: '#000000', symbolColor: '#B3AA9C', height: 52 };
-  return nativeTheme.shouldUseDarkColors
-    ? { color: '#141312', symbolColor: '#B3AA9C', height: 52 }
-    : { color: '#F8F5EF', symbolColor: '#5E574B', height: 52 };
-}
-
 function makeWindow() {
-  const result = new BrowserWindow({
+  const { target: result, refresh } = createShellWindow({
     ...savedBounds, useContentSize: true, minWidth: 800, minHeight: 600,
-    show: false, backgroundColor: titleOverlay().color,
+    show: false,
     icon: join(__dirname, '..', 'ui', 'orbit.ico'),
-    titleBarStyle: 'hidden', titleBarOverlay: titleOverlay(),
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'index.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
       spellcheck: true, navigateOnDragDrop: false, devTools: !app.isPackaged,
       offscreen: fixtureMode, backgroundThrottling: !fixtureMode,
     },
-  });
+  }, () => state.theme);
+  if (!fixtureMode) {
+    refreshTitle = refresh;
+    result.once('closed', () => { refreshTitle = undefined; });
+  }
   result.webContents.on('context-menu', (_event, params) => {
     // The only menu Orbit adds: spelling suggestions for a misspelled word in a text box.
     if (!params.isEditable || !params.misspelledWord || !state?.spellcheck) return;
@@ -3104,9 +3102,6 @@ async function ready() {
       quickNotice = quickConflict;
       await persist().catch(() => undefined);
     }
-    const syncTitle = () => window?.setTitleBarOverlay(titleOverlay());
-    nativeTheme.on('updated', syncTitle);
-    syncTitle();
     await window.loadURL(origin + '/');
     if (state.zoom && zoomLevels.includes(state.zoom)) window.webContents.setZoomFactor(state.zoom);
     void recoverChats().catch(() => undefined);

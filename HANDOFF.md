@@ -278,6 +278,10 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
   canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
   when changing the shell.
 
+- The main window uses Mica on Windows 11 22H2+ (build 22621+). Older builds, contrast themes,
+  reduced transparency, fixture captures and floating navigation use solid surfaces. On a real PC,
+  toggle contrast and transparency with Orbit open, then check light and dark themes, title buttons,
+  dragging, restore and 200% zoom. Only the title bar and docked sidebar should show the backdrop.
 - Fleet shows live capacity, queue and ready keys first. Usage, concurrency and optional task settings
   stay in named disclosures. The readout differentiates a pending first poll from a failed refresh;
   retained values carry a last-update notice. Task reviews, questions and Stop remain visible.

@@ -1,6 +1,6 @@
 /* Leave a scrollable proposal between the header and composer in very short chat windows. */
 @media (max-height:360px) {
-  #orbit-main:has(.review-card) > .thread-bar { height:calc(var(--space-8) + var(--space-1)); }
+  #orbit-main:has(.review-card) { --caption-height:calc(var(--space-8) + var(--space-1)); }
   #orbit-main:has(.review-card) > .scope-bar { padding-block:var(--space-1); }
   #orbit-main:has(.review-card) > .work-activity > details > summary {
     min-height:calc(var(--space-6) + var(--space-1)); padding-block:var(--space-1);
