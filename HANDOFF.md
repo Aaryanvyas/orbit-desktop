@@ -82,6 +82,9 @@ cannot become generic typing targets. Disabling task access cancels a pending ta
 
 ### Live checks for a Windows PC session
 
+**Try Drive without sharing your screen** in Settings uses three demo fixtures and the action
+gate without a model, screen capture, audio or input. It also works without a saved connection.
+
 CI uses mock screen, UI Automation, input and provider fixtures. **Physical Windows checks are
 still required**; see [the full procedure](docs/DRIVE.md#live-checks-for-a-windows-pc-session).
 Use a standard account, disposable windows and demo data only.
