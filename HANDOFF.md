@@ -15,6 +15,10 @@ Local verification on Windows included the dependency audit, typecheck, lint, bu
 (27 skipped), continuity and browser checks. The native fixture exercises the mask with synthetic pixels.
 The provider test intercepts requests. Live desktop capture and hosted providers were not exercised.
 
+2. Planner uses the active connection and its bound Settings key, or a keyless local provider.
+   Each observation accepts one complete action line. Ambiguous replies, extra lines, chords, tool
+   calls, sensitive requests and unknown controls are refused. See [Drive priorities](docs/DRIVE.md).
+
 Use the verified GitHub noreply identity for Drive commits. Each stage starts from updated main
 after the previous PR passes CI and merges.
 
