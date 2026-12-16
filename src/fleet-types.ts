@@ -158,6 +158,10 @@ export interface FleetSchedule {
     separate?: boolean;
   };
   nextRun: number;
+  /** Written before launching a task; resolved by matching its id on restart. */
+  pendingRun?: { at: number; taskId: string };
+  /** Outlives the short history when many runs in a row are skipped. */
+  lastTaskId?: string;
   runs: FleetScheduleRun[];
   createdAt: number;
 }

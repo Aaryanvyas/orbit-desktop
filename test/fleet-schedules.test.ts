@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { describeRepeat, type FleetSchedule } from '../src/fleet-types';
 import { catchUpWindowMs, dueAction, nextRun, readRepeat, recordRun, scheduleHistory } from '../src/main/fleet/schedules';
 import { FleetService } from '../src/main/fleet/service';
-import { sanitizeSchedule } from '../src/main/fleet/store';
+import { FleetStore, sanitizeSchedule } from '../src/main/fleet/store';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
 
@@ -133,6 +133,94 @@ describe('the fleet service runs schedules', () => {
       expect(again.snapshot().tasks).toHaveLength(2);
     } finally { await again.dispose(); }
   }, 20000);
+
+  const recurring = { goal: 'Review changes', provider: 'any', model: 'm', repeat: 'hourly', time: '00:30' };
+
+  it.each(['timer', 'manual'])('coalesces a due run and double click, %s first', async first => {
+    const fleet = service();
+    await fleet.start();
+    try {
+      const { id } = await fleet.createSchedule({ ...recurring, workspace: data });
+      clock = at(14, 8, 30);
+      const timer = () => fleet.checkSchedules();
+      const manual = () => fleet.controlSchedule(id, 'run');
+      const pending = first === 'manual' ? [manual(), timer()] : [timer(), manual()];
+      await Promise.all([...pending, manual()]);
+      const { tasks, schedules } = fleet.snapshot();
+      expect(tasks).toHaveLength(1);
+      expect(schedules?.[0].runs).toEqual([{ at: clock, taskId: tasks[0].id, result: 'started' }]);
+      expect(schedules?.[0].nextRun).toBe(at(14, 9, 30));
+      expect(schedules?.[0].pendingRun).toBeUndefined();
+    } finally { await fleet.dispose(); }
+  });
+
+  it.each([true, false])('settles a reserved run exactly once after restart (task saved: %s)', async saved => {
+    const fleet = service();
+    await fleet.start();
+    const store = new FleetStore(data);
+    let reservation: FleetSchedule[] = [];
+    let taskId = '';
+    try {
+      await fleet.createSchedule(recurring);
+      clock = at(14, 8, 30);
+      const save = vi.spyOn(FleetStore.prototype, 'saveSchedules');
+      try {
+        await fleet.checkSchedules();
+        reservation = save.mock.calls[0][0];
+        taskId = fleet.snapshot().tasks[0].id;
+        expect(reservation[0]).toMatchObject({ pendingRun: { at: clock, taskId }, nextRun: at(14, 9, 30), runs: [] });
+      } finally { save.mockRestore(); }
+    } finally { await fleet.dispose(); }
+    // Recover the two durable states possible between reservation and completion.
+    await store.saveSchedules(reservation);
+    if (!saved) await store.deleteTask(taskId);
+    for (let launch = 0; launch < 2; launch++) {
+      const reopened = service();
+      await reopened.start();
+      try {
+        const { schedules, tasks } = reopened.snapshot();
+        expect(tasks.map(task => task.id)).toEqual(saved ? [taskId] : []);
+        expect(schedules?.[0].pendingRun).toBeUndefined();
+        expect(schedules?.[0].runs).toEqual(saved ? [{ at: clock, taskId, result: 'started' }]
+          : [{ at: clock, result: 'failed', note: expect.stringContaining('Check before trying again') }]);
+      } finally { await reopened.dispose(); }
+    }
+  });
+
+  it('does not start an unsaved run or block a different schedule', async () => {
+    const fleet = service();
+    await fleet.start();
+    try {
+      await fleet.createSchedule(recurring);
+      await fleet.createSchedule({ ...recurring, goal: 'Other check' });
+      clock = at(14, 8, 30);
+      const save = vi.spyOn(FleetStore.prototype, 'saveSchedules').mockRejectedValueOnce(new Error('No space'));
+      try { await fleet.checkSchedules(); } finally { save.mockRestore(); }
+      const { tasks, schedules } = fleet.snapshot();
+      expect(tasks.map(task => task.goal)).toEqual(['Other check']);
+      expect(schedules?.[0].runs).toEqual([{ at: clock, result: 'failed', note: expect.stringContaining('No task was started') }]);
+      expect(schedules?.[1].runs).toEqual([{ at: clock, result: 'started', taskId: tasks[0].id }]);
+    } finally { await fleet.dispose(); }
+  });
+
+  it('keeps an unfinished task linked through history rotation and restart', async () => {
+    const fleet = service();
+    await fleet.start();
+    let id = '';
+    try {
+      id = (await fleet.createSchedule(recurring)).id;
+      await fleet.controlSchedule(id, 'run');
+      for (let i = 0; i < scheduleHistory; i++) await fleet.controlSchedule(id, 'run');
+      expect(fleet.snapshot().schedules?.[0].runs.every(run => run.result === 'skipped')).toBe(true);
+    } finally { await fleet.dispose(); }
+    const reopened = service();
+    await reopened.start();
+    try {
+      await reopened.controlSchedule(id, 'run');
+      expect(reopened.snapshot().tasks).toHaveLength(1);
+      expect(reopened.snapshot().schedules?.[0].runs.at(-1)?.result).toBe('skipped');
+    } finally { await reopened.dispose(); }
+  });
 
   it('starts a run missed in the last day when Orbit opens', async () => {
     const fleet = service();
