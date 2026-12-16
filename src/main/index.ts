@@ -13,7 +13,7 @@ import { defaultContinuity, maxQueued } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, browserActionTool, delegateTool } from './tools';
-import { browseNote, checkBrowseUrl, controlLine, pageForModel, quietBrowserActions, refusedControlKinds, siteOf, type BrowserAction } from './browse';
+import { actionProblem, browseNote, checkBrowseUrl, controlActions, controlLine, pageForModel, quietBrowserActions, siteOf, type BrowserAction } from './browse';
 import { actOnPage, closeAllPages, controlKey, openPage, openedPage } from './browse-window';
 import { skillNote, skillText, skillTool, taskSkills } from './skills';
 import { consumeDelegation, stageDelegation, loadSubAgents, subAgentAnswer, subAgentNote, subAgentReadTools, type SubAgent } from './subagents';
@@ -828,13 +828,12 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           const action = String(step.params.action) as BrowserAction;
           const page = openedPage(thread.id);
           let problem = page ? '' : 'No page is open in this task. Open one with browse_page first.';
-          if (page && (action === 'click' || action === 'type')) {
+          if (page && controlActions.includes(action)) {
             // The card names the exact control, and the step only runs on that same control.
             const control = page.control(Number(step.params.element));
             if (!control) problem = 'There is no control ' + step.params.element + ' in the latest reading. Read the page again.';
-            else if (action === 'type' && (refusedControlKinds.includes(control.kind) || !/field|text area|editable area/.test(control.kind))) {
-              problem = 'Orbit types only into text fields, and never into password fields or file pickers.';
-            } else step.params = { ...step.params, label: controlLine(control), key: controlKey(control), site: siteOf(page.url()) };
+            else if (actionProblem(action, control)) problem = actionProblem(action, control)!;
+            else step.params = { ...step.params, label: controlLine(control), key: controlKey(control), site: siteOf(page.url()) };
           } else if (page) step.params = { ...step.params, site: siteOf(page.url()) };
           if (problem) {
             step.status = 'blocked';

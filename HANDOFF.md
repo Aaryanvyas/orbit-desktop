@@ -146,37 +146,4 @@ Live checks:
 | #84 | Browser actions: the page `browse_page` opens stays open for the task, and `browser_action` clicks, types (with optional Enter), scrolls, goes back or closes it. Controls are numbered in each reading, so text-only models can act. Clicks and typing ask first and name the exact control; the step is refused if the page changed. |
 | #86 | The built-in reader no longer uses `ConvertFrom-Json`. The first cmdlet made PowerShell search every installed module, about 20 s per inspection on the CI image, and `test/command.test.ts` timed out in five CI runs. It now parses with .NET and turns module auto-loading off: the test went from about 40 s to 0.7 s in CI. |
 | #82 | Opt-in Windows sandbox: approved PowerShell commands, in Act and Fleet, run under a write-restricted token that can only write in the task folder and Orbit's sandbox temp folder. |
-
-Notes on #80 to #82:
-
-- **Web pages.** Live in a hidden Electron window: example.com read in about 1 s, a Wikipedia article in about 1.4 s; `localhost`, `169.254.169.254` and a public name that resolves to 127.0.0.1 were refused. Pages with a `<main>` or `<article>` are read from there, which drops menus. Fleet and the phone don't get the tool.
-- **Plugins.** The window only ever sends back the digest the owner agreed to; the folder path stays in the main process and install refuses if the folder changed since review. The Plugins tab is lazy-loaded to keep the main bundle near 496 kB, close to the 500 kB check.
-- **Sandbox.** `CreateRestrictedToken(DISABLE_MAX_PRIVILEGE | WRITE_RESTRICTED)` with restricting SIDs: Orbit's sandbox SID, RESTRICTED, Everyone and the logon SID. Without the logon SID the process fails with `0xC0000142`; without Everyone PowerShell's runtime fails with `0x80070005`; the token's default DACL must list the same SIDs. Capability SIDs (`S-1-15-3-…`) are rejected as restricting SIDs, so the sandbox SID is a fixed custom `S-1-5-21-…` SID. `test/sandbox.test.ts` runs real sandboxed commands and CI runs on Windows.
-
-Live checks on OpenRouter (`deepseek/deepseek-v4.1-flash-1214`, Settings key), headless from the build, no window:
-
-- **Text task:** "Name three moons of Jupiter, one per line, nothing else." Before #76 the answer came wrapped in `Step:` and `Result:`; after, exactly `Io`, `Europa`, `Ganymede`, exit 0.
-- **Coding task with `--folder` and `--auto`:** it added `clamp` to `math.js` and wrote `math.test.js` (6 of 6 pass by hand), then stopped with exit 2 before `node --test`. That is by design: Fleet runs only commands that read files on its own, even in automatic mode.
-- **Ollama:** still not installed here, so not run.
-
-The Android branch `orbit/release-lead-20261207` had five polish commits on the remote that the local copy held as rebased copies with the same code. They were merged in with the local tree kept, so the internal worklog those copies carried stays removed.
-
-## What's left
-
-- **Browser control, what's missing** (gap 8). #80 and #84 open, read, click, type and scroll on public pages. Not supported: signed-in pages (the session keeps nothing on purpose), screenshots for vision models, canvas-heavy apps and drag-and-drop. Fleet and the phone don't get the browser tools. Live-checked in a hidden window, but not yet run end to end with a model choosing the actions.
-- **Plugins, beyond local skills and sub-agents** (gap 9). No marketplace, publisher signing, or plugin code such as MCP servers and hooks. Code needs verified publishers and per-plugin permissions first.
-- **Sandbox, beyond writes.** #82 limits writes only, and only for approved PowerShell commands. Reads and network are not limited, and project hooks and the built-in inspections don't use it. It is off by default until it has seen more real projects; turning it on by default is the next step once it has.
-- **Native web search, live check.** The Anthropic and Gemini search paths are tested against recorded stream shapes, not live keys. A long Anthropic search that stops with `pause_turn` ends where it paused rather than continuing.
-- **MCP servers that need a client registered by hand** can't sign in yet. Only dynamic registration is supported.
-- **Approving from the phone.** The phone can add guidance (#77) and answer a question (#79), but approvals stay on the desktop by design: the phone shows no diff or command review.
-- **Flaky tests under load.** `bridge-host` "shortens very large diffs for the phone" has a 100 ms budget and can fail on a busy machine. It passes in CI. On Android, `AnthropicMetadataCancellationTest.leavingModelDiscoveryClosesTheRequest` failed once in CI on a loopback socket timing and passed on rerun.
-- **Live provider checks.** OpenRouter passed chat, Act, approvals, continuity and Fleet (above). Fleet also had one live LM Studio pass. The headless CLI passed text and file tasks on OpenRouter with the Settings key; a command in a headless run still needs Task fleet to approve it. Ollama (not installed here) and the other hosted providers (OpenAI, Anthropic, Gemini) have not been run live. See `docs/ASTRA-TASK.md`.
-- **Local Fleet servers use the preset addresses.** A Fleet task on LM Studio or Ollama always goes to the default loopback address. Fleet has no way to set a custom address for them yet.
-
-## Checking a change
-
-```
-npm run typecheck && npm run lint && npm test && npm run build
-npm run screenshots          # every fixture screen in both themes, in .cache/qa-screenshots
-npm run test:continuity      # the Electron crash-and-relaunch check
-```
+| #87 | Browser forms: menus (`select` by choice text, choices listed with the control), date fields (typed as YYYY-MM-DD and set as the site's own picker would), site-drawn calendars (days are `calendar day` controls), suggestion lists while typing (`combo box` and `option`), radio buttons and switches, `aria-labelledby` labels, and a `wait` action for text that appears later. After each step Orbit also waits for background requests to finish, up to 5 s. `npm run test:browser` drives a made-up rental site (location search, two kinds of date picker, menu, radio, checkbox, results drawn late, quote page) through the browser in Electron, in CI. |

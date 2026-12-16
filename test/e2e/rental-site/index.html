@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>Sunline Rentals: find a car</title>
+<style>
+  body { font: 15px sans-serif; margin: 2rem; }
+  [role=listbox] { border: 1px solid #999; list-style: none; padding: 0; margin: 0; width: 22rem; }
+  [role=option] { padding: .3rem; cursor: pointer; }
+  .calendar { display: grid; grid-template-columns: repeat(7, 2.5rem); gap: .2rem; }
+  .calendar button { padding: .3rem; }
+  .hidden { display: none; }
+</style></head>
+<body>
+<main>
+  <h1>Find a car</h1>
+  <form id="search" onsubmit="return false">
+    <p><label for="where">Pick-up location</label>
+      <input id="where" role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="places" autocomplete="off"></p>
+    <ul id="places" role="listbox" aria-label="Locations" class="hidden"></ul>
+    <p><label for="pickup">Pick-up date</label> <input id="pickup" type="date"></p>
+    <p><span id="return-label">Return date</span>
+      <button type="button" id="return" aria-haspopup="dialog" aria-labelledby="return-label return-value"><span id="return-value">Choose a date</span></button></p>
+    <div id="calendar" role="dialog" aria-label="January 2027" class="hidden">
+      <p>January 2027</p>
+      <div class="calendar" role="grid"></div>
+    </div>
+    <p><label for="class">Car class</label>
+      <select id="class"><option value="">Any class</option><option value="eco">Economy</option><option value="cmp">Compact</option>
+        <option value="suv">Standard SUV</option><option value="van" disabled>Minivan (sold out)</option></select></p>
+    <fieldset><legend>Payment</legend>
+      <label><input type="radio" name="pay" value="now" checked> Pay now</label>
+      <label><input type="radio" name="pay" value="later"> Pay at the counter</label></fieldset>
+    <p><label><input type="checkbox" id="miles"> Unlimited miles</label></p>
+    <p><button id="go" type="submit">Search cars</button></p>
+  </form>
+  <div id="results" aria-live="polite"></div>
+  <section><h2>Member sign in</h2><label>Member password <input type="password" id="secret"></label></section>
+</main>
+<script>
+  const where = document.getElementById('where'), places = document.getElementById('places');
+  let place = '', returnDate = '';
+  let timer;
+  where.addEventListener('input', () => {
+    clearTimeout(timer);
+    place = '';
+    timer = setTimeout(async () => {
+      const response = await fetch('/api/places?q=' + encodeURIComponent(where.value));
+      const found = await response.json();
+      places.innerHTML = '';
+      for (const name of found) {
+        const item = document.createElement('li');
+        item.setAttribute('role', 'option');
+        item.textContent = name;
+        item.addEventListener('click', () => { place = name; where.value = name; places.classList.add('hidden'); where.setAttribute('aria-expanded', 'false'); });
+        places.append(item);
+      }
+      places.classList.toggle('hidden', !found.length);
+      where.setAttribute('aria-expanded', String(found.length > 0));
+    }, 250);
+  });
+  const calendar = document.getElementById('calendar'), grid = calendar.querySelector('[role=grid]');
+  for (let day = 1; day <= 31; day++) {
+    const cell = document.createElement('button');
+    cell.type = 'button';
+    cell.setAttribute('role', 'gridcell');
+    cell.setAttribute('aria-label', 'January ' + day + ', 2027');
+    cell.textContent = String(day);
+    cell.addEventListener('click', () => {
+      returnDate = '2027-01-' + String(day).padStart(2, '0');
+      document.getElementById('return-value').textContent = 'January ' + day + ', 2027';
+      calendar.classList.add('hidden');
+    });
+    grid.append(cell);
+  }
+  document.getElementById('return').addEventListener('click', () => calendar.classList.toggle('hidden'));
+  document.getElementById('go').addEventListener('click', async () => {
+    const results = document.getElementById('results');
+    const query = new URLSearchParams({ place, pickup: document.getElementById('pickup').value, back: returnDate,
+      car: document.getElementById('class').value, pay: document.querySelector('[name=pay]:checked').value,
+      miles: String(document.getElementById('miles').checked) });
+    results.textContent = 'Searching…';
+    const response = await fetch('/api/quotes?' + query);
+    const body = await response.json();
+    // The list is drawn a moment after the answer arrives, the way many sites animate it in.
+    setTimeout(() => {
+      if (body.error) { results.textContent = body.error; return; }
+      results.innerHTML = '<h2>' + body.cars.length + ' cars at ' + body.place + '</h2>';
+      for (const car of body.cars) {
+        const row = document.createElement('article');
+        row.innerHTML = '<h3></h3><p></p><a>View quote</a>';
+        row.querySelector('h3').textContent = car.name;
+        row.querySelector('p').textContent = car.daily + ' a day';
+        row.querySelector('a').href = '/quote?' + new URLSearchParams({ ...Object.fromEntries(query), id: car.id });
+        row.querySelector('a').setAttribute('aria-label', 'View quote for ' + car.name);
+        results.append(row);
+      }
+    }, 1200);
+  });
+</script>
+</body>
+</html>
