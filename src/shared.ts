@@ -321,6 +321,7 @@ export interface StreamEvent {
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
 export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
+  driveDemo(example: import('./drive-types').DriveDemoChoice): Promise<Reply<import('./drive-types').DriveDemo>>;
   driveRun(request: import('./drive-types').DriveRequest): Promise<Reply<string>>;
   driveStop(): Promise<Reply<void>>;
   drivePresented(id: number): Promise<Reply<void>>;

@@ -27,6 +27,7 @@ import { DriveSession } from './drive/session';
 import { isScreenQuestion, questionAllowed, screenMessages } from './drive/question';
 import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
+import { driveDemo } from './drive/demo';
 import { checkGoal } from './drive/planner';
 import { PushToTalk } from './drive/voice';
 import { randomUUID } from 'node:crypto';
@@ -1188,6 +1189,7 @@ function channel(channelName: string, handle: (...args: unknown[]) => unknown, u
 }
 
 function handleIpc() {
+  channel('driveDemo', driveDemo);
   channel('driveEnable', value => {
     if (value !== false && (value !== true || fixtureMode || process.platform !== 'win32' || !window?.isFocused()))
       throw new Error('Drive needs the active Windows Settings page.');

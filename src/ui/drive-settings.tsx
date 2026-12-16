@@ -3,6 +3,7 @@ import type { DriveApps, DriveRequest } from '../drive-types';
 import type { Connection } from '../shared';
 import { Icon } from './visuals';
 import { TalkButton } from './drive-voice';
+import { DriveDemoPanel } from './drive-demo';
 
 const lines = (list: readonly string[] | undefined) => (list ?? []).join('\n');
 
@@ -66,6 +67,7 @@ export function DriveSettings({ connection, apps, onApps, tasks, onTasks }: { co
     <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span>
       <div><h2 id="drive-title">Drive for Windows</h2><p>Plan a step or control the app directly behind Orbit.</p></div>
     </div>
+    <DriveDemoPanel/>
     <DriveAppLists apps={apps} onSaved={onApps}/>
     <label className="checkbox"><input type="checkbox" checked={Boolean(tasks)} aria-describedby="drive-tasks-note" onChange={event => {
       const value = event.target.checked;
