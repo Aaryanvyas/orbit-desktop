@@ -1,7 +1,7 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it, vi } from 'vitest';
 import { screenTurn } from '../src/main/drive/context';
-import { openScreen, ScreenReader } from '../src/main/drive/screen';
+import { cleanLabel, openScreen, ScreenReader } from '../src/main/drive/screen';
 
 const item = { kind: 'button', label: 'Plus', focused: false, x: 9, y: 10, width: 40, height: 22 };
 const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS9kAAAAASUVORK5CYII=';
@@ -66,4 +66,18 @@ describe('Drive screen boundary', () => {
     expect(reading.controls.at(-1)).toMatchObject({ id: names.length + 1, label: 'Equals' });
     expect(reading.controls.at(-1)?.hidden).toBeUndefined();
   });
+});
+
+it('requires the two-field identity and refuses blocked programs even if explicitly listed', () => {
+  const reader = new ScreenReader();
+  const apps = { only: ['Calculator', 'Orbit'], never: [] };
+  expect(reader.identify({ app: 'Calculator', exe: 'CalculatorApp.exe' }, apps)).toEqual({ app: 'Calculator', exe: 'CalculatorApp.exe' });
+  for (const value of [raw, null, { app: 'Orbit', exe: 'Orbit.exe' }, { app: 'Unknown', exe: 'Unknown.exe' }])
+    expect(() => reader.identify(value, apps)).toThrow();
+  expect(() => reader.identify({ app: 'Calculator', exe: 'CalculatorApp.exe' }, { ...apps, never: ['CalculatorApp'] })).toThrow();
+});
+
+it('uses plain, single-line labels in screen data and review prompts', () => {
+  expect(cleanLabel('Lin\u200be\tTwo')).toBe('Line Two');
+  expect(cleanLabel('  One\n Two ')).toBe('One Two');
 });

@@ -108,6 +108,7 @@ internal static partial class Drive {
     static void Resume() {
         Require(paused && !preview && window != IntPtr.Zero);
         snapshot = null;
+        identified = false;
         indicator.Invoke((Action)delegate {
             Answer.Reset();
             reviewing = confirming = approved = false;
@@ -117,7 +118,7 @@ internal static partial class Drive {
         Ready();
         Show("Screen on");
         Require(!paused);
-        Emit(new { resumed = true });
+        Emit(new { resumed = true }, true);
     }
     static void Show(string text) {
         indicator.Invoke((Action)delegate {
@@ -249,6 +250,6 @@ internal static partial class Drive {
         }
         snapshot = null;
         Require(!paused);
-        Emit(new { executed = true });
+        Emit(new { executed = true }, true);
     }
 }

@@ -3,7 +3,7 @@ import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
 import { answerWindow, type WindowPermission } from './question';
-import { openScreen, type Control, type Reading } from './screen';
+import { openScreen, RefusedWindow, type Control, type Reading } from './screen';
 import { review } from './gate';
 import { fastAction } from './fast';
 import { checkGoal, driveLimits, plan, type Action, type KeyReader } from './planner';
@@ -17,13 +17,25 @@ function validate(raw: unknown): DriveRequest {
   throw new Error('Choose a Drive mode and a short request.');
 }
 
-class Refused extends Error {}
+// Do not keep a stopped session alive if a provider ignores cancellation.
+// Late results are drained here and can never become the next proposal.
+function untilStop<T>(pending: Promise<T>, signal: AbortSignal) {
+  return new Promise<T>((resolve, reject) => {
+    const stop = () => reject(signal.reason);
+    if (signal.aborted) stop();
+    else signal.addEventListener('abort', stop, { once: true });
+    pending.then(resolve, reject).finally(() => signal.removeEventListener('abort', stop));
+  });
+}
 
 export type DriveWatcher = (view: DriveView, avoid?: { x: number; y: number }) => void;
 
 export class DriveSession {
   private enabled = false;
   private active?: AbortController;
+  private taskActive = false;
+
+  stopTask() { if (this.taskActive) this.stop(); }
   private serial = 0;
   private handleControl?: (action: unknown, id: unknown) => void;
 
@@ -53,7 +65,7 @@ export class DriveSession {
     const signal = AbortSignal.any([parent, controller.signal, AbortSignal.timeout(120_000)]);
     try {
       return await answerWindow(connection, readKey, signal, access, async () => {
-        const port = this.open(true, signal, () => controller.abort(), 'any', true);
+        const port = this.open(true, signal, () => controller.abort(), 'any', true, this.apps);
         try { return await port.read(true); }
         finally { port.close(); }
       }, this.apps);
@@ -82,6 +94,7 @@ export class DriveSession {
   private async start({ mode, goal, vision }: DriveRequest, connection: Connection, readKey: KeyReader, begin: () => void,
     source: 'settings' | 'task') {
     const controller = this.active = new AbortController();
+    this.taskActive = source === 'task';
     const signal = controller.signal;
     const deadline = setTimeout(() => controller.abort(), 120_000);
     let port: ReturnType<typeof openScreen> | undefined;
@@ -148,7 +161,7 @@ export class DriveSession {
     try {
       begin();
       signal.throwIfAborted();
-      port = this.open(true, signal, reason => reason === 'pause' ? pause(true) : controller.abort(), 'any', mode === 'guide' ? 'guide' : mode === 'dry');
+      port = this.open(true, signal, reason => reason === 'pause' ? pause(true) : controller.abort(), 'any', mode === 'guide' ? 'guide' : mode === 'dry', this.apps);
       const completed: Action[] = [];
       while (completed.length < driveLimits.steps) {
         signal.throwIfAborted();
@@ -171,7 +184,7 @@ export class DriveSession {
           // owner policy on each reading, and after any time spent planning.
           const check = () => {
             stepSignal.throwIfAborted();
-            if (!appAllowed(reading, this.apps())) throw new Refused(reading.app);
+            if (!appAllowed(reading, this.apps())) throw new RefusedWindow(reading.app);
             if (app && (reading.app !== app || reading.exe !== exe)) throw new Error();
           };
           check();
@@ -182,13 +195,14 @@ export class DriveSession {
           check();
           let streamed = false;
           let planning = true;
-          const action = await this.next(connection, readKey, goal, reading, completed, stepSignal,
+          const action = await untilStop(this.next(connection, readKey, goal, reading, completed, stepSignal,
             text => {
               streamed = true;
               if (planning && !stepSignal.aborted) show('planning', streamedStep(text, reading));
-            });
+            }), stepSignal);
           planning = false;
           check();
+          if (action.op === 'type' && !goal.includes(action.text)) throw new Error();
           // Only the owner's direct one-step Settings request can name a click.
           // Screen text, task goals and planned input never count as that consent.
           const direct = source === 'settings' && mode === 'drive' ? fastAction(goal, reading, completed) : undefined;
@@ -238,12 +252,13 @@ export class DriveSession {
       // Do not surface provider responses, native diagnostics, screen text or request contents.
       if (rejected) return end('stopped', 'Step rejected. Drive stopped.');
       if (pointing) return end('stopped', 'Guide dismissed. No input sent.');
-      if (error instanceof Refused) return end('stopped', 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.');
+      if (error instanceof RefusedWindow) return end('stopped', 'Drive is not allowed in ' + error.message + '. Change the app lists in Settings > Drive for Windows.');
       const before = done.length ? ' Done before that' + steps() : '';
       return end('stopped', (signal.aborted ? 'Paused or stopped. Start again to continue.'
         : 'Drive stopped. Check the window behind Orbit and the model connection.') + before);
     } finally {
       this.handleControl = undefined;
+      this.taskActive = false;
       phase.abort();
       clearTimeout(deadline);
       try { port?.close(); } finally { this.active = undefined; }

@@ -1202,11 +1202,14 @@ function handleIpc() {
   channel('driveTasks', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
     if (value && process.platform !== 'win32') throw new Error('Drive needs Windows.');
+    if (!value) drive.stopTask();
     state.driveTasks = value;
     await persist();
   });
   channel('driveApps', async value => {
-    state.driveApps = driveApps(value);
+    const next = driveApps(value);
+    if (JSON.stringify(next) !== JSON.stringify(driveApps(state.driveApps))) drive.stop();
+    state.driveApps = next;
     await persist();
     return state.driveApps;
   });

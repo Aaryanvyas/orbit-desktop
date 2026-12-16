@@ -55,6 +55,11 @@ the selected model and host in the one-time dialog. Orbit reads the window behin
 preview mode and closes the helper before sending the masked screenshot and short UI
 Automation labels. No saved image, task planner, action, search or automatic retry.
 
+**Drive boundaries:** Each observation now starts with just the foreground app identity.
+The parent checks its lists before requesting any controls or masked pixels, then checks
+again on receipt and before input. Policy changes stop active work. Private editor names
+cannot become generic typing targets. Disabling task access cancels a pending task review.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.

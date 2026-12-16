@@ -39,7 +39,7 @@ it('previews one step and closes without sending input', async () => {
   const { session, port, run, open } = fixture();
   session.enable(true);
   expect(await run()).toContain('click 1');
-  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', true);
+  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', true, expect.any(Function));
   expect(port.execute).not.toHaveBeenCalled();
   expect(port.close).toHaveBeenCalledOnce();
 });
@@ -113,7 +113,7 @@ it('opens Guide with no input capability and dismisses a real highlight on Stop'
   session.enable(true);
   const guide = { ...request, mode: 'guide' };
   expect(await session.run(guide, local, vi.fn(), vi.fn())).toContain('Guide dismissed');
-  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', 'guide');
+  expect(open).toHaveBeenCalledWith(true, expect.any(AbortSignal), expect.any(Function), 'any', 'guide', expect.any(Function));
   expect(port.point).toHaveBeenCalledWith(click);
   expect(port.execute).not.toHaveBeenCalled();
   expect(port.close).toHaveBeenCalledOnce();

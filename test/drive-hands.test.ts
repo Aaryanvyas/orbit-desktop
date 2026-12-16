@@ -37,6 +37,8 @@ async function fixture(takeover?: (reason?: 'pause') => void) {
   const controller = new AbortController();
   const port = openScreen(true, controller.signal, takeover ?? (() => controller.abort()), 'Calculator', false);
   const read = port.read(false);
+  child.stdout.write('{"app":"Calculator","exe":"CalculatorApp.exe"}\n');
+  await Promise.resolve();
   const { id: _id, ...item } = button;
   child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item],
     png: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aS9kAAAAASUVORK5CYII=' }) + '\n');
@@ -61,7 +63,7 @@ it.runIf(process.platform === 'win32')('interrupts the model and pending approva
 it.runIf(process.platform === 'win32')('requires a new observation after each single-use approval', async () => {
   const { port, child } = await fixture();
   const run = port.execute(click, true);
-  expect(child.stdin.read().toString()).toBe('read\nask click 1\n');
+  expect(child.stdin.read().toString()).toBe('identify\nread\nask click 1\n');
   child.stdout.write('{"executed":true}\n');
   await run;
   await expect(port.execute(click, true)).rejects.toThrow();
@@ -73,12 +75,14 @@ it.runIf(process.platform === 'win32')('only points once at an inspected target 
   vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
   const port = openScreen(true, new AbortController().signal, vi.fn(), 'any', 'guide');
   const read = port.read(false);
+  child.stdout.write('{"app":"Calculator","exe":"CalculatorApp.exe"}\n');
+  await Promise.resolve();
   const { id: _id, ...item } = button;
   child.stdout.write(JSON.stringify({ app: 'Calculator', exe: 'CalculatorApp.exe', items: [item], png: '' }) + '\n');
   await read;
   await expect(port.execute(click, true)).rejects.toThrow();
   const shown = port.point(click);
-  expect(child.stdin.read().toString()).toBe('read\npoint 1\n');
+  expect(child.stdin.read().toString()).toBe('identify\nread\npoint 1\n');
   child.stdout.write('{"pointed":true}\n');
   await shown;
   await expect(port.point(click)).rejects.toThrow();
@@ -98,6 +102,18 @@ it.runIf(process.platform === 'win32')('requires a pause acknowledgement and new
   child.stdout.write('{"resumed":true}\n');
   await resumed;
   await expect(port.execute(click, false)).rejects.toThrow();
-  expect(child.stdin.read().toString()).toBe('read\nask click 1\npause\nresume\n');
+  expect(child.stdin.read().toString()).toBe('identify\nread\nask click 1\npause\nresume\n');
   port.close();
+});
+
+it.runIf(process.platform === 'win32')('never requests controls or pixels until the program passes policy', async () => {
+  const child = Object.assign(new EventEmitter(), { stdin: new PassThrough(), stdout: new PassThrough(), kill: vi.fn() });
+  vi.mocked(spawn).mockReturnValue(child as unknown as ReturnType<typeof spawn>);
+  const port = openScreen(true, new AbortController().signal, vi.fn(), 'any', true,
+    () => ({ only: [], never: ['Calculator'] }));
+  const read = port.read(true);
+  child.stdout.write('{"app":"Calculator","exe":"CalculatorApp.exe"}\n');
+  await expect(read).rejects.toThrow();
+  expect(child.stdin.read().toString()).toBe('identify\n');
+  expect(child.kill).toHaveBeenCalledOnce();
 });

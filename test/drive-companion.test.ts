@@ -211,3 +211,57 @@ it('does not act when the corner cannot display the proposal', async () => {
   expect(await run()).toContain('Drive stopped');
   expect(port.execute).not.toHaveBeenCalled();
 });
+
+it('does not accept typing absent from the request, even from a replacement planner', async () => {
+  const { run, next, port } = pauseFixture();
+  next.mockResolvedValueOnce({ op: 'type', id: 5, text: 'Other' });
+  expect(await run()).toContain('Drive stopped');
+  expect(port.execute).not.toHaveBeenCalled();
+});
+
+it('turning off task access cancels a pending task review, not an unrelated direct request', async () => {
+  const { session, run, next, port, views } = pauseFixture(async (_id, signal) =>
+    new Promise<void>((_resolve, reject) => signal.addEventListener('abort', () => reject(new Error()), { once: true })));
+  next.mockResolvedValueOnce({ op: 'click', id: 1 }).mockImplementationOnce(async () => {
+    session.stopTask();
+    return { op: 'done' };
+  });
+  const task = session.runForTask({ mode: 'drive', goal: 'Click Back', vision: false }, local, vi.fn(), vi.fn());
+  await vi.waitFor(() => expect(views.at(-1)?.state).toBe('confirm'));
+  session.stopTask();
+  expect(await task).toContain('stopped');
+  expect(port.execute).not.toHaveBeenCalled();
+  expect(await run()).toContain('Finished');
+});
+
+it('does not let a stalled planner hold Stop or publish a late proposal', async () => {
+  const { session, run, next, port, views } = pauseFixture();
+  let finish!: () => void;
+  next.mockImplementationOnce((_c, _k, _g, _r, _done, _signal, progress) =>
+    new Promise(resolve => { finish = () => { progress('click 1'); resolve({ op: 'click', id: 1 }); }; }));
+  const pending = run();
+  await vi.waitFor(() => expect(next).toHaveBeenCalledOnce());
+  session.stop();
+  expect(await pending).toContain('stopped');
+  expect(session.available).toBe(true);
+  finish();
+  await Promise.resolve();
+  expect(views.at(-1)?.state).toBe('stopped');
+  expect(port.execute).not.toHaveBeenCalled();
+});
+
+it('keeps the original deadline while waiting to resume', async () => {
+  vi.useFakeTimers();
+  try {
+    const { session, run, next, port, views, movement } = pauseFixture();
+    next.mockImplementationOnce(async () => { movement(); return { op: 'click', id: 1 }; });
+    const pending = run();
+    await vi.advanceTimersByTimeAsync(1);
+    expect(views.at(-1)?.state).toBe('paused');
+    await vi.advanceTimersByTimeAsync(120_000);
+    expect(await pending).toContain('stopped');
+    expect(session.available).toBe(true);
+    expect(port.resume).not.toHaveBeenCalled();
+    expect(port.execute).not.toHaveBeenCalled();
+  } finally { vi.useRealTimers(); }
+});

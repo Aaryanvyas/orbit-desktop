@@ -159,7 +159,7 @@ internal static partial class Drive {
         int current;
         Require(window != IntPtr.Zero && window == GetForegroundWindow()
             && GetWindowThreadProcessId(window, out current) != 0 && current == framePid
-            && GetWindow(window, 4) == IntPtr.Zero && Identify(pid)[1] == exe
+            && GetWindow(window, 4) == IntPtr.Zero && ContentProcess(window, framePid) == pid && Identify(pid)[1] == exe
             && GetWindowDisplayAffinity(window, out affinity) && affinity == 0);
     }
 
@@ -189,7 +189,9 @@ internal static partial class Drive {
     // Control names only. Orbit cleans them again and hides anything that looks private.
     // Values, document text, help text, selection and window titles are never read.
     internal static string Label(string name) {
-        string text = Regex.Replace(name ?? "", @"\s+", " ").Trim();
+        // Formatting marks cannot reorder or conceal words in a local F8 prompt.
+        string plain = Regex.Replace(name ?? "", @"\p{Cf}", "");
+        string text = Regex.Replace(plain, @"[\s\p{Cc}]+", " ").Trim();
         return text.Length > 100 ? text.Substring(0, 100) : text;
     }
     static void Visit(AutomationElement e, List<Target> items, int depth, ref int count) {
@@ -322,7 +324,10 @@ internal static partial class Drive {
     }
     static Rectangle[] layout;
     static string snapshot;
-    static void ReadScreen(bool image) {
+    static bool identified;
+    // Give the parent only the program identity first. No UIA tree or pixels
+    // until the owner’s app lists have been applied for this observation.
+    static void IdentifyWindow() {
         if (window == IntPtr.Zero) {
             Desktop();
             layout = Displays();
@@ -335,15 +340,27 @@ internal static partial class Drive {
             Require(requestedApp == "any" || String.Equals(requestedApp, app, StringComparison.OrdinalIgnoreCase)
                 || String.Equals(requestedApp, Path.GetFileNameWithoutExtension(exe), StringComparison.OrdinalIgnoreCase));
         }
+        CheckWindow();
+        identified = true;
+        Emit(new { app, exe }, true);
+    }
+    static void ReadScreen(bool image) {
+        Require(identified);
+        identified = false;
         var items = Inspect();
         string before = Fingerprint(items);
         string png = image ? Frame(items, Overview(items, layout), Sample) : "";
         Require(before == Fingerprint(Inspect()) && !paused);
         snapshot = before;
-        Emit(new { app, exe, items, png });
+        Emit(new { app, exe, items, png }, true);
     }
-    static void Emit(object message) {
-        lock (Json) { Console.WriteLine(Json.Serialize(message)); Console.Out.Flush(); }
+    static void Emit(object message, bool active = false) {
+        lock (Json) {
+            // A cancelled observation must not be sent after the pause notice.
+            if (active) Require(!paused);
+            Console.WriteLine(Json.Serialize(message));
+            Console.Out.Flush();
+        }
     }
     internal static Rectangle[] GuideBounds(Target t, Rectangle monitor) {
         Require(monitor.Contains(t.Center) && monitor.Width >= 140 && monitor.Height >= 80);
@@ -372,7 +389,7 @@ internal static partial class Drive {
             guideFrame.Refresh();
         });
         snapshot = null;
-        Emit(new { pointed = true });
+        Emit(new { pointed = true }, true);
     }
     // Pause must also interrupt a blocking F8 review. Never let a resume overtake
     // the worker that is unwinding a previous reading or pending input.
@@ -393,7 +410,8 @@ internal static partial class Drive {
                 if (line == "resume") { Resume(); continue; }
                 if (paused) continue;
                 try {
-                    if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
+                    if (line == "identify") IdentifyWindow();
+                    else if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
                     else if (guideOnly) PointOut(line);
                     else { Require(!preview); Execute(line); }
                 } catch { if (!paused) throw; }

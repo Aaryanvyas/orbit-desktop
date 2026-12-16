@@ -116,3 +116,13 @@ it('only skips review for moving around, never for risky words', () => {
   expect(autoClick('Any', { ...button, label: 'Plus' })).toBe(false);
   expect(autoClick('Calculator', { ...button, label: 'Plus' })).toBe(true);
 });
+
+it('keeps a private editor label hidden and refuses that field for input', () => {
+  const reading = read(helper('Notepad', 'Notepad.exe', [
+    { kind: 'text field', label: 'Verification code', focused: true },
+    { kind: 'button', label: 'Back' },
+  ]));
+  expect(reading.controls[0]).toMatchObject({ label: 'text field', hidden: true });
+  expect(JSON.stringify(reading)).not.toContain('Verification code');
+  expect(() => decide(reading, 'type 1 "Hello"')).toThrow();
+});
