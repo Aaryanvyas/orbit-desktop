@@ -26,6 +26,7 @@ function controlName(line: unknown) {
 
 export function browserStepTitle(params: Record<string, string | number>) {
   switch (params.action) {
+    case 'screenshot': return 'Tab screenshot · ' + short(params.site);
     case 'click': return 'Clicked ' + controlName(params.label);
     case 'type': return 'Typed in ' + controlName(params.label);
     case 'select': return 'Chose “' + short(String(params.text ?? ''), 40) + '” in ' + controlName(params.label);

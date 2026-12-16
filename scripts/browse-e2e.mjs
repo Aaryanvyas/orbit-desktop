@@ -16,7 +16,8 @@ const env = { ...process.env };
 delete env.ELECTRON_RUN_AS_NODE;
 // Chromium refuses to start its sandbox as root, which only happens in Linux containers.
 const root = process.platform === 'linux' && process.getuid?.() === 0 ? ['--no-sandbox'] : [];
-const child = spawn(electron, [join(out, 'index.cjs'), ...root, '--site=' + resolve('test/e2e/rental-site'), '--user-data-dir=' + join(out, 'profile')],
+const headless = process.platform === 'linux' && !env.DISPLAY && !env.WAYLAND_DISPLAY ? ['--ozone-platform=headless'] : [];
+const child = spawn(electron, [join(out, 'index.cjs'), ...root, ...headless, '--site=' + resolve('test/e2e/rental-site'), '--user-data-dir=' + join(out, 'profile')],
   { env, stdio: 'inherit', windowsHide: true });
 const timer = setTimeout(() => child.kill(), 180_000);
 const [code] = await once(child, 'exit');

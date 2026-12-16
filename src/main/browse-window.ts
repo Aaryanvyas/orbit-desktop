@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { lookup } from 'node:dns/promises';
 import { BrowserWindow, session } from 'electron';
+import { BrowserPreview, frameLimit } from './browser-vision';
 import { actionProblem, browseLimits, controlKey, checkBrowseUrl, dateFieldFormats, isPrivateAddress, matchOption, type BrowserAction, type PageControl, type PageRead } from './browse';
 
 /**
@@ -152,7 +153,11 @@ class TaskBrowser {
     this.profile.setDevicePermissionHandler(() => false);
     this.profile.on('will-download', event => event.preventDefault());
     this.profile.webRequest.onBeforeRequest((details, decide) => {
-      const allowed = details.url.startsWith('data:') || details.url.startsWith('blob:') || !('error' in checkBrowseUrl(details.url));
+      const inline = details.url.startsWith('data:') || details.url.startsWith('blob:');
+      const publicUrl = !('error' in checkBrowseUrl(details.url));
+      // Only render pictures from the page's own origin. No new third-party image requests.
+      const allowed = inline || (publicUrl && (details.resourceType !== 'image' ||
+        details.webContents?.getURL().startsWith(new URL(details.url).origin + '/') === true));
       if (allowed && !details.url.startsWith('data:') && !details.url.startsWith('blob:') && details.webContentsId !== undefined) {
         const pending = this.#pending.get(details.webContentsId) ?? new Set();
         pending.add(details.id);
@@ -218,15 +223,52 @@ class PageSession {
   readonly #window: BrowserWindow;
   #controls: PageControl[] = [];
   #readUrl = '';
+  #revision = '';
+  readonly preview = new BrowserPreview();
+
+  revision() {
+    return this.browser.tab() === this && this.url() === this.#readUrl ? this.#revision : '';
+  }
+
+  /** Only this sandboxed tab's viewport. Never the desktop or another tab. */
+  async capture(revision: string) {
+    const contents = this.#window.webContents;
+    const check = async () => {
+      if (!revision || revision !== this.revision() || !this.url().startsWith('https:') || contents.isLoading())
+        throw new Error('The page changed. Read it again.');
+      // Inspect in an isolated world, not with site-defined page functions.
+      const safe = await contents.executeJavaScriptInIsolatedWorld(107, [{ code: `(() => {
+        if (document.querySelector('iframe, frame, embed, object, input[type=password], input[type=file], [contenteditable], [autocomplete^="cc-"], [autocomplete="one-time-code"]')) return false;
+        return ![...document.querySelectorAll('textarea, input:not([type=hidden],[type=submit],[type=button],[type=checkbox],[type=radio])')].some(field => field.value);
+      })()` }]);
+      if (safe !== true) throw new Error('This tab has a private field, entered text or embedded content. Use the text reading instead.');
+      if (revision !== this.revision()) throw new Error('The page changed. Read it again.');
+    };
+    await check();
+    const frame = await contents.capturePage(undefined, { stayHidden: true });
+    await check();
+    if (frame.isEmpty()) throw new Error('This page has no visible preview.');
+    const size = frame.getSize();
+    if (size.width < 320 || size.height < 180) throw new Error('The tab is still drawing. Try the preview again.');
+    const bounded = size.width > 1600 ? frame.resize({ width: 1600, quality: 'best' }) : frame;
+    const png = bounded.toPNG();
+    if (!png.length || png.length > frameLimit) throw new Error('This page is too large to share. Use the text reading instead.');
+    return png;
+  }
 
   constructor(private readonly browser: TaskBrowser) {
     this.#window = new BrowserWindow({
-      show: false, width: 1280, height: 900, paintWhenInitiallyHidden: false, focusable: false,
+      show: false, width: 1280, height: 900, paintWhenInitiallyHidden: true, frame: false, focusable: false,
       webPreferences: { offscreen: true, sandbox: true, contextIsolation: true, nodeIntegration: false, javascript: true,
-        partition: browser.partition, webviewTag: false, spellcheck: false, images: false, autoplayPolicy: 'user-gesture-required' },
+        partition: browser.partition, webviewTag: false, spellcheck: false, images: true, autoplayPolicy: 'user-gesture-required' },
     });
     const contents = this.#window.webContents;
+    // A hidden offscreen window can otherwise start with a 1-by-1 compositor surface.
+    this.#window.setContentSize(1280, 900);
     contents.setAudioMuted(true);
+    contents.on('did-start-navigation', event => {
+      if (event.isMainFrame) { this.#revision = ''; this.preview.clear(); }
+    });
     contents.setWindowOpenHandler(({ url }) => {
       // A link that opens a new window opens in a new tab after the same checks, or here when the task has no room for one.
       if (!('error' in checkBrowseUrl(url))) setImmediate(() => {
@@ -275,7 +317,7 @@ class PageSession {
     this.browser.touch();
     const contents = this.#window.webContents;
     let timer: NodeJS.Timeout | undefined;
-    const abort = () => contents.stop();
+    const abort = () => { if (!contents.isDestroyed()) contents.stop(); };
     signal?.addEventListener('abort', abort, { once: true });
     try {
       await Promise.race([
@@ -300,6 +342,8 @@ class PageSession {
     const url = this.url();
     const page = await this.#window.webContents.executeJavaScript(readScript(true), false) as PageRead;
     if (!url || url !== this.url()) throw new Error('The page changed. Read it again.');
+    this.preview.clear();
+    this.#revision = randomUUID();
     this.#readUrl = url;
     this.#controls = Array.isArray(page.controls) ? page.controls.slice(0, browseLimits.controls) : [];
     const tabs = this.browser.list();
@@ -390,6 +434,7 @@ class PageSession {
   }
 
   destroy() {
+    this.preview.clear();
     if (!this.#window.isDestroyed()) this.#window.destroy();
   }
 }
@@ -429,6 +474,7 @@ export async function actOnPage(owner: string, action: BrowserAction, ref: numbe
   const browser = browsers.get(owner);
   if (!browser || browser.closed || !browser.tab()) throw new Error('No page is open in this task. Open one with browse_page first.');
   browser.touch();
+  if (action === 'screenshot') throw new Error('Preview and share a screenshot on the PC.');
   if (action === 'switch_tab') { browser.switchTo(tab ?? 0); return browser.tab().read(); }
   if (action === 'close') {
     browser.closeTab();
