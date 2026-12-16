@@ -78,6 +78,36 @@ describe('phone approvals on real files', () => {
   });
 });
 
+describe('phone decision scope', () => {
+  const step: ToolStep = { id: 's', name: 'run_command', params: { command: 'status' }, status: 'pending' };
+  const task: Thread = { id: 't', title: 'Review', mode: 'act', updated: 1, messages: [], workspace: '/shared' };
+  const restricted: ToolStep[][] = [
+    [step, { ...step, status: 'approved' }],
+    [{ ...step, risks: [' '] }],
+    [{ ...step, risks: ['[hidden]'] }],
+    [{ ...step, changes: [{ path: 'notes.txt', before: null, after: 'notes' }] }],
+    [{ ...step, name: 'browser_action' }],
+    [{ ...step, name: 'drive_app' }],
+  ];
+  it('keeps incomplete, ambiguous and desktop-only previews on the PC', async () => {
+    let decisions = 0;
+    let threads: Thread[] = [];
+    const host = new PhoneHost({
+      threads: () => threads, busy: () => false, allows: () => true,
+      name: () => 'Desktop', version: () => '1', create: async () => task,
+      send: async () => undefined, act: async () => undefined, stop: () => undefined, publish: () => undefined,
+      decide: async () => { decisions++; },
+    });
+    for (const steps of restricted) {
+      threads = [{ ...task, steps }];
+      await expect(host.decide('t', 's', true, '', true)).rejects.toThrow();
+    }
+    threads = [{ ...task, steps: [step] }, { ...task, steps: [step] }];
+    await expect(host.decide('t', 's', true, '', true)).rejects.toThrow();
+    expect(decisions).toBe(0);
+  });
+});
+
 describe('task views', () => {
   it('reports waiting while a review is pending and marks new files in the diff', () => {
     const thread: Thread = { id: 't', title: 'T', mode: 'plan', updated: 1, messages: [], workspace: '/w/site',
