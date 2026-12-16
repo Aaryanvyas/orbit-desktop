@@ -1,47 +1,30 @@
 # Orbit Desktop
 
-A local-first Windows app for model chat and owner-reviewed project work. Use your own model connection. Chats, checkpoints and keys stay on this PC.
+Orbit Desktop is a Windows app for chatting with a model, running project tasks in parallel and reviewing changes before they land.
 
-![Chat in the dark theme](docs/screenshots/dark/chat.png)
+<p align="center">
+  <a href="docs/screenshots/showcase/chat.png"><img src="docs/screenshots/showcase/chat.png" width="49%" alt="A chat calculates a field study total with Python and shows a table"></a>
+  <a href="docs/screenshots/showcase/fleet.png"><img src="docs/screenshots/showcase/fleet.png" width="49%" alt="A Fleet task investigating retries, with a checkpoint and guidance for the next turn"></a>
+  <br>
+  <a href="docs/screenshots/showcase/settings.png"><img src="docs/screenshots/showcase/settings.png" width="49%" alt="Settings with the model connection and its test button"></a>
+  <a href="docs/screenshots/showcase/drive.png"><img src="docs/screenshots/showcase/drive.png" width="49%" alt="Drive for Windows with lists of permitted and excluded apps"></a>
+</p>
 
-## What it does
+## Why Orbit Desktop
 
-- **Chat with your own model.** Connect LM Studio, Ollama, OpenAI, Anthropic, Google Gemini, OpenRouter or any OpenAI-compatible server.
-- **Plan, then Act.** Orbit inspects files in Plan. In Act, every file change shows a diff and every command shows a preview before it runs.
-- **Keep work going.** One switch in Settings. Orbit restarts a reply that goes silent, carries on with unfinished steps, and shows a plain status for each chat and task: Watching, Restarted, Needs you, Paused or Done.
-- **Task fleet.** Run several long tasks at once with up to 50 keys. Tasks retry with a growing wait, and a task that was running when Orbit closed continues from its checkpoint on the next launch.
-- **Phone.** Paired phones can follow tasks and control fleet work. Coding tasks stay in folders you share.
-- **MCP tools.** Connect Model Context Protocol servers and choose which tools may run.
+**Give each task its own copy.** Fleet can put two tasks on separate Git branches without disturbing the files you’re editing. [Steer a task](docs/ENGINEERING.md) from a paired Android phone and review the proposed changes on your PC.
 
-![Task fleet in the dark theme](docs/screenshots/dark/task-fleet.png)
+**See the next step first.** Plan inspects your project. Act shows edits and commands for review by default. For a Windows app, Drive can preview a step without clicking anything.
 
-![Task controls in the dark theme](docs/screenshots/dark/task-controls.png)
+## Install from source on Windows x64
 
-## Install
+1. Install Node.js 24 with npm 11. [Download the source ZIP](https://github.com/orcaonmars/orbit-desktop/archive/refs/heads/main.zip) and extract it.
+2. Open PowerShell in the folder containing `package.json` and run:
 
-Download `Orbit-Setup-0.3.0-x64.exe` for a per-user install, or `Orbit-Portable-0.3.0-x64.exe` to run without installing. The installers are unsigned. See [INSTALL-WINDOWS.md](INSTALL-WINDOWS.md).
+   ```powershell
+   npm ci --ignore-scripts
+   npm run build
+   npm start
+   ```
 
-## Build from source
-
-Windows x64, Node 24 and npm 11 are required.
-
-```powershell
-npm ci --ignore-scripts
-npm test
-npm run lint
-npm run build
-npm start
-```
-
-Run `npm run screenshots` to capture the screens with synthetic data, and `npm run dist` to build the installers into `release-0.3.0/`.
-
-## Documentation
-
-- [User guide](docs/USER-GUIDE.md): tasks, commands, hooks, keys, phone pairing and MCP servers.
-- [Release notes](RELEASE-NOTES.md)
-- [Continuity](docs/CONTINUITY.md), [security review](docs/SECURITY-REVIEW.md) and [feature comparison](docs/FEATURE-PARITY.md)
-- [Phone protocol](docs/PROTOCOL.md)
-
-## License
-
-Apache License 2.0. See `LICENSE`. Third-party packages are listed in `THIRD_PARTY.md` and `THIRD_PARTY_NOTICES.md`.
+3. Choose a connection and test it. You can sign in with ChatGPT, use your own provider or run a local model with Ollama or LM Studio.
