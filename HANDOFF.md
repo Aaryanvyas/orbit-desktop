@@ -65,6 +65,8 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
   canvas shortcut appears when there is content to open. Check the compact and zoomed demo views
   when changing the shell.
 
+- Library leads with reusable prompts and persona selection. Import and session migration remain in named disclosures; plugin review still comes before any install. Phone shows its connection check, pairing, and paired devices before optional network and folder access.
+
 ### Motion, icon and continuity
 
 | PR | What it did |

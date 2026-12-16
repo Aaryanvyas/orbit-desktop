@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { defaultData } from '../src/main/history-codec';
 import type { AppData, Message } from '../src/shared';
 import { ComparisonView } from '../src/ui/comparison-view';
+import { Plugins } from '../src/ui/plugins';
 import { Library, phoneDot } from '../src/ui/library';
 
 const nothing = () => {};
@@ -13,6 +14,19 @@ function library(data: AppData, initial?: 'prompts' | 'persona' | 'backups') {
 }
 
 describe('Library', () => {
+  it('shows the editor first, but opens persona import when there is nothing to select', () => {
+    expect(library(defaultData())).toContain('<details class="setting-card library-import"><summary>Import a prompt pack</summary>');
+    expect(library(defaultData(), 'persona')).toContain('<details class="setting-card library-import" open="">');
+    expect(library(defaultData())).toContain('aria-labelledby="library-title"');
+  });
+
+  it('does not report an empty plugin list or offer installation before the first load', () => {
+    const html = renderToStaticMarkup(<Plugins note={nothing}/>);
+    expect(html).toContain('role="status">Loading plugins…');
+    expect(html).not.toContain('No plugins yet.');
+    expect(html).toContain('disabled="">Add a plugin folder');
+  });
+
   it('shows an empty prompt list with sharing and saving switched off', () => {
     const html = library(defaultData());
     expect(html).toContain('No saved prompts yet.');
