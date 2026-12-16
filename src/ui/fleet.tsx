@@ -106,7 +106,7 @@ export function fleetPromptTarget(task: FleetTask): string | undefined {
 }
 
 function promptKey(task: FleetTask) {
-  return task.approval ? 'approval:' + task.approval.id : task.question ? 'question:' + task.question : '';
+  return task.approval ? 'approval:' + task.approval.id : task.question ? 'question:' + task.id + ':' + task.questionRevision : '';
 }
 
 type Result<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -527,7 +527,11 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       </div> : null}
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
       {tasks.length > 0 && <div className="fleet-task-list" role="list" aria-label="Task list">
-      {tasks.map(task => { const watch = fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length); return <article key={task.id} role="listitem"
+      {tasks.map(task => {
+        const watch = fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length);
+        const draft = promptKey(task);
+        const revision = task.questionRevision;
+        return <article key={task.id} role="listitem"
         className={'fleet-task ' + taskTone(task)} aria-labelledby={`fleet-task-${task.id}-title fleet-task-${task.id}-status`}>
         <header>
           <div className="fleet-task-title"><span role="heading" aria-level={3} id={`fleet-task-${task.id}-title`} tabIndex={-1}><strong>{task.title}</strong></span>
@@ -557,13 +561,14 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             </>}
           </span>}
         </div>}
-        {task.question && <form className="fleet-approval" onSubmit={event => {
+        {task.question && <form key={draft} className="fleet-approval" onSubmit={event => {
           event.preventDefault();
-          void run(() => window.orbit.fleetAnswer(task.id, answers[task.id]), () => setAnswers(old => ({ ...old, [task.id]: '' })));
+          if (!revision || !answers[draft]?.trim()) return;
+          void run(() => window.orbit.fleetAnswer(task.id, answers[draft], revision), () => setAnswers(old => ({ ...old, [draft]: '' })));
         }}>
-          <label>{task.question}<textarea id={`fleet-question-${task.id}`} maxLength={4000} value={answers[task.id] ?? ''}
-            onChange={event => setAnswers({ ...answers, [task.id]: event.target.value })}/></label>
-          <button className="primary" disabled={busy || !answers[task.id]?.trim()}>Send answer</button>
+          <label>{task.question}<textarea id={`fleet-question-${task.id}`} maxLength={4000} value={answers[draft] ?? ''}
+            onChange={event => setAnswers({ ...answers, [draft]: event.target.value })}/></label>
+          <button className="primary" disabled={busy || !revision || !answers[draft]?.trim()}>Send answer</button>
         </form>}
         {task.approval && <div className="fleet-approval" role="group" id={`fleet-approval-${task.id}`} tabIndex={-1}
           aria-label={'Approval for ' + task.title}>

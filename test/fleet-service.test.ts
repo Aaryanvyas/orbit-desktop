@@ -74,7 +74,7 @@ it('rotates on Retry-After, receives a native question and returns the answer on
     expect(JSON.parse(String(requests[1].body)).tools).toContainEqual(expect.objectContaining({
       function: expect.objectContaining({ name: 'ask_user' }),
     }));
-    service.answer(task.id, 'guide.md');
+    service.answer(task.id, 'guide.md', service.snapshot().tasks[0].questionRevision);
     await vi.waitFor(() => expect(service.snapshot().tasks[0].status).toBe('done'), { timeout: 5000 });
     expect(String(requests[2].body).match(/guide\.md/g)).toHaveLength(1);
     expect(finished).toHaveBeenCalledTimes(1);

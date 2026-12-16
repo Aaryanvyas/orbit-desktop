@@ -160,8 +160,26 @@ The phone can see and control the desktop task fleet through the same paired, en
 | `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters) | The new task view. Starts are rate limited with the same limit as coding tasks. Tasks started by phone are text only and have no workspace. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 | `fleet.steer` | `task` (id), `text` (up to 2000 characters) | `{}`. The task reads the guidance on its next turn and keeps it in its instructions, as when it is added on the desktop. Refused with `denied` and a plain reason when the task has ended, is waiting for an answer, or already has five unread notes. Older desktops answer `unsupported`. |
-| `fleet.answer` | `task` (id), `text` (up to 4000 characters) | `{}`. Answers the question the task is waiting on, as Answer does on the desktop, and the task continues. Refused with `denied` when the task is not waiting on a question. Older desktops answer `unsupported`. |
+| `fleet.answer` | `task` (id), `questionRevision` (id), `text` (up to 4000 characters) | `{}`. One explicit answer for the current question. A missing, stale or already used revision returns `denied`. |
 
 A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds), and, when they apply, `budget` (the time left, in words) and `question` (up to 1000 characters, only while the task waits for an answer).
 
-A pending question can be answered with `fleet.answer`. A pending approval must be decided on the desktop before resuming. When the fleet is not running on the PC, these requests fail with `unsupported`.
+### Answering a Fleet question
+
+For a complete, unredacted pending question, `fleet.list` includes `questionRevision`,
+an opaque UUID that belongs to that question and task. A new question gets a new
+revision even when its text and timestamp are identical. Use the revision from
+the displayed question, not the time or text. For example:
+
+```json
+{ "id": 12, "type": "fleet.answer", "task": "notes", "questionRevision": "e912d538-af81-44a0-8bb5-5d29df810c47", "text": "Use the source folder." }
+```
+
+The PC checks pairing, Fleet access and folder sharing, then compares and consumes
+the revision in one operation. The first valid answer wins across the PC and all
+phones. After a disconnect, refresh the list. Never replay an answer, substitute
+a newer revision for an old draft or fall back to a bare task id. If no revision
+is present (including older desktops or a partial preview), answer on the PC.
+Older phones may still view, steer and stop tasks but must update to send answers.
+Fleet approvals stay on the PC. Missing Fleet access returns `fleet-disabled`;
+a PC without Fleet returns `unsupported`.

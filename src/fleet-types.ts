@@ -85,6 +85,8 @@ export interface FleetTask {
   /** Whether the task may open public web pages, and whether opening, clicking and typing ask first. Absent means no web pages. */
   browse?: FleetBrowse;
   question?: string;
+  /** One opaque receipt per question, even if the next one has identical wording. */
+  questionRevision?: string;
   approval?: FleetApproval;
   /** The turn limit the owner set. It is shown as set; Resume grants extra turns in turnGrant. */
   maxTurns: number;

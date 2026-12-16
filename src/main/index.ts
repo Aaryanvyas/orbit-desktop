@@ -1149,7 +1149,7 @@ async function startBridge() {
       start: input => requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider }),
       control: (id, action) => requireFleet().control(id, action),
       steer: (id, text) => requireFleet().steer(id, text),
-      answer: (id, text) => requireFleet().answer(id, text),
+      answer: (id, text, revision) => requireFleet().answer(id, text, revision),
     },
   });
   bridge = new DeskBridge({
@@ -1876,7 +1876,7 @@ function handleIpc() {
     await persist();
     return thread;
   });
-  channel('fleetAnswer', (id, text) => requireFleet().answer(expectText(id, 128), expectText(text, 4000)));
+  channel('fleetAnswer', (id, text, revision) => requireFleet().answer(expectText(id, 128), expectText(text, 4000), expectText(revision, 128)));
   channel('fleetSteer', (id, text) => requireFleet().steer(expectText(id, 128), expectText(text, 2000)));
   channel('continuity', async value => {
     const next = continuityOptions(value);

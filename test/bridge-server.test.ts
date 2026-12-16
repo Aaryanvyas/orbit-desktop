@@ -6,6 +6,9 @@ import { PhoneHost, type HostDeps } from '../src/main/bridge/host';
 import { generateKeyPair } from '../src/main/bridge/noise';
 import { decodeQr, type TaskEvent } from '../src/main/bridge/protocol';
 import type { Thread, ToolStep } from '../src/shared';
+import { Fleet } from '../src/main/fleet/fleet';
+import { KeyPool } from '../src/main/fleet/keys';
+import type { FleetTaskView } from '../src/main/bridge/protocol';
 
 const root = process.platform === 'win32' ? 'C:\\Work' : '/work';
 const shared = root + (process.platform === 'win32' ? '\\site' : '/site');
@@ -97,6 +100,49 @@ describe('pairing', () => {
     clients.push(again);
     expect((await again.connect()).error).toBeUndefined();
     await expect(again.request('hello', { protocol: 1 })).resolves.toMatchObject({ desk: { name: 'TEST-PC' } });
+  });
+
+  it('binds an encrypted answer to a live question across reconnects and competing devices', async () => {
+    const current = await setup({ fleetAccess: true });
+    const fleet = new Fleet({ pool: new KeyPool(), clock: () => 100,
+      runTurn: async () => ({ text: 'Which version?', question: 'Which version?', tokens: 1 }) });
+    current.desk.deps.fleet = {
+      tasks: () => fleet.snapshot().tasks,
+      start: async () => { throw new Error('Unexpected start'); },
+      control: () => {}, steer: () => {},
+      answer: (id, text, revision) => fleet.answer(id, text, revision),
+    };
+    const task = fleet.create({ goal: 'List versions', provider: 'ollama', model: 'local' });
+    fleet.tick();
+    await fleet.drain();
+    const { client, phone } = await pairPhone(current);
+    const [initial] = await client.request<FleetTaskView[]>('fleet.list');
+    expect(initial.questionRevision).toBeTruthy();
+    const request = { task: task.id, text: 'First' };
+    await expect(client.request('fleet.answer', request)).rejects.toMatchObject({ code: 'denied' });
+    expect(task.question).toBe('Which version?');
+    client.close();
+    const again = new DeskClient({ host: '127.0.0.1', port: current.bridge.port!, deskKey: current.identity.publicKey, identity: phone });
+    clients.push(again);
+    await again.connect();
+    await again.request('hello', { protocol: 1 });
+    expect(await again.request('fleet.list')).toEqual([initial]);
+    const other = (await pairPhone(current)).client;
+    const answer = { ...request, questionRevision: initial.questionRevision };
+    const replies = await Promise.allSettled([again.request('fleet.answer', answer), other.request('fleet.answer', answer)]);
+    expect(replies.filter(item => item.status === 'fulfilled')).toHaveLength(1);
+    expect(replies.find(item => item.status === 'rejected')).toMatchObject({ reason: { code: 'denied' } });
+    expect(task.status).toBe('queued');
+    fleet.tick();
+    await fleet.drain();
+    const [next] = await again.request<FleetTaskView[]>('fleet.list');
+    expect(next.question).toBe(initial.question);
+    expect(next.updated).toBe(initial.updated);
+    expect(next.questionRevision).not.toBe(initial.questionRevision);
+    await expect(again.request('fleet.answer', answer)).rejects.toMatchObject({ code: 'denied' });
+    await current.bridge.update({ fleetAccess: false });
+    await expect(again.request('fleet.answer', { ...request, questionRevision: next.questionRevision })).rejects.toMatchObject({ code: 'fleet-disabled' });
+    expect(task).toMatchObject({ status: 'needs-attention', questionRevision: next.questionRevision });
   });
 
   it('consumes a fresh offer even for a phone that has paired before', async () => {

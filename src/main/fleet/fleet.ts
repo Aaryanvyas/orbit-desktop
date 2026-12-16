@@ -229,6 +229,7 @@ export class Fleet {
     if (task.status === 'done') return;
     task.approval = undefined;
     task.question = undefined;
+    task.questionRevision = undefined;
     task.status = 'stopped';
     task.healthNote = 'Stopped by the owner. Saved progress is kept.';
     this.#controllers.get(id)?.abort(new StopError('stopped'));
@@ -244,6 +245,7 @@ export class Fleet {
     task.status = 'done';
     task.health = 'finished';
     task.question = undefined;
+    task.questionRevision = undefined;
     task.worktree = undefined;
     task.workspace = undefined;
     task.workspaceId = undefined;
@@ -439,7 +441,7 @@ export class Fleet {
         if (waiting.length) task.guidance = waiting; else delete task.guidance;
         task.steered = [...(task.steered ?? []), ...guidance].slice(-steerLimits.kept);
       }
-      this.#completeTurn(task, sent, keyLabel, result.text, result.tokens);
+      this.#completeTurn(task, sent, keyLabel, result);
       this.#applyOutcome(task, result);
     } catch (error) {
       this.#handleFailure(task, lease, nudge, keyLabel, controller, error);
@@ -464,6 +466,7 @@ export class Fleet {
       task.health = 'healthy';
       task.healthNote = '';
       task.question = outcome.question.slice(0, 2000);
+      task.questionRevision = randomUUID();
       task.error = undefined;
       task.pendingNudge = nudges.next;
       return;
@@ -528,11 +531,16 @@ export class Fleet {
   }
 
   /** Send the owner's answer once, then queue the next turn. */
-  answer(id: string, value: string) {
+  answer(id: string, value: string, questionRevision?: string) {
     const task = this.require(id);
     if (!task.question || task.status !== 'needs-attention' || !value.trim()) throw new Error('Choose a waiting question and enter your answer.');
+    // Check and consume in one synchronous operation across Desktop and every paired device.
+    if (!questionRevision || questionRevision !== task.questionRevision || task.approval) {
+      throw new Error('This question changed. Review it again before answering.');
+    }
     const question = task.question;
     task.question = undefined;
+    task.questionRevision = undefined;
     this.continueWith(id, 'Question: ' + question + '\nOwner response: ' + value.trim().slice(0, 4000));
   }
 
@@ -557,7 +565,8 @@ export class Fleet {
     this.#notify();
   }
 
-  #completeTurn(task: FleetTask, nudge: string, keyLabel: string, text: string, tokens: number) {
+  #completeTurn(task: FleetTask, nudge: string, keyLabel: string, result: TurnResult) {
+    const { text, tokens } = result;
     const at = this.#clock();
     const turn: FleetTurn = {
       index: task.turns.length + 1,
@@ -578,6 +587,8 @@ export class Fleet {
     const checkpoint = extractCheckpoint(text);
     if (checkpoint) task.checkpoint = checkpoint;
 
+    // A structured request needs the owner, even if the reply also claimed completion.
+    if (result.approval || result.question !== undefined) return;
     const status = parseStatus(text);
     const assessment = assess({
       goal: task.goal,
