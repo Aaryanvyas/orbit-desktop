@@ -1,6 +1,8 @@
 import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
+import type { Attachment } from '../shared';
+import { linkPhotos, type PhotoLinks } from './photo-links';
 import { streamingBlocks } from './streaming';
 import { toCsv } from './csv';
 import { Syntax } from './syntax';
@@ -112,7 +114,8 @@ export function imageName(src?: string): string {
   try { return decodeURIComponent(name); } catch { return name; }
 }
 
-type MessageProps = { text: string; streaming?: boolean; save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
+type MessageProps = { text: string; streaming?: boolean; photos?: PhotoLinks; openPhoto?: (photo: Attachment) => void;
+  save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
 type MarkdownOptions = Pick<ComponentProps<typeof Markdown>, 'remarkPlugins' | 'rehypePlugins'>;
 
 const MathMessage = lazy(async () => {
@@ -127,10 +130,16 @@ export const RenderMessage = memo(function RenderMessage(props: MessageProps) {
   return <Suspense fallback={<MessageMarkdown {...props}/>}><MathMessage {...props}/></Suspense>;
 });
 
-function MessageMarkdown({ text, save, canvas, math }: MessageProps & { math?: MarkdownOptions }) {
+function MessageMarkdown({ text, save, canvas, math, photos, openPhoto }: MessageProps & { math?: MarkdownOptions }) {
   const items = canvas ? codeCanvases(text) : [];
   return <Markdown skipHtml remarkPlugins={[remarkGfm, ...(math?.remarkPlugins ?? [])]}
-    rehypePlugins={math?.rehypePlugins} components={{
+    rehypePlugins={photos && openPhoto ? [linkPhotos(photos), ...(math?.rehypePlugins ?? [])] : math?.rehypePlugins} components={{
+    button: ({ node, children }) => {
+      const number = Number(node?.properties.value);
+      const file = photos?.get(number);
+      return file && openPhoto ? <button type="button" className="photo-reference" aria-label={'Open photo ' + number}
+        onClick={() => openPhoto(file)}>{children}</button> : <>{children}</>;
+    },
     a: ({ children }) => <span className="text-link">{children}</span>,
     img: ({ alt, src }) => <span className="muted">{alt || imageName(src) || 'Image'}</span>,
     table: ({ children }) => <TableBlock>{children}</TableBlock>,

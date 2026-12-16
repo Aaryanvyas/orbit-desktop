@@ -1,17 +1,37 @@
 import { createHash } from 'node:crypto';
 import type { Attachment, Connection, Message } from '../shared';
-import { imageBatchLimit, imageBatchProblem, imageBytes, uploadReview } from '../upload-sharing';
+import { imageBatchLimit, imageBatchProblem, imageBytes, photoReference, uploadReview } from '../upload-sharing';
 
 function receipt(confirmation: string) {
   return createHash('sha256').update(confirmation).digest('hex');
 }
 
-export function confirmUploads(files: Attachment[], connection: Connection, direct: boolean, confirmed: unknown) {
+function approvedFor(message: Message, connection: Connection) {
+  const confirmation = message.attachments && uploadReview(message.attachments, connection)?.confirmation;
+  return confirmation && message.uploadReceipt === receipt(confirmation);
+}
+
+// Reserve numbers only for the same approved destination. A sliding history window must
+// never silently reassign an earlier citation, and a different model starts at one.
+function nextPhoto(previous: readonly Message[], connection: Connection) {
+  for (let i = previous.length - 1; i >= 0; i--) {
+    const turn = previous[i];
+    if (turn.role === 'user' && !turn.inherited && !turn.displayOnly && turn.attachments && turn.firstPhoto &&
+      Number.isSafeInteger(turn.firstPhoto) && turn.firstPhoto > 0 && approvedFor(turn, connection)) {
+      return turn.firstPhoto + turn.attachments.filter(file => file.kind === 'image').length;
+    }
+  }
+  return 1;
+}
+
+export function confirmUploads(files: Attachment[], connection: Connection, direct: boolean, confirmed: unknown,
+  previous: readonly Message[] = []): Pick<Message, 'attachments' | 'uploadReceipt' | 'firstPhoto'> {
   const review = uploadReview(files, connection);
   if (!review) return {};
   if (!review.confirmation) throw new Error(review.note);
   if (!direct || confirmed !== review.confirmation) throw new Error('Check the files and model before sharing.');
-  return { attachments: files, uploadReceipt: receipt(confirmed) };
+  return { attachments: files, uploadReceipt: receipt(confirmed),
+    ...(files.some(file => file.kind === 'image') ? { firstPhoto: nextPhoto(previous, connection) } : {}) };
 }
 
 /** Never forward uploaded bytes to a fallback, a different model, or a search tool.
@@ -24,8 +44,7 @@ export function uploadsForReply(messages: Message[], connection: Connection) {
   for (let i = messages.length - 1; i >= 0; i--) {
     const message = messages[i];
     if (!message.attachments?.length) continue;
-    const confirmation = uploadReview(message.attachments, connection)?.confirmation;
-    const approved = confirmation && message.uploadReceipt === receipt(confirmation);
+    const approved = approvedFor(message, connection);
     if (approved && !recent.has(message)) continue;
     const bytes = imageBytes(message.attachments);
     if (approved && bytes <= remaining) { remaining -= bytes; continue; }
@@ -34,6 +53,40 @@ export function uploadsForReply(messages: Message[], connection: Connection) {
     result[i] = { ...message, text: [message.text, note].filter(Boolean).join('\n\n'), attachments: kept };
   }
   return result;
+}
+
+/**
+ * Number only the images that survived consent, size, and recency checks. This adds
+ * a short legend before the existing image parts, never a file, path or new request.
+ * An older unnumbered group makes the response ambiguous: leave it as plain text.
+ */
+export function photoReply(messages: Message[], connection: Connection, chat: string) {
+  const turns = uploadsForReply(messages, connection);
+  const recent = recentUsers(turns);
+  const groups: NonNullable<Message['photoSources']>['groups'] = [];
+  const labeled = [...turns];
+  let last = 0;
+  for (const [i, turn] of turns.entries()) {
+    if (!recent.has(turn)) continue;
+    const ids = turn.attachments?.filter(file => file.kind === 'image').map(file => file.id);
+    if (!ids?.length) continue;
+    const first = turn.firstPhoto;
+    if (!turn.uploadReceipt || turn.inherited || !first || !Number.isSafeInteger(first) || first <= last ||
+      !Number.isSafeInteger(first + ids.length) || ids.some(id => !/^[a-f0-9]{32}$/.test(id))) return { turns };
+    const labels = ids.map((_, index) => 'photo ' + (first + index));
+    labeled[i] = { ...turn, text: [turn.text, '[Images in order: ' + labels.join(', ') + '.]'].filter(Boolean).join('\n\n') };
+    groups.push({ turn: turn.id, receipt: turn.uploadReceipt, first, ids });
+    last = first + ids.length - 1;
+  }
+  return { turns: labeled, sources: groups.length ? { chat, model: connection.model, groups } : undefined };
+}
+
+// Keep only the groups needed to resolve this reply's citations, never image data.
+export function mentionedPhotos(sources: Message['photoSources'], text: string) {
+  if (!sources) return;
+  const mentioned = new Set(Array.from(text.matchAll(photoReference), match => Number(match[1])));
+  const groups = sources.groups.filter(group => group.ids.some((_, i) => mentioned.has(group.first + i)));
+  return groups.length ? { ...sources, groups } : undefined;
 }
 
 const limitError = 'These files are too long for one message. Remove some, or split them up.';

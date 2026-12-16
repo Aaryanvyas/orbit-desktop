@@ -30,14 +30,16 @@ function Thumb({ file }: { file: Attachment }) {
     : <img loading="lazy" decoding="async" src={imageUrl(file, true)} alt="" onError={() => setMissing(true)}/>;
 }
 
-export default function PhotoStack({ photos, open, remove, documents }: {
-  documents?: number; photos: UploadRow[]; open: (file: Attachment) => void; remove?: (keys: string[]) => void;
+export default function PhotoStack({ photos, open, remove, documents, firstPhoto: ordinal }: {
+  firstPhoto?: number; documents?: number; photos: UploadRow[]; open: (file: Attachment) => void; remove?: (keys: string[]) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [page, setPage] = useState(0);
   const toggle = useRef<HTMLButtonElement>(null);
   const panel = useId();
   const { bytes, fit, ready, total, range } = photoProgress(photos, documents);
+  const firstPhoto = ordinal && Number.isSafeInteger(ordinal) && ordinal > 0 ? ordinal : 1;
+  const title = ordinal ? 'Photos ' + firstPhoto + ' to ' + (firstPhoto + total - 1) : total + ' photos';
   const pages = Math.ceil(total / pageSize);
   const current = Math.min(page, pages - 1);
   const start = current * pageSize;
@@ -49,7 +51,7 @@ export default function PhotoStack({ photos, open, remove, documents }: {
         {expanded ? <strong>Hide {total} photos</strong> : <>
           <span aria-hidden="true" className="photo-fan">{photos.slice(0, 3).reverse().map(({ key, file }) =>
             <span key={key}>{file && <Thumb file={file}/>}</span>)}</span>
-          <span className="photo-summary"><strong>{total} photos</strong>
+          <span className="photo-summary"><strong>{title}</strong>
             <span>{range ?? sizeLabel(bytes) + ' · View photos'}</span></span>
         </>}
         {!range && <Icon name={expanded ? 'down' : 'right'} size={17}/>}
@@ -59,7 +61,7 @@ export default function PhotoStack({ photos, open, remove, documents }: {
           onClick={() => setPage(current - 1)}><Icon name="left"/></button>
         <select aria-label="Show photos" value={current} onChange={event => setPage(Number(event.target.value))}>
           {Array.from({ length: pages }, (_, i) => <option key={i} value={i}>
-            {i * pageSize + 1} to {Math.min((i + 1) * pageSize, total)}
+            {firstPhoto + i * pageSize} to {firstPhoto - 1 + Math.min((i + 1) * pageSize, total)}
           </option>)}
         </select>
         <button type="button" className="icon-plain" aria-label="Next photos" disabled={current === pages - 1}
@@ -75,9 +77,9 @@ export default function PhotoStack({ photos, open, remove, documents }: {
         title="Remove all photos" onClick={() => remove(photos.map(row => row.key))}><Icon name="close" size={16}/></button>}
     </div>
     <div id={panel} hidden={!expanded}>
-      {expanded && <ol className="photo-grid" start={start + 1}>
+      {expanded && <ol className="photo-grid" start={firstPhoto + start}>
           {photos.slice(start, start + pageSize).map(({ key, name, file }, i) => {
-            const number = start + i + 1;
+            const number = firstPhoto + start + i;
             return <li key={key}>
               <button type="button" className="photo-thumb" title={name} aria-label={'View photo ' + number + ': ' + name}
                 disabled={!file} onClick={() => file && open(file)}>

@@ -1,4 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
+import { confirmUploads } from '../src/main/attachment-turns';
+import { uploadReview } from '../src/upload-sharing';
 import { defaultData } from '../src/main/history-codec';
 import { HttpStatusError, type streamChat } from '../src/main/provider';
 import { respond } from '../src/main/index';
@@ -6,7 +8,7 @@ import { budgetConnection, closingReply, continuationPrompt, continueReply, reco
 import { decodeHistory } from '../src/main/history-codec';
 import { continuationLimit, stalledNudge } from '../src/main/continuity';
 import { SaveError } from '../src/main/storage';
-import { currentPlan, type Thread, type Connection } from '../src/shared';
+import { currentPlan, type Thread, type Connection, type Attachment, type Message } from '../src/shared';
 
 vi.mock('electron', () => ({
   app: { isPackaged: true, commandLine: { appendSwitch() {}, removeSwitch() {}, getSwitchValue: () => '' },
@@ -318,4 +320,35 @@ it('does not dispatch an automatic recovery after continuity is switched off dur
   expect(thread.resume).toBeUndefined();
   expect(thread.messages.at(-1)?.status).toBe('cancelled');
   expect(stream).not.toHaveBeenCalled();
+});
+
+it.each([false, true])('saves only the numbered image groups the answering model received (fallback: %s)', async fallback => {
+  const file: Attachment = { id: 'a'.repeat(32), name: 'receipt.png', kind: 'image', mime: 'image/png', size: 12 };
+  const review = uploadReview([file], connection)!;
+  const user: Message = { id: 'photo-turn', role: 'user', status: 'done', text: 'Review',
+    ...confirmUploads([file], connection, true, review.confirmation) };
+  const thread: Thread = { id: 'review', title: 'Review', mode: 'chat', updated: 0, messages: [user],
+    connectionId: connection.id, options: { fallback: 'backup' } };
+  const data = { ...defaultData(), threads: [thread], connections: [connection] };
+  const seen: Message[] = [];
+  const stream: typeof streamChat = async (model, _key, messages, _signal, delta) => {
+    seen.push(messages[0]);
+    if (fallback && model.model === connection.model) throw new HttpStatusError('Busy', 429);
+    delta('See photo 1.');
+    return { content: 'See photo 1.', calls: [], tokens: 4 };
+  };
+  const finished = await respond(thread, connection, undefined, () => {}, {
+    data, stream, controller: new AbortController(), save: async () => {}, prompt: async () => '',
+  });
+  expect(seen).toHaveLength(fallback ? 2 : 1);
+  expect(seen[0].text).toContain('[Images in order: photo 1.]');
+  const answer = finished.messages.at(-1)!;
+  expect(answer).toMatchObject({ status: 'done', model: fallback ? 'backup' : 'main' });
+  if (fallback) {
+    expect(seen[1].attachments).toEqual([]);
+    expect(seen[1].text).not.toContain('photo 1');
+    expect(answer.photoSources).toBeUndefined();
+  } else {
+    expect(answer.photoSources?.groups).toEqual([{ turn: user.id, first: 1, ids: [file.id], receipt: user.uploadReceipt }]);
+  }
 });

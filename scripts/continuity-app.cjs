@@ -94,29 +94,56 @@ async function check(win) {
     return win.close();
   }
   await until(`!!document.querySelector('textarea[aria-label="Message Orbit"]')`, 'composer');
+  const dropReceipts = (first, count) => run(`(() => {
+    const dataTransfer = new DataTransfer();
+    const canvas = document.createElement('canvas');
+    canvas.width = 120; canvas.height = 160;
+    const ink = canvas.getContext('2d');
+    for (let n = ${first}; n < ${first + count}; n++) {
+      ink.fillStyle = ['#F5C291', '#96D8CF', '#FFDDBF'][n % 3]; ink.fillRect(0, 0, 120, 160);
+      ink.fillStyle = '#18191B'; ink.font = '16px sans-serif'; ink.fillText('Receipt', 12, 27);
+      ink.font = 'bold 30px sans-serif'; ink.fillText(String(n), 12, 68);
+      for (let y = 98; y < 136; y += 9) ink.fillRect(12, y, 92, 2);
+      const blob = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
+      dataTransfer.items.add(new File([blob], 'receipt-' + n + '.png', { type: 'image/png' }));
+    }
+    window.dispatchEvent(new DragEvent('drop', { dataTransfer }));
+  })()`);
+  if (stage === 'photo-answer') {
+    for (let batch = 1; batch <= 4; batch++) {
+      await dropReceipts(10 * (batch - 1) + 1, 10);
+      await until("!!document.querySelector('.upload-review input')", 'ready to review');
+      assert.equal(await run("document.querySelector('.upload-review input').checked"), false);
+      await click('.upload-review input');
+      await until("!!document.querySelector('[aria-label=\"Send message\"]:enabled')", 'ready to share');
+      await click('[aria-label="Send message"]');
+      await until(`document.querySelectorAll('.sent-uploads').length === ${batch}
+        && !!document.querySelector('[aria-label="Send message"]') && !document.querySelector('.upload-review')`, 'batch completed');
+    }
+    await until("!!document.querySelector('.photo-reference')", 'photo reference');
+    assert.equal(await run("[...document.querySelectorAll('.photo-summary strong')].at(-1).textContent"), 'Photos 31 to 40');
+    assert.deepEqual(await run("Array.from(document.querySelectorAll('.photo-reference'), e => e.textContent)"), ['photo 37']);
+    await run("document.querySelector('.photo-reference').focus()");
+    await click('.photo-reference');
+    await until("document.querySelector('.image-viewer img')?.naturalWidth === 120", 'cited image');
+    assert.equal(await run("document.querySelector('.image-viewer img').alt"), 'receipt-37.png');
+    await until("document.activeElement?.getAttribute('aria-label') === 'Close image'", 'preview focus');
+    await click('[aria-label="Close image"]');
+    await until("document.activeElement?.classList.contains('photo-reference')", 'restored citation focus');
+    return win.close();
+  }
   if (stage === 'photo-stack') {
-    await run(`(() => {
-      const dataTransfer = new DataTransfer();
-      const canvas = document.createElement('canvas');
-      canvas.width = 120; canvas.height = 160;
-      const ink = canvas.getContext('2d');
-      for (let n = 1; n <= 214; n++) {
-        ink.fillStyle = ['#F5C291', '#96D8CF', '#FFDDBF'][n % 3]; ink.fillRect(0, 0, 120, 160);
-        ink.fillStyle = '#18191B'; ink.font = '16px sans-serif'; ink.fillText('Receipt', 12, 27);
-        ink.font = 'bold 30px sans-serif'; ink.fillText(String(n), 12, 68);
-        for (let y = 98; y < 136; y += 9) ink.fillRect(12, y, 92, 2);
-        const blob = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
-        dataTransfer.items.add(new File([blob], 'receipt-' + n + '.png', { type: 'image/png' }));
-      }
-      window.dispatchEvent(new DragEvent('drop', { dataTransfer }));
-    })()`);
+    await dropReceipts(1, 214);
     await until("!!document.querySelector('.photo-trim') && !!document.querySelector('.upload-review')", '214 local photos', 60_000);
     assert.match(await run("document.querySelector('.upload-review').textContent"), /214 files on this PC/);
     assert.equal(await run("!!document.querySelector('.upload-review input')"), false);
     assert.equal(await run("document.querySelector('.send-button').disabled"), true);
     assert.equal(await run("document.querySelectorAll('.photo-stack img').length"), 3);
+    win.setContentSize(800, 600);
+    contents.setZoomFactor(2);
     await click('.photo-toggle');
     await until("!!document.querySelector('.photo-pages select')", 'paged review');
+    assert.equal(await run("document.querySelector('.send-button').getBoundingClientRect().bottom <= innerHeight"), true);
     await run(`(() => { const s = document.querySelector('.photo-pages select'); s.value = '3';
       s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until("document.querySelector('.photo-thumb')?.title === 'receipt-37.png'", 'correct page');
@@ -133,6 +160,7 @@ async function check(win) {
     assert.match(await run("document.querySelector('.upload-review').textContent"), /Share 10 files/);
     await click('[aria-label="Remove all 10 photos"]');
     await until("!document.querySelector('.upload-list')", 'selection cleared');
+    contents.setZoomFactor(1);
     return win.close();
   }
   if (stage === 'setup-reopen') {

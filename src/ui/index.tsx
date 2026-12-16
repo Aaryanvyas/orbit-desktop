@@ -13,6 +13,7 @@ import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { UpdateAction } from './update-action';
 import { DraftCache, draftSlot } from './draft-cache';
 import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttachments, UploadReview, useUploads } from './uploads';
+import { photoLinks } from './photo-links';
 import { copyWith } from './copy-status';
 import { BranchArrows, CopyMessage, RetryMenu, RewindMenu } from './message-actions';
 import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } from '../rewind';
@@ -314,6 +315,8 @@ function App() {
     changed();
     return () => width.removeEventListener('change', changed);
   }, []);
+  const photosByAnswer = useMemo(() => thread?.mode === 'chat' ? photoLinks(thread.id, thread.messages) : undefined,
+    [thread?.id, thread?.mode, thread?.messages]);
   const canvasMessages = useMemo(() => thread?.messages.filter(message => !message.search) ?? [], [thread?.messages]);
   const currentCanvas = useMemo(() => latestCanvas(canvasMessages), [canvasMessages]);
   const versions = useMemo(() => canvas ? canvasVersions(canvasMessages, canvas) : [], [canvas, canvasMessages]);
@@ -1514,7 +1517,7 @@ function App() {
                 : message.role === 'tool'
                 ? <ToolOutput key={message.id} step={thread?.steps?.find(step => step.callId === message.toolId)} text={message.text}/>
                 : message.role === 'user' ? <div key={message.id} className="user-row" role="article" aria-label="You" data-message-id={message.id} tabIndex={-1}>
-                  {message.attachments?.length ? <SentAttachments files={message.attachments} open={file => void showUpload(file)}/> : null}
+                  {message.attachments?.length ? <SentAttachments files={message.attachments} firstPhoto={message.firstPhoto} open={file => void showUpload(file)}/> : null}
                   {editingMessage?.id === message.id && thread ? <form className="edit-message" onSubmit={event => {
                     event.preventDefault();
                     const text = editingMessage.text;
@@ -1557,7 +1560,8 @@ function App() {
                       <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}
                         retryAt={thread?.resume?.messageId === message.id ? thread.resume.retryAt : undefined}/>
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
-                      {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}/></div>}
+                      {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}
+                        photos={photosByAnswer?.get(message.id)} openPhoto={setViewImage}/></div>}
                       {message.status === 'error' && <div className="reply-error">
                         {message.budgetReached && thread?.messages.at(-1)?.id === message.id
                           ? <button className="secondary" disabled={Boolean(pending || approval)}

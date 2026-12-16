@@ -61,8 +61,11 @@ export function forkChat(thread: Thread, id: string, now: number): Thread {
   delete copy.resume;
   delete copy.queued;
   // A file can remain visible without carrying the original chat's sharing decision.
-  for (const message of copy.messages) delete message.uploadReceipt;
-  for (const node of Object.values(copy.nodes ?? {})) delete node.uploadReceipt;
+  for (const message of [...copy.messages, ...Object.values(copy.nodes ?? {})]) {
+    delete message.uploadReceipt;
+    delete message.photoSources;
+    delete message.firstPhoto;
+  }
   return { ...copy, id, title: ('Fork of ' + thread.title).slice(0, 100), updated: now, archived: false, pinned: false };
 }
 

@@ -785,10 +785,19 @@ label.upload-review { cursor:pointer; }
   border:1px solid var(--line); border-radius:14px; text-align:center; background:var(--surface); }
 .drop-scrim strong { font-size:17px; font-weight:600; }
 .drop-scrim span:not(.mark) { color:var(--muted); font-size:13px; }
+.photo-reference {
+  display:inline; padding:0; color:var(--accent); font:inherit; text-decoration:underline;
+  text-underline-offset:.18em; overflow-wrap:anywhere; border-radius:var(--radius-small);
+}
+.photo-reference:hover { background:var(--accent-soft); }
+@media (forced-colors:active) {
+  .photo-reference { color:LinkText; }
+  .image-viewer section { background:Canvas; padding:var(--space-2); border:1px solid CanvasText; }
+}
 .image-viewer { place-items:center; padding:24px; }
 .image-viewer section { display:grid; gap:8px; justify-items:center; max-width:100%; }
 .image-viewer img { display:block; width:auto; height:auto; max-width:100%; max-height:calc(100vh - 112px); object-fit:contain; }
-.image-viewer section > div { display:flex; gap:8px; align-items:center; }
+.image-viewer section > div { display:flex; flex-wrap:wrap; gap:8px; align-items:center; }
 
 .chat-usage { align-self:stretch; color:var(--muted); font-size:var(--type-note); font-variant-numeric:tabular-nums;
   overflow-wrap:anywhere; margin-block:var(--space-2); }
