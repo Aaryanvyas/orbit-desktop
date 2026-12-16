@@ -75,9 +75,9 @@ const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
-const ApprovalActions = lazy(() => import('./approval-actions').then(({ ApprovalActions }) => ({ default: ApprovalActions })));
 const TaskControls = lazy(() => import('./task-controls').then(({ TaskControls }) => ({ default: TaskControls })));
 const Fleet = lazy(() => import('./fleet').then(({ Fleet }) => ({ default: Fleet })));
+const ApprovalActions = lazy(() => import('./approval-actions').then(({ ApprovalActions }) => ({ default: ApprovalActions })));
 
 const blankData: AppData = { theme: 'dark', firstRun: false, connections: [], threads: [], prompts: [], personas: [] };
 const fixture = new URLSearchParams(location.search).get('fixture');
