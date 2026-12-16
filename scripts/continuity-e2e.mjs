@@ -91,13 +91,14 @@ async function stage(name, enabled = true, seed) {
   if (name === 'budget') data.threads.unshift({ id: 'budget', mode: 'chat', title: 'One minute', updated: Date.now(),
     options: { budgetMinutes: 1 }, connectionId: 'local', messages: [] });
   await writeFile(file, JSON.stringify(data));
-  await runElectron('scripts/continuity-app.cjs', '--stage=' + name);
+  await runElectron('scripts/continuity-app.cjs', '--stage=' + name,
+    ...(name === 'photo-stack' ? ['--force-high-contrast'] : []));
 }
 
-async function runElectron(script, flag) {
+async function runElectron(script, flag, ...options) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [resolve(script), '--user-data-dir=' + profile, flag],
+  const child = spawn(electron, [resolve(script), '--user-data-dir=' + profile, flag, ...options],
     { env, stdio: 'inherit', windowsHide: true });
   const timer = setTimeout(() => child.kill(), 125_000);
   try {
@@ -115,7 +116,8 @@ try {
   assert.equal(greetings, 2, 'One failed test, one retry, no automatic example message');
   assert.equal(counts.size, 0, 'An example is a draft, not a request');
   console.log('First-run skip, connection retry, unsent example and restart passed.');
-  await stage('photo-stack', true, config);
+  const photoReview = { ...config, connections: [{ ...config.connections[0], name: 'Demo Connection', url: 'https://photos.invalid/v1' }] };
+  await stage('photo-stack', true, photoReview);
   assert.equal(counts.size + unexpected + photoRequests, 0, 'Reviewing 214 local photos sends nothing');
   await stage('photo-answer', true, config);
   assert.equal(photoRequests, 4, 'Four deliberately confirmed messages, no requests on opening a reference');

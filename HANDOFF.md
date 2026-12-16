@@ -64,6 +64,9 @@ The range and ring show **local preparation**, not model activity. Expand the st
 remove photos by number. Share still requires explicit confirmation and at most ten files with
 12 MB of resized images per message. Keeping just the first photos edits the draft, never the
 originals. The Windows fixture stages 214 synthetic receipts, checks the 37th and sends nothing.
+In a short window at 200%, the photo list scrolls before the sharing notice or destination
+disclosure is squeezed. The offline fixture checks both notices with the list open, with keyboard
+focus on its last photo and again after narrowing the selection to ten.
 
 Add or paste a photo, open its preview to check the normalized dimensions, then confirm the files,
 model and host above the composer. Send shares those files for up to six user turns, not with a

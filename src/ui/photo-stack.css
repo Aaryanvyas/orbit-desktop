@@ -56,11 +56,24 @@
   .photo-progress circle + circle { stroke:Highlight; }
 }
 @media (max-height:380px) {
-  .composer .upload-list:has(.photo-toggle[aria-expanded=true]) { max-height:30vh; margin-bottom:2px; padding:2px; }
+  /* Fit the composer to the available height, not the viewport. Scroll photos
+     before squeezing the sharing notice, message controls or footer. */
+  .composer-zone:has(.photo-stack) { display:flex; flex-direction:column; flex-shrink:1; min-height:0; }
+  .composer-zone:has(.photo-stack) .composer-wrap { display:flex; flex-direction:column; width:100%; min-height:0; }
+  .composer-zone:has(.photo-stack) .composer-caption { flex:none; overflow-wrap:anywhere; }
+  .composer:has(.photo-stack) { display:flex; flex-direction:column; min-height:0; }
+  .composer:has(.photo-stack) .upload-list { flex-shrink:4; min-height:34px; margin-bottom:2px; padding:2px; }
+  .composer .upload-list:has(.photo-toggle[aria-expanded=true]) { max-height:30vh; }
+  .composer:has(.photo-stack) > :is(.upload-review,.composer-actions) { flex:none; }
   .composer .photo-stack { padding:2px; }
   .composer .photo-toggle { padding-block:2px; }
   .composer .photo-toggle[aria-expanded=true] > svg,.composer .photo-pages button { display:none; }
   .composer .photo-pages { margin-top:0; }
   .composer .photo-thumb { height:48px; }
-  .composer:has(.photo-stack) .upload-review { padding-block:var(--space-1); }
+  .composer:has(.photo-stack) .upload-review { align-items:flex-start; padding-block:var(--space-1); }
+  .composer:has(.photo-stack) label.upload-review { max-height:none; overflow:visible; }
+  .composer:has(.photo-stack) label.upload-review > span {
+    /* A very long model or hostname scrolls independently from its checkbox. */
+    min-width:0; max-height:calc(20vh - 2 * var(--space-1)); overflow:auto;
+  }
 }
