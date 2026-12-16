@@ -24,61 +24,62 @@ Calculator, Notepad and Paint. The next three made it part of Orbit:
   task stops Drive. Preview keeps it a dry run.
 - **#98 Companion and fast commands.** A small always-on-top Orbit window shows the app, what Drive is
   doing, the step the model is writing as it streams, the step about to run and a Stop button. It never
-  takes focus, is left out of screen captures and lets clicks through except over Stop. Requests like
+  takes focus, is left out of screen captures and lets clicks through except over its controls. Requests like
   "click Back", "open the Home tab", "scroll down 2" or `type "budget"` skip the model when exactly one
   visible control matches, and still pass the same gate and confirmations.
 
 Dry-run stays the default. Each start lasts up to two minutes or 12 steps. Any real mouse or key input
 pauses Drive, Esc twice stops it and F8 allows one asked step.
 
-**Guide:** In Settings, choose Guide and name one control. The read-only helper marks it with
+**#112 Guide:** In Settings, choose Guide and name one control. The read-only helper marks it with
 a click-through outline and caption for up to eight seconds. Moving the pointer dismisses it.
 No control is clicked, and tasks cannot request this mode.
 
-**Companion:** Pause or move the mouse to cancel the current reading, plan or F8 prompt.
+**#115 Companion:** Pause or move the mouse to cancel the current reading, plan or F8 prompt.
 Resume is separate from Pause, stays with the same window and reads it again. Every step
 after Resume asks for F8. The last three completed steps stay visible. Stop and the original
 two-minute limit keep working while paused. Previews and Guide dismiss on takeover.
 
-**Multiple displays:** Window inspection, Guide and pointer input use physical coordinates.
+**#118 Multiple displays:** Window inspection, Guide and pointer input use physical coordinates.
 Only the companion converts a target to display-independent units to move clear. A change
 in monitor bounds ends the current run. The Windows fixture covers 125%, 150% and 200%,
 a negative origin, a seam, gaps and a window spanning two displays.
 
-**Review a step:** The corner shows the action and control as the request streams, without
+**#121 Review a step:** The corner shows the action and control as the request streams, without
 typed text or raw replies. Reject ends the run, including after moving the pointer pauses it.
 Every planned step, including a scroll or wait, needs a fresh F8. Only an exact, direct,
 low-risk navigation request from Settings can proceed without that key.
 
-**Ask about the screen:** In Windows Chat, send “What’s on my screen?” on its own. Confirm
+**#124 Ask about the screen:** In Windows Chat, send “What’s on my screen?” on its own. Confirm
 the selected model and host in the one-time dialog. Orbit reads the window behind it in
 preview mode and closes the helper before sending the masked screenshot and short UI
 Automation labels. No saved image, task planner, action, search or automatic retry.
 
-**Drive boundaries:** Each observation now starts with just the foreground app identity.
+**#126 Drive boundaries:** Each observation now starts with just the foreground app identity.
 The parent checks its lists before requesting any controls or masked pixels, then checks
 again on receipt and before input. Policy changes stop active work. Private editor names
 cannot become generic typing targets. Disabling task access cancels a pending task review.
 
 ### Live checks for a Windows PC session
 
-CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.
+CI uses mock screen, UI Automation, input and provider fixtures. **Physical Windows checks are
+still required**; see [the full procedure](docs/DRIVE.md#live-checks-for-a-windows-pc-session).
+Use a standard account, disposable windows and demo data only.
 
-1. `npm run build`, start Orbit, open Settings > Drive for Windows, enable Drive.
-2. Calculator (UWP): "Click plus" dry-run names Calculator; Drive mode presses it without F8.
-3. File Explorer: "open Downloads" with Ask each step. Check the companion shows "Press F8", F8 runs it,
-   and moving the mouse instead pauses it.
-4. Chrome or Edge: a goal that needs Back and a tab. "Close tab" must ask. Check the companion does not
-   block clicks or show up in the read.
-5. Word or Notepad: click the document, then `type "hello"`. Typing must ask.
-6. Settings app: "open Bluetooth". Put Settings in "Never these apps" and check it is refused.
-7. Open Windows Terminal behind Orbit and check Drive refuses it.
-8. In a chat, turn on "Let tasks use Drive", ask an Act task to use Drive in File Explorer, approve the
-   card, then stop the task midway.
-9. Push-to-talk with the real microphone: hold Space, say "click plus", send to transcription.
-10. Repeat one planned (not fast) goal with a hosted provider, such as the OpenRouter DeepSeek key, and
-    watch the companion stream the step.
-11. Two monitors or 150% scaling: check clicks land on the right control.
+1. Build and launch. Confirm Drive starts off, Dry-run is selected and “Click plus” sends no input.
+2. Guide: verify the Calculator outline, caption, pointer dismissal and eight-second expiry.
+3. Ask: move during review. Pause/Resume must discard the old step and require fresh F8. Test
+   Stop and Esc twice while paused, plus the two-minute and 12-step ceilings.
+4. Drive: check the streamed proposal, Reject before input, the last three completed steps,
+   click-through outside buttons and companion movement away from the target.
+5. Two displays: test 125%, 150% and 200%, negative origins and a spanning window. Check both
+   the outline and a harmless approved click. Changing the layout must invalidate stale input.
+6. Confirm typing and Save require F8. Reject Save. Verify a Never-listed demo app and a built-in
+   blocked app are refused without sharing screen data.
+7. Ask “What’s on my screen?” in Chat. Test cancel, a one-time masked reading and Stop.
+   Expect a text answer only, no clicks and no saved screenshot.
+8. Verify a task cannot start without local approval and that Stop or disabling access cancels review.
+9. Test voice preview, discard and approved transcription. A transcript cannot start a session.
 
 Where Orbit Desktop stands after the December 2026 integration work. Nothing has been tagged or released, and the installer is available as a verified Windows package workflow artifact. Each change below was its own pull request, merged with a normal merge once the `check` workflow passed.
 
