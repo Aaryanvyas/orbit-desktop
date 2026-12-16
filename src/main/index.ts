@@ -47,7 +47,7 @@ import { addComparedReply, comparisonParent, keepComparedReply } from '../compar
 import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } from '../tree';
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
-import { checkUploadBudget } from './attachment-turns';
+import { checkUploadBudget, confirmUploads, uploadsForReply } from './attachment-turns';
 import { importLimits, parseAgentSession } from './agent-import';
 import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
@@ -712,7 +712,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         watch.touch();
         // A silent reply always ends; only the automatic retry depends on the continuity switch.
         stallTimer = setInterval(() => { if (watch.check()) attempt.abort(); }, 1000);
-        const request = () => runtime.stream(connection, key, turns, attempt.signal, delta => {
+        const request = () => runtime.stream(connection, key, uploadsForReply(turns, connection), attempt.signal, delta => {
           if (budget.elapsed() || attempt.signal.aborted) return;
           watch.touch();
           append(delta);
@@ -1826,7 +1826,7 @@ function handleIpc() {
       const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
       const messages: Message[] = [...trimmedTurns(contextTurns(thread.messages, activeSummary(thread.messages, thread.summary))),
         { id: '', role: 'user', text: question }];
-      const reply = await streamChat(connection, key, messages, AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
+      const reply = await streamChat(connection, key, uploadsForReply(messages, connection), AbortSignal.any([controller.signal, AbortSignal.timeout(120000)]),
         () => {}, 'Answer this question about the conversation. Use plain text. Do not use tools.', undefined, undefined, uploads);
       return reply.content;
     } finally { streams.delete(thread.id); }
@@ -2217,7 +2217,7 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     throw new Error('Resolve the pending step first.');
   }
   if (value !== undefined && (!value || typeof value !== 'object' || Array.isArray(value))) throw new Error('Invalid message options.');
-  const options = value as { workspaceFiles?: unknown; uploads?: unknown; fromQueue?: unknown } | undefined;
+  const options = value as { workspaceFiles?: unknown; uploads?: unknown; uploadConfirmation?: unknown; fromQueue?: unknown } | undefined;
   const connection = chatConnection(thread);
   sending.add(thread.id);
   try {
@@ -2250,13 +2250,14 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     const attachments = uploads.drafts(options?.uploads, Boolean(thread.temporary));
     if (!text && !attachments.length) throw new Error('Write a message or add a file.');
     const message: Message = { id: randomUUID(), role: 'user', text: [text, ...additions].filter(Boolean).join('\n\n'),
-      status: 'done', ...(attachments.length ? { attachments } : {}) };
+      status: 'done', ...confirmUploads(attachments, selectedModel(thread, connection),
+        source === 'desktop' && !options?.fromQueue, options?.uploadConfirmation) };
     if (isScreenQuestion(text)) {
       if (!questionAllowed(source, thread.mode, options?.fromQueue, attachments.length + files.length))
         throw new Error('Ask about the screen directly in Windows Chat, without attachments.');
       return await describeWindow(thread, message, connection);
     }
-    checkUploadBudget([...thread.messages, message]);
+    checkUploadBudget(uploadsForReply([...thread.messages, message], selectedModel(thread, connection)));
     if (!thread.messages.length) thread.title = (text.split(/\r?\n/)[0] || attachments[0]?.name || 'New chat').slice(0, 54);
     uploads.commit(attachments);
     // A queued follow-up leaves the queue in the same save that adds it to the chat, so a crash never sends it twice.

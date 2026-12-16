@@ -2,6 +2,7 @@ import { useRef, useState } from 'react';
 import { fileExtension, imageExtensions, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
   type Attachment, type Reply } from '../shared';
 import { Icon, Mark, OrbitIndicator } from './visuals';
+import type { uploadReview } from '../upload-sharing';
 import { attachRejectionMessage, pickedFileMessage } from '../friendly-error';
 
 const imageTypes = new Set<string>(imageExtensions);
@@ -179,6 +180,16 @@ export function AttachmentList({ rows, remove, retry, open, sent = false }: {
   </div>;
 }
 
+export function UploadReview({ review, confirmed, change }: {
+  review: NonNullable<ReturnType<typeof uploadReview>>; confirmed: boolean; change: (value?: string) => void;
+}) {
+  if (!review.confirmation) return <p className="upload-review" role="status">{review.note}</p>;
+  return <label className="upload-review">
+    <input type="checkbox" checked={confirmed} onChange={event => change(event.target.checked ? review.confirmation : undefined)}/>
+    <span>{review.note}</span>
+  </label>;
+}
+
 export function SentAttachments({ files, open }: { files: Attachment[]; open: (file: Attachment) => void }) {
   return <AttachmentList rows={files.map(file => ({ key: file.id, name: file.name, file }))} open={open} sent/>;
 }
@@ -194,7 +205,8 @@ export function ImageViewer({ file, close, save }: { file: Attachment; close: ()
   return <div className="image-viewer overlay" onClick={event => { if (event.target === event.currentTarget) close(); }}>
     <section role="dialog" aria-modal="true" aria-label={file.name}>
       <img src={imageUrl(file)} alt={file.name}/>
-      <div><button className="secondary" type="button" onClick={save}>Save</button>
+      <div><small>{file.width && file.height ? file.width + ' × ' + file.height + ' · ' : ''}{sizeLabel(file.size)}</small>
+        <button className="secondary" type="button" onClick={save}>Save</button>
         <button className="icon-plain" type="button" aria-label="Close image" title="Close image" onClick={close}><Icon name="close" size={16}/></button></div>
     </section>
   </div>;

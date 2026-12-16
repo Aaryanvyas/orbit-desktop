@@ -1,4 +1,40 @@
-import type { Attachment, Message } from '../shared';
+import { createHash } from 'node:crypto';
+import type { Attachment, Connection, Message } from '../shared';
+import { imageBatchLimit, imageBatchProblem, imageBytes, uploadReview } from '../upload-sharing';
+
+function receipt(confirmation: string) {
+  return createHash('sha256').update(confirmation).digest('hex');
+}
+
+export function confirmUploads(files: Attachment[], connection: Connection, direct: boolean, confirmed: unknown) {
+  const review = uploadReview(files, connection);
+  if (!review) return {};
+  if (!review.confirmation) throw new Error(review.note);
+  if (!direct || confirmed !== review.confirmation) throw new Error('Check the files and model before sharing.');
+  return { attachments: files, uploadReceipt: receipt(confirmed) };
+}
+
+/** Never forward uploaded bytes to a fallback, a different model, or a search tool.
+ * Prefer the newest photos if several earlier turns together would overflow the request. */
+export function uploadsForReply(messages: Message[], connection: Connection) {
+  if (!messages.some(message => message.attachments?.length)) return messages;
+  let remaining = imageBatchLimit;
+  const recent = recentUsers(messages);
+  const result = [...messages];
+  for (let i = messages.length - 1; i >= 0; i--) {
+    const message = messages[i];
+    if (!message.attachments?.length) continue;
+    const confirmation = uploadReview(message.attachments, connection)?.confirmation;
+    const approved = confirmation && message.uploadReceipt === receipt(confirmation);
+    if (approved && !recent.has(message)) continue;
+    const bytes = imageBytes(message.attachments);
+    if (approved && bytes <= remaining) { remaining -= bytes; continue; }
+    const note = approved ? '[Earlier images omitted for size.]' : '[Files not shared with this model.]';
+    const kept = approved ? message.attachments.filter(file => file.kind !== 'image') : [];
+    result[i] = { ...message, text: [message.text, note].filter(Boolean).join('\n\n'), attachments: kept };
+  }
+  return result;
+}
 
 const limitError = 'These files are too long for one message. Remove some, or split them up.';
 
@@ -14,7 +50,8 @@ export function fileBlock(file: Attachment, text: string) {
 }
 
 function recentUsers(messages: readonly Message[]) {
-  return new Set(messages.filter(message => message.role === 'user' && !message.displayOnly && message.id !== '').slice(-6));
+  return new Set(messages.filter(message =>
+    message.role === 'user' && message.status !== 'error' && !message.displayOnly && message.id !== '').slice(-6));
 }
 
 export function checkUploadBudget(messages: readonly Message[]) {
@@ -28,7 +65,7 @@ export function checkUploadBudget(messages: readonly Message[]) {
 export async function attachmentContent(messages: readonly Message[], reader?: UploadReader) {
   checkUploadBudget(messages);
   const recent = recentUsers(messages);
-  let textCount = 0;
+  let textCount = 0, imageCount = 0;
   const result: (string | Part[])[] = [];
   for (const message of messages) {
     const files = message.role === 'user' ? message.attachments ?? [] : [];
@@ -42,6 +79,8 @@ export async function attachmentContent(messages: readonly Message[], reader?: U
     for (const file of files) {
       if (file.kind === 'image') {
         const { data, file: stored } = await reader.image(file.id);
+        imageCount += data.length;
+        if (imageCount > imageBatchLimit) throw new Error(imageBatchProblem);
         images.push({ type: 'image_url', image_url: { url: 'data:' + stored.mime + ';base64,' + data.toString('base64') } });
       } else {
         const text = await reader.text(file.id);
