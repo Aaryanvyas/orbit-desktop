@@ -45,6 +45,14 @@ describe('fleet requests from the phone', () => {
     expect(() => parseRequest(raw({ id: 6, type: 'fleet.answer', task: 'task-1', text: 'x'.repeat(fleetAnswerLimit + 1) }))).toThrow('answer');
   });
 
+  it('keeps the question revision as an opaque id and rejects malformed values', () => {
+    const request = { id: 6, type: 'fleet.answer', task: 'task-1', text: 'Staging.', questionRevision: 'question-9' };
+    expect(parseRequest(raw(request))).toEqual(request);
+    for (const value of [0, '', 'abc def', null, 'q'.repeat(129)]) {
+      expect(() => parseRequest(raw({ ...request, questionRevision: value }))).toThrow('question revision');
+    }
+  });
+
   it('parses pause, resume and stop for a fleet task', () => {
     expect(parseRequest(raw({ id: 2, type: 'fleet.control', task: 'task-1', action: 'pause' }))).toMatchObject({ type: 'fleet.control', action: 'pause' });
     expect(parseRequest(raw({ id: 3, type: 'fleet.list' }))).toEqual({ id: 3, type: 'fleet.list' });
@@ -96,16 +104,30 @@ describe('fleet views for the phone', () => {
 
   it('answers a shared task and passes on why the fleet refused', () => {
     const sent: string[] = [];
-    const fleet = { tasks: () => [task({ status: 'needs-attention', question: 'Which database?' })], start: async () => task(), control: () => undefined, steer: () => undefined,
-      answer: (id: string, text: string) => {
+    const fleet = { tasks: () => [task({ status: 'needs-attention', question: 'Which database?', questionRevision: 'rev1' })], start: async () => task(), control: () => undefined, steer: () => undefined,
+      answer: (id: string, text: string, revision: string) => {
+        expect(revision).toBe('rev1');
         if (text === 'twice') throw new Error('Choose a waiting question and enter your answer.');
         sent.push(id + ':' + text);
       } } satisfies FleetBridge;
     const host = hostWith(fleet);
-    host.answerFleet('task-1', 'Staging.');
+    expect(() => host.answerFleet('task-1', 'Staging.')).toThrow('Update Orbit');
+    expect(() => host.answerFleet('task-1', 'Staging.', 'rev0')).toThrow('latest question');
+    host.answerFleet('task-1', 'Staging.', 'rev1');
     expect(sent).toEqual(['task-1:Staging.']);
-    expect(() => host.answerFleet('task-1', 'twice')).toThrow(expect.objectContaining({ code: 'denied', message: 'Choose a waiting question and enter your answer.' }));
+    expect(() => host.answerFleet('task-1', 'twice', 'rev1')).toThrow(expect.objectContaining({ code: 'denied', message: 'Choose a waiting question and enter your answer.' }));
     expect(() => host.answerFleet('other', 'Staging.')).toThrow('not shared');
+  });
+
+  it('does not offer an answer for partial previews or a pending desktop approval', () => {
+    const waiting = task({ status: 'needs-attention', question: 'q'.repeat(1001), questionRevision: 'rev1' });
+    const host = hostWith({ tasks: () => [waiting], answer: () => { throw new Error('Unexpected call'); } } as unknown as FleetBridge);
+    expect(host.fleetTasks()[0]).not.toHaveProperty('questionRevision');
+    expect(() => host.answerFleet(waiting.id, 'yes', 'rev1')).toThrow('latest question');
+    waiting.approval = { id: 'review' } as FleetTask['approval'];
+    waiting.question = 'Which folder?';
+    expect(host.fleetTasks()[0]).not.toHaveProperty('question');
+    expect(() => host.answerFleet(waiting.id, 'yes', 'rev1')).toThrow('latest question');
   });
 
   it('shortens long goals and notes', () => {

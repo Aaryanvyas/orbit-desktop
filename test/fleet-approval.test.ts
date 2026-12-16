@@ -115,10 +115,42 @@ describe('fleet approvals and tool results', () => {
     await env.fleet.drain();
     expect(task.question).toBe('Which folder?');
     expect(() => env.fleet.resume(task.id)).toThrow('pending');
-    env.fleet.answer(task.id, 'Use the source folder');
+    const revision = task.questionRevision;
+    expect(revision).toBeTruthy();
+    expect(() => env.fleet.answer(task.id, 'No revision')).toThrow('question changed');
+    env.fleet.answer(task.id, 'Use the source folder', revision);
+    expect(task.questionRevision).toBeUndefined();
     expect(task.pendingNudge).toContain('Use the source folder');
     expect(task.status).toBe('queued');
-    expect(() => env.fleet.answer(task.id, 'Again')).toThrow();
+    expect(() => env.fleet.answer(task.id, 'Again', revision)).toThrow();
+  });
+
+  it('never finishes over a live question or approval, even at the turn limit', async () => {
+    let notifications = 0;
+    const env = setup(() => notifications++);
+    const first = env.fleet.create({ goal: 'Review notes', provider: 'openai', model: 'm', maxTurns: 1 });
+    env.respondWith(async () => ({ text: 'STATUS: DONE', tokens: 1, question: 'Which folder?' }));
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(first).toMatchObject({ status: 'needs-attention', question: 'Which folder?' });
+    const old = first.questionRevision;
+    env.fleet.answer(first.id, 'Source', old);
+    env.fleet.tick();
+    await env.fleet.drain();
+    // Same time, task, wording and completion marker, but a new request.
+    expect(first.questionRevision).toBeTruthy();
+    expect(first.questionRevision).not.toEqual(old);
+    expect(() => env.fleet.answer(first.id, 'Late', old)).toThrow('question changed');
+    expect(first.status).toBe('needs-attention');
+    const current = first.questionRevision;
+    env.fleet.answer(first.id, 'Docs', current);
+    env.respondWith(async () => ({ text: 'STATUS: DONE', tokens: 1, approval }));
+    env.fleet.tick();
+    await env.fleet.drain();
+    expect(first).toMatchObject({ status: 'needs-attention', approval });
+    expect(() => env.fleet.answer(first.id, 'Yes', current)).toThrow();
+    expect(first.approval).toEqual(approval);
+    expect(notifications).toBe(0);
   });
 
   it('passes a tool result on to the next turn', async () => {
@@ -161,6 +193,23 @@ describe('fleet approvals on disk', () => {
     expect(task?.approval?.summary).toBe('Edit notes.md');
     expect(task?.workspace).toBe('C:/notes');
     expect(task?.autonomy).toBe('review');
+  });
+
+  it('recovers the pending request instead of repeating a turn after restart', () => {
+    const legacy = sanitizeTask({ ...base, question: 'What next?', status: 'running' })!;
+    expect(legacy).toMatchObject({ status: 'needs-attention', question: 'What next?' });
+    expect(legacy.questionRevision).toMatch(/^[a-f0-9-]{36}$/);
+    const restored = sanitizeTask(JSON.parse(JSON.stringify(legacy)))!;
+    expect(restored.questionRevision).toBe(legacy.questionRevision);
+    const fleet = setup().fleet;
+    fleet.load([restored]);
+    fleet.tick();
+    expect(restored.status).toBe('needs-attention');
+    fleet.answer(restored.id, 'Summarize', legacy.questionRevision);
+    expect(restored.status).toBe('queued');
+    expect(sanitizeTask({ ...legacy, approval, status: 'queued' })).toMatchObject({ status: 'needs-attention', approval });
+    expect(sanitizeTask({ ...legacy, approval })).not.toHaveProperty('questionRevision');
+    expect(sanitizeTask({ ...legacy, status: 'stopped' })).not.toHaveProperty('questionRevision');
   });
 
   it('drops a malformed approval and treats unknown autonomy as review', () => {

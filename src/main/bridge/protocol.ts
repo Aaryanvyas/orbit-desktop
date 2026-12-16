@@ -42,6 +42,8 @@ export interface FleetTaskView {
   budget?: string;
   /** The question the task is waiting on, when it is waiting for an answer. Older desktops leave it out. */
   question?: string;
+  /** Echo only when submitting an answer to this exact question. */
+  questionRevision?: string;
 }
 export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
 export type FleetAction = 'pause' | 'resume' | 'stop';
@@ -80,7 +82,7 @@ export type Request =
   | ({ id: number; type: 'fleet.start' } & FleetStartInput)
   | { id: number; type: 'fleet.control'; task: string; action: FleetAction }
   | { id: number; type: 'fleet.steer'; task: string; text: string }
-  | { id: number; type: 'fleet.answer'; task: string; text: string };
+  | { id: number; type: 'fleet.answer'; task: string; text: string; questionRevision?: string };
 
 /** The longest guidance the phone may send at once, the same as on the desktop. */
 export const steerTextLimit = 2000;
@@ -130,7 +132,8 @@ export function parseRequest(raw: Buffer): Request {
     case 'fleet.steer':
       return { ...base, type: 'fleet.steer', task: id(input.task, 'task'), text: text(input.text, steerTextLimit, 'guidance') };
     case 'fleet.answer':
-      return { ...base, type: 'fleet.answer', task: id(input.task, 'task'), text: text(input.text, fleetAnswerLimit, 'answer') };
+      return { ...base, type: 'fleet.answer', task: id(input.task, 'task'), text: text(input.text, fleetAnswerLimit, 'answer'),
+        ...(input.questionRevision === undefined ? {} : { questionRevision: id(input.questionRevision, 'question revision') }) };
     case 'task.start':
       return { ...base, type: 'task.start', folder: id(input.folder, 'folder'), prompt: text(input.prompt, 64_000, 'prompt') };
     case 'task.send':

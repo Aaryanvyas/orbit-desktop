@@ -1,5 +1,16 @@
 # Handoff
 
+## Fleet and continuity
+
+### Answer the question you reviewed
+
+The desktop and paired phones now submit the displayed question revision. Only the
+first matching answer continues the task. Another question with identical wording
+gets a fresh draft. Pending questions and reviews take priority over completion text.
+Check two paired phones, reconnect and answer once; a stale reply must change nothing.
+For an older phone or partial preview, answer on the PC. Fleet approvals remain local.
+See [the v1 contract](docs/PROTOCOL.md#answering-a-fleet-question).
+
 ## Context and tools
 
 ### Sharing files
@@ -85,7 +96,7 @@ Choose Ask for delegated work in Task controls when you want to review a request
 
 - Continuity: skip display-only user questions in `lastGoal` so a web search cannot replace the latest task goal or change which project notes apply.
 - Shared task entrypoint: wire review receipts and live revocation to hook dispatch, and use the Windows task write scope for hook programs. Make delegation ask by default, bind its decisions to current task context, and show the live states of an opt-in two-reviewer batch. These candidates were tested locally but could not be published. Keep browser and desktop-input approvals unchanged.
-- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart. Count approved operations under the concurrency limit, wait only for the removed task's cleanup, and keep pending questions and reviews ahead of a completion marker.
+- Fleet and continuity: coalesce manual and scheduled starts for the same occurrence and keep its receipt across restart. Count approved operations under the concurrency limit and wait only for the removed task's cleanup.
 - Task and pairing surfaces: pass the displayed plan revision with Start Act so the current task can verify the exact plan the person saw.
 
 ## Drive for Windows

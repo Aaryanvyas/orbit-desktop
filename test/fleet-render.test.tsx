@@ -236,8 +236,12 @@ describe('fleet tasks', () => {
     expect(row).toContain('<label>Which folder should I use?<textarea id="fleet-question-a" maxLength="4000"></textarea></label>');
     expect(row).toContain('<button class="primary" disabled="">Send answer</button>');
     expect(row).not.toContain('>Resume</button>');
-    const answered = article(render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention', { question: 'Which folder?' })] }), answers: { a: 'docs' } }), 'Task a');
+    const answered = article(render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention', { question: 'Which folder?', questionRevision: 'first' })] }), answers: { 'question:a:first': 'docs' } }), 'Task a');
     expect(answered).toContain('<button class="primary">Send answer</button>');
+    const next = article(render({ snapshot: snapshot({ tasks: [task('a', 'needs-attention',
+      { question: 'Which folder?', questionRevision: 'second' })] }), answers: { 'question:a:first': 'old answer' } }), 'Task a');
+    expect(next).not.toContain('old answer');
+    expect(next).toContain('<button class="primary" disabled="">Send answer</button>');
   });
 
   it('shows a change waiting for approval with approve and decline', () => {

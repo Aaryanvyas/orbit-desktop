@@ -362,7 +362,7 @@ export class FleetService {
     return result;
   }
 
-  answer(id: string, value: string) { this.#fleet.answer(id, value); }
+  answer(id: string, value: string, revision?: string) { this.#fleet.answer(id, value, revision); }
 
   steer(id: string, value: string) { this.#fleet.steer(id, value); }
 
