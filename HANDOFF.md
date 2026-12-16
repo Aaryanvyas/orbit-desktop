@@ -257,3 +257,9 @@ checks for Stop after asynchronous lookups and before sending input.
 Approved task and Fleet shell commands require the Windows write sandbox. A verified task folder
 gets its own write scope and temporary cache. Explicit outside paths and credential files are
 refused before review. The built-in file inspections do not start a shell.
+
+### Plugin review
+
+The manifest, bundled Markdown and installed index are read through bounded, identity-checked
+workspace snapshots. Installation reads the files again and checks their digest against the
+owner's review. A failed check leaves the plugin unavailable.
