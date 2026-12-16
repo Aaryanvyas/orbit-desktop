@@ -2,6 +2,13 @@
 
 ## Sessions and review
 
+### Choose changes in a review
+
+In a desktop file or restore review, expand **Choose changes**. Uncheck edits to leave
+them out of both previews. The approval button shows the selected count. A new or removed
+file is one decision. Very large or slow diffs stay whole. Ordinary review, workspace checks
+and checkpoints still run. Only the selected edits enter the undo history.
+
 ### File checkpoints
 
 Each approved edit saves a versioned receipt before changing files. Undo prepares a review,
