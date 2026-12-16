@@ -140,6 +140,9 @@ cannot become generic typing targets. Disabling task access cancels a pending ta
 a verified foreground window, then uses its Windows accessibility action without moving the
 pointer. No model, screenshot or fallback input. F8 is required for every start.
 
+**Check Drive setup** shows the selected connection destination and can check the normal,
+unlocked Windows desktop without capturing it. It does not contact the provider.
+
 ### Live checks for a Windows PC session
 
 **Try Drive without sharing your screen** in Settings uses three demo fixtures and the action

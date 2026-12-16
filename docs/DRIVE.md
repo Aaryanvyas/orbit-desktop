@@ -1,5 +1,12 @@
 # Drive on Windows
 
+## Check setup
+
+In **Check Drive setup**, check the selected connection's destination before starting. Use
+**Check this PC** if the Windows helper isn't starting. This checks the signed-in desktop
+without capture, input or a provider request. For an online model check, use **Test connection**
+in Settings.
+
 ## Use a session
 
 If you're new to Drive, open **Try Drive without sharing your screen** in Settings. Try a

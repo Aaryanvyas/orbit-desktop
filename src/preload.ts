@@ -6,6 +6,7 @@ import type { OllamaProgress, Orbit, StreamEvent, Thread } from './shared';
 const orbit: Orbit = {
   driveEnable: enabled => ipcRenderer.invoke('orbit:driveEnable', enabled),
   driveRun: request => ipcRenderer.invoke('orbit:driveRun', request),
+  driveSetup: checkDesktop => ipcRenderer.invoke('orbit:driveSetup', checkDesktop),
   driveStop: () => ipcRenderer.invoke('orbit:driveStop'),
   drivePresented: id => ipcRenderer.invoke('orbit:drivePresented', id),
   driveControl: (action, id) => ipcRenderer.invoke('orbit:driveControl', action, id),
