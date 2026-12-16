@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { chatSearch, type ChatMatch } from './chat-search';
+import { chatSearch, resumeMatches, type ChatMatch } from './chat-search';
 import type { Thread } from '../shared';
 import { keepDialogFocus, nextIndex } from './keyboard';
 import { Icon, type IconName } from './visuals';
@@ -7,15 +7,18 @@ import { Icon, type IconName } from './visuals';
 export const paletteOptionId = (index: number) => 'palette-option-' + index;
 
 export interface PaletteAction { label: string; icon: IconName; keys?: string; run: () => void }
-export function Palette({ actions, chats, openChat, close }: {
+export function Palette({ actions, chats, openChat, close, resume }: {
+  resume?: string;
   actions: PaletteAction[]; chats: Thread[]; openChat: (chat: ChatMatch) => void; close: () => void;
 }) {
-  const [query, setQuery] = useState('');
+  const onlySessions = resume !== undefined;
+  const label = onlySessions ? 'Resume a saved chat or task' : 'Find a chat or action';
+  const [query, setQuery] = useState(resume ?? '');
   const [selected, select] = useState(0);
   const search = useRef<HTMLInputElement>(null);
   const navigatingToChat = useRef(false);
-  const matches = chatSearch(chats, query);
-  const commands = actions.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
+  const matches = onlySessions ? resumeMatches(chats, query) : chatSearch(chats, query);
+  const commands = onlySessions ? [] : actions.filter(item => item.label.toLowerCase().includes(query.trim().toLowerCase()));
   const list: (PaletteAction & { id?: string; snippet?: ChatMatch['snippet'] })[] = [
     ...matches.map(match => ({ id: match.id, label: match.title, icon: 'chat' as const, snippet: match.snippet,
       run: () => openChat(match) })),
@@ -31,8 +34,8 @@ export function Palette({ actions, chats, openChat, close }: {
     navigatingToChat.current = Boolean(action.id);
     close(); action.run();
   }
-  return <div className="overlay palette-overlay" onKeyDown={keepDialogFocus}><section className="modal palette" role="dialog" aria-modal="true" aria-label="Command palette">
-    <div className="palette-search"><Icon name="search"/><input ref={search} type="search" value={query} placeholder="Find a chat or action" aria-label="Find a chat or action"
+  return <div className="overlay palette-overlay" onKeyDown={keepDialogFocus}><section className="modal palette" role="dialog" aria-modal="true" aria-label={onlySessions ? 'Resume session' : 'Command palette'}>
+    <div className="palette-search"><Icon name="search"/><input ref={search} type="search" value={query} placeholder={label} aria-label={label}
       role="combobox" aria-expanded={list.length > 0} aria-controls="palette-list" aria-autocomplete="list"
       aria-activedescendant={list.length ? paletteOptionId(current) : undefined} onChange={event => { setQuery(event.target.value); select(0); }} onKeyDown={event => {
       if (!list.length) return;
@@ -48,7 +51,9 @@ export function Palette({ actions, chats, openChat, close }: {
       <Icon name={action.icon} size={17}/><span>{action.label}{action.snippet && <small>{action.snippet.before}
         <mark>{action.snippet.match}</mark>{action.snippet.after}</small>}</span>{action.keys && <kbd>{action.keys}</kbd>}</button>)}
     </div>
-    {!list.length && <p className="palette-empty muted" role="status">{query.trim()
+    {!list.length && <p className="palette-empty muted" role="status">{onlySessions
+      ? query.trim() ? 'No saved sessions match. Try fewer words.' : 'Your saved chats and tasks will appear here.'
+      : query.trim()
       ? 'No chats or actions match “' + query + '”. Try fewer or different words.'
       : 'No chats or actions to show yet.'}</p>}
   </section></div>;

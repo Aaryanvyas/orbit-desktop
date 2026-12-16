@@ -35,6 +35,19 @@ still work. Choose a more recent checkpoint for long histories: one review cover
 128 steps and 128 files, 8 MiB per receipt and 32 MiB of checkpoint input. Undo itself
 saves a checkpoint, so reviewing the latest restore can bring the changes back.
 
+### Resume and branch
+
+- `/resume` opens recent saved chats and tasks. Add search words or `archived:` to narrow the list.
+- `/branch` copies just the visible conversation. Add a title after the command. A folder task
+  starts back in Plan in the same folder, without transferring approvals, hooks or queued work.
+  `/fork` still copies all versions of a saved chat.
+- `/undo` opens a review of the most recent file change. It never writes by itself.
+- `/instructions` opens project controls. Custom commands with these names keep working.
+
+The Windows continuity check also opens an isolated sample task, previews two changes,
+undoes just one, undoes that restore, branches into Plan and returns to the original.
+None of those steps sends a message to the model.
+
 ## Task engine
 
 ### Planning stays read-only

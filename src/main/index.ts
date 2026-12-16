@@ -2,6 +2,7 @@ import { partialReview } from './hunk-review';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal } from '../shared';
+import { branchSession, sessionGuard } from './session-branch';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
 import { actPlan, stillCurrentPlan, taskHookTrust, taskToolInMode } from './task-policy';
@@ -1813,6 +1814,16 @@ function handleIpc() {
     state.externalPolicy = policy;
     await persist();
   });
+  channel('branch', async (id, title) => {
+    const source = findThread(id);
+    const idle = () => state.threads.includes(source) && !replyBusy(source);
+    const copy = await branchSession(source, randomUUID(), expectText(title, 100, true), Date.now(), idle);
+    if (!idle()) throw new Error('The session changed. Reopen it before branching.');
+    state.threads.unshift(copy);
+    try { await persist(); }
+    catch (error) { state.threads = state.threads.filter(item => item !== copy); throw error; }
+    return copy;
+  });
   channel('fork', async id => {
     const source = findThread(id);
     canChangeChat(source);
@@ -1906,13 +1917,14 @@ function handleIpc() {
   channel('restore', async (id, stepId) => {
     const thread = findThread(id);
     const steps = thread.steps ?? [];
-    if (thread.mode !== 'act' || streams.has(thread.id) || steps.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Finish the pending review before restoring.');
+    const current = sessionGuard(thread, () => state.threads.includes(thread) && !replyBusy(thread));
+    if (thread.mode !== 'act' || !current()) throw new Error('Finish the pending review before restoring.');
     const start = steps.findIndex(step => step.id === stepId && step.checkpoint);
     if (start < 0) throw new Error('This checkpoint is not available.');
     const scope = await taskWorkspace(thread);
     const changes = await prepareRestore(scope, app.getPath('userData'), thread.id, steps.slice(start).filter(step => step.checkpoint).map(step => step.id));
     if (!changes.length) throw new Error('The workspace already matches that checkpoint.');
-    if (steps.some(step => ['pending', 'running'].includes(step.status)) || streams.has(thread.id)) throw new Error('The task changed. Reopen the restore review.');
+    if (!current()) throw new Error('The task changed. Reopen the restore review.');
     steps.push({ id: randomUUID(), name: 'restore', params: {}, status: 'pending', changes, turn: currentTurn(thread.messages) });
     await persist();
     return thread;
@@ -1926,6 +1938,7 @@ function handleIpc() {
     const message = chatMessage(thread, messageId, 'user');
     let changes: WorkspaceChange[] = [];
     if (value !== 'chat') {
+      const current = sessionGuard(thread, () => state.threads.includes(thread) && !replyBusy(thread));
       const checkpoints = rewindCheckpoints(treeOf(thread), thread.steps ?? [], message.id);
       if (!checkpoints.length) throw new Error('No files were changed after this message.');
       if (thread.mode !== 'act') throw new Error('Files can be restored in Act only.');
@@ -1933,8 +1946,7 @@ function handleIpc() {
       try { changes = await prepareRestore(scope, app.getPath('userData'), thread.id, [...checkpoints].reverse()); }
       catch (error) { throw new Error(rewindErrorMessage(error)); }
       if (!changes.length && value === 'files') throw new Error('The workspace already matches that point.');
-      const late = blocked();
-      if (late) throw new Error(late);
+      if (!current()) throw new Error('The task changed. Reopen the rewind review.');
     }
     let text: string | undefined;
     if (value !== 'files') {

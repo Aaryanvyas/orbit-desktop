@@ -33,3 +33,11 @@ export function chatSearch(threads: readonly Thread[], input: string): ChatMatch
   }
   return result;
 }
+
+/** The session picker never offers an unsaved draft, temporary chat or unrelated action. */
+export function resumeMatches(threads: readonly Thread[], query: string): ChatMatch[] {
+  const saved = threads.filter(thread => !thread.temporary && (thread.messages.length || thread.workspace))
+    .sort((a, b) => b.updated - a.updated);
+  if (query.trim()) return chatSearch(saved, query);
+  return saved.filter(thread => !thread.archived).slice(0, 50).map(({ id, title }) => ({ id, title }));
+}

@@ -171,7 +171,7 @@ function App() {
   const [slashCommands, setSlashCommands] = useState<SlashCommand[]>([]);
   const [skillProblem, setSkillProblem] = useState<{ message: string; detail?: string }>();
   const [mentionFiles, setMentionFiles] = useState<{ threadId: string; items: { path: string; kind: string }[] }>();
-  const [paletteOpen, setPaletteOpen] = useState(false);
+  const [paletteOpen, setPaletteOpen] = useState<boolean | { resume: string }>(false);
   const [controlsOpen, setControlsOpen] = useState(false);
   const [queue, setQueue] = useState<{ id: string; value: string }[]>([]);
   const queueRetries = useRef(0);
@@ -667,6 +667,17 @@ function App() {
   /** Runs a built-in command. Returns false when the name is not a built-in. */
   async function runCommand(name: string, args: string) {
     setPromptMenu(false);
+    if (name === 'resume') { setPaletteOpen({ resume: args.trim().slice(0, 200) }); return true; }
+    if (name === 'instructions') {
+      if (inTask) setControlsOpen(true); else setStatus('Open a folder task to choose project notes.');
+      return true;
+    }
+    if (name === 'undo') {
+      const checkpoint = [...(thread?.steps ?? [])].reverse().find(step => step.checkpoint && step.status === 'approved');
+      if (!checkpoint || mode !== 'act') setStatus('There are no file changes to undo in this task.');
+      else await restore(checkpoint.id);
+      return true;
+    }
     if (name === 'clear') { await newThread('chat'); return true; }
     if (name === 'act') { if (planReady) await startAct(); else setStatus('Request a numbered plan before starting Act.'); return true; }
     if (name === 'controls') { if (thread || await newThread('chat')) setControlsOpen(true); return true; }
@@ -676,11 +687,14 @@ function App() {
         connection?.contextTokens ? connection.contextTokens.toLocaleString() + ' context limit' : ''].filter(Boolean).join(' · '));
       return true;
     }
-    if (['fork', 'export', 'recap', 'side'].includes(name)) {
+    if (['branch', 'fork', 'export', 'recap', 'side'].includes(name)) {
       if (!thread || pending) { setStatus('Open an idle conversation first.'); return true; }
-      if (name === 'fork') {
-        const result = await window.orbit.fork(thread.id);
-        if (result.ok) { record(result.value, true); changeThread(result.value.id); } else setStatus(result.error);
+      if (name === 'fork' || name === 'branch') {
+        const result = name === 'branch' ? await window.orbit.branch(thread.id, args) : await window.orbit.fork(thread.id);
+        if (result.ok) {
+          record(result.value, true);
+          if (activeThreadRef.current === thread.id) changeThread(result.value.id, true);
+        } else setStatus(result.error);
       } else if (name === 'export') await shareThread(thread, 'file');
       else {
         const question = name === 'recap' ? 'Summarize the main decisions, open questions and next steps.' : args.trim();
@@ -734,12 +748,12 @@ function App() {
       : 'Review of ' + (files === 1 ? '1 changed file' : files + ' changed files'),
       text: reply.value.text + (notes.length ? '\n\n---\n\n' + notes.join(' ') : ''), rich: true });
   }
-  function changeThread(id: string) {
+  function changeThread(id: string, discardCommand = false) {
     pendingSearchFocus.current = undefined;
     setNarrowSidebar(false);
     if (id !== active) setHistory(undefined);
     if (id !== active) uploadDraft.clear(true);
-    switchDraft(id);
+    switchDraft(id, undefined, discardCommand);
     setActive(id); setOpenProjectId(undefined); setView('thread'); setStatus(''); setAttachments([]); setFiles(undefined);
     setPreview(undefined); setFeedback(undefined); setRiskConfirm(undefined); setDiffOpen(false); setViewImage(undefined); setCanvas(undefined);
     setEditingMessage(undefined);
@@ -1702,7 +1716,7 @@ function App() {
       </div>
     </form></div>}
     {paletteOpen && <Suspense fallback={<div className="overlay"><p className="modal muted" role="status">Opening search…</p></div>}>
-      <Palette actions={actions} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>
+      <Palette actions={actions} resume={typeof paletteOpen === 'object' ? paletteOpen.resume : undefined} chats={data.threads} openChat={openChatMatch} close={() => setPaletteOpen(false)}/>
     </Suspense>}
     {controlsOpen && thread && <Suspense fallback={null}><TaskControls key={thread.id} thread={thread} reads={!!data.approveReads} connection={connection}
       save={record} close={() => { setControlsOpen(false); focusComposer(); }}/></Suspense>}
