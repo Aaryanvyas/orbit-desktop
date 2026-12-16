@@ -1,5 +1,5 @@
-import type { Message, Thread } from '../shared';
-import { activePath, fromLinear } from '../tree';
+import type { AppData, Attachment, Message, Thread } from '../shared';
+import { activePath, allTurns, fromLinear } from '../tree';
 import { Workspace } from './workspace';
 
 // File lookups can outlive a turn, another review, a settings change or the entire task.
@@ -44,4 +44,22 @@ export async function branchSession(source: Thread, id: string, title: string, n
     projectId: source.projectId, persona: source.persona, connectionId: source.connectionId, model: source.model,
     ...(mode === 'chat' ? { mode, systemPrompt: source.systemPrompt } : { mode: 'plan', workspace, workspaceId }),
   };
+}
+
+/** A fork or branch can keep an upload alive, including on an inactive path. */
+export function unreferencedUploads(removed: Thread, remaining: Pick<AppData, 'threads' | 'projects'>) {
+  const candidates = new Map<string, Attachment>();
+  for (const turn of allTurns(removed)) {
+    for (const file of turn.attachments ?? []) candidates.set(file.id, file);
+  }
+  for (const thread of remaining.threads) {
+    if (!candidates.size) return [];
+    for (const turn of allTurns(thread)) {
+      for (const file of turn.attachments ?? []) candidates.delete(file.id);
+    }
+  }
+  for (const project of remaining.projects ?? []) {
+    for (const file of project.files) candidates.delete(file.id);
+  }
+  return [...candidates.values()];
 }

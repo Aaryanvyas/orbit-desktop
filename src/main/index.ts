@@ -2,7 +2,7 @@ import { partialReview } from './hunk-review';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal } from '../shared';
-import { branchSession, sessionGuard } from './session-branch';
+import { branchSession, sessionGuard, unreferencedUploads } from './session-branch';
 import { forkChat, externalKey, fontsFor, optionsFor, permissions, selectedModel, permissionFor } from '../preferences';
 import { hookFile, runHooks } from './hooks';
 import { actPlan, stillCurrentPlan, taskHookTrust, taskToolInMode } from './task-policy';
@@ -1970,8 +1970,10 @@ function handleIpc() {
     const thread = findThread(id);
     if (replyBusy(thread) || thread.steps?.some(step => ['pending', 'running'].includes(step.status))) throw new Error('Resolve the pending activity before deleting this chat.');
     state.threads = state.threads.filter(item => item !== thread);
+    // Pin cleanup to this save, not to a second deletion that may still be pending.
+    const retired = unreferencedUploads(thread, state);
     await persist();
-    await uploads.removeChat(allTurns(thread).flatMap(message => message.attachments ?? []));
+    await uploads.removeChat(retired);
   });
   channel('savePrompt', async input => {
     const prompt = validatePrompt(input);

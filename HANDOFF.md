@@ -19,6 +19,12 @@ them out of both previews. The approval button shows the selected count. A new o
 file is one decision. Very large or slow diffs stay whole. Ordinary review, workspace checks
 and checkpoints still run. Only the selected edits enter the undo history.
 
+### Slash commands
+
+The command list belongs to the current chat and folder. Orbit checks a command again
+when you send it. If it changed or the check fails, the draft stays in the composer.
+A pasted command works even if you never opened the list.
+
 ### Project notes
 
 Folder tasks read notes from the project root down to the selected folder, then along
@@ -41,6 +47,8 @@ saves a checkpoint, so reviewing the latest restore can bring the changes back.
 - `/branch` copies just the visible conversation. Add a title after the command. A folder task
   starts back in Plan in the same folder, without transferring approvals, hooks or queued work.
   `/fork` still copies all versions of a saved chat.
+  Files stay visible in a copy. Attach and confirm them again to share them in that chat.
+  Deleting either copy keeps files that another chat or project still uses.
 - `/undo` opens a review of the most recent file change. It never writes by itself.
 - `/instructions` opens project controls. Custom commands with these names keep working.
 
