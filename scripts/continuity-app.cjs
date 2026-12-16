@@ -94,6 +94,47 @@ async function check(win) {
     return win.close();
   }
   await until(`!!document.querySelector('textarea[aria-label="Message Orbit"]')`, 'composer');
+  if (stage === 'photo-stack') {
+    await run(`(() => {
+      const dataTransfer = new DataTransfer();
+      const canvas = document.createElement('canvas');
+      canvas.width = 120; canvas.height = 160;
+      const ink = canvas.getContext('2d');
+      for (let n = 1; n <= 214; n++) {
+        ink.fillStyle = ['#F5C291', '#96D8CF', '#FFDDBF'][n % 3]; ink.fillRect(0, 0, 120, 160);
+        ink.fillStyle = '#18191B'; ink.font = '16px sans-serif'; ink.fillText('Receipt', 12, 27);
+        ink.font = 'bold 30px sans-serif'; ink.fillText(String(n), 12, 68);
+        for (let y = 98; y < 136; y += 9) ink.fillRect(12, y, 92, 2);
+        const blob = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
+        dataTransfer.items.add(new File([blob], 'receipt-' + n + '.png', { type: 'image/png' }));
+      }
+      window.dispatchEvent(new DragEvent('drop', { dataTransfer }));
+    })()`);
+    await until("!!document.querySelector('.photo-trim') && !!document.querySelector('.upload-review')", '214 local photos', 60_000);
+    assert.match(await run("document.querySelector('.upload-review').textContent"), /214 files on this PC/);
+    assert.equal(await run("!!document.querySelector('.upload-review input')"), false);
+    assert.equal(await run("document.querySelector('.send-button').disabled"), true);
+    assert.equal(await run("document.querySelectorAll('.photo-stack img').length"), 3);
+    await click('.photo-toggle');
+    await until("!!document.querySelector('.photo-pages select')", 'paged review');
+    await run(`(() => { const s = document.querySelector('.photo-pages select'); s.value = '3';
+      s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
+    await until("document.querySelector('.photo-thumb')?.title === 'receipt-37.png'", 'correct page');
+    assert.equal(await run("document.querySelectorAll('.photo-grid img').length"), 12);
+    await click('.photo-thumb');
+    await until("document.querySelector('.image-viewer img')?.naturalWidth === 120", 'full local preview');
+    assert.equal(await run("document.querySelector('.image-viewer img').alt"), 'receipt-37.png');
+    await click('[aria-label="Close image"]');
+    await click('.photo-remove');
+    await until("document.querySelector('.photo-thumb')?.title === 'receipt-38.png'", 'selected photo removed');
+    await click('.photo-trim');
+    await until("!!document.querySelector('.upload-review input')", 'fresh confirmation');
+    assert.equal(await run("document.querySelector('.upload-review input').checked"), false);
+    assert.match(await run("document.querySelector('.upload-review').textContent"), /Share 10 files/);
+    await click('[aria-label="Remove all 10 photos"]');
+    await until("!document.querySelector('.upload-list')", 'selection cleared');
+    return win.close();
+  }
   if (stage === 'setup-reopen') {
     assert.equal((await saved()).firstRun, false);
     assert.equal(await run("document.querySelector('.onboarding') === null"), true);

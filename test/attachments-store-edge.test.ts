@@ -112,3 +112,35 @@ it('registers only well-formed ids and does not count committed files toward the
   store.commit(added);
   await expect(store.add('next.txt', Buffer.from('x'), false)).resolves.toMatchObject({ name: 'next.txt' });
 });
+
+it('stages a photo roll locally but resolves no more than ten approved ids for a message', async () => {
+  const store = new AttachmentStore(await fixture(), () => ({ width: 1, height: 1, thumbnail }));
+  const rows: Attachment[] = [];
+  for (let i = 0; i < 214; i += 10) {
+    rows.push(...await Promise.all(Array.from({ length: Math.min(214 - i, 10) }, () =>
+      store.add('receipt.png', pngHeader(1, 1), true))));
+  }
+  const ids = rows.map(row => row.id);
+  expect(new Set(ids).size).toBe(214);
+  expect(() => store.drafts(ids)).toThrow(/up to 10 files/);
+  expect(store.drafts(ids.slice(36, 46))).toEqual(rows.slice(36, 46));
+  await store.remove(ids[36], true);
+  expect(() => store.drafts([ids[36]])).toThrow(/Add the file again/);
+  expect(store.drafts([ids[37]])).toEqual([rows[37]]);
+  await store.close();
+});
+
+it('reserves count and photo bytes before concurrent draft writes and releases failed reservations', async () => {
+  let attempts = 0;
+  const store = new AttachmentStore(await fixture(), () => { attempts++; throw new Error('invalid'); });
+  const large = Buffer.alloc(20 * 1024 * 1024);
+  pngHeader(1, 1).copy(large);
+  for (const [bytes, limit, warning] of [[large, 10, /too large to prepare/], [pngHeader(1, 1), 500, /500 photos/]] as const) {
+    const batch = Array.from({ length: limit + 1 }, () => store.add('receipt.png', bytes, true));
+    const results = await Promise.allSettled(batch);
+    const overflow = results.at(-1)!;
+    expect(overflow.status === 'rejected' && overflow.reason.message).toMatch(warning);
+  }
+  expect(attempts).toBe(510);
+  await store.close();
+});

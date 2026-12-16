@@ -135,6 +135,6 @@ describe('DropOverlay', () => {
   it('tells the user what can be dropped', () => {
     const html = renderToStaticMarkup(<DropOverlay/>);
     expect(html).toContain('<strong>Drop files here</strong>');
-    expect(html).toContain('Up to 10 files.');
+    expect(html).toContain('Prepare up to 500 photos here. Share up to 10 files and 12 MB of photos per message.');
   });
 });

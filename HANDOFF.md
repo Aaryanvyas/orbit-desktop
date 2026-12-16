@@ -59,6 +59,12 @@ See [the v1 contract](docs/PROTOCOL.md#answering-a-fleet-question).
 
 ### Sharing files
 
+Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.
+The range and ring show **local preparation**, not model activity. Expand the stack to inspect or
+remove photos by number. Share still requires explicit confirmation and at most ten files with
+12 MB of resized images per message. Keeping just the first photos edits the draft, never the
+originals. The Windows fixture stages 214 synthetic receipts, checks the 37th and sends nothing.
+
 Add or paste a photo, open its preview to check the normalized dimensions, then confirm the files,
 model and host above the composer. Send shares those files for up to six user turns, not with a
 different endpoint, fallback model or web search. Earlier chats without a matching confirmation
@@ -138,6 +144,8 @@ Delegated work asks by default, so a request is reviewed before it reaches the p
 
 ### Requests for other lanes
 
+- For larger photo sends, first design a provider-specific size and count contract, cost review,
+  cancellation and retry boundaries. Do not split or dispatch a selection automatically.
 - Android phone steering: offer the optional Fleet page address only when the handshake advertises `fleetReadPage`. Show the PC review as waiting, never as a question the phone can approve. See [the public-page request](docs/PROTOCOL.md#proposing-a-public-page).
 - Shared task entrypoint: show the live states of an opt-in two-reviewer batch (no batch exists yet). Hook programs now run in the Windows task write scope and stop when hook trust is revoked mid-run; review receipts for hook dispatch are still open. Keep browser and desktop-input approvals unchanged.
 

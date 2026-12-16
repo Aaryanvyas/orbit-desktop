@@ -7,12 +7,15 @@ import { decodeText, limitText } from './attachment-text';
 import { fileErrorMessage } from '../friendly-error';
 import { docxText, EmptyDocx, hasDocxDocument } from './docx';
 import { zipLocalSignature } from './zip';
-import { damagedFile, fileExtension, maxDraftUploads, textExtensions, unreadableFile, uploadSizeMB, uploadTooLarge,
+import { damagedFile, fileExtension, maxDraftPhotos, maxDraftUploads, textExtensions, unreadableFile, uploadSizeMB, uploadTooLarge,
   type Attachment } from '../shared';
 
 export { decodeText, limitText } from './attachment-text';
 
 const megabyte = 1024 * 1024;
+const countProblem = 'You can add up to ' + maxDraftUploads + ' files to one message.';
+// Keep the original maximum draft photo allocation (ten 20 MiB images), even for concurrent IPC.
+const draftPhotoBudget = maxDraftUploads * uploadSizeMB.image * megabyte;
 const ole = Buffer.from([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1]);
 const wordMime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
 const textTypes = new Set<string>(textExtensions);
@@ -154,7 +157,7 @@ export class AttachmentStore {
   readonly #inspect: (image: Buffer) => Dimensions;
   readonly #items = new Map<string, Entry>();
   #temporary: Promise<string> | undefined;
-  #inFlight = 0;
+  readonly #inFlight = { files: 0, photos: 0, photoBytes: 0 };
 
   constructor(userData: string, inspect: (image: Buffer) => Dimensions, private readonly temporaryRoot = tmpdir()) {
     this.#permanent = join(userData, 'attachments');
@@ -195,9 +198,6 @@ export class AttachmentStore {
 
   async add(value: unknown, input: unknown, image: boolean, temporary = false, draft = true): Promise<Attachment> {
     const name = displayName(value);
-    if (draft && this.#inFlight + [...this.#items.values()].filter(item => item.draft).length >= maxDraftUploads) {
-      throw new Error('You can add up to 10 files to one message.');
-    }
     if (!(input instanceof Uint8Array)) throw new Error(unreadableFile(name));
     const bytes = Buffer.from(input.buffer, input.byteOffset, input.byteLength);
     const kind = inputKind(name, bytes, image);
@@ -206,7 +206,22 @@ export class AttachmentStore {
     const file: Attachment = { id, name, kind, size: bytes.length, mime: 'text/plain' };
     const names: string[] = [];
     let folder: string | undefined;
-    if (draft) this.#inFlight++;
+    const counter = image ? 'photos' : 'files';
+    if (draft) {
+      let count = this.#inFlight[counter];
+      let total = this.#inFlight.photoBytes;
+      for (const item of this.#items.values()) {
+        if (!item.draft || (item.file.kind === 'image') !== image) continue;
+        count++;
+        if (image) total += item.file.size;
+      }
+      if (count >= (image ? maxDraftPhotos : maxDraftUploads)) throw new Error(image ? 'Choose up to ' + maxDraftPhotos + ' photos to prepare.' : countProblem);
+      if (image && total + bytes.length > draftPhotoBudget) {
+        throw new Error('This selection is too large to prepare. Remove some photos and try again.');
+      }
+      this.#inFlight[counter]++;
+      if (image) this.#inFlight.photoBytes += bytes.length;
+    }
     try {
       folder = await this.#directory(temporary);
       const store = async (suffix: string, contents: Uint8Array | string) => {
@@ -245,14 +260,17 @@ export class AttachmentStore {
       if (disk) throw new Error(disk);
       throw new Error(kind === 'pdf' || kind === 'docx' ? damagedFile(name) : unreadableFile(name));
     } finally {
-      if (draft) this.#inFlight--;
+      if (draft) {
+        this.#inFlight[counter]--;
+        if (image) this.#inFlight.photoBytes -= bytes.length;
+      }
     }
   }
 
   drafts(values: unknown, temporary = false) {
     if (values === undefined) return [];
     if (!Array.isArray(values) || values.length > maxDraftUploads || new Set(values).size !== values.length) {
-      throw new Error('You can add up to 10 files to one message.');
+      throw new Error(countProblem);
     }
     return values.map(value => {
       const item = typeof value === 'string' ? this.#items.get(value) : undefined;
