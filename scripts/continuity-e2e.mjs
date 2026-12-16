@@ -96,6 +96,8 @@ try {
   assert.equal(greetings, 2, 'One failed test, one retry, no automatic example message');
   assert.equal(counts.size, 0, 'An example is a draft, not a request');
   console.log('First-run skip, connection retry, unsent example and restart passed.');
+  await stage('photo-stack', true, config);
+  assert.equal(counts.size + unexpected, 0, 'Reviewing 214 local photos sends nothing');
   await stage('stall', true, config);
   await stage('off', false);
   await stage('budget');

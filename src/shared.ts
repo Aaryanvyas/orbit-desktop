@@ -139,7 +139,8 @@ export const textExtensions = ['txt', 'md', 'csv', 'tsv', 'json', 'log', 'xml', 
   'html', 'css', 'js', 'jsx', 'ts', 'tsx', 'py', 'java', 'kt', 'c', 'h', 'cpp', 'cs', 'go', 'rs', 'rb',
   'php', 'swift', 'sql', 'sh', 'ps1', 'bat'] as const;
 export const uploadAccept = [...imageExtensions, 'pdf', 'docx', ...textExtensions].map(extension => '.' + extension).join(',');
-export const maxDraftUploads = 10;
+export const maxDraftUploads = 10; // Request count, also the local document count
+export const maxDraftPhotos = 500; // Local count only. The existing 12 MiB sharing limit is separate.
 export const uploadSizeMB = { image: 20, pdf: 32, docx: 20, text: 2 } as const;
 
 export function fileExtension(name: string) {

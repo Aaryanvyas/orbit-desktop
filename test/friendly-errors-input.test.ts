@@ -6,7 +6,7 @@ import { attachRejectionMessage, connectionTestMessage, connectionTestSuccess, c
 import { chatPrefix, decodeChatBackup, decodePersona, decodePrompts, personaPrefix, promptPrefix } from '../src/main/phone';
 import { quickConflict } from '../src/quick-ask';
 import { copyWith } from '../src/ui/copy-status';
-import { prepareUpload } from '../src/ui/uploads';
+import { prepareUpload, stageUploads } from '../src/ui/uploads';
 
 const banned = /—|!/;
 const pack = (prefix: string, value: object) => prefix + Buffer.from(JSON.stringify(value), 'utf8').toString('base64url');
@@ -115,9 +115,10 @@ describe('files that cannot be attached', () => {
   });
 
   it('gives each extra file its own line instead of dropping it', () => {
-    const uploads = source('src/ui/uploads.tsx');
-    expect(uploads).toContain("files.slice(accepted.length).map(file => ({");
-    expect(uploads).toContain("attachRejectionMessage(file.name, 'too-many', maxDraftUploads)");
+    const files = Array.from({ length: 12 }, (_, i) => new File(['note'], i + '.txt'));
+    const rows = stageUploads(files, []);
+    expect(rows.map(row => row.error).filter(Boolean)).toEqual(files.slice(10)
+      .map(file => attachRejectionMessage(file.name, 'too-many', 10)));
   });
 });
 

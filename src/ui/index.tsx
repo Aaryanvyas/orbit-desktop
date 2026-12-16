@@ -199,7 +199,9 @@ function App() {
   const pending = pendingAction ?? (recovering ? active : undefined);
   const connection = data.connections.find(item => item.id === (thread?.model ? thread.connectionId : data.activeConnection));
   const destination = connection && thread ? selectedModel(thread, { ...connection, model: thread.model ?? connection.model }) : connection;
-  const reviewFiles = uploadReview(uploadDraft.files, destination);
+  const reviewFiles = uploadDraft.rows.some(row => row.error)
+    ? { note: 'Some files could not be prepared. Retry or remove them before sending.', confirmation: undefined }
+    : uploadReview(uploadDraft.files, destination);
   const needsConsent = reviewFiles && (!reviewFiles.confirmation || reviewFiles.confirmation !== uploadConfirmation);
   useEffect(() => { confirmUpload(undefined); }, [reviewFiles?.confirmation]);
   const managed = data.threads.find(item => item.id === managedId);
@@ -1655,7 +1657,7 @@ function App() {
                 if (event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setPromptMenu(false); compose.current?.focus(); return; }
                 moveFocus(event);
               }}>{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
-              {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={key => void uploadDraft.remove(key)}
+              {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={uploadDraft.remove} removeMany={uploadDraft.removeMany}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
               {!visiblePending && !uploadDraft.reading && reviewFiles && <UploadReview review={reviewFiles}
                 confirmed={!needsConsent} change={confirmUpload}/>}

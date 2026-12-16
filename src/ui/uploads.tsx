@@ -1,5 +1,5 @@
-import { useRef, useState } from 'react';
-import { fileExtension, imageExtensions, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
+import { lazy, Suspense, useRef, useState } from 'react';
+import { fileExtension, imageExtensions, maxDraftPhotos, maxDraftUploads, uploadSizeMB, uploadTooLarge, unreadableFile,
   type Attachment, type Reply } from '../shared';
 import { Icon, Mark, OrbitIndicator } from './visuals';
 import type { uploadReview } from '../upload-sharing';
@@ -7,7 +7,32 @@ import { attachRejectionMessage, pickedFileMessage } from '../friendly-error';
 
 const imageTypes = new Set<string>(imageExtensions);
 
-interface UploadRow { key: string; name: string; file?: Attachment; error?: string; source?: File; stage?: 'reading' | 'processing' }
+const PhotoStack = lazy(() => import('./photo-stack'));
+
+export interface UploadRow { key: string; name: string; file?: Attachment; error?: string; source?: File; stage?: 'reading' | 'processing' }
+
+function isImage(file: File) {
+  return imageTypes.has(fileExtension(file.name)) || file.type.startsWith('image/');
+}
+
+function isPhotoRow(row: UploadRow) {
+  return row.file?.kind === 'image' || (row.source && isImage(row.source));
+}
+
+/** Preserve drop order and account for pending rows, even across a second drop. */
+export function stageUploads(files: readonly File[], existing: readonly UploadRow[]) {
+  const live = existing.filter(row => !row.error);
+  let photos = live.filter(isPhotoRow).length;
+  let documents = live.length - photos;
+  return files.map((file): UploadRow => {
+    const row = { key: crypto.randomUUID(), name: file.name };
+    const limit = isImage(file) ? ++photos > maxDraftPhotos : ++documents > maxDraftUploads;
+    if (limit) return { ...row, error: isImage(file)
+      ? file.name + " wasn't added. Choose up to " + maxDraftPhotos + ' photos.'
+      : attachRejectionMessage(file.name, 'too-many', maxDraftUploads) };
+    return { ...row, source: file, stage: 'reading' };
+  });
+}
 
 export function imageUrl(file: Attachment, thumbnail = false) {
   return 'orbit-file://attachments/' + file.id + (thumbnail ? '.thumb.jpg' : file.mime === 'image/png' ? '.png' : '.jpg');
@@ -57,7 +82,7 @@ export async function prepareUpload(file: File) {
     throw new Error(attachRejectionMessage(file.name, readable ? 'empty' : 'folder'));
   }
   const extension = fileExtension(file.name);
-  const kind = imageTypes.has(extension) || file.type.startsWith('image/') ? 'image'
+  const kind = isImage(file) ? 'image'
     : extension === 'pdf' ? 'pdf' : extension === 'docx' ? 'docx' : 'text';
   if (file.size > uploadSizeMB[kind] * 1024 * 1024) throw new Error(uploadTooLarge(file.name, kind));
   const image = kind === 'image';
@@ -81,15 +106,28 @@ export function useUploads() {
   function update(key: string, changes: Partial<UploadRow>) {
     publish(values.current.map(item => item.key === key ? { ...item, ...changes } : item));
   }
-  async function remove(key: string) {
-    const file = values.current.find(item => item.key === key)?.file;
-    publish(values.current.filter(item => item.key !== key));
-    if (file) await window.orbit.removeUpload(file.id);
+  // One decoder across drops, paste and retries. Removed rows are skipped before decoding.
+  const queue = useRef(Promise.resolve());
+  function enqueue(rows: UploadRow[], threadId?: string) {
+    return queue.current = queue.current.then(async () => {
+      for (const row of rows) {
+        if (row.source && values.current.some(item => item.key === row.key)) await addOne(row.source, row, threadId);
+      }
+    });
   }
+  function removeMany(keys: string[]) {
+    const selected = new Set(keys);
+    const removed = values.current.filter(item => selected.has(item.key));
+    publish(values.current.filter(item => !selected.has(item.key)));
+    // Reclaim the draft allocation before the next drop. A disconnected window must not stall the queue.
+    queue.current = queue.current.then(async () => {
+      for (const row of removed) if (row.file) await window.orbit.removeUpload(row.file.id).catch(() => {});
+    });
+  }
+  const remove = (key: string) => removeMany([key]);
   function clear(cancel: boolean) {
-    const existing = values.current;
-    publish([]);
-    if (cancel) for (const row of existing) if (row.file) void window.orbit.removeUpload(row.file.id);
+    if (cancel) removeMany(values.current.map(row => row.key));
+    else publish([]);
   }
   async function addOne(file: File, row: UploadRow, threadId?: string) {
     try {
@@ -110,24 +148,17 @@ export function useUploads() {
     }
   }
   async function add(files: readonly File[], threadId?: string) {
-    const slots = Math.max(0, maxDraftUploads - values.current.filter(row => !row.error).length);
-    const accepted = files.slice(0, slots);
-    const entries: UploadRow[] = accepted.map(file => ({ key: crypto.randomUUID(), name: file.name, source: file, stage: 'reading' }));
-    const rejected = files.slice(accepted.length).map(file => ({
-      key: crypto.randomUUID(), name: file.name, error: attachRejectionMessage(file.name, 'too-many', maxDraftUploads),
-    }));
-    publish([...values.current, ...entries, ...rejected]);
-    for (const [index, entry] of entries.entries()) {
-      if (values.current.some(item => item.key === entry.key)) await addOne(accepted[index], entry, threadId);
-    }
+    const entries = stageUploads(files, values.current);
+    publish([...values.current, ...entries]);
+    await enqueue(entries, threadId);
   }
   async function retry(key: string, threadId?: string) {
     const row = values.current.find(item => item.key === key);
     if (!row?.error || !row.source) return;
     update(key, { error: undefined, file: undefined, stage: 'reading' });
-    await addOne(row.source, row, threadId);
+    await enqueue([row], threadId);
   }
-  return { rows, add, remove, retry, clear,
+  return { rows, add, remove, removeMany, retry, clear,
     reading: rows.some(row => !row.file && !row.error),
     files: rows.flatMap(row => row.file ? [row.file] : []),
   };
@@ -145,17 +176,26 @@ function fileType(name: string, file?: Attachment) {
   return 'Text';
 }
 
-function sizeLabel(size: number) {
+export function sizeLabel(size: number) {
   return size >= 1024 * 1024 ? (size / (1024 * 1024)).toFixed(1) + ' MB' : Math.max(1, Math.round(size / 1024)) + ' KB';
 }
 
-export function AttachmentList({ rows, remove, retry, open, sent = false }: {
-  rows: UploadRow[]; remove?: (key: string) => void; retry?: (key: string) => void; open: (file: Attachment) => void; sent?: boolean;
+export function AttachmentList({ rows, remove, removeMany, retry, open, sent = false }: {
+  rows: UploadRow[]; removeMany?: (keys: string[]) => void; remove?: (key: string) => void; retry?: (key: string) => void; open: (file: Attachment) => void; sent?: boolean;
 }) {
   if (!rows.length) return null;
   const single = sent && rows.length === 1;
+  const photos = sent || removeMany ? rows.filter(row => !row.error && isPhotoRow(row)) : [];
+  const failures = rows.filter(row => row.error);
+  const stack = photos.length > 1;
+  const chips = stack ? rows.filter(row => row.error || !isPhotoRow(row)) : rows;
   return <div className={'upload-list' + (sent ? ' sent-uploads' : '')}>
-    {rows.map(({ key, name, file, error, source, stage }) => {
+    {stack && <Suspense fallback={<span role="status">{photos.length} photos</span>}>
+      <PhotoStack photos={photos} open={open} remove={removeMany} documents={rows.length - photos.length - failures.length}/>
+    </Suspense>}
+    {removeMany && failures.length > 1 && <button type="button" className="secondary"
+      onClick={() => removeMany(failures.map(row => row.key))}>Remove {failures.length} failed files</button>}
+    {chips.map(({ key, name, file, error, source, stage }) => {
       const kind = fileType(name, file);
       const summary = file?.pages ? kind + ' · ' + file.pages + (file.pages === 1 ? ' page' : ' pages')
         : file ? kind + ' · ' + sizeLabel(file.size) : '';
@@ -197,7 +237,7 @@ export function SentAttachments({ files, open }: { files: Attachment[]; open: (f
 export function DropOverlay() {
   return <div className="drop-scrim" aria-hidden="true"><div><div className="drop-instructions">
     <Mark size={36}/><strong>Drop files here</strong>
-    <span>Images, PDFs, Word, text and code. Up to 10 files.</span>
+    <span>Prepare up to {maxDraftPhotos} photos here. Share up to {maxDraftUploads} files and 12 MB of photos per message.</span>
   </div></div></div>;
 }
 

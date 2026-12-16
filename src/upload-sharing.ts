@@ -1,4 +1,4 @@
-import { presets, requiresWebSearch, type Attachment, type Connection } from './shared';
+import { maxDraftUploads, presets, requiresWebSearch, type Attachment, type Connection } from './shared';
 
 // A 12 MiB image batch already becomes 16 MiB of base64 before request serialization.
 export const imageBatchLimit = 12 * 1024 * 1024;
@@ -12,6 +12,8 @@ export function imageBytes(files: readonly Attachment[]) {
 /** The renderer must show and confirm exactly the destination the main process will use. */
 export function uploadReview(files: readonly Attachment[], connection?: Connection) {
   if (!files.length) return;
+  if (files.length > maxDraftUploads) return { note: files.length + ' files on this PC. Choose up to ' + maxDraftUploads
+    + ' per message, with up to 12 MB of photos. Nothing has been sent.' };
   if (!connection) return { note: 'Choose a model before sending files.' };
   if (requiresWebSearch(connection.kind, connection.model)) return { note: 'Choose a model without web search before sharing files.' };
   if (connection.webSearch) return { note: 'Turn off web search before sharing files.' };
