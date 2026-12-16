@@ -185,3 +185,11 @@ Live checks:
 | #87 | Browser forms: menus (`select` by choice text, choices listed with the control), date fields (typed as YYYY-MM-DD and set as the site's own picker would), site-drawn calendars (days are `calendar day` controls), suggestion lists while typing (`combo box` and `option`), radio buttons and switches, `aria-labelledby` labels, and a `wait` action for text that appears later. After each step Orbit also waits for background requests to finish, up to 5 s. `npm run test:browser` drives a made-up rental site (location search, two kinds of date picker, menu, radio, checkbox, results drawn late, quote page) through the browser in Electron, in CI. |
 | #88 | Browser tabs: `browse_page` with `new_tab` opens a page beside the current one, up to 4 per task; `browser_action switch_tab` moves between them and `close` closes the current tab. Each reading lists the open tabs. A link that opens a new window now opens a tab without leaving the current page. A task's tabs share one empty session, cleared when the last tab closes. Up to 4 tasks keep a browser open at once. The Electron browser test covers both kinds of new tab. |
 | #89 | Fleet tasks can use the browser. A one-time task has a *Web pages* choice when web pages are on in Settings: off, ask first (each page and each click, typing or choice waits in Approvals), or allow (the task browses without asking; password fields, file pickers and private addresses stay refused). Each task gets its own empty browser, closed when it finishes. Up to 6 tasks keep a browser open at once. Repeating tasks, phone-started tasks and `--task` runs don't browse yet. The Electron browser test runs three Fleet tasks through the made-up rental site at the same time. |
+
+### Leftover branches
+
+| PR | What |
+| --- | --- |
+| #95 | The last three commits of `orbit/cloud-round-7`: failed model requests keep their cause (refused connection, certificate, proxy), a reply cut off midway keeps its words and says so, failed canvas copies are reported, dropped folders are detected; fleet tasks, diff headers, settings groups and model choices read better with a screen reader; and 75 provider edge tests. |
+
+`feat/burst-staging` and `orbit/burst-skills` hold nothing that is not already on main.

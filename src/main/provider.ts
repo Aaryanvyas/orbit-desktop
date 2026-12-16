@@ -1,7 +1,7 @@
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
 import { anthropicBody, anthropicEvent, geminiBody, geminiEvent, nativeSearchHeaders, nativeSearchLimits, nativeSearchUrl, readEvents, usesNativeSearch, type NativeKind } from './native-search';
-import { statusMessage } from '../friendly-error';
+import { reachErrorMessage, replyCutOffMessage, statusMessage } from '../friendly-error';
 import { presets, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
@@ -87,11 +87,13 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
       if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
       throw new Error((connection?.name ?? 'The server') + ' took too long to respond. Try again in a moment.');
     }
-    if (connection) throw new Error(providerError(connection.name));
+    // Keep the cause, such as a refused connection, a certificate or a proxy, so each gets its own line.
+    if (connection) throw new Error(reachErrorMessage(error, connection.name) ?? providerError(connection.name));
     if (error instanceof Error && (error.cause as { code?: string } | undefined)?.code === 'ECONNREFUSED') {
       throw new Error('Nothing is listening at ' + new URL(url).origin + '. Is your model server running?');
     }
-    throw new Error('Could not reach the configured model server. Check its address and connection.');
+    throw new Error(reachErrorMessage(error, new URL(url).host)
+      ?? 'Could not reach the configured model server. Check its address and connection.');
   }
   if (!response.ok) {
     if (connection) {
@@ -342,12 +344,14 @@ export async function streamChat(connection: Connection, key: string | undefined
     try {
       return native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking))
         : await consumeStream(response.body, progress(onDelta), progress(onThinking), true);
-    } catch {
+    } catch (error) {
       if (signal.aborted) {
         if (signal.reason?.name !== 'TimeoutError') throw new Error('Stopped.');
         throw new Error(connection.name + ' took too long to respond. Try again in a moment.');
       }
-      throw new Error(hadOutput ? 'The reply stopped early.' : "The model sent a reply Orbit couldn't read. Check the server and try again.");
+      // Words that already arrived stay on screen; the line below them says the reply was cut off.
+      if (hadOutput) throw new Error(replyCutOffMessage);
+      throw new Error(reachErrorMessage(error, connection.name) ?? "The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
   } finally { clearWait(); }
 }

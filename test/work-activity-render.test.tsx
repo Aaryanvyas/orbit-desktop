@@ -82,7 +82,7 @@ describe('WorkActivity steps', () => {
     const html = renderToStaticMarkup(<WorkActivity steps={[step('a', 'approved', { name: 'write_file', params: { path: 'new.txt' },
       changes: [{ path: 'new.txt', before: null, after: 'hello' }] })]}/>);
     expect(html).toContain('class="diff-list"');
-    expect(html).toContain('<strong>new.txt</strong><span>New file</span>');
+    expect(html).toContain('<strong role="heading" aria-level="3">new.txt</strong><span>New file</span>');
   });
 
   it('turns a failed helper output into a plain alert instead of raw output', () => {

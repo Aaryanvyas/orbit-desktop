@@ -29,7 +29,27 @@ async function normalizeImage(file: File, png: boolean) {
   } finally { bitmap.close(); }
 }
 
+/** Dropped items known to be folders. Linux and macOS can report a folder as a 4096-byte file. */
+const droppedFolders = new WeakSet<File>();
+
+type DropItem = { kind: string; webkitGetAsEntry?: () => { isDirectory?: boolean } | null };
+
+/**
+ * Notes which dropped files are folders. Call it during the drop event, since the entries can't be
+ * read after it ends. Items that are files line up with the dropped files in order.
+ */
+export function markDroppedFolders(items: ArrayLike<DropItem> | null | undefined, files: readonly File[]) {
+  if (!items) return;
+  const entries = Array.from(items).filter(item => item.kind === 'file');
+  entries.forEach((item, index) => {
+    let folder = false;
+    try { folder = Boolean(item.webkitGetAsEntry?.()?.isDirectory); } catch { folder = false; }
+    if (folder && files[index]) droppedFolders.add(files[index]);
+  });
+}
+
 export async function prepareUpload(file: File) {
+  if (droppedFolders.has(file)) throw new Error(attachRejectionMessage(file.name, 'folder'));
   if (!file.size) {
     // A dropped folder shows up as an empty file that can't be read.
     const readable = await file.arrayBuffer().then(() => true, () => false);
@@ -42,7 +62,11 @@ export async function prepareUpload(file: File) {
   const image = kind === 'image';
   const bytes = image ? await normalizeImage(file, extension === 'png' || file.type === 'image/png').catch(() => {
     throw new Error(unreadableFile(file.name));
-  }) : new Uint8Array(await file.arrayBuffer());
+  }) : new Uint8Array(await file.arrayBuffer().catch((error: unknown) => {
+    // A folder that slipped past the drop check has no type or extension and can't be read.
+    if (!file.type && !extension) throw new Error(attachRejectionMessage(file.name, 'folder'));
+    throw error;
+  }));
   return { bytes, image };
 }
 

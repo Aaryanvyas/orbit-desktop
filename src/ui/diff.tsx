@@ -41,7 +41,7 @@ export function ChangePreview({ changes }: { changes: WorkspaceChange[] }) {
     const after = rows?.filter(row => row.after !== undefined) ??
       lines(change.after ?? '').map((text, index) => ({ text, after: index + 1 }));
     return <section className="diff-file" key={change.path}>
-      <div className="diff-label"><strong>{change.path}</strong><span>{change.before === null ? 'New file' : change.after === null ? 'Remove file' : 'Edit'}</span></div>
+      <div className="diff-label"><strong role="heading" aria-level={3}>{change.path}</strong><span>{change.before === null ? 'New file' : change.after === null ? 'Remove file' : 'Edit'}</span></div>
       <div className="diff-columns">
         <div><p>Before</p><DiffRows rows={before} side="before" empty={change.before === null ? '(file does not exist)' : '(empty file)'}/></div>
         <div><p>After</p><DiffRows rows={after} side="after" empty={change.after === null ? '(file does not exist)' : '(empty file)'}/></div>
