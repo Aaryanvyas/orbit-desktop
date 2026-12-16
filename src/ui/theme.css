@@ -359,8 +359,7 @@ details.thought-line { display:block; }
 .tool-output pre { white-space:pre-wrap; max-height:230px; overflow:auto; }
 .attached { display:flex; flex-wrap:wrap; gap:6px; margin-bottom:5px; }
 .attached button { display:flex; align-items:center; gap:5px; border:1px solid var(--line); border-radius:6px; font-size:11px; padding:3px 6px; }
-.side-panel { position:absolute; top:52px; right:0; bottom:0; width:min(375px,100%); background:var(--surface); z-index:9; padding:14px; border:1px solid var(--line); display:flex; flex-direction:column; animation:slide-in var(--motion-panel) var(--easing); }
-@keyframes slide-in { from { transform:translateX(8px); opacity:.65; } to { transform:translateX(0); opacity:1; } }
+.side-panel { position:absolute; top:52px; right:0; bottom:0; width:min(375px,100%); background:var(--surface); z-index:9; padding:14px; border:1px solid var(--line); display:flex; flex-direction:column; }
 .panel-heading { display:flex; align-items:center; justify-content:space-between; gap:10px; border-bottom:1px solid var(--line); padding-bottom:9px; }
 .panel-heading h2 { font-size:14px; overflow-wrap:anywhere; }
 .side-panel pre { flex:1; white-space:pre-wrap; overflow-wrap:anywhere; font-family:var(--code-font); line-height:1.5; font-size:12px; }
@@ -887,9 +886,7 @@ label.upload-review { cursor:pointer; }
 .has-canvas .messages { width:min(768px,calc(100% - 32px)); }
 .has-canvas .assistant-marker { position:static; margin-bottom:4px; flex-direction:row; }
 .canvas-panel { display:flex; flex-direction:column; min-width:0; position:absolute; width:var(--canvas-width);
-  top:52px; right:0; bottom:0; z-index:8; border-left:1px solid var(--line); background:var(--bg);
-  animation:canvas-in var(--motion-panel) var(--easing); }
-@keyframes canvas-in { from { transform:translateX(8px); opacity:.65; } to { transform:translateX(0); opacity:1; } }
+  top:52px; right:0; bottom:0; z-index:8; border-left:1px solid var(--line); background:var(--bg); }
 .canvas-handle { width:6px; top:0; bottom:0; position:absolute; left:-4px; z-index:1; cursor:col-resize; touch-action:none; }
 .canvas-handle:is(:hover,:focus-visible) { background:var(--accent-soft); outline:2px solid var(--accent); outline-offset:2px; }
 .canvas-header { min-height:48px; display:flex; flex-wrap:wrap; align-items:center; gap:4px 8px; padding:0 8px 0 12px;
@@ -1319,16 +1316,25 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .font-row .error { flex-basis:100%; margin:0 0 0 108px; }
 .font-note { margin:8px 0 0; }
 
-/* Only the boundary being replaced enters. No token, message or polling animations. */
+/* Animate only the new content, never a saved transcript or individual tokens.
+   Keep the final layout throughout, including the space reserved for panels. */
+@media (prefers-reduced-motion: no-preference) and (forced-colors: none) {
+  @keyframes message-in { from { opacity:.6; transform:translateY(var(--space-1)); } }
+  .messages [data-arriving] { animation:message-in var(--motion-enter) var(--easing); }
+
+  @keyframes panel-in { from { opacity:.76; transform:translateX(var(--panel-entry)); } }
+  .workspace > .sidebar { --panel-entry:calc(-1 * var(--space-3)); }
+  .side-panel,.canvas-panel { --panel-entry:var(--space-3); }
+  .workspace > .sidebar,.side-panel,.canvas-panel { animation:panel-in var(--motion-panel) var(--easing); }
+}
+
 @keyframes reveal-surface { from { opacity:.62; } }
 @keyframes reveal-dialog { from { opacity:.55; transform:translateY(5px); } }
-@keyframes reveal-sidebar { from { opacity:.75; transform:translateX(-6px); } }
-.messages,.settings > .page-inner,.fleet-nav + .setting-card,.risk-confirm,.quick-content {
+.settings > .page-inner,.fleet-nav + .setting-card,.risk-confirm,.quick-content {
   animation:reveal-surface var(--motion-enter) var(--easing);
 }
 .overlay { animation:reveal-surface var(--motion-tap) var(--easing); }
 .overlay > .modal { animation:reveal-dialog var(--motion-enter) var(--easing); }
-.workspace > .sidebar { animation:reveal-sidebar var(--motion-enter) var(--easing); }
 .fleet-task { transition:border-color var(--motion-enter) var(--easing); }
 .watch-status b { transition:color var(--motion-enter) var(--easing); }
 .watch-status,.fleet-summary { font-variant-numeric:tabular-nums; }

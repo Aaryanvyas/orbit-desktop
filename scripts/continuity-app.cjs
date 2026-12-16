@@ -122,6 +122,8 @@ async function check(win) {
     await click('.diff-button');
     await until("document.querySelector('.diff-panel')?.textContent.includes('First')", 'selected preview');
     assert.equal(await run("document.querySelector('.diff-panel')?.textContent.includes('Last')"), false);
+    assert.equal(await run("getComputedStyle(document.querySelector('.diff-panel')).animationName"),
+      await run("matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches") ? 'panel-in' : 'none');
     await click(choices);
     await until("document.querySelector('.approval-actions .primary')?.disabled", 'empty selection disabled');
     await click(choices);
@@ -163,10 +165,23 @@ async function check(win) {
     return win.close();
   }
   if (stage === 'stall') {
+    // Verify each marked row before paint, even if the window is occluded.
+    const motion = await run(`
+      window.arrivals = [];
+      new MutationObserver(changes => {
+        for (const { target } of changes) {
+          if (!target.hasAttribute('data-arriving')) continue;
+          window.arrivals.push([target.closest('[role=article]')?.className, getComputedStyle(target).animationName]);
+        }
+      }).observe(document.body, { subtree: true, attributeFilter: ['data-arriving'] });
+      matchMedia('(prefers-reduced-motion: no-preference) and (forced-colors: none)').matches
+    `);
     await send('stall');
     await status('Watching');
     await status('Restarted');
     await status('Done');
+    assert.deepEqual(await run('window.arrivals'), motion ? [['user-row', 'message-in'], ['assistant-row', 'message-in']] : [],
+      'Only the send and first reply enter; not a continuation, token or saved row.');
     await send('stop');
     await status('Watching');
     await click('button[aria-label="Stop"]');
