@@ -1,5 +1,15 @@
 # Handoff
 
+## Context and tools
+
+### Sharing files
+
+Add or paste a photo, open its preview to check the normalized dimensions, then confirm the files,
+model and host above the composer. Send shares those files for up to six user turns, not with a
+different endpoint, fallback model or web search. Earlier chats without a matching confirmation
+need fresh attachments. The 12 MB batch limit applies after resizing; newer photos take priority.
+On Windows, check paste, drag and drop, a temporary chat and switching models before Send.
+
 ## Sessions and review
 
 ### Choose changes in a review

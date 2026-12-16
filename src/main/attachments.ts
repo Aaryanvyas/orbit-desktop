@@ -1,4 +1,4 @@
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -175,14 +175,19 @@ export class AttachmentStore {
     return this.#permanent;
   }
 
-  async #read(temporary: boolean, name: string) {
+  async #read(temporary: boolean, name: string, checksum?: string) {
     const directory = await this.#directory(temporary);
     await verifyFolder(directory);
     const target = join(directory, name);
     try {
       const info = await lstat(target);
-      if (!info.isFile() || info.isSymbolicLink()) throw new Error('Orbit could not read the attachment.');
-      return await readFile(target);
+      const limit = name.endsWith('.txt') ? 600_000 : uploadSizeMB.image * megabyte;
+      if (!info.isFile() || info.isSymbolicLink() || info.size > limit) throw new Error('Orbit could not read the attachment.');
+      const data = await readFile(target);
+      if (checksum && createHash('sha256').update(data).digest('hex') !== checksum) {
+        throw new Error('The attachment changed.');
+      }
+      return data;
     } catch (error) {
       throw new Error(fileErrorMessage(error, 'this attachment') ?? 'Orbit could not read the attachment.');
     }
@@ -213,6 +218,7 @@ export class AttachmentStore {
         const result = this.#inspect(bytes);
         if (!result.width || !result.height || Math.max(result.width, result.height) > 2048) throw new Error(unreadableFile(name));
         file.mime = startsWith(bytes, png) ? 'image/png' : 'image/jpeg';
+        file.checksum = createHash('sha256').update(bytes).digest('hex');
         file.width = result.width;
         file.height = result.height;
         await store(extensionFor(file), bytes);
@@ -221,6 +227,7 @@ export class AttachmentStore {
         const result: { text: string; truncated: boolean; pages?: number } = kind === 'pdf'
           ? await extractPdf(bytes) : kind === 'docx' ? docxText(bytes) : limitText(decodeText(bytes), 100_000);
         file.mime = kind === 'pdf' ? 'application/pdf' : kind === 'docx' ? wordMime : 'text/plain';
+        file.checksum = createHash('sha256').update(result.text).digest('hex');
         file.chars = result.text.length;
         file.truncated = result.truncated;
         file.pages = result.pages;
@@ -264,7 +271,7 @@ export class AttachmentStore {
   async text(id: string) {
     const item = this.#items.get(id);
     if (!item || item.file.kind === 'image') throw new Error('Orbit could not read the attachment.');
-    return (await this.#read(item.temporary, id + '.txt')).toString('utf8');
+    return (await this.#read(item.temporary, id + '.txt', item.file.checksum)).toString('utf8');
   }
 
   async image(id: string, thumbnail = false, extension?: string) {
@@ -272,7 +279,7 @@ export class AttachmentStore {
     if (!item || item.file.kind !== 'image') throw new Error('Image not found.');
     const suffix = thumbnail ? 'thumb.jpg' : extensionFor(item.file);
     if (extension && (thumbnail ? 'jpg' : suffix) !== extension) throw new Error('Image not found.');
-    return { file: item.file, data: await this.#read(item.temporary, id + '.' + suffix) };
+    return { file: item.file, data: await this.#read(item.temporary, id + '.' + suffix, thumbnail ? undefined : item.file.checksum) };
   }
 
   async remove(id: string, draftOnly = false) {

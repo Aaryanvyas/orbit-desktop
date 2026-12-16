@@ -11,7 +11,7 @@ import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
 import { UpdateAction } from './update-action';
 import { DraftCache, draftSlot } from './draft-cache';
-import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttachments, useUploads } from './uploads';
+import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttachments, UploadReview, useUploads } from './uploads';
 import { copyWith } from './copy-status';
 import { BranchArrows, CopyMessage, RetryMenu, RewindMenu } from './message-actions';
 import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } from '../rewind';
@@ -56,7 +56,8 @@ import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initProm
 import { phoneDot } from './phone-health';
 import type { PaletteAction } from './palette';
 import { shortcut } from './shortcuts';
-import { fontVariables } from '../preferences';
+import { fontVariables, selectedModel } from '../preferences';
+import { uploadReview } from '../upload-sharing';
 import { keepDialogFocus, moveFocus, nextIndex } from './keyboard';
 import { takeRestoredFocus } from './focus-return';
 import { useVoiceInput, VoiceDraft, VoiceNotice, VoiceToolbar, voiceEnabled } from './voice-input';
@@ -135,6 +136,7 @@ function App() {
   const [dropping, setDropping] = useState(false);
   const [addOpen, setAddOpen] = useState(false);
   const uploadDraft = useUploads();
+  const [uploadConfirmation, confirmUpload] = useState<string>();
   const [feedback, setFeedback] = useState<string>();
   const [riskConfirm, setRiskConfirm] = useState<{ threadId: string; stepId: string }>();
   const [diffOpen, setDiffOpen] = useState(false);
@@ -184,6 +186,10 @@ function App() {
   const recovering = thread?.mode === 'chat' && thread.messages.at(-1)?.status === 'streaming';
   const pending = pendingAction ?? (recovering ? active : undefined);
   const connection = data.connections.find(item => item.id === (thread?.model ? thread.connectionId : data.activeConnection));
+  const destination = connection && thread ? selectedModel(thread, { ...connection, model: thread.model ?? connection.model }) : connection;
+  const reviewFiles = uploadReview(uploadDraft.files, destination);
+  const needsConsent = reviewFiles && (!reviewFiles.confirmation || reviewFiles.confirmation !== uploadConfirmation);
+  useEffect(() => { confirmUpload(undefined); }, [reviewFiles?.confirmation]);
   const managed = data.threads.find(item => item.id === managedId);
   const project = data.projects?.find(item => item.id === (thread ? thread.projectId : openProjectId));
   const activeTree = thread ? treeOf(thread) : undefined;
@@ -500,6 +506,7 @@ function App() {
     let value = text.trim();
     const uploads = queued ? [] : uploadDraft.files;
     if ((!value && !uploads.length) || pending || approval || uploadDraft.reading || keeping || voice.recording) return;
+    if (!queued && needsConsent) { setStatus('Review the attached files before sending.'); return; }
     if (!queued && value.startsWith('!')) {
       if (!thread || thread.mode !== 'act') { setStatus('Open an Act task to request a command.'); return; }
       const result = await window.orbit.command(thread.id, value.slice(1));
@@ -537,7 +544,8 @@ function App() {
     setStreamThinking('');
     if (!queued) { drafts.current.discard(draftSlot(target.id, target.projectId)); setDraft(''); }
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
-    const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id), ...(queued ? { fromQueue: true } : {}) });
+    const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id),
+      ...(uploads.length ? { uploadConfirmation } : {}), ...(queued ? { fromQueue: true } : {}) });
     if (result.ok) { if (queued) queueRetries.current = 0; record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
     else if (queued && queueRetries.current < 3) {
       // The reply before it may still be closing. Put the follow-up back at the front and try again shortly.
@@ -1594,6 +1602,8 @@ function App() {
               }}>{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
               {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={key => void uploadDraft.remove(key)}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
+              {!visiblePending && !uploadDraft.reading && reviewFiles && <UploadReview review={reviewFiles}
+                confirmed={!needsConsent} change={confirmUpload}/>}
               {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} aria-label={'Remove ' + file} title={'Remove ' + file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
               {voice.recording ? <VoiceDraft recording={voice.recording}/> : <textarea ref={compose} value={draft} onChange={event => { setDraft(event.target.value); setCursor(event.target.selectionStart); setMenuClosed(undefined); voice.clearError(); }} onKeyDown={composerKey}
                 onSelect={event => setCursor(event.currentTarget.selectionStart)} aria-autocomplete="list"
@@ -1647,7 +1657,7 @@ function App() {
                   {voiceEnabled(voice.count) && <button type="button" className="icon-plain" aria-label="Voice typing"
                     title="Voice typing (Ctrl+Shift+Space)" disabled={Boolean(pending || approval)}
                     onClick={() => { setAddOpen(false); setPromptMenu(false); void voice.toggle(); }}><Icon name="microphone" size={18}/></button>}
-                  {visiblePending || recovering ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(recovering ? thread!.id : pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
+                  {visiblePending || recovering ? <button type="button" className="send-button" aria-label="Stop" title="Stop" onClick={() => void window.orbit.stop(recovering ? thread!.id : pending!)}><span className="stop-orbit"><Mark size={34} orbiting/></span><Icon name="stop" size={17}/></button> : <button className="send-button" aria-label="Send message" title="Send message" disabled={(!draft.trim() && !uploadDraft.files.length) || needsConsent || uploadDraft.reading || Boolean(pending || keeping) || Boolean(approval) || (mode !== 'chat' && !thread?.workspace)}><Icon name="send"/></button>}
                 </div>
               </div>}
             </form><div className="composer-caption">{data.vimKeys && vim.mode === 'normal' ? 'Normal mode. Press i to type.' : visiblePending ? 'Press Tab to queue a follow-up.' : hosted && connection ? 'Using ' + connection.name + '. Your messages and files go to ' + connection.name + '.' : 'Answers can be wrong. Double-check anything important.'}</div>

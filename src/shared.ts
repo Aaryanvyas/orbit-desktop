@@ -83,6 +83,12 @@ export interface Connection {
   webSearch?: boolean;
 }
 
+// These model choices can search even when no search field appears in the request.
+export function requiresWebSearch(kind: ProviderKind, model: string) {
+  if (kind === 'openrouter' && /:online(?:$|:)/i.test(model)) return true;
+  return (kind === 'openai' || kind === 'openrouter') && /(?:^|\/)gpt-[^/]+-search-(?:api|preview)(?:$|[-:])/i.test(model);
+}
+
 /**
  * Why web search cannot run with this provider and model, or undefined when it can. Orbit never
  * searches itself: the provider runs the search through its own chat endpoint.
@@ -118,6 +124,8 @@ export interface Attachment {
   name: string;
   size: number;
   mime: string;
+  /** Digest of the normalized image or extracted text reviewed for sharing. */
+  checksum?: string;
   width?: number;
   height?: number;
   pages?: number;
@@ -152,6 +160,7 @@ export function uploadTooLarge(name: string, kind: Attachment['kind']) {
 
 export interface SendOptions {
   workspaceFiles?: string[]; uploads?: string[];
+  uploadConfirmation?: string;
   /** The text is the first queued follow-up, which leaves the saved queue as it is sent. */
   fromQueue?: boolean;
 }
@@ -170,6 +179,8 @@ export interface Message {
   role: 'user' | 'assistant' | 'tool';
   text: string;
   attachments?: Attachment[];
+  /** Digest of the chosen file IDs, endpoint and model. Absent on old chats. */
+  uploadReceipt?: string;
   model?: string;
   thinking?: string;
   thinkingMs?: number;
