@@ -19,8 +19,11 @@ describe('chat draft retention', () => {
   });
   it('drops sent or deleted drafts and does not cache an empty draft', () => {
     const store = new DraftCache();
+    expect(store.hasDrafts).toBe(false);
     store.save(draftSlot('a'), 'To send');
+    expect(store.hasDrafts).toBe(true);
     store.discard(draftSlot('a'));
+    expect(store.hasDrafts).toBe(false);
     expect(store.read(draftSlot('a'))).toBe('');
     store.save(draftSlot('a'), '');
     expect(store.read(draftSlot('a'))).toBe('');

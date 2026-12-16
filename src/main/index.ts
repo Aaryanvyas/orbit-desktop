@@ -50,6 +50,7 @@ import { parseHeadlessArgs, runHeadless } from './headless';
 import { settingsKeys } from './saved-keys';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitReviewDiff, branchReviewInstructions, reviewInstructions, reviewPrompt } from './git';
 import { DesktopDiagnostics, type DiagnosticEvent } from './diagnostics';
+import { installedBuild, installedUpdater } from './updates';
 import { cancelOllamaPull, ollamaStatus, pullOllama } from './ollama-setup';
 import { codexLogin, codexStatus, stopCli } from './codex-provider';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
@@ -115,6 +116,7 @@ protocol.registerSchemesAsPrivileged([
 app.enableSandbox();
 
 let window: BrowserWindow | undefined;
+let updates: Awaited<ReturnType<typeof installedUpdater>> | undefined;
 let diagnostics: DesktopDiagnostics | undefined;
 let storage: Storage;
 let fleet: FleetService | undefined;
@@ -1296,6 +1298,22 @@ function handleIpc() {
     if (!fixtureMode) { window.show(); window.focus(); }
     window.webContents.send('orbit:quickChat', thread, true);
   }, 'quick');
+  channel('updateReady', () => Boolean(updates?.ready));
+  channel('restartToUpdate', async hasDrafts => {
+    const owner = window;
+    if (!owner?.isFocused() || !updates?.ready || typeof hasDrafts !== 'boolean') throw new Error('No update is ready.');
+    if (hasDrafts) {
+      const result = await dialog.showMessageBox(owner, {
+        type: 'question', title: 'Restart Orbit', message: 'Unsent drafts and attachments will be lost.',
+        buttons: ['Cancel', 'Restart to update'], defaultId: 0, cancelId: 0,
+      });
+      if (result.response !== 1) return;
+    }
+    await persist();
+    await updates.restart(() => Boolean(!owner.isFocused() || streams.size || commands.size || sending.size
+      || quickActive || retryWaits.size || uploadJobs.size || projectJobs.size || dictationSession !== undefined
+      || fleet?.snapshot().tasks.some(task => task.status === 'running' || task.status === 'queued')));
+  });
   channel('theme', async value => {
     if (typeof value !== 'string' || !Object.hasOwn(themeNames, value)) throw new Error('Unknown theme.');
     state.theme = value as Theme;
@@ -2828,6 +2846,11 @@ async function ready() {
     await window.loadURL(origin + '/');
     if (state.zoom && zoomLevels.includes(state.zoom)) window.webContents.setZoomFactor(state.zoom);
     void recoverChats().catch(() => undefined);
+    if (!isolatedProfile && await installedBuild(app.isPackaged, process.platform, process.execPath, process.env.LOCALAPPDATA)) {
+      updates = await installedUpdater(ready => {
+        if (window && !window.isDestroyed()) window.webContents.send('orbit:updateReady', ready);
+      }).catch(() => undefined);
+    }
   }
 }
 
@@ -2901,6 +2924,7 @@ if (headless) {
     dictation.close();
     stopCli();
     cancelOllamaPull();
+    updates?.dispose();
     mcp?.dispose();
     for (const command of commands.values()) command.abort();
     void bridge?.close().catch(() => undefined);

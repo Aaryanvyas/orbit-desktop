@@ -215,6 +215,8 @@ try {
             throw 'The installed Orbit shortcut did not select the bundled icon.'
         }
     }
+    if (!(Test-Path -LiteralPath (Join-Path $installed 'resources/app-update.yml'))) { throw 'Missing updater configuration.' }
+    Invoke-Package $setup ($fixtureArg + ' --updated /S --force-run')
     Test-App $app ('"--user-data-dir=' + $profile + '"') $installed $true
     Remove-TestInstall $false
     Invoke-Package $setup $fixtureArg

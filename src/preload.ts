@@ -49,6 +49,13 @@ const orbit: Orbit = {
     return () => ipcRenderer.removeListener('orbit:dictation', handler);
   },
   initial: () => ipcRenderer.invoke('orbit:initial'),
+  updateReady: () => ipcRenderer.invoke('orbit:updateReady'),
+  onUpdateReady(listener) {
+    const handler = (_event: unknown, ready: boolean) => listener(ready);
+    ipcRenderer.on('orbit:updateReady', handler);
+    return () => ipcRenderer.removeListener('orbit:updateReady', handler);
+  },
+  restartToUpdate: hasDrafts => ipcRenderer.invoke('orbit:restartToUpdate', hasDrafts),
   dismissWhatsNew: () => ipcRenderer.invoke('orbit:dismissWhatsNew'),
   setTheme: theme => ipcRenderer.invoke('orbit:theme', theme),
   setAccent: accent => ipcRenderer.invoke('orbit:accent', accent),

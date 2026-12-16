@@ -9,6 +9,7 @@ import { EmptyChat, EmptyTask } from './empty-chat';
 import { useChatFollow } from './use-chat-follow';
 import { shouldShowJumpToLatest } from './chat-scroll';
 import { clampSidebarWidth, SIDEBAR_DEFAULT } from './sidebar-width';
+import { UpdateAction } from './update-action';
 import { DraftCache, draftSlot } from './draft-cache';
 import { AttachmentList, DropOverlay, ImageViewer, markDroppedFolders, SentAttachments, useUploads } from './uploads';
 import { copyWith } from './copy-status';
@@ -1367,6 +1368,9 @@ function App() {
               open={modelOpen} toggle={() => { setModelQuery(''); setModelOpen(value => !value); }} choose={(id, name) => void choose(id, name)} query={modelQuery}
               settings={() => { setView('settings'); setModelOpen(false); }}/>}
           </div>
+          <UpdateAction busy={Boolean(pending || approval || voice.recording || uploadDraft.reading)}
+            hasDrafts={() => Boolean(draft || drafts.current.hasDrafts || attachments.length || uploadDraft.files.length)}
+            notify={text => setToast({ text })}/>
           {view === 'thread' && <div className="header-actions">
             <button type="button" className="icon-plain" disabled={Boolean(pending || approval)}
               aria-label="Task controls" title="Models and permissions" onClick={() => void runCommand('controls', '')}><Icon name="gear" size={18}/></button>

@@ -1,6 +1,8 @@
+import { copyReleaseNotices } from './release-notices.mjs';
 import { spawnSync } from 'node:child_process';
+import { installerName, updateConfig, writeUpdateFeed } from './update-feed.mjs';
 import { basename, dirname, join, relative, resolve } from 'node:path';
-import { cp, lstat, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 
 function checked(executable, args, options = {}) {
   const result = spawnSync(executable, args, { windowsHide: true, encoding: 'utf8', ...options });
@@ -23,43 +25,19 @@ await mkdir(cache, { recursive: true });
 const stage = await mkdtemp(join(cache, 'dist-'));
 const unpacked = join(stage, 'app');
 const payload = join(stage, 'payload.zip');
-const outputs = [{ name: 'Orbit-Setup-' + version + '-x64.exe', setup: true },
+const outputs = [{ name: installerName(version), setup: true },
   { name: 'Orbit-Portable-' + version + '-x64.exe', setup: false }];
 const excludeFromPayload = new Set(['.cache', 'default_app.asar']);
 const includeInPayload = source => !excludeFromPayload.has(basename(source).toLowerCase());
-
-async function copyReleaseNotices(app) {
-  if (version === '0.1.0') return;
-  const source = await readFile('THIRD_PARTY_NOTICES.md', 'utf8');
-  await writeFile(join(app, 'THIRD_PARTY_NOTICES.md'), source);
-  const licenseRoot = join(app, 'licenses');
-  const packages = [...source.matchAll(/^\| `((?:@[\w-]+\/)?[\w-]+)@[^`]+\x60 \|/gm)].map(match => match[1]);
-  for (const name of new Set(packages)) {
-    const root = join('node_modules', name);
-    const licenses = (await readdir(root, { withFileTypes: true })).filter(entry =>
-      entry.isFile() && /^licen[cs]e(?:[.-].*)?$/i.test(entry.name));
-    const destination = join(licenseRoot, name);
-    await mkdir(destination, { recursive: true });
-    if (!licenses.length && (name === 'remark-math' || name === 'rehype-katex')) {
-      await cp(join('third-party', 'licenses', 'remark-math.txt'), join(destination, 'LICENSE'));
-    } else if (!licenses.length && name === 'qrcode-generator') {
-      await cp(join('third-party', 'licenses', 'qrcode-generator.txt'), join(destination, 'LICENSE'));
-    } else {
-      if (!licenses.length) throw new Error('No license file was found for ' + name + '.');
-      for (const license of licenses) await cp(join(root, license.name), join(destination, license.name));
-    }
-  }
-  await cp(join('third-party', 'licenses', 'katex-fonts.txt'), join(licenseRoot, 'katex', 'LICENSE-FONTS'));
-  await cp(join('node_modules', 'unpdf', 'dist', 'licenses'), join(licenseRoot, 'unpdf', 'bundled'), { recursive: true });
-}
 
 try {
   await cp(runtime, unpacked, { recursive: true, filter: includeInPayload });
   await rename(join(unpacked, 'electron.exe'), join(unpacked, 'Orbit.exe'));
   const app = join(unpacked, 'resources', 'app');
   await mkdir(app, { recursive: true });
+  await writeFile(join(unpacked, 'resources', 'app-update.yml'), updateConfig);
   await cp('dist', join(app, 'dist'), { recursive: true, filter: includeInPayload });
-  await copyReleaseNotices(app);
+  await copyReleaseNotices(app, version);
   await writeFile(join(app, 'package.json'), JSON.stringify({
     name: 'orbit-desktop', productName: 'Orbit', version, main: 'dist/main/index.cjs',
   }));
@@ -86,6 +64,7 @@ try {
       ...(output.setup ? ['/define:SETUP', '/resource:' + uninstall + ',OrbitUninstaller'] : []), ...sources]);
     checked(executable, ['--verify-package']);
   }
+  await writeUpdateFeed(stage, version);
   const release = resolve(releaseName);
   await mkdir(release, { recursive: true });
   const outputDirectory = await lstat(release);
@@ -93,7 +72,7 @@ try {
       || relative(await realpath('.'), await realpath(release)) !== releaseName) {
     throw new Error('The package output must be a local release directory.');
   }
-  for (const output of outputs) {
+  for (const output of [...outputs, { name: 'latest.yml' }]) {
     await rename(join(stage, output.name), join(release, output.name));
     process.stdout.write(relative(process.cwd(), join(release, output.name)) + '\n');
   }
