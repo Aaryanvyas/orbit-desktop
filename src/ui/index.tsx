@@ -52,7 +52,7 @@ import { RiskList, SummaryNotice, TodoPanel } from './agent-panels';
 import { ComposerMenu, commandOptions, composerMenuId, helpText, optionId, pathOptions } from './composer-menu';
 import { vimKey, vimStart, type VimState } from './vim';
 import { activeBuiltIns, builtInCommands, composerToken, expandCommand, initPrompt, matchCommands, parseSlash, rankPaths, type SlashCommand } from '../composer';
-import { Library, Phone, phoneDot } from './library';
+import { phoneDot } from './phone-health';
 import { Palette, type PaletteAction } from './palette';
 import { shortcut } from './shortcuts';
 import { fontVariables } from '../preferences';
@@ -71,6 +71,9 @@ const QuickPanel = lazy(() => import('./quick-panel'));
 const DriveCompanion = lazy(() => import('./drive-companion'));
 const ComparisonView = lazy(() => import('./comparison-view').then(({ ComparisonView }) => ({ default: ComparisonView })));
 const ChangesPanel = lazy(() => import('./changes-panel').then(({ ChangesPanel }) => ({ default: ChangesPanel })));
+// Keep the first window small; these pages only load when they are opened.
+const Library = lazy(() => import('./library').then(({ Library }) => ({ default: Library })));
+const Phone = lazy(() => import('./library').then(({ Phone }) => ({ default: Phone })));
 const Settings = lazy(() => import('./settings'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
@@ -1403,8 +1406,8 @@ function App() {
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
-          view === 'library' ? <Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : fixture === 'plugins' ? 'plugins' : 'prompts'} reviewPlugin={fixture === 'plugins'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/> :
-          view === 'phone' ? <Phone close={() => setView('thread')} onHealth={setPhoneHealth}/> :
+          view === 'library' ? <Suspense fallback={<p className="startup-state" role="status">Opening library…</p>}><Library data={data} update={setData} openChat={changeThread} initial={fixture === 'personas' ? 'persona' : fixture === 'backups' ? 'backups' : fixture === 'plugins' ? 'plugins' : 'prompts'} reviewPlugin={fixture === 'plugins'} close={() => setView('thread')} usePrompt={value => { setDraft(value); setView('thread'); requestAnimationFrame(() => compose.current?.focus()); }}/></Suspense> :
+          view === 'phone' ? <Suspense fallback={<p className="startup-state" role="status">Opening phone…</p>}><Phone close={() => setView('thread')} onHealth={setPhoneHealth}/></Suspense> :
           view === 'fleet' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading fleet…</div></section>}><Fleet policy={data.externalPolicy} browsePages={Boolean(data.browsePages)} change={(key, permission) => setData(old => ({ ...old,
             externalPolicy: { ...old.externalPolicy, [key]: permission } }))} close={() => setView('thread')}/></Suspense> : <>
           {thread?.temporary && <div className="temporary-banner"><span><Icon name="temporary" size={16}/>Temporary chat. It won't be saved.</span></div>}
