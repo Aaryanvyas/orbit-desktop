@@ -2,6 +2,10 @@
 
 ## Use a session
 
+If you're new to Drive, open **Try Drive without sharing your screen** in Settings. Try a
+Calculator highlight, a Save review or a refused system window. These examples use made-up
+controls; they do not use a model, capture your screen or move the pointer.
+
 1. Put the app you want Drive to use directly behind Orbit. In **Settings > Drive for Windows**, enable
    Drive. "Only these apps" and "Never these apps" decide where it may run; an empty "Only" list means
    any app that is not refused. Terminals, Registry Editor, Task Manager, password managers, remote

@@ -17,6 +17,7 @@ const orbit: Orbit = {
     return () => ipcRenderer.removeListener('orbit:driveView', handler);
   },
   driveApps: apps => ipcRenderer.invoke('orbit:driveApps', apps),
+  driveDemo: example => ipcRenderer.invoke('orbit:driveDemo', example),
   driveTasks: value => ipcRenderer.invoke('orbit:driveTasks', value),
   driveVoice: (action, options) => ipcRenderer.invoke('orbit:driveVoice', action, options),
   driveSpeechLanguages: () => ipcRenderer.invoke('orbit:driveSpeechLanguages'),

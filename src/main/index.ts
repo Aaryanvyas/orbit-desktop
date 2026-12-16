@@ -28,6 +28,7 @@ import { DriveSession } from './drive/session';
 import { isScreenQuestion, questionAllowed, screenMessages } from './drive/question';
 import { DriveCompanion } from './drive/companion';
 import { driveApps } from './drive/apps';
+import { driveDemo } from './drive/demo';
 import { checkGoal } from './drive/planner';
 import { PushToTalk, speechLanguages } from './drive/voice';
 import { randomUUID } from 'node:crypto';
@@ -536,14 +537,18 @@ async function discardTemporary(thread: Thread) {
   finally { if (temporaryClosing === cleanup) temporaryClosing = undefined; }
 }
 
-/** Re-reads the owner's notes for a task so edits made during the task apply on the next reply. */
+function noteFiles(thread: Thread) {
+  return [...mentionedPaths(lastGoal(thread.messages)), ...(thread.steps ?? []).slice(-6)
+    .filter(step => step.status === 'approved').map(step => String(step.params.path ?? '')).filter(Boolean)];
+}
+
+/** Re-read project context on every turn; never reuse notes from a missing or replaced folder. */
 async function taskNotes(thread: Thread) {
   if (thread.mode === 'chat') return '';
-  let scope: Workspace | undefined;
-  try { scope = await taskWorkspace(thread); } catch { return thread.instructions ?? ''; }
-  const files = [...mentionedPaths(lastGoal(thread.messages)),
-    ...(thread.steps ?? []).slice(-6).map(step => String(step.params.path ?? '')).filter(Boolean)];
-  const notes = await projectNotes(app.getPath('userData'), scope, thread.options?.disabled, files);
+  delete thread.instructions;
+  let scope: Workspace;
+  try { scope = await taskWorkspace(thread); } catch { return ''; }
+  const notes = await projectNotes(app.getPath('userData'), scope, thread.options?.disabled, noteFiles(thread));
   thread.instructions = notes || undefined;
   return notes;
 }
@@ -1192,6 +1197,7 @@ function channel(channelName: string, handle: (...args: unknown[]) => unknown, u
 }
 
 function handleIpc() {
+  channel('driveDemo', driveDemo);
   channel('driveEnable', value => {
     if (value !== false && (value !== true || fixtureMode || process.platform !== 'win32' || !window?.isFocused()))
       throw new Error('Drive needs the active Windows Settings page.');
@@ -1777,7 +1783,7 @@ function handleIpc() {
     if (fixtureMode && thread.workspaceId === 'fixture') return { rules: [{ id: 'guide', name: 'ORBIT.md', paths: [] }],
       hooks: [], digest: '', agents: ['Reviewer'] };
     const scope = thread.mode === 'chat' || !thread.workspace ? undefined : await taskWorkspace(thread);
-    const rules = scope ? await discoverRules(app.getPath('userData'), scope) : [];
+    const rules = scope ? await discoverRules(app.getPath('userData'), scope, noteFiles(thread)) : [];
     const { hooks, digest } = scope ? await hookFile(scope) : { hooks: [], digest: '' };
     return { rules: rules.map(({ id, name, paths }) => ({ id, name, paths })), digest,
       hooks: hooks.map(({ event, command, args, timeout }) => ({ event, command: JSON.stringify([command, ...args]), timeout })),

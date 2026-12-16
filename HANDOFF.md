@@ -19,6 +19,14 @@ them out of both previews. The approval button shows the selected count. A new o
 file is one decision. Very large or slow diffs stay whole. Ordinary review, workspace checks
 and checkpoints still run. Only the selected edits enter the undo history.
 
+### Project notes
+
+Folder tasks read notes from the project root down to the selected folder, then along
+the paths you mention and the last few approved file steps. A standalone folder does not
+inherit unrelated parent notes. A nested note's path patterns start in its own folder.
+Use **Task controls** to switch off individual notes. They supply context, not permission
+to act. Changing or removing a note takes effect on the next turn.
+
 ### File checkpoints
 
 Each approved edit saves a versioned receipt before changing files. Undo prepares a review,
@@ -100,6 +108,9 @@ again on receipt and before input. Policy changes stop active work. Private edit
 cannot become generic typing targets. Disabling task access cancels a pending task review.
 
 ### Live checks for a Windows PC session
+
+**Try Drive without sharing your screen** in Settings uses three demo fixtures and the action
+gate without a model, screen capture, audio or input. It also works without a saved connection.
 
 CI uses mock screen, UI Automation, input and provider fixtures. **Physical Windows checks are
 still required**; see [the full procedure](docs/DRIVE.md#live-checks-for-a-windows-pc-session).

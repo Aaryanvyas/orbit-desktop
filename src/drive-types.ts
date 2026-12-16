@@ -6,6 +6,8 @@ export interface DriveRequest {
 }
 
 export type DriveVoiceOptions = { source: 'pc'; language: string } | { source: 'service'; model: string };
+export type DriveDemoChoice = 'navigation' | 'change' | 'refused';
+export type DriveDemo = { example: DriveDemoChoice; window: string; request: string; proposed?: string; asks: boolean };
 
 /** Apps Drive may use. An empty `only` list means any app that is not in `never` or always refused. */
 export interface DriveApps {
