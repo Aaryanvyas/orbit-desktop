@@ -185,7 +185,7 @@ internal static partial class Drive {
         else Inject(t, false, new Input { mouseFlags = 2, mouseTag = Tag }, new Input { mouseFlags = 4, mouseTag = Tag });
     }
     static void Execute(string line) {
-        Require(snapshot != null && !paused && line.Length <= 128);
+        Require(!preview && !guideOnly && snapshot != null && !paused && line.Length <= 128);
         var m = Regex.Match(line, @"^(ask|auto) (click|type|press|scroll|wait) ([1-9]\d{0,3})(?: (.+))?\z");
         Require(m.Success);
         bool ask = m.Groups[1].Value == "ask";

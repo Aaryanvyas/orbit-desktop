@@ -25,6 +25,10 @@ Calculator, Notepad and Paint. The next three made it part of Orbit:
 Dry-run stays the default. Each start lasts up to two minutes or 12 steps. Any real mouse or key input
 pauses Drive, Esc twice stops it and F8 allows one asked step.
 
+**Guide:** In Settings, choose Guide and name one control. The read-only helper marks it with
+a click-through outline and caption for up to eight seconds. Moving the pointer dismisses it.
+No control is clicked, and tasks cannot request this mode.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.

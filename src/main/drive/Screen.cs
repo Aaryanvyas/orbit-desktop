@@ -34,6 +34,37 @@ internal sealed class Indicator : Form {
     }
 }
 
+// A hollow, mouse-transparent frame. The caption is fixed local copy, not UI or model text.
+internal sealed class GuideFrame : Form {
+    readonly Rectangle target, caption;
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override CreateParams CreateParams {
+        get { var p = base.CreateParams; p.ExStyle |= 0x08080020; return p; }
+    }
+    internal GuideFrame(Rectangle box, Rectangle tip) {
+        AutoScaleMode = AutoScaleMode.None;
+        StartPosition = FormStartPosition.Manual;
+        TopMost = true;
+        ShowInTaskbar = false;
+        FormBorderStyle = FormBorderStyle.None;
+        BackColor = TransparencyKey = Color.Magenta;
+        Bounds = Rectangle.Union(box, tip);
+        box.Offset(-Left, -Top);
+        tip.Offset(-Left, -Top);
+        target = box;
+        caption = tip;
+    }
+    protected override void OnPaint(PaintEventArgs e) {
+        base.OnPaint(e);
+        using (var pen = new Pen(Color.FromArgb(255, 191, 64), 3)) {
+            e.Graphics.DrawRectangle(pen, target.X + 1, target.Y + 1, target.Width - 3, target.Height - 3);
+            e.Graphics.FillRectangle(pen.Brush, caption);
+            TextRenderer.DrawText(e.Graphics, "Click here", SystemFonts.MessageBoxFont, caption, Color.Black,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.NoPrefix);
+        }
+    }
+}
+
 internal static partial class Drive {
     [DllImport("user32")] static extern IntPtr OpenInputDesktop(uint flags, bool inherit, uint access);
     [DllImport("user32")] static extern bool CloseDesktop(IntPtr desktop);
@@ -59,7 +90,8 @@ internal static partial class Drive {
     static int pid, framePid;
     static string app, exe;
     static string requestedApp;
-    static bool preview;
+    static bool preview, guideOnly;
+    static GuideFrame guideFrame;
 
     static void Require(bool ok) {
         if (!ok) throw new InvalidOperationException();
@@ -278,11 +310,41 @@ internal static partial class Drive {
     static void Emit(object message) {
         lock (Json) { Console.WriteLine(Json.Serialize(message)); Console.Out.Flush(); }
     }
+    internal static Rectangle[] GuideBounds(Target t, Rectangle monitor) {
+        Require(monitor.Contains(t.Center) && monitor.Width >= 140 && monitor.Height >= 80);
+        var box = Rectangle.Intersect(monitor,
+            Rectangle.Inflate(new Rectangle(t.x, t.y, t.width, t.height), 5, 5));
+        Require(box.Width >= 6 && box.Height >= 6);
+        int left = Math.Max(monitor.Left, Math.Min(t.Center.X - 65, monitor.Right - 130));
+        int top = box.Top - 38 >= monitor.Top ? box.Top - 38 : Math.Min(box.Bottom + 4, monitor.Bottom - 34);
+        return new [] { box, new Rectangle(left, top, 130, 34) };
+    }
+    static void PointOut(string line) {
+        Require(guideOnly && preview && snapshot != null && guideFrame == null);
+        var match = Regex.Match(line, @"^point ([1-9]\d{0,2})\z");
+        Require(match.Success);
+        int index = Int32.Parse(match.Groups[1].Value) - 1;
+        var items = Inspect();
+        Require(index < items.Count && Fingerprint(items) == snapshot);
+        var t = items[index];
+        Hit(t, false);
+        var bounds = GuideBounds(t, Screen.FromPoint(t.Center).Bounds);
+        CheckWindow();
+        indicator.Invoke((Action)delegate {
+            Require(!paused && GetForegroundWindow() == window);
+            guideFrame = new GuideFrame(bounds[0], bounds[1]);
+            guideFrame.Show();
+            guideFrame.Refresh();
+        });
+        snapshot = null;
+        Emit(new { pointed = true });
+    }
     static void Work() {
         try {
             for (string line; (line = Console.ReadLine()) != null;) {
                 Require(!paused);
                 if (line == "read" || line == "read-image") ReadScreen(line == "read-image");
+                else if (guideOnly) PointOut(line);
                 else { Require(!preview); Execute(line); }
             }
         } catch {
@@ -296,15 +358,16 @@ internal static partial class Drive {
         try {
             if (args.Length == 1 && args[0] == "--talk") { Talk(); return; }
             Require(args.Length == 3 && args[0] == "--session" && Console.IsInputRedirected
-                && (args[2] == "preview" || args[2] == "input"));
+                && (args[2] == "preview" || args[2] == "guide" || args[2] == "input"));
             requestedApp = args[1];
-            preview = args[2] == "preview";
+            guideOnly = args[2] == "guide";
+            preview = args[2] != "input";
             Require(!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
             Desktop();
             Require(SetProcessDpiAwarenessContext(new IntPtr(-4)));
             indicator = new Indicator();
             indicator.Status.Text = "Orbit Drive   /   Screen on   /   " + (requestedApp == "any" ? "App behind Orbit" : requestedApp)
-                + (preview ? "   /   Dry-run" : "") + "\nMove to pause   /   Esc twice to stop";
+                + (guideOnly ? "   /   Guide" : preview ? "   /   Dry-run" : "") + "\nMove to pause   /   Esc twice to stop";
             var watch = new System.Windows.Forms.Timer { Interval = 150 };
             watch.Tick += delegate {
                 if (paused) return;
