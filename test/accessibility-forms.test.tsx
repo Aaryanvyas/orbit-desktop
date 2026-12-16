@@ -104,8 +104,10 @@ describe('form validation', () => {
     expect(onboarding).toContain("{ 'aria-invalid': true as const, 'aria-describedby': 'onboard-error' }");
     expect(onboarding).toContain('<p id="onboard-error"');
     expect(onboarding).toContain('noValidate');
-    expect(onboarding).toMatch(/const problem = setupProblem\([^)]*\);[\s\S]*?field\?\.focus\(\);/);
-    expect(onboarding).toContain('<button className="primary" data-next disabled={Boolean(busy)}>Continue</button>');
+    expect(onboarding).toContain('problemAt(problem.message, problem.field)');
+    expect(onboarding).toContain('requestAnimationFrame(() => input?.focus())');
+    expect(onboarding).toContain('type="submit" data-test disabled={unavailable}');
+    expect(onboarding).toContain('type="button" className="primary" data-start disabled={unavailable}');
   });
 
   it('keeps project Save available and sends a blank name back to its field', () => {

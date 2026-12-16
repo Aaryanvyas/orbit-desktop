@@ -63,7 +63,43 @@ async function check(win) {
     await until(`[...document.querySelectorAll('.answer')].at(-1)?.textContent.includes('A clear')`, 'first delta');
   };
   const saved = async () => JSON.parse(await readFile(join(profile, 'orbit-v1.json'), 'utf8'));
+  if (stage === 'setup-connect' || stage === 'setup-skip') {
+    await until("document.querySelectorAll('.provider-choice').length === 3", 'three routes');
+    if (stage === 'setup-skip') {
+      await click('.setup-later');
+    } else {
+      await click('[data-route="key"]');
+      await until("!!document.querySelector('select[data-provider]')", 'provider');
+      await run("(() => { const select = document.querySelector('select[data-provider]'); select.value = 'custom'; select.dispatchEvent(new Event('change', { bubbles: true })); })()");
+      await until("!!document.querySelector('input[type=url]')?.value.includes('127.0.0.1')", 'isolated endpoint');
+      await click('[data-test]');
+      await until("!!document.querySelector('#onboard-error')", 'failed setup test');
+      assert.equal(await run("document.querySelector('[data-start]') === null"), true);
+      assert.equal((await saved()).firstRun, true);
+      await click('[data-test]:enabled');
+      await until("document.querySelector('.onboard-reply')?.textContent.includes('Hello there.')", 'successful retry');
+      await click('[data-start]:enabled');
+    }
+    await until("!!document.getElementById('message-box')", 'opening chat');
+    const data = await saved();
+    assert.equal(data.firstRun, false);
+    assert.equal(data.threads.length, stage === 'setup-skip' ? 0 : 1);
+    if (stage === 'setup-connect') {
+      assert.equal(data.threads[0].mode, 'chat');
+      assert.equal(data.threads[0].messages.length, 0);
+      assert.equal(data.activeConnection, 'local');
+      await until("document.getElementById('message-box').value.startsWith('Help me plan a small project.')", 'editable example');
+      assert.equal(await run("!!document.querySelector('button[aria-label=\"Send message\"]:enabled')"), true);
+    }
+    return win.close();
+  }
   await until(`!!document.querySelector('textarea[aria-label="Message Orbit"]')`, 'composer');
+  if (stage === 'setup-reopen') {
+    assert.equal((await saved()).firstRun, false);
+    assert.equal(await run("document.querySelector('.onboarding') === null"), true);
+    assert.equal(await run("document.getElementById('message-box').value"), '');
+    return win.close();
+  }
   if (stage === 'stall') {
     await send('stall');
     await status('Watching');

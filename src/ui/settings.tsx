@@ -171,7 +171,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
               {Object.entries(presets).map(([kind, spec]) => <option key={kind} value={kind}>{spec.label}</option>)}
             </select></label>
             <label>Connection name<input value={edit.name} maxLength={80} onChange={event => setEdit({ ...edit, name: event.target.value })}/></label>
-            {edit.kind === 'codex' ? <CodexSignIn onReady={setSignedIn}/> : <label className="wide">Base URL<input value={edit.url} aria-describedby={failed ? 'connection-notice' : undefined} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>}
+            {edit.kind === 'codex' ? <CodexSignIn disabled={busy} onReady={setSignedIn}/> : <label className="wide">Base URL<input value={edit.url} aria-describedby={failed ? 'connection-notice' : undefined} readOnly={edit.kind !== 'custom'} placeholder="http://localhost:8000/v1" onChange={event => setEdit({ ...edit, url: event.target.value })}/></label>}
             {edit.kind === 'ollama' ? <>
               <OllamaSetup disabled={busy} onModels={(list, preferred) => {
                 setModels(list); setNotice('');
