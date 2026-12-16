@@ -104,9 +104,11 @@ describe('EmptyChat', () => {
     expect(count(renderToStaticMarkup(<EmptyChat persona={persona} setPrompt={noop}/>), 'class="starter"')).toBe(4);
   });
 
-  it('titles a project chat with the project and hides the starters', () => {
+  it('keeps the greeting in a project, includes its name and hides starters', () => {
     const html = renderToStaticMarkup(<EmptyChat projectName="Thesis" setPrompt={noop}/>);
-    expect(html).toContain('<h1>Thesis</h1>');
+    expect(html).toMatch(/<h1>(?:Good morning|Good afternoon|Good evening|Still up\?)<\/h1>/);
+    expect(html).toContain('class="horizon"');
+    expect(html).toContain('<strong>Thesis</strong>');
     expect(html).toContain('Chats here use this project&#x27;s instructions and files.');
     expect(html).not.toContain('class="starters"');
   });

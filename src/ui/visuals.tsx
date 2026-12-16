@@ -40,10 +40,14 @@ export function Icon({ name, size = 19 }: { name: IconName; size?: number }) {
 }
 export function Mark({ size = 22, orbiting = false }: { size?: number; orbiting?: boolean }) {
   return <span className="mark"><svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="none">
-    <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.75"/>
-    <g className={orbiting ? 'orbit-dot' : undefined}>
-      <circle cx="16.125" cy="4.855" r="2.4" fill="currentColor"/>
-    </g>
+    {orbiting ? <>
+      <circle cx="12" cy="12" r="8.25" stroke="currentColor" strokeWidth="1.75"/>
+      <g className="orbit-dot"><circle cx="16.125" cy="4.855" r="2.4" fill="currentColor"/></g>
+    </> : <>
+      <path d="M11.5 3.6a8.4 8.4 0 1 0 8.9 8.9" stroke="var(--text)" strokeWidth="4.6" strokeLinecap="round"/>
+      <path d="M3 16.5 1.6 22.4 8 21Z" fill="var(--text)"/>
+      <circle cx="18.2" cy="5.8" r="3.25" fill="currentColor"/>
+    </>}
   </svg></span>;
 }
 

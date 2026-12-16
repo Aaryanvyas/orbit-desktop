@@ -71,8 +71,8 @@ export interface FontPrefs { ui?: string; code?: string; codeSize?: number }
 export const interfaceFonts = ['Segoe UI', 'Segoe UI Variable', 'Calibri', 'Georgia', 'Verdana', 'Tahoma'] as const;
 export const codeFonts = ['Cascadia Code', 'Cascadia Mono', 'Consolas', 'Courier New', 'Lucida Console'] as const;
 export const codeSizes = [12, 13, 14, 15, 16] as const;
-export const defaultUiStack = '"Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
-export const defaultDisplayStack = '"Segoe UI Variable Display", "Segoe UI", sans-serif';
+export const defaultUiStack = '"Geist", "Segoe UI Variable Text", "Segoe UI", system-ui, sans-serif';
+export const defaultDisplayStack = '"Instrument Serif", "Sitka Display", Georgia, serif';
 export const defaultCodeStack = '"Cascadia Code", "Cascadia Mono", Consolas, monospace';
 export const fontNameLimit = 64;
 
