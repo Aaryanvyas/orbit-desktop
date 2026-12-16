@@ -147,12 +147,21 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   /** A calm confirmation, kept apart from errors so success never reads as a problem. */
   const [confirmation, setConfirmation] = useState('');
   const [announcement, setAnnouncement] = useState('');
+  const [serverError, setServerError] = useState('');
+  const refreshing = useRef(false);
+  const serverRequest = useRef(0);
   const seen = useRef<{ status: Map<string, string>; prompts: Map<string, string> }>();
 
   async function refreshMcp() {
-    const result = await window.orbit.mcpStatus();
-    if (result.ok) setMcp(result.value);
-    else setNotice(result.error);
+    const request = ++serverRequest.current;
+    try {
+      const result = await window.orbit.mcpStatus();
+      if (request !== serverRequest.current) return;
+      if (result.ok) { setMcp(result.value); setServerError(''); }
+      else setServerError(result.error);
+    } catch {
+      if (request === serverRequest.current) setServerError('Orbit could not load your servers.');
+    }
   }
 
   function apply<T>(result: Result<T>, done?: (value: T) => void) {
@@ -161,13 +170,21 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     else setNotice(result.error);
   }
   async function refresh() {
-    const result = await window.orbit.fleetSnapshot();
-    if (result.ok) { setSnapshot(result.value); setLoadError(''); }
-    else setLoadError(result.error);
+    // A slow refresh must not overwrite a newer reply or queue up reads on every tick.
+    if (refreshing.current) return;
+    refreshing.current = true;
+    try {
+      const result = await window.orbit.fleetSnapshot();
+      if (result.ok) { setSnapshot(result.value); setLoadError(''); }
+      else setLoadError(result.error);
+    } catch {
+      setLoadError('Orbit could not refresh Fleet. It will try again.');
+    } finally { refreshing.current = false; }
   }
   async function run<T>(work: () => Promise<Result<T>>, done?: (value: T) => void) {
     setBusy(true);
     try { apply(await work(), done); await refresh(); }
+    catch { setNotice('Orbit could not confirm the change. Check Fleet before trying again.'); }
     finally { setBusy(false); }
   }
 
@@ -199,31 +216,44 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const tasks = snapshot?.tasks ?? [];
   const schedules = snapshot?.schedules ?? [];
   const totals = snapshot?.totals;
+  const missing = loadError ? 'Unknown' : '…';
   const providerChoices = [...new Set(keys.map(key => key.provider))];
 
   return <section className="settings scroll fleet"><div className="page-inner">
     <div className="page-heading">
-      <div><h1>Task fleet</h1><p>Track progress, review requests and manage connections.</p></div>
+      <div><h1>Task fleet</h1><p>See what’s running and what needs your attention.</p></div>
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
     <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
     {notice && <ErrorNote error={notice}/>}
     {confirmation && !notice && <p className="fleet-confirmation" role="status">{confirmation}</p>}
-    {loadError && <ErrorNote error={loadError}/>}
-
-    <div className="fleet-summary" role="group" aria-label="Fleet totals">
-      <Stat label="Running" value={totals ? `${totals.running} of ${snapshot?.concurrency ?? 0}` : '…'}/>
-      <Stat label="Queued" value={String(totals?.queued ?? 0)}/>
-      <Stat label="Keys ready" value={totals ? `${totals.ready} of ${totals.keys}` : '…'}/>
-      <Stat label="Requests" value={compact.format(totals?.requests ?? 0)}/>
-      <Stat label="Tokens" value={compact.format(totals?.tokens ?? 0)}/>
-      <Stat label="Rate limits" value={compact.format(totals?.rateLimits ?? 0)}/>
-    </div>
+    {loadError && <div className="fleet-recover">
+      <ErrorNote error={loadError}/>
+      {snapshot && <span>Showing the last update.</span>}
+      <button className="secondary" onClick={() => void refresh()}>Try again</button>
+    </div>}
 
     <nav className="fleet-nav" aria-label="Fleet sections" onKeyDown={event => moveFocus(event, 'horizontal')}>
       {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
+    {section === 'tasks' && <div className="fleet-summary" role="group" aria-label="Fleet totals" aria-busy={!snapshot && !loadError}>
+      <div className="fleet-capacity">
+        {snapshot && <CapacityTrack running={snapshot.totals.running} limit={snapshot.concurrency}/>}
+        <Stat label="Running" value={snapshot ? String(snapshot.totals.running) + ' of ' + snapshot.concurrency : missing}/>
+      </div>
+      <Stat label="Queued" value={totals ? String(totals.queued) : missing}/>
+      <Stat label="Keys ready" value={totals ? String(totals.ready) + ' of ' + totals.keys : missing}/>
+      <details className="fleet-usage">
+        <summary>Usage and rate limits</summary>
+        <div>
+          <Stat label="Requests" value={totals ? compact.format(totals.requests) : missing}/>
+          <Stat label="Tokens" value={totals ? compact.format(totals.tokens) : missing}/>
+          <Stat label="Rate limits" value={totals ? compact.format(totals.rateLimits) : missing}/>
+        </div>
+      </details>
+    </div>}
+
     {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keys</h2>
         <p>Windows encrypts up to {fleetLimits.maxKeys} keys. Orbit switches keys when a provider asks it to wait.</p></div></div>
@@ -256,7 +286,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         </div>
       </div>
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading keys...</p>}
-      {snapshot && keys.length === 0 && <p className="fleet-note">{snapshot.savedKeys?.length ? 'No keys yet. Use a key saved in Settings, or paste keys above and choose Add keys.' : 'No keys yet. Paste one or more keys above, then choose Add keys.'}</p>}
+      {snapshot && !loadError && keys.length === 0 && <p className="fleet-note">{snapshot.savedKeys?.length ? 'No keys yet. Use a key saved in Settings, or paste keys above and choose Add keys.' : 'No keys yet. Paste one or more keys above, then choose Add keys.'}</p>}
       {keys.length > 0 && <ul className="fleet-keys" aria-label="Saved keys">
         {keys.map(key => <li key={key.id}>
           <span className="fleet-key-name"><strong>{key.label}</strong><small>{presets[key.provider].label} · {key.mask}{key.connectionId ? ' · from Settings' : ''}</small></span>
@@ -269,11 +299,14 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           </span>
         </li>)}
       </ul>}
-      <label className="fleet-concurrency">Tasks at once
-        <input type="range" min={fleetLimits.minConcurrency} max={fleetLimits.maxConcurrency} value={snapshot?.concurrency ?? fleetLimits.defaultConcurrency}
-          onChange={event => void run(() => window.orbit.fleetConcurrency(Number(event.target.value)))}/>
-        <strong>{snapshot?.concurrency ?? fleetLimits.defaultConcurrency}</strong>
-      </label>
+      <details className="fleet-options">
+        <summary>Concurrency <span>{snapshot ? String(snapshot.concurrency) + ' tasks at once' : missing}</span></summary>
+        <label className="fleet-concurrency">Tasks at once
+          <input type="range" min={fleetLimits.minConcurrency} max={fleetLimits.maxConcurrency} value={snapshot?.concurrency ?? fleetLimits.defaultConcurrency}
+            onChange={event => void run(() => window.orbit.fleetConcurrency(Number(event.target.value)))}/>
+          <strong>{snapshot?.concurrency ?? fleetLimits.defaultConcurrency}</strong>
+        </label>
+      </details>
     </section>}
 
     {section === 'create' && <section className="setting-card">
@@ -281,11 +314,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         <p>{taskProvider === 'codex' ? 'Sign in to ChatGPT in Settings. Use default or enter a model ID.'
           : isLocalProvider(taskProvider) ? `Start ${presets[taskProvider].label} on this computer. No API key is needed.` : 'Choose a model and describe the result you want.'} Add a folder to work with files.</p></div></div>
       <div className="fleet-form">
-        <label>Title (optional)
-          <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
-        </label>
-        <label>Model
-          <input value={model} aria-required="true" placeholder="Model name, as your provider lists it" onChange={event => setModel(event.target.value)}/>
+        <label className="fleet-wide">Goal
+          <textarea className="fleet-goal" rows={3} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
         </label>
         <label>Provider
           <select value={taskProvider} onChange={event => {
@@ -303,14 +333,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             </optgroup>
           </select>
         </label>
-        <label>Turn limit
-          <input type="number" min={1} max={fleetLimits.maxTurns} value={maxTurns} onChange={event => setMaxTurns(Number(event.target.value))}/>
-        </label>
-        <label>Time budget in hours (optional)
-          <input type="number" min={fleetLimits.minBudgetHours} max={fleetLimits.maxBudgetHours} step={0.1} value={budgetHours}
-            placeholder="No limit" aria-invalid={budgetError ? true : undefined} aria-describedby={budgetError ? 'fleet-budget-error' : undefined}
-            onChange={event => setBudgetHours(event.target.value)}/>
-          {budgetError && <ErrorNote id="fleet-budget-error" error={budgetError}/>}
+        <label>Model
+          <input value={model} aria-required="true" placeholder="Model name, as your provider lists it" onChange={event => setModel(event.target.value)}/>
         </label>
         <div className="fleet-wide fleet-folder">
           <span className="fleet-folder-label">Folder <span className="hint">optional. Without one, the task only writes text.</span></span>
@@ -343,29 +367,46 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           <label className="fleet-choice"><input type="radio" name="browse" checked={browse === 'allow'} onChange={() => setBrowse('allow')}/>
             <span><strong>Open pages without asking</strong> <small>Fleet can read many pages. Confirm each click, entry or menu choice.</small></span></label>
         </fieldset>}
-        <div className="fleet-wide fleet-repeat">
-          <label>Repeat
-            <select value={repeat} onChange={event => setRepeat(event.target.value as ScheduleRepeat | 'once')}>
-              <option value="once">Run once, now</option>
-              <option value="hourly">Every hour</option>
-              <option value="daily">Every day</option>
-              <option value="weekdays">Every weekday</option>
-              <option value="weekly">Every week</option>
-            </select>
-          </label>
-          {repeat === 'weekly' && <label>Day
-            <select value={day} onChange={event => setDay(Number(event.target.value))}>
-              {dayNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
-            </select>
-          </label>}
-          {repeat !== 'once' && <label>{repeat === 'hourly' ? 'Minute past the hour' : 'Time'}
-            <input type="time" value={time} required onChange={event => setTime(event.target.value)}/>
-          </label>}
-          {repeat !== 'once' && <p className="hint fleet-wide">Schedules run while Orbit is open. A run missed while it was closed starts when Orbit opens, if it was due in the last 24 hours. A run is skipped while the previous one is unfinished.</p>}
-        </div>
-        <label className="fleet-wide">Goal
-          <textarea className="fleet-goal" rows={5} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder="Review the billing service and summarize any retry issues." onChange={event => setGoal(event.target.value)}/>
-        </label>
+        <details className="fleet-wide fleet-options">
+          <summary>Title, limits and schedule
+            <span>{budgetError ? 'Check the time budget' : [title.trim(), maxTurns + ' turns',
+              budgetHours && budgetHours + ' h', repeat === 'once' ? 'Run once' : describeRepeat({ repeat, time, day })].filter(Boolean).join(' · ')}</span>
+          </summary>
+          <div className="fleet-form">
+            <label className="fleet-wide">Title (optional)
+              <input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
+            </label>
+            <label>Turn limit
+              <input type="number" min={1} max={fleetLimits.maxTurns} value={maxTurns} onChange={event => setMaxTurns(Number(event.target.value))}/>
+            </label>
+            <label>Time budget in hours (optional)
+              <input type="number" min={fleetLimits.minBudgetHours} max={fleetLimits.maxBudgetHours} step={0.1} value={budgetHours}
+                placeholder="No limit" aria-invalid={budgetError ? true : undefined} aria-describedby={budgetError ? 'fleet-budget-error' : undefined}
+                onChange={event => setBudgetHours(event.target.value)}/>
+              {budgetError && <ErrorNote id="fleet-budget-error" error={budgetError}/>}
+            </label>
+            <div className="fleet-wide fleet-repeat">
+              <label>Repeat
+                <select value={repeat} onChange={event => setRepeat(event.target.value as ScheduleRepeat | 'once')}>
+                  <option value="once">Run once, now</option>
+                  <option value="hourly">Every hour</option>
+                  <option value="daily">Every day</option>
+                  <option value="weekdays">Every weekday</option>
+                  <option value="weekly">Every week</option>
+                </select>
+              </label>
+              {repeat === 'weekly' && <label>Day
+                <select value={day} onChange={event => setDay(Number(event.target.value))}>
+                  {dayNames.map((name, index) => <option key={name} value={index}>{name}</option>)}
+                </select>
+              </label>}
+              {repeat !== 'once' && <label>{repeat === 'hourly' ? 'Minute past the hour' : 'Time'}
+                <input type="time" value={time} required onChange={event => setTime(event.target.value)}/>
+              </label>}
+              {repeat !== 'once' && <p className="hint fleet-wide">Schedules run while Orbit is open. A run missed while it was closed starts when Orbit opens, if it was due in the last 24 hours. A run is skipped while the previous one is unfinished.</p>}
+            </div>
+          </div>
+        </details>
         <div className="fleet-actions">
           <button className="primary" disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
             const input = {
@@ -385,9 +426,14 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     {section === 'mcp' && <section className="setting-card fleet-mcp">
       <div className="section-label"><span className="section-icon"><Icon name="gear"/></span><div><h2>MCP servers</h2>
         <p>Check starts a local server's program, or opens a new session with an HTTP server. Only check servers you trust. Choose which tools can run in Act.</p></div></div>
-      {!mcp && !notice && <p className="fleet-note" role="status">Loading MCP servers...</p>}
+      {!mcp && !serverError && <p className="fleet-note" role="status">Loading MCP servers...</p>}
+      {serverError && <div className="fleet-recover">
+        <ErrorNote error={serverError}/>
+        {mcp && <span>Showing the last update.</span>}
+        <button className="secondary" onClick={() => void refreshMcp()}>Try again</button>
+      </div>}
       {mcp?.problems.map(problem => <ErrorNote key={problem} error={problem}/>)}
-      {mcp && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet. A local server needs a command; an HTTP server needs "type": "http" and an https URL, with optional headers.</p>}
+      {mcp && !serverError && mcp.servers.length === 0 && mcp.problems.length === 0 && <p className="fleet-note">Add a server to mcp.json in the Orbit data folder, then reopen Fleet. A local server needs a command; an HTTP server needs "type": "http" and an https URL, with optional headers.</p>}
       {mcp && mcp.servers.length > 0 && <ul className="fleet-keys">
         {mcp.servers.map(server => <li key={server.name}>
           <span className="fleet-key-name"><strong>{server.name}</strong><small>{server.transport === 'http' ? 'HTTP · ' : 'Local · '}{server.command}</small></span>
@@ -397,6 +443,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
               setChecking(server.name);
               void window.orbit.mcpCheck(server.name, server.revision)
                 .then(result => { if (!result.ok) setNotice(result.error); })
+                .catch(() => setNotice('Orbit lost contact with the server. Check its status and try again.'))
                 .finally(() => { setChecking(undefined); void refreshMcp(); });
             }}>{checking === server.name ? 'Checking' : 'Check'}</button>
             {signingIn === server.name
@@ -406,11 +453,13 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
                   setSigningIn(server.name);
                   void window.orbit.mcpSignIn(server.name, server.revision)
                     .then(result => { if (!result.ok) setNotice(result.error); })
+                    .catch(() => setNotice('Orbit lost contact with the server. Check its status and try again.'))
                     .finally(() => { setSigningIn(undefined); void refreshMcp(); });
                 }}>Sign in</button>
                 : server.signIn === 'signed-in' && <button className="secondary" aria-label={'Sign out of ' + server.name} disabled={busy || checking !== undefined || signingIn !== undefined} onClick={() => {
                   void window.orbit.mcpSignOut(server.name)
                     .then(result => { if (!result.ok) setNotice(result.error); })
+                    .catch(() => setNotice('Orbit lost contact with the server. Check its status and try again.'))
                     .finally(() => { void refreshMcp(); });
                 }}>Sign out</button>}
           </span>
@@ -436,7 +485,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     {section === 'schedules' && <section className="fleet-tasks fleet-schedules" aria-label="Schedules">
       <div className="section-label"><div><h2>Schedules</h2><p>Each run starts an ordinary fleet task with the same goal, model and folder. Schedules run while Orbit is open.</p></div></div>
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading schedules...</p>}
-      {snapshot && !schedules.length && <p className="fleet-note">No schedules yet. Choose New task, pick how often it repeats, then choose Save schedule.</p>}
+      {snapshot && !loadError && !schedules.length && <p className="fleet-note">No schedules yet. Choose New task, pick how often it repeats, then choose Save schedule.</p>}
       {schedules.map(schedule => {
         const last = schedule.runs.at(-1);
         return <article key={schedule.id} className={'fleet-task ' + (schedule.enabled ? 'idle' : 'done')}>
@@ -461,7 +510,14 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     </section>}
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
-      <div className="section-label"><div><h2>Tasks</h2><p>{tasks.length ? 'Newest first. Open a task to see its turns.' : 'Choose New task to use a local server or a provider with a key.'}</p></div></div>
+      {tasks.length > 0 && <div className="fleet-list-label">
+        <h2>Tasks</h2><p>Newest first. Open a task to see its turns.</p>
+      </div>}
+      {snapshot && !tasks.length && !loadError && <div className="fleet-empty">
+        <Icon name="fleet" size={26}/>
+        <h2>No tasks yet</h2>
+        <p>Choose New task to use a local server or a provider with a key.</p>
+      </div>}
       {snapshot && keys.length === 0 && snapshot.savedKeys?.length ? <div className="fleet-offer" role="note">
         <p>{snapshot.savedKeys.length === 1 ? `The key you saved for ${snapshot.savedKeys[0].name} in Settings can run tasks here too.` : 'Keys you saved in Settings can run tasks here too.'}</p>
         {snapshot.savedKeys.length === 1
@@ -470,7 +526,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           : <button className="secondary" onClick={() => setSection('keys')}>Choose keys</button>}
       </div> : null}
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
-      {tasks.length > 0 && <div className="fleet-task-list" role="list" aria-label="Task list" style={{ display: 'grid', gap: 10 }}>
+      {tasks.length > 0 && <div className="fleet-task-list" role="list" aria-label="Task list">
       {tasks.map(task => { const watch = fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length); return <article key={task.id} role="listitem"
         className={'fleet-task ' + taskTone(task)} aria-labelledby={`fleet-task-${task.id}-title fleet-task-${task.id}-status`}>
         <header>
@@ -557,6 +613,21 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
 function nextTask(tasks: readonly FleetTask[], task: FleetTask) {
   const next = tasks[tasks.indexOf(task) + 1];
   return next ? `fleet-task-${next.id}-title` : 'fleet-tasks-end';
+}
+
+/** Only the first arc encodes capacity. The text remains authoritative at every scale. */
+function CapacityTrack({ running, limit }: { running: number; limit: number }) {
+  const percent = limit > 0 ? Math.min(100, Math.max(0, running / limit * 100)) : 0;
+  return <svg className="fleet-track" viewBox="0 0 176 96" fill="none" stroke="currentColor" aria-hidden="true">
+    <path d="M8 88a80 80 0 0 1 160 0" strokeWidth="4" strokeLinecap="round"/>
+    <path d="M17 88a71 71 0 0 1 142 0" strokeWidth="4" strokeDasharray="1 5"/>
+    {percent > 0 && <>
+      <path d="M8 88a80 80 0 0 1 160 0" stroke="var(--accent)" strokeWidth="4"
+        pathLength={100} strokeDasharray={percent + ' 100'} strokeLinecap="round"/>
+      <circle cx={8} cy={88} r={5} fill="var(--accent)" stroke="var(--inset)" strokeWidth="2"
+        transform={'rotate(' + percent * 1.8 + ' 88 88)'}/>
+    </>}
+  </svg>;
 }
 
 function Stat({ label, value }: { label: string; value: string }) {
