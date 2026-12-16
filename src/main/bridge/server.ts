@@ -410,7 +410,7 @@ export class DeskBridge {
     switch (request.type) {
       case 'hello':
         if (request.protocol !== protocolVersion) throw new ProtocolError('unsupported', 'Update Orbit on this phone or PC so both speak the same version.');
-        return { protocol: protocolVersion, desk: { name: host.name(), version: host.version() }, device: { id: session.device!.id, name: session.device!.name }, folders: this.folders() };
+        return { protocol: protocolVersion, fleetReadPage: true, desk: { name: host.name(), version: host.version() }, device: { id: session.device!.id, name: session.device!.name }, folders: this.folders() };
       case 'ping': return {};
       case 'folders.list': return this.folders();
       case 'tasks.list': return host.tasks();
@@ -453,7 +453,8 @@ export class DeskBridge {
       case 'fleet.list': return host.fleetTasks();
       case 'fleet.start': {
         if (!session.starts.take()) throw new ProtocolError('rate-limited', 'Too many new tasks. Wait a minute.');
-        return host.startFleet({ goal: request.goal, title: request.title, model: request.model, provider: request.provider });
+        return host.startFleet({ goal: request.goal, title: request.title, model: request.model, provider: request.provider,
+          ...(request.readPage ? { readPage: request.readPage } : {}) });
       }
       case 'fleet.startShared': {
         const folder = this.folder(request.folder);

@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { FleetService } from '../src/main/fleet/service';
-import { sanitizeTask } from '../src/main/fleet/store';
+import { sanitizeTask, sanitizeSchedule } from '../src/main/fleet/store';
 import { parseHeadlessArgs, runHeadless } from '../src/main/headless';
 import type { PageReader } from '../src/main/read-page';
 
@@ -60,6 +60,29 @@ describe('one page, one task', () => {
     expect(secrets.read).not.toHaveBeenCalled();
     await service.dispose();
     expect(await readFile(join(directory, 'fleet', 'tasks', id + '.json'), 'utf8')).not.toContain(snippet);
+  }, 10_000);
+
+  it.each(['answer', 'continue', 'unavailable'] as const)('spends a decision on one model request: %s', async outcome => {
+    provider.mockImplementationOnce(() => {
+      if (outcome === 'unavailable') throw new Error('Temporarily unavailable');
+      const content = outcome === 'answer' ? 'Open at nine.' : 'One part.\nSTATUS: CONTINUE';
+      const data = { choices: [{ delta: { content } }] };
+      return new Response('data: ' + JSON.stringify(data) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
+    });
+    await service.start();
+    const { id, approval } = await service.createTask(proposal);
+    service.approve(id, approval!.id, true);
+    await vi.waitFor(() => {
+      expect(provider).toHaveBeenCalledTimes(1);
+      expect(task().status).toBe(outcome === 'answer' ? 'done' : 'needs-attention');
+    }, { timeout: 5500 });
+    if (outcome !== 'answer') {
+      expect(task().approval?.params.url).toBe(readPage);
+      expect(task().approval?.id).not.toBe(approval!.id);
+      expect(task().retryAt).toBeUndefined();
+    }
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(JSON.stringify(provider.mock.calls[0][1])).toContain('Answer in one reply');
   }, 10_000);
 
   it('stops on decline, asks again on Resume and never trusts a restored review id or grants control', async () => {
@@ -125,6 +148,42 @@ describe('one page, one task', () => {
     expect(task().error).toContain('safely');
     expect(reader).toHaveBeenCalledTimes(1);
     expect(provider).not.toHaveBeenCalled();
+  });
+});
+
+describe('recurring page requests', () => {
+  it('saves only the proposal, asks on each run and does not recycle an earlier approval', async () => {
+    const schedule = await service.createSchedule({ ...proposal, repeat: 'daily', time: '09:00' });
+    expect(sanitizeSchedule(schedule)?.task).toEqual(proposal);
+    for (const extra of [{ browse: 'allow' }, { workspace: 'work' }, { readPage: 'http://local' }]) {
+      expect(sanitizeSchedule({ ...schedule, task: { ...proposal, ...extra } })).toBeUndefined();
+    }
+    await service.controlSchedule(schedule.id, 'run');
+    const first = task();
+    expect(first.approval?.params.url).toBe(readPage);
+    expect(reader).not.toHaveBeenCalled();
+    service.approve(first.id, first.approval!.id, true);
+    await vi.waitFor(() => expect(task().status).toBe('queued'));
+    expect(reader).toHaveBeenCalledTimes(1);
+    service.control(first.id, 'stop');
+    await service.controlSchedule(schedule.id, 'run');
+    const second = service.snapshot().tasks.find(item => item.id !== first.id)!;
+    expect(second.status).toBe('needs-attention');
+    expect(second.approval?.id).not.toBe(first.approval?.id);
+    expect(() => service.approve(second.id, first.approval!.id, true)).toThrow('Nothing');
+    expect(reader).toHaveBeenCalledTimes(1);
+    expect(provider).not.toHaveBeenCalled();
+  });
+
+  it('rechecks Settings before a scheduled start and rejects a mixed grant', async () => {
+    const input = { ...proposal, repeat: 'daily', time: '09:00' };
+    await expect(service.createSchedule({ ...input, browse: 'allow' })).rejects.toThrow('without');
+    const schedule = await service.createSchedule(input);
+    enabled = false;
+    await service.controlSchedule(schedule.id, 'run');
+    expect(service.snapshot().tasks).toHaveLength(0);
+    expect(service.snapshot().schedules?.[0].runs.at(-1)).toMatchObject({ result: 'failed' });
+    expect(reader).not.toHaveBeenCalled();
   });
 });
 

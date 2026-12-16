@@ -23,6 +23,21 @@ describe('fleet requests from the phone', () => {
       .toEqual({ id: 4, type: 'fleet.start', goal: 'Check the invoices', model: 'model-a', provider: 'any' });
   });
 
+  it('accepts just a proposed public page, never forwarding authorization or browser state', () => {
+    const start = { id: 7, type: 'fleet.start', goal: 'Check the bulletin', model: 'sample', provider: 'ollama', readPage: 'https://example.com/news' };
+    expect(parseRequest(raw({ ...start, approved: true, profile: 'demo', permission: 'allow' }))).toEqual(start);
+    for (const bad of [{ provider: 'any' }, { readPage: 'http://localhost' }, { readPage: null }, { readPage: 1 },
+      { workspace: 'work' }, { folder: 'project' }, { browse: 'allow' }, { autonomy: 'auto' }]) {
+      expect(() => parseRequest(raw({ ...start, ...bad }))).toThrow(ProtocolError);
+    }
+  });
+
+  it('keeps one-page review separate from explicitly shared folders', () => {
+    const mixed = { id: 5, type: 'fleet.startShared', goal: 'Read', provider: 'ollama', model: 'local',
+      folder: 'project', folderName: 'Project', readPage: 'https://example.com/news' };
+    expect(() => parseRequest(raw(mixed))).toThrow(ProtocolError);
+  });
+
   it('refuses a blank goal, a missing model and an unknown control action', () => {
     expect(() => parseRequest(raw({ id: 1, type: 'fleet.start', goal: '  ', model: 'm' }))).toThrow(ProtocolError);
     expect(() => parseRequest(raw({ id: 1, type: 'fleet.start', goal: 'x' }))).toThrow(ProtocolError);

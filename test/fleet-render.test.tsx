@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'readPage', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -72,9 +72,27 @@ describe('fleet web pages', () => {
     expect(render({ snapshot: snapshot(), section: 'create' })).not.toContain('name="browse"');
     const html = render({ snapshot: snapshot(), section: 'create', browse: 'ask' }, undefined, true);
     expect(html).toContain('<legend>Web pages</legend>');
-    expect(count(html, 'name="browse"')).toBe(3);
+    expect(count(html, 'name="browse"')).toBe(4);
     expect(html).toContain('Open pages, ask me first');
-    expect(render({ snapshot: snapshot(), section: 'create', repeat: 'daily' }, undefined, true)).not.toContain('name="browse"');
+    const daily = render({ snapshot: snapshot(), section: 'create', repeat: 'daily', browse: 'read' }, undefined, true);
+    expect(count(daily, 'name="browse"')).toBe(2);
+    expect(daily).toContain('Each run waits for a new review on this PC.');
+    expect(daily).toContain('Choose a specific built-in provider');
+    expect(daily).not.toContain('Open pages without asking');
+    expect(daily).not.toContain('Open pages, ask me first');
+    const withFolder = render({ snapshot: snapshot(), section: 'create', repeat: 'daily', folder: 'work' }, undefined, true);
+    expect(withFolder).not.toContain('name="browse"');
+  });
+
+  it('shows the page, selected recipient and one-use choices on the desktop only', () => {
+    const readPage = 'https://example.com/news';
+    const row = task('a', 'needs-attention', { readPage, approval: { id: 'decision', kind: 'browse_page',
+      summary: 'Read one public page', detail: readPage + '\nShare public text with ollama / sample.', params: {}, requestedAt: 1 } });
+    const html = render({ snapshot: snapshot({ tasks: [row] }), section: 'tasks' }, undefined, true);
+    expect(html).toContain('Read and share once');
+    expect(html).toContain('Decline and stop');
+    expect(html).toContain(readPage);
+    expect(html).toContain('ollama / sample');
   });
 });
 

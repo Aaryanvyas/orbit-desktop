@@ -1,4 +1,5 @@
 import { fleetLimits } from '../../fleet-types';
+import { pageProposal } from '../page-scope';
 
 /** Orbit Desk phone protocol, version 1. See docs/PROTOCOL.md. */
 export const protocolVersion = 1;
@@ -47,7 +48,7 @@ export interface FleetTaskView {
   /** Echo only when submitting an answer to this exact question. */
   questionRevision?: string;
 }
-export interface FleetStartInput { goal: string; title?: string; model: string; provider: string }
+export interface FleetStartInput { goal: string; title?: string; model: string; provider: string; readPage?: string }
 export interface SharedFleetStart {
   goal: string; model: string; provider: string; title?: string; maxTurns?: number; budgetHours?: number;
 }
@@ -127,10 +128,19 @@ export function parseRequest(raw: Buffer): Request {
       return { ...base, type: input.type };
     case 'fleet.list':
       return { ...base, type: 'fleet.list' };
-    case 'fleet.start':
-      return { ...base, type: 'fleet.start', goal: text(input.goal, 8000, 'goal'), model: text(input.model, 256, 'model'),
-        provider: input.provider === undefined ? 'any' : text(input.provider, 32, 'provider'),
+    case 'fleet.start': {
+      const model = text(input.model, 256, 'model');
+      const provider = input.provider === undefined ? 'any' : text(input.provider, 32, 'provider');
+      let readPage: string | undefined;
+      if (input.readPage !== undefined && (input.folder !== undefined || input.folderName !== undefined)) {
+        throw new ProtocolError('bad-request', 'Read a public page without choosing a folder.');
+      }
+      try { readPage = pageProposal({ ...input, model, provider }); }
+      catch { throw new ProtocolError('bad-request', 'Choose one public https page and a built-in provider, without a folder.'); }
+      return { ...base, type: 'fleet.start', goal: text(input.goal, 8000, 'goal'), model, provider,
+        ...(readPage ? { readPage } : {}),
         ...(input.title === undefined ? {} : { title: text(input.title, 120, 'title', true) }) };
+    }
     case 'fleet.startShared': {
       const allowed = ['id', 'type', 'goal', 'model', 'provider', 'title', 'folder', 'folderName', 'maxTurns', 'budgetHours'];
       if (Object.keys(input).some(key => !allowed.includes(key))) throw new ProtocolError('bad-request', 'Choose a shared folder without extra permissions.');
