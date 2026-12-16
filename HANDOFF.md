@@ -44,6 +44,11 @@ typed text or raw replies. Reject ends the run, including after moving the point
 Every planned step, including a scroll or wait, needs a fresh F8. Only an exact, direct,
 low-risk navigation request from Settings can proceed without that key.
 
+**Ask about the screen:** In Windows Chat, send “What’s on my screen?” on its own. Confirm
+the selected model and host in the one-time dialog. Orbit reads the window behind it in
+preview mode and closes the helper before sending the masked screenshot and short UI
+Automation labels. No saved image, task planner, action, search or automatic retry.
+
 ### Live checks for a Windows PC session
 
 CI compiles the helper and runs synthetic fixtures only. None of this has run on a real desktop yet.

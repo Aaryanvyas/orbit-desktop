@@ -2,6 +2,7 @@ import { setTimeout as sleep } from 'node:timers/promises';
 import type { DriveApps, DriveRequest, DriveView } from '../../drive-types';
 import type { Connection } from '../../shared';
 import { appAllowed } from './apps';
+import { answerWindow, type WindowPermission } from './question';
 import { openScreen, type Control, type Reading } from './screen';
 import { review } from './gate';
 import { fastAction } from './fast';
@@ -44,6 +45,25 @@ export class DriveSession {
   }
 
   stop() { this.active?.abort(); }
+
+  /** Isolated from Drive for tasks. A local dialog grants one observation, never input. */
+  async answer(connection: Connection, readKey: KeyReader, parent: AbortSignal, access: WindowPermission) {
+    if (this.active) throw new Error('Finish the active Drive session first.');
+    const controller = this.active = new AbortController();
+    const signal = AbortSignal.any([parent, controller.signal, AbortSignal.timeout(120_000)]);
+    try {
+      return await answerWindow(connection, readKey, signal, access, async () => {
+        const port = this.open(true, signal, () => controller.abort(), 'any', true);
+        try { return await port.read(true); }
+        finally { port.close(); }
+      }, this.apps);
+    } catch {
+      return signal.aborted ? 'Stopped. No input sent.'
+        : 'I couldn’t describe the window. Check the app behind Orbit and choose a model that can read images.';
+    } finally {
+      this.active = undefined;
+    }
+  }
 
   /** A start from Settings > Drive for Windows, which turns Drive on only while that page is open. */
   async run(raw: unknown, connection: Connection, readKey: KeyReader, begin: () => void) {
