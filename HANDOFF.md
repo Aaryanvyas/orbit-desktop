@@ -190,6 +190,10 @@ Use a standard account, disposable windows and demo data only.
    text. Only the separately selected provider mode may share a reviewed clip. A transcript cannot
    start a session.
 
+The optional Windows tray and Ctrl + Alt + Shift + D open Drive Settings only. The tray can
+stop a run. Verify both are opt-in, focus the Drive heading, do not start capture and disappear
+when Orbit exits. Test an occupied shortcut without taking it from another app.
+
 ### Freefall parity
 
 [The feature inventory](docs/DRIVE.md#freefall-parity) pins the upstream revision and separates

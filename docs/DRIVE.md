@@ -7,6 +7,13 @@ In **Check Drive setup**, check the selected connection's destination before sta
 without capture, input or a provider request. For an online model check, use **Test connection**
 in Settings.
 
+## Open Drive quickly on Windows
+
+In **Windows tray and shortcut**, choose either the tray menu or **Ctrl + Alt + Shift + D**.
+The tray shows status without an app name, and has **Open Drive Settings** and **Stop Drive**.
+These controls never start capture, recording, or input. Both are off by default and are
+removed when Orbit exits. If Windows reserves the shortcut, Orbit leaves it off.
+
 ## Use a session
 
 If you're new to Drive, open **Try Drive without sharing your screen** in Settings. Try a
