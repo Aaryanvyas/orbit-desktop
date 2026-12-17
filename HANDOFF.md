@@ -105,7 +105,15 @@ The chat dispatcher requires an explicit local review callback. Each approval ap
 one request on the displayed service. Stop, stale settings, a changed message or refused
 review cancels the transfer. The original selection stays in place for the next turn.
 Relay turns never restart after silence or a crash. Verify the mock flow with
-`npm test -- test/relay-chat.test.ts`. No production entry point supplies the callback yet.
+`npm test -- test/relay-chat.test.ts`.
+
+Open **Settings → Provider relay** and pick two saved text connections on different
+servers. Select the first in a regular chat. A confirmed refusal can offer one text
+request to the next service. Compare the destination, instructions and text; Cancel
+is focused. Leaving the chat, editing settings or waiting two minutes cancels the
+offer. Saving a connection in the order turns relay off. No request is made when
+enabling the order. The Windows continuity check uses simulated replies at 200%
+in high contrast, verifies one continuation and refuses an unfocused approval.
 
 ### Sharing files
 

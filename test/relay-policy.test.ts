@@ -1,6 +1,6 @@
 import { expect, it } from 'vitest';
 import { presets, type Connection } from '../src/shared';
-import { relayRoute, relayService, relayTarget, type RelayRoute } from '../src/relay';
+import { afterRelayEdit, relayRoute, relayService, relayTarget, type RelayRoute } from '../src/relay';
 import { RelayCooldowns, RelayTurn, relayReason, relayWait } from '../src/main/relay-policy';
 
 const local: Connection = { id: 'local', name: 'Desk', kind: 'ollama', url: presets.ollama.url, model: 'small', contextTokens: 8192 };
@@ -171,4 +171,12 @@ it('binds each offer once to the current turn, settings and destination, and sto
   const waits = new RelayCooldowns(), pending = start(waits), offer = pending.offer('quota', 20)!;
   waits.record(remote, 'credits', 1000);
   expect(pending.accept(offer, settings(), saved)).toBeUndefined();
+});
+
+it('turns relay off on a saved connection or model edit, not on a simple selection or unrelated change', () => {
+  const route = settings();
+  expect(afterRelayEdit(route, 'new')).toBe(route);
+  expect(afterRelayEdit(route, local.id, local.model)).toBe(route);
+  expect(afterRelayEdit(route, remote.id)).toBeUndefined();
+  expect(afterRelayEdit(afterRelayEdit(route, remote.id, 'changed'), remote.id, remote.model)).toBeUndefined();
 });

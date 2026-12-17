@@ -1,5 +1,7 @@
 import { partialReview } from './hunk-review';
 import { chatRelay, type RelayAccess } from './relay-chat';
+import { afterRelayEdit } from '../relay';
+import { RelayReviews } from './relay-reviews';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal, SendOptions } from '../shared';
@@ -142,6 +144,13 @@ let fleet: FleetService | undefined;
 let mcp: McpRegistry | undefined;
 let uploads: AttachmentStore;
 const photoReviews = new PhotoReviews();
+const relayReviews = new RelayReviews(review => {
+  if (!window || window.isDestroyed() || window.webContents.isDestroyed() ||
+      !window.webContents.getURL().startsWith(origin + '/')) return false;
+  // Never publish a review or its one-time token to phone, Quick ask or companion listeners.
+  window.webContents.send('orbit:relayReview', review);
+  return true;
+});
 let closingUploads = false;
 let state: AppData;
 let openedHistory: HistoryStartup | undefined;
@@ -1553,12 +1562,14 @@ function handleIpc() {
     if (!model) throw new Error('Choose a model.');
     const thread = threadId === undefined ? undefined : findThread(threadId);
     photoReviews.invalidate();
+    relayReviews.invalidate();
     if (thread?.mode === 'chat') {
       canChangeChat(thread);
       thread.connectionId = connection.id;
       thread.model = model;
     } else {
       state.activeConnection = connection.id;
+      state.relay = afterRelayEdit(state.relay, connection.id, model);
       connection.model = model;
     }
     await persist();
@@ -1606,6 +1617,7 @@ function handleIpc() {
   channel('setPersonal', async input => {
     if (!input || typeof input !== 'object') throw new Error('Enter your personal settings.');
     const fields = input as { name?: unknown; about?: unknown; reply?: unknown };
+    relayReviews.invalidate();
     state.personal = {
       name: expectText(fields.name, 80, true).trim(),
       about: expectText(fields.about, 1500, true).trim(),
@@ -1616,10 +1628,12 @@ function handleIpc() {
   });
   channel('setUseMemory', async value => {
     if (typeof value !== 'boolean') throw new Error('Choose on or off.');
+    relayReviews.invalidate();
     state.useMemory = value;
     await persist();
   });
   channel('removeMemory', async id => {
+    relayReviews.invalidate();
     state.memory = state.memory?.filter(item => item.id !== id);
     await persist();
   });
@@ -1682,6 +1696,7 @@ function handleIpc() {
   channel('model', async id => {
     if (!state.connections.some(item => item.id === id)) throw new Error('Choose a saved connection.');
     photoReviews.invalidate();
+    relayReviews.invalidate();
     state.activeConnection = id as string;
     await persist();
   });
@@ -1691,7 +1706,12 @@ function handleIpc() {
     window?.webContents.setZoomFactor(state.zoom);
     await persist();
   });
-  channel('saveConnection', async (value, secret) => {
+  channel('setRelay', input => {
+    if (input !== null && !window?.isFocused()) throw new Error('Open Settings in the active window to change this order.');
+    return relayReviews.save(input, state, persist);
+  });
+  channel('relayDecision', (token, approved) => relayReviews.decide(token, approved === true && window?.isFocused()));
+  channel('saveConnection', (value, secret) => relayReviews.edit(async () => {
     const connection = validateConnection(value);
     const key = expectText(secret, 4096, true).trim();
     if (connection.kind === 'codex' && key) throw new Error('Use ChatGPT sign-in instead of a key.');
@@ -1707,12 +1727,13 @@ function handleIpc() {
     } else if (!key && connection.kind !== 'codex') {
       connection.keyMask = previous?.keyMask;
     }
+    state.relay = afterRelayEdit(state.relay, connection.id);
     state.connections = [...state.connections.filter(item => item.id !== connection.id), connection];
     state.activeConnection = connection.id;
     state.firstRun = false;
     await persist();
     return connection;
-  });
+  }));
   channel('models', async (value, secret) => {
     if (fixtureMode) return ['gemma-orbit', 'local-coder'];
     const connection = validateConnection(value);
@@ -1885,6 +1906,7 @@ function handleIpc() {
     const text = expectText(value, 300).trim();
     if (!text) throw new Error('Enter something for Orbit to remember.');
     const item = { id: randomUUID(), text, created: Date.now() };
+    relayReviews.invalidate();
     state.memory = [item, ...(state.memory ?? [])];
     await persist();
     return item;
@@ -1968,7 +1990,7 @@ function handleIpc() {
     const options = optionsFor(value);
     if (options.trusted && options.trusted !== (await hookFile(await taskWorkspace(thread))).digest)
       throw new Error('The hooks changed. Review them again.');
-    if (thread.mode === 'chat') photoReviews.invalidate();
+    if (thread.mode === 'chat') { photoReviews.invalidate(); relayReviews.invalidate(); }
     thread.options = options;
     await persist();
     return thread;
@@ -2185,6 +2207,7 @@ function handleIpc() {
   });
   channel('persona', async name => {
     if (name !== undefined && !state.personas.some(item => item.name === name)) throw new Error('Choose a saved persona.');
+    relayReviews.invalidate();
     state.activePersona = name as string | undefined;
     await persist();
     return state;
@@ -2611,7 +2634,10 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
     thread.updated = Date.now();
     thread.finished = false;
     thread.connectionId = connection.id;
-    return await respond(thread, connection);
+    const relay = source === 'desktop' && state.relay && thread.mode === 'chat' && options?.reviewRelay === true &&
+      options.fromQueue === undefined && options.uploadConfirmation === undefined && !attachments.length && !files.length
+      ? relayReviews.access(thread.id, (id, binding) => storage.key(id, binding)) : undefined;
+    return await respond(thread, connection, undefined, emitStream, undefined, { relay });
   } finally { sending.delete(thread.id); }
 }
 
@@ -2710,6 +2736,9 @@ function makeWindow() {
   result.webContents.on('did-start-loading', () => historyReview.cancel());
   result.webContents.on('render-process-gone', () => historyReview.cancel());
   result.once('closed', () => historyReview.cancel());
+  result.webContents.on('did-start-loading', () => relayReviews.invalidate());
+  result.webContents.on('render-process-gone', () => relayReviews.invalidate());
+  result.once('closed', () => relayReviews.invalidate());
   result.on('blur', () => talk.discard());
   result.webContents.on('before-input-event', (_event, input) => {
     if (input.key === 'Escape' || talk.sending) talk.discard();

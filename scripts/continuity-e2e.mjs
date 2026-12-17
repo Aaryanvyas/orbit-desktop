@@ -95,7 +95,7 @@ async function stage(name, enabled = true, seed) {
   if (seed) await writeFile(join(profile, 'window.json'), JSON.stringify({ width: 1280, height: 800 }));
   await writeFile(file, JSON.stringify(data));
   await runElectron('scripts/continuity-app.cjs', '--stage=' + name,
-    ...(['photo-stack', 'photo-batch', 'fleet-plan', 'history-import'].includes(name) ? ['--force-high-contrast'] : []));
+    ...(['photo-stack', 'photo-batch', 'fleet-plan', 'history-import', 'provider-relay'].includes(name) ? ['--force-high-contrast'] : []));
 }
 
 async function runElectron(script, flag, ...options) {
@@ -133,6 +133,11 @@ try {
     model: 'gpt-5-mini', url: 'https://api.openai.com/v1' }] });
   await stage('photo-batch-reopen');
   assert.equal(photoRequests, 4, 'An isolated simulated photo run never reaches the loopback provider');
+  await stage('provider-relay', true, { ...config, activeConnection: 'first',
+    connections: ['first', 'second'].map(id => ({ id, name: id + ' service ' + 'W'.repeat(54),
+      model: 'text-' + id + (id === 'second' ? 'x'.repeat(180) : ''),
+      kind: 'custom', url: 'https://' + id + '.invalid/v1' })) });
+  assert.equal(photoRequests, 4, 'Only mocked text requests during relay');
   await stage('stall', true, config);
   await stage('off', false);
   await stage('budget');

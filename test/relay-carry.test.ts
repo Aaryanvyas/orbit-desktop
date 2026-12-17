@@ -85,3 +85,11 @@ it('declines credential-shaped text even when it appears in distant history or p
     expect(chatCarry(thread, turns, defaultReplyStyle, 'light')).toBeUndefined();
   }
 });
+
+it('refuses text that could hide or reorder a review while keeping multilingual chat eligible', () => {
+  const thread = conversation(1);
+  for (const text of ['a\u0000b', 'a\u202eb', 'a\u2066b', 'a\ud800b']) {
+    expect(chatCarry(thread, thread.messages, defaultReplyStyle, 'balanced', text)).toBeUndefined();
+  }
+  expect(chatCarry(thread, thread.messages, defaultReplyStyle, 'balanced', '世界\nمرحبا\t🌅')).toBeDefined();
+});

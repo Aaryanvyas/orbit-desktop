@@ -1,3 +1,4 @@
+import { afterRelayEdit } from '../relay';
 import { WhatsNew } from './whats-new';
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from 'react';
 import { createRoot } from 'react-dom/client';
@@ -84,6 +85,7 @@ const Library = lazy(() => import('./library').then(({ Library }) => ({ default:
 const Phone = lazy(() => import('./library').then(({ Phone }) => ({ default: Phone })));
 const Settings = lazy(() => import('./settings'));
 const PhotoBatches = lazy(() => import('./photo-batch-review'));
+const RelayDialog = lazy(() => import('./relay-review'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
@@ -136,6 +138,14 @@ function App() {
   const [pendingAction, setPending] = useState<string>();
   const [watch, setWatch] = useState<StreamEvent['watch']>();
   const [photoProgress, setPhotoProgress] = useState<StreamEvent['photoProgress']>();
+  const [relayReview, setRelayReview] = useState<import('../relay').RelayReview>();
+  useEffect(() => window.orbit.onRelayReview(setRelayReview), []);
+  useEffect(() => {
+    if (relayReview && (view !== 'thread' || relayReview.chat !== active || relayReview.chat !== stream.current.threadId)) {
+      void window.orbit.relayDecision(relayReview.token, false);
+      setRelayReview(undefined);
+    }
+  }, [active, view, relayReview]);
   useEffect(() => { if (!pendingAction) setWatch(undefined); }, [pendingAction]);
   const [waitingForModel, setWaitingForModel] = useState(false);
   const [streamText, setStreamText] = useState('');
@@ -598,6 +608,7 @@ function App() {
     beginMessageEntry(target);
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
     const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id),
+      ...(!queued && !slash && supplied === undefined && data.relay ? { reviewRelay: true } : {}),
       ...(!queued && destination?.webSearch ? { searchConfirmation: searchConfirmation(destination, text.trim()) } : {}),
       ...(photoReview ? { photoReview } : uploads.length ? { uploadConfirmation } : {}), ...(queued ? { fromQueue: true } : {}) });
     if (result.ok) { if (queued) queueRetries.current = 0; record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
@@ -625,6 +636,7 @@ function App() {
     const result = await window.orbit.setModel(id, model, chat?.id);
     if (result.ok && chat) record({ ...chat, connectionId: id, model });
     else if (result.ok) setData(previous => ({ ...previous, activeConnection: id,
+      relay: afterRelayEdit(previous.relay, id, model),
       connections: previous.connections.map(item => item.id === id ? { ...item, model } : item),
     }));
     else setStatus(result.error);
@@ -640,7 +652,7 @@ function App() {
   }
   async function finishSetup(candidate?: Connection) {
     setData(previous => candidate ? {
-      ...previous, firstRun: false, activeConnection: candidate.id,
+      ...previous, firstRun: false, activeConnection: candidate.id, relay: afterRelayEdit(previous.relay, candidate.id),
       connections: [...previous.connections.filter(item => item.id !== candidate.id), candidate],
     } : { ...previous, firstRun: false });
     if (candidate) {
@@ -1495,7 +1507,8 @@ function App() {
         </header>
         {view === 'settings' ? <Suspense fallback={<section className="settings"><div className="page-inner" role="status">Loading settings…</div></section>}>
             <Settings data={data} focusDrive={driveFocus} onDriveFocus={() => setDriveFocus(false)} voiceMissing={voice.count === 0}
-              update={next => setData(current => ({ ...next, threads: current.threads }))}
+              update={next => setData(current => typeof next === 'function' ? next(current)
+                : { ...next, threads: current.threads, relay: current.relay })}
               close={() => setView('thread')} runSetup={() => setSetup(true)}
             openWhatsNew={whatsNewAvailable ? () => setWhatsNew('settings') : undefined}
           unarchive={item => changeChatFlags(item, 'archive', false)} deleteChat={item => openChatDialog('delete', item)}/></Suspense> :
@@ -1598,11 +1611,15 @@ function App() {
                     </span><div className="answer">
                       <ReplyWatch message={message} settings={data.continuity ?? defaultContinuity}
                         retryAt={thread?.resume?.messageId === message.id ? thread.resume.retryAt : undefined}/>
+                      {message.relay?.map((receipt, index) => <p className="muted relay-receipt" key={index}>
+                        <bdi>{receipt.from}</bdi> to <bdi>{receipt.to}</bdi> · <bdi>{receipt.model}</bdi> · <bdi>{receipt.host}</bdi><br/>
+                        Estimated tokens: {receipt.carried.toLocaleString()} shared, {receipt.full.toLocaleString()} for full history.
+                      </p>)}
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}
                         photos={photosByAnswer?.get(message.id)} openPhoto={setViewImage}/></div>}
                       {message.status === 'error' && <div className="reply-error">
-                        {message.budgetReached && thread?.messages.at(-1)?.id === message.id
+                        {message.budgetReached && message.budgetSource && thread?.messages.at(-1)?.id === message.id
                           ? <button className="secondary" disabled={Boolean(pending || approval)}
                               onClick={() => void streamBranch(message, () => window.orbit.resumeBudget(thread.id), '', message.text)}>Resume</button>
                           : <button className="secondary" disabled={Boolean(pending || approval)}
@@ -1786,6 +1803,11 @@ function App() {
         </>}
       </main>
     </div>
+    {relayReview && view === 'thread' && active === relayReview.chat && <Suspense fallback={null}>
+      <RelayDialog key={relayReview.token} review={relayReview} answer={(token, approve) => {
+        void window.orbit.relayDecision(token, approve).catch(() => setStatus('Could not confirm sharing. Stop and try again.'));
+      }}/>
+    </Suspense>}
     {whatsNew && <WhatsNew carriedSettings={upgradedCleanly} close={closeWhatsNew}/>}
     {dropping && <DropOverlay/>}
     {viewImage && !saveProposal && <ImageViewer file={viewImage} close={() => setViewImage(undefined)} save={() => void saveImage()}/>}

@@ -1,5 +1,7 @@
+import { afterRelayEdit } from '../relay';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { OllamaSetup } from './ollama-setup';
+import RelaySettings from './relay-settings';
 import { CodexSignIn } from './codex-sign-in';
 import { rememberOpener } from './focus-return';
 import { ErrorNote } from './error-note';
@@ -58,7 +60,7 @@ function draftConnection(kind: Connection['kind'] = 'lmstudio'): Connection {
 }
 
 export default function Settings({ data, voiceMissing, update, close, runSetup, unarchive, deleteChat, openWhatsNew, focusDrive, onDriveFocus }: {
-  data: AppData; voiceMissing: boolean; update: (next: AppData) => void; close: () => void; runSetup: () => void;
+  data: AppData; voiceMissing: boolean; update: (next: AppData | ((current: AppData) => AppData)) => void; close: () => void; runSetup: () => void;
   focusDrive?: boolean; onDriveFocus?: () => void;
   unarchive: (chat: Thread) => void | Promise<string | undefined>; deleteChat: (chat: Thread) => void; openWhatsNew?: () => void;
 }) {
@@ -120,8 +122,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     setBusy(false);
     if (!result.ok) { setBad(true); setNotice(result.error); return; }
     setKey('');
-    update({ ...data, activeConnection: result.value.id,
-      connections: [...data.connections.filter(item => item.id !== result.value.id), result.value] });
+    update(current => ({ ...current, activeConnection: result.value.id, relay: afterRelayEdit(current.relay, result.value.id),
+      connections: [...current.connections.filter(item => item.id !== result.value.id), result.value] }));
     close();
   }
   async function theme(value: Theme) {
@@ -224,6 +226,12 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
           {(notice || busy) && <p id="connection-notice" className={failed ? 'error' : 'muted'} role={failed ? 'alert' : 'status'}>{busy ? 'Working with the model connection…' : notice}</p>}
           <div className="form-actions"><button type="button" disabled={busy || disabled} onClick={() => void connect().catch(connectionFailed)} className="secondary"><Icon name="bolt" size={16}/> Test connection</button><button className="primary" disabled={busy || disabled}>Save connection</button></div>
         </form>
+        <RelaySettings key={JSON.stringify(data.connections.map(c => [c.id, c.url, c.name, c.model, c.contextTokens]))}
+          active={data.activeConnection} connections={data.connections} saved={data.relay} disabled={busy} commit={async choice => {
+            const result = await window.orbit.setRelay(choice);
+            if (result.ok) update(current => ({ ...current, relay: result.value }));
+            return result;
+          }}/>
         <button className="setup-again" onClick={runSetup}>Run first-run again</button>
       </section>
       <DriveSettings connection={data.connections.find(item => item.id === data.activeConnection)}

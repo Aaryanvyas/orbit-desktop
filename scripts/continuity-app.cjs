@@ -7,6 +7,7 @@ const root = resolve('.cache');
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 const stage = app.commandLine.getSwitchValue('stage');
 const photoBatches = stage.startsWith('photo-batch') && require('./photo-batch-fixture.cjs')();
+const providerRelay = stage === 'provider-relay' && require('./relay-fixture.cjs')();
 assert.ok(dirname(profile) === root && basename(profile).startsWith('continuity-test-'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -64,6 +65,7 @@ async function check(win) {
     await until(`[...document.querySelectorAll('.answer')].at(-1)?.textContent.includes('A clear')`, 'first delta');
   };
   const saved = async () => JSON.parse(await readFile(join(profile, 'orbit-v1.json'), 'utf8'));
+  if (providerRelay) return providerRelay({ win, run, contents, click, until, wait, saved });
   if (stage === 'setup-connect' || stage === 'setup-skip') {
     await until("document.querySelectorAll('.provider-choice').length === 3", 'three routes');
     if (stage === 'setup-skip') {
