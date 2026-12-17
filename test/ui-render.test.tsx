@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { renderReady } from './render-ready';
 import { describe, expect, it } from 'vitest';
 import type { Connection, Thread } from '../src/shared';
 import { ChangePreview } from '../src/ui/diff';
@@ -199,8 +200,8 @@ describe('visuals', () => {
     expect(renderToStaticMarkup(<ThoughtLine text="hmm" milliseconds={12_400}/>)).toContain('Thought for 12 seconds');
   });
 
-  it('renders Markdown without raw HTML, live links or remote images', () => {
-    const html = renderToStaticMarkup(<RenderMessage text={'Hello **bold** <script>bad()</script> [site](https://example.com) ![chart](https://example.com/a.png)'}/>);
+  it('renders Markdown without raw HTML, live links or remote images', async () => {
+    const html = await renderReady(<RenderMessage text={'Hello **bold** <script>bad()</script> [site](https://example.com) ![chart](https://example.com/a.png)'}/>);
     expect(html).toContain('<strong>bold</strong>');
     expect(html).not.toContain('<script');
     expect(html).not.toContain('href=');
@@ -209,8 +210,8 @@ describe('visuals', () => {
     expect(html).toContain('<span class="muted">chart</span>');
   });
 
-  it('wraps tables with a CSV copy action and code blocks with their language', () => {
-    const html = renderToStaticMarkup(<RenderMessage text={'| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nprint(1)\n```'} save={nothing}/>);
+  it('wraps tables with a CSV copy action and code blocks with their language', async () => {
+    const html = await renderReady(<RenderMessage text={'| a | b |\n|---|---|\n| 1 | 2 |\n\n```python\nprint(1)\n```'} save={nothing}/>);
     expect(html).toContain('Copy as CSV');
     expect(html).toContain('<span>python</span>');
     expect(html).toContain('>Save</button>');

@@ -348,6 +348,11 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 
 ### Motion, icon and continuity
 
+Reply formatting loads from local assets on first use. While loading or if unavailable,
+Orbit shows selectable text, never active markup. Copy reply keeps the original text.
+The offline motion fixture holds the formatter through a streamed reply and checks
+copy, focus and paging a 2,000-message chat. Keep the 500 kB script limit unchanged.
+
 Compact navigation keeps keyboard focus inside the sidebar until it closes. Escape
 returns to Show sidebar; the wide sidebar remains nonmodal. The Electron continuity
 fixture checks this at 200% in forced colors and reduced motion.

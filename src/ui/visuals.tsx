@@ -1,6 +1,5 @@
-import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from 'react';
-import Markdown from 'react-markdown';
-import remarkGfm from 'remark-gfm';
+import { lazy, memo, Suspense, useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import type { Options } from 'react-markdown';
 import type { Attachment } from '../shared';
 import { linkPhotos, type PhotoLinks } from './photo-links';
 import { streamingBlocks } from './streaming';
@@ -116,10 +115,17 @@ export function imageName(src?: string): string {
 
 type MessageProps = { text: string; streaming?: boolean; photos?: PhotoLinks; openPhoto?: (photo: Attachment) => void;
   save?: (text: string) => void; canvas?: (item: CanvasItem) => void };
-type MarkdownOptions = Pick<ComponentProps<typeof Markdown>, 'remarkPlugins' | 'rehypePlugins'>;
+type MarkdownOptions = Pick<Options, 'remarkPlugins' | 'rehypePlugins'>;
+
+// Keep the original text selectable during the first load, or if the local chunk is missing.
+// No markup, navigation, or photo actions until the normal renderer has checked the reply.
+function PlainReply({ children, pending }: Options & { pending?: boolean }) {
+  return <p className="plain-reply" data-formatting={pending}>{children}</p>;
+}
+const Markdown = lazy(() => import('./reply-markdown').catch(() => ({ default: PlainReply })));
 
 const MathMessage = lazy(async () => {
-  const { mathPlugins } = await import('./math-plugins');
+  const mathPlugins = await import('./math-plugins').then(module => module.mathPlugins).catch(() => undefined);
   return { default: (props: MessageProps) => <MessageMarkdown {...props} math={mathPlugins}/> };
 });
 
@@ -132,7 +138,7 @@ export const RenderMessage = memo(function RenderMessage(props: MessageProps) {
 
 function MessageMarkdown({ text, save, canvas, math, photos, openPhoto }: MessageProps & { math?: MarkdownOptions }) {
   const items = canvas ? codeCanvases(text) : [];
-  return <Markdown skipHtml remarkPlugins={[remarkGfm, ...(math?.remarkPlugins ?? [])]}
+  return <Suspense fallback={<PlainReply pending>{text}</PlainReply>}><Markdown remarkPlugins={math?.remarkPlugins}
     rehypePlugins={photos && openPhoto ? [linkPhotos(photos), ...(math?.rehypePlugins ?? [])] : math?.rehypePlugins} components={{
     button: ({ node, children }) => {
       const number = Number(node?.properties.value);
@@ -154,7 +160,7 @@ function MessageMarkdown({ text, save, canvas, math, photos, openPhoto }: Messag
       return <CodeBlock code={code} language={label} save={save}
         canvas={canvas ? () => canvas(item ?? codeCanvas(code, label)) : undefined}/>;
     },
-  }}>{text}</Markdown>;
+  }}>{text}</Markdown></Suspense>;
 }
 
 const thoughtToggle = {

@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { renderReady } from './render-ready';
 import { describe, expect, it, vi } from 'vitest';
 import type { Attachment, Connection, Message, Thread } from '../src/shared';
 import { attachmentContent, confirmUploads, mentionedPhotos, photoReply } from '../src/main/attachment-turns';
@@ -133,10 +134,10 @@ describe('the photos actually sent for an answer', () => {
 describe('numbered photo references in an answer', () => {
   const { thread } = conversation();
   const photos = photoLinks(thread.id, thread.messages).get('answer');
-  const render = (text: string, streaming = false) => renderToStaticMarkup(
+  const render = (text: string, streaming = false) => renderReady(
     <RenderMessage text={text} photos={photos} openPhoto={() => {}} streaming={streaming}/>);
-  it('keeps prose, emphasis and tables intact and inserts local buttons only for known numbers', () => {
-    const html = render('**Photo 37** and photo #3. Not photo 41.\n\n| Receipt |\n|---|\n| PHOTO 1 |');
+  it('keeps prose, emphasis and tables intact and inserts local buttons only for known numbers', async () => {
+    const html = await render('**Photo 37** and photo #3. Not photo 41.\n\n| Receipt |\n|---|\n| PHOTO 1 |');
     expect(html.match(/class="photo-reference"/g)).toHaveLength(3);
     expect(html).toContain('aria-label="Open photo 37"');
     expect(html).toContain('>Photo 37</button></strong>');
@@ -145,11 +146,11 @@ describe('numbered photo references in an answer', () => {
     expect(html).not.toContain('orbit-file:');
     expect(html).not.toContain(image(37).id);
   });
-  it('does not activate links, markup, code, prefixes, ranges or partial streamed numbers', () => {
-    expect(render('photo 3', true)).not.toContain('photo-reference');
-    expect(render('photo 0 / photo 03 / photo 3.4 / photo 3-9 / photo 3.png / photo 3b / snapshotphoto 3')).not.toContain('photo-reference');
-    expect(render('[**photo 3**](https://example.org) and `photo 1`\n\n~~~\nphoto 4\n~~~')).not.toContain('photo-reference');
-    expect(render('<button value="1">photo 1</button>')).not.toContain('photo-reference');
-    expect(render('![photo 1](file:///not-a-photo)')).not.toContain('photo-reference');
+  it('does not activate links, markup, code, prefixes, ranges or partial streamed numbers', async () => {
+    expect(await render('photo 3', true)).not.toContain('photo-reference');
+    expect(await render('photo 0 / photo 03 / photo 3.4 / photo 3-9 / photo 3.png / photo 3b / snapshotphoto 3')).not.toContain('photo-reference');
+    expect(await render('[**photo 3**](https://example.org) and `photo 1`\n\n~~~\nphoto 4\n~~~')).not.toContain('photo-reference');
+    expect(await render('<button value="1">photo 1</button>')).not.toContain('photo-reference');
+    expect(await render('![photo 1](file:///not-a-photo)')).not.toContain('photo-reference');
   });
 });

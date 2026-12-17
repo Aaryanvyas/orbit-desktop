@@ -1,4 +1,5 @@
 import { renderToStaticMarkup } from 'react-dom/server';
+import { renderReady } from './render-ready';
 import { describe, expect, it } from 'vitest';
 import { Canvas } from '../src/ui/canvas';
 import type { CanvasItem } from '../src/ui/canvas-content';
@@ -10,10 +11,12 @@ const count = (html: string, needle: string) => html.split(needle).length - 1;
 
 const code: CanvasItem = { key: 'k1', kind: 'code', source: 'const a = 1;\nconst b = a < 2;\n', language: 'ts', fileName: 'values.ts' };
 
-function render(versions: CanvasItem[], options: { selected?: number; savedSource?: string; unsavedSource?: string } = {}) {
-  return renderToStaticMarkup(<Canvas versions={versions} selected={options.selected ?? 0} change={noop} close={noop} copy={noop} save={noop}
-    resize={noop} storeWidth={noop} savedSource={options.savedSource} saveEdit={saved} unsavedSource={options.unsavedSource} saveDraft={noop}/>);
+function canvas(versions: CanvasItem[], options: { selected?: number; savedSource?: string; unsavedSource?: string } = {}) {
+  return <Canvas versions={versions} selected={options.selected ?? 0} change={noop} close={noop} copy={noop} save={noop}
+    resize={noop} storeWidth={noop} savedSource={options.savedSource} saveEdit={saved} unsavedSource={options.unsavedSource} saveDraft={noop}/>;
 }
+
+const render = (...args: Parameters<typeof canvas>) => renderToStaticMarkup(canvas(...args));
 
 describe('Canvas header and status', () => {
   it('shows a read-only code answer with its file name, line count and line numbers', () => {
@@ -57,8 +60,8 @@ describe('Canvas header and status', () => {
 });
 
 describe('Canvas kinds', () => {
-  it('renders a document as formatted text', () => {
-    const html = render([{ key: 'd', kind: 'document', source: '# Plan\n\nStep one', language: 'markdown' }]);
+  it('renders a document as formatted text', async () => {
+    const html = await renderReady(canvas([{ key: 'd', kind: 'document', source: '# Plan\n\nStep one', language: 'markdown' }]));
     expect(html).toContain('class="canvas-document markdown scroll"');
     expect(html).toContain('<h1>Plan</h1>');
     expect(html).not.toContain('canvas-numbers');

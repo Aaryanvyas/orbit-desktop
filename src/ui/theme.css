@@ -270,6 +270,7 @@ p,h1,h2,h3 { margin:0; }
 .markdown { font-size:15.5px; line-height:1.65; overflow-wrap:anywhere; }
 .markdown > :last-child { margin-bottom:0; }
 .markdown:empty { min-height:1lh; }
+.markdown .plain-reply { white-space:pre-wrap; }
 .markdown h1,.markdown h2,.markdown h3 { font-weight:600; line-height:1.35; margin:12px 0 8px; }
 .markdown h1 { font-size:21px; }.markdown h2 { font-size:18px; }.markdown h3 { font-size:16px; }
 .markdown p,.markdown ul,.markdown ol { margin:0 0 12px; }

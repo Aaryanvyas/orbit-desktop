@@ -44,7 +44,20 @@ export function useChatFollow(log: RefObject<HTMLDivElement | null>, thread: str
       if (target - from > 1 && !reduced.matches) frame = requestAnimationFrame(tick);
       else { pane!.scrollTop = target; frame = 0; }
     }
+    // A reader can jump into older replies while the local formatter is loading.
+    // Hold their focused or first visible row, not the old height of the whole chat.
+    let reading: { row: Element; top: number } | undefined;
+    const formatted = new MutationObserver(() => {
+      if (messages.querySelector('[data-formatting]')) return;
+      formatted.disconnect();
+      if (reading && !following.current && messages.contains(reading.row)) {
+        pane.scrollTop += reading.row.getBoundingClientRect().top - reading.top;
+        previous = pane.scrollTop;
+      }
+      reading = undefined;
+    });
     function scroll() {
+      const wasFollowing = following.current;
       const top = pane!.scrollTop;
       if (pane!.scrollHeight - pane!.clientHeight - top < 2) following.current = true;
       else if (top < previous) {
@@ -53,6 +66,20 @@ export function useChatFollow(log: RefObject<HTMLDivElement | null>, thread: str
         frame = 0;
       }
       previous = top;
+      if (following.current && reading) { formatted.disconnect(); reading = undefined; }
+      if (following.current || !(reading || wasFollowing && messages!.querySelector('[data-formatting]'))) return;
+      const view = pane!.getBoundingClientRect();
+      const visible = (row: Element) => {
+        const bounds = row.getBoundingClientRect();
+        return bounds.bottom > view.top && bounds.top < view.bottom;
+      };
+      const focus = document.activeElement?.closest('[data-message-id]');
+      const row = focus && messages!.contains(focus) && visible(focus) ? focus
+        : [...messages!.querySelectorAll('[data-message-id]')].find(visible);
+      if (row) {
+        reading = { row, top: row.getBoundingClientRect().top };
+        formatted.observe(messages!, { childList: true, subtree: true, attributeFilter: ['data-formatting'] });
+      }
     }
     // Establish the correct position before the first paint, including returning from settings.
     following.current = true;
@@ -66,6 +93,7 @@ export function useChatFollow(log: RefObject<HTMLDivElement | null>, thread: str
       cancelAnimationFrame(frame);
       observer.disconnect();
       pane.removeEventListener('scroll', scroll);
+      formatted.disconnect();
     };
   }, [log, thread, view, hasContent]);
   return following;
