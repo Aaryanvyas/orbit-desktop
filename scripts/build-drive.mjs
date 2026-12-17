@@ -13,10 +13,19 @@ if (process.platform === 'win32') {
       join('src', 'main', 'drive', 'Hands.cs'), join('src', 'main', 'drive', 'Voice.cs'), ...extra],
     { windowsHide: true, stdio: 'inherit' });
   }
-  if (process.argv.includes('--test-screen')) {
+  const picker = join('src', 'main', 'quick-snip', 'Picker.cs');
+  if (process.argv.includes('--test-snip')) {
+    mkdirSync('.cache', { recursive: true });
+    const fixture = join('.cache', 'snip-picker-test.exe');
+    compile(fixture, ['/main:PickerFixture', picker, join('test', 'PickerFixture.cs')]);
+    execFileSync(fixture, [], { windowsHide: true, stdio: 'inherit' });
+  } else if (process.argv.includes('--test-screen')) {
     mkdirSync('.cache', { recursive: true });
     const fixture = join('.cache', 'drive-screen-test.exe');
     compile(fixture, ['/main:ScreenFixture', join('test', 'drive', 'ScreenFixture.cs')]);
     execFileSync(fixture, [], { windowsHide: true, stdio: 'inherit' });
-  } else compile(join('dist', 'main', 'OrbitDrive.exe'));
+  } else {
+    compile(join('dist', 'main', 'OrbitDrive.exe'));
+    compile(join('dist', 'main', 'OrbitSnip.exe'), ['/main:OrbitSnip', picker]);
+  }
 }
