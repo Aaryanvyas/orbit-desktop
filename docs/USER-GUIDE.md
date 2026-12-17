@@ -2,6 +2,8 @@
 
 A local-first Windows app for model chat and owner-reviewed project work. Use your own model connection. History, checkpoints, and protected credentials stay in the Windows Orbit profile.
 
+[FAQ](FAQ.md) · [Choose a provider](PROVIDERS.md) · [Set up Ollama](OLLAMA.md) · [Pair Android](PAIRING.md)
+
 ## Run or build
 
 Windows x64, Node 24, and npm 11 are required for development.
@@ -97,11 +99,9 @@ The Library accepts Orbit Android prompts, personas, and chat backups.
 
 Pair [Orbit for Android](https://github.com/orcaonmars/Orbit) to watch Fleet tasks, start a text task, send guidance, answer a question or stop work. A question is tied to the exact request you saw. If it changes, refresh before replying. Fleet approvals stay on the PC. Keep pairing codes private.
 
-1. Open **Phone** in the sidebar and turn on **Let paired phones connect**. Allow private networks only if Windows asks.
-2. Use **Add a folder** only for projects you want to share. On phones with a Fleet folder picker, check the full folder name before starting. If an older share is missing, remove and add it again on the PC. Leave the picker empty for a text task.
-3. Select **Show pairing code**. On Android, open **PC Companion** and **Desktop task fleet**. Paste the code or choose a QR image within five minutes. Compare the phone fingerprint on both screens.
-
-The phone and the PC talk directly over your home or office network, encrypted end to end. To use it away from home, install Tailscale on both and tick **Also accept phones on my Tailscale network**; never forward the port on a router. **Revoke** cuts a phone off at once. [The pairing guide](PROTOCOL.md) describes the protocol and its limits.
+Follow [Pair Orbit Desktop with Android](PAIRING.md) to connect on your local network
+or a private Tailscale network. On Android, choose **Orbit Desktop** from the sidebar
+profile menu. Use **Revoke** on the PC to remove a phone.
 
 ## Task fleet
 

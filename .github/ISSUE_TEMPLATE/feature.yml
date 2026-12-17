@@ -1,0 +1,28 @@
+name: Suggest a feature
+description: Describe a task that could work better in Orbit Desktop.
+labels: ["enhancement"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Search existing requests first. This issue is public. Use invented examples
+        and leave out credentials, pairing codes, personal details, private paths and real chats.
+  - type: textarea
+    id: goal
+    attributes:
+      label: What are you trying to do?
+      description: Describe the task and where you get stuck today.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: What would a better result look like?
+      description: Give an example of what you would do and how you would know it worked.
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What have you tried?
+      description: Mention existing controls or workarounds, if any.

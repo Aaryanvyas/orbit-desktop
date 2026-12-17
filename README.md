@@ -1,6 +1,6 @@
 ![Orbit Desktop for Windows. Your models. One workspace.](docs/brand/orbit-banner.jpg)
 
-**[Download](https://github.com/orcaonmars/orbit-desktop/releases/latest)** (when released) · [Install](#install-on-windows-x64) · [简体中文](README.zh-CN.md)
+**[Download](https://github.com/orcaonmars/orbit-desktop/releases/latest)** (when released) · [Install](#install-on-windows-x64) · [简体中文](README.zh-CN.md) · [FAQ](docs/FAQ.md)
 
 **Chat and run project tasks side by side on Windows.** Connect to OpenAI, Anthropic, Gemini or OpenRouter. Run local models with Ollama.
 

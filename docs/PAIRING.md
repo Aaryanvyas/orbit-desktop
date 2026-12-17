@@ -1,0 +1,33 @@
+# Pair Orbit Desktop with Android
+
+Use a Windows PC and a [current Android build with phone control](https://github.com/orcaonmars/Orbit/blob/main/docs/DESKTOP-PREVIEW.md).
+The Android 1.1.0 release is for chat and photos. The older Python companion is not needed.
+
+1. Keep Orbit Desktop open. Connect both devices to the same trusted network.
+   On the PC, open **Phone** and turn on **Let paired phones connect**.
+   If Windows asks, allow private networks only. Do not forward a router port.
+2. Select **Show pairing code**. On Android, choose **Orbit Desktop** from the
+   sidebar profile menu. Use **Photograph QR code** with a trusted camera app,
+   or use **Copy as text** on the PC and paste privately on the phone. Select
+   **Review code**. The code is single-use and expires in five minutes.
+3. Compare the first three groups of the PC fingerprint on both screens.
+   If they differ, cancel. Otherwise enter the last four characters from the PC,
+   choose the expected address and tap **Pair this phone**.
+4. Match the phone fingerprint against **Paired phones** on the PC. Choose
+   **Revoke** for any unknown device. Clear the clipboard if you pasted a code.
+   Keep pairing text and QR images out of screenshots and public reports.
+
+## Choose what the phone can do
+
+Under **Phone → Network and task access**, turn on **Allow fleet access** only
+if you want to steer Fleet. Starting tasks can spend the PC’s provider balance.
+Use **Add a folder** only for projects you want to share. Approve Fleet changes
+and each file listing or preview on the PC.
+
+Away from home, use your own Tailscale network on both devices and enable
+**Also accept phones on my Tailscale network** on the PC before creating a fresh
+code. If the code expires, choose **Show pairing code** again. After a disconnect,
+reconnect and check the current task before repeating any action.
+
+To end access, choose **Revoke** on the PC. Forgetting the PC on Android removes
+that phone’s local pairing only. See the [phone link protocol](PROTOCOL.md).
