@@ -1514,7 +1514,8 @@ function App() {
               attach={pickFiles} setPrompt={text => { setDraft(text); compose.current?.focus(); }}/>
             : <EmptyTask hasWorkspace={inTask} openFolder={() => void chooseWorkspace()}/>
             : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
-              aria-busy={Boolean(visiblePending)} key={active}>
+              aria-busy={Boolean(visiblePending)} key={active}
+              data-photo-result={!visiblePending && visibleMessages.at(-1)?.photoBatch ? '' : undefined}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'

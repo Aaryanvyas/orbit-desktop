@@ -19,8 +19,22 @@ export function useChatFollow(log: RefObject<HTMLDivElement | null>, thread: str
       pane!.scrollTop = from + (target - from) * (1 - (1 - t) ** 3);
       frame = t < 1 ? requestAnimationFrame(tick) : 0;
     }
+    // A grouped answer or Stop receipt arrives all at once. Show its first line, not the
+    // usage footer. Anchor once per result, without moving focus or fighting a reader.
+    let anchored: Element | null = null;
+    function photoResult() {
+      const answer = messages!.hasAttribute('data-photo-result') ? messages!.querySelector('.last-reply .markdown') : null;
+      if (answer && answer !== anchored) {
+        cancelAnimationFrame(frame);
+        frame = 0;
+        pane!.scrollTop += answer.getBoundingClientRect().top - pane!.getBoundingClientRect().top - 4;
+        previous = pane!.scrollTop;
+      }
+      anchored = answer;
+      return !!answer;
+    }
     function resize() {
-      if (!following.current) return;
+      if (!following.current || photoResult()) return;
       const bottom = Math.max(0, pane!.scrollHeight - pane!.clientHeight);
       if (target === bottom && frame) return;
       target = bottom;
@@ -42,7 +56,7 @@ export function useChatFollow(log: RefObject<HTMLDivElement | null>, thread: str
     }
     // Establish the correct position before the first paint, including returning from settings.
     following.current = true;
-    pane.scrollTop = pane.scrollHeight;
+    if (!photoResult()) pane.scrollTop = pane.scrollHeight;
     previous = pane.scrollTop;
     pane.addEventListener('scroll', scroll);
     const observer = new ResizeObserver(resize);

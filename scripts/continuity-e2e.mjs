@@ -90,9 +90,12 @@ async function stage(name, enabled = true, seed) {
   }
   if (name === 'budget') data.threads.unshift({ id: 'budget', mode: 'chat', title: 'One minute', updated: Date.now(),
     options: { budgetMinutes: 1 }, connectionId: 'local', messages: [] });
+  // Compact checks persist their window width separately from history. Reset it for
+  // independent scenarios, but keep it for real reopen / recovery checks.
+  if (seed) await writeFile(join(profile, 'window.json'), JSON.stringify({ width: 1280, height: 800 }));
   await writeFile(file, JSON.stringify(data));
   await runElectron('scripts/continuity-app.cjs', '--stage=' + name,
-    ...(name === 'photo-stack' ? ['--force-high-contrast'] : []));
+    ...(['photo-stack', 'photo-batch'].includes(name) ? ['--force-high-contrast'] : []));
 }
 
 async function runElectron(script, flag, ...options) {

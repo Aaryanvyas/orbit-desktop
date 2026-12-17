@@ -44,7 +44,8 @@ module.exports = function offlinePhotos() {
         paused.set(n, resolve);
         init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
       });
-      return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] })
+      return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }],
+        usage: { prompt_tokens: 8, completion_tokens: 2, total_tokens: 10 } })
         + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
     } catch (error) {
       if (!init?.signal?.aborted) failure = error;
@@ -61,6 +62,14 @@ module.exports = function offlinePhotos() {
       await until("!!document.querySelector('.photo-batch-control button:enabled')", 'review batches', 60_000);
       await click('.photo-batch-control button');
       await until("!!document.querySelector('.photo-review-dialog[open]')", 'one-use review');
+    };
+    const resultVisible = async () => {
+      await until(`(() => {
+        const pane = document.querySelector('.thread').getBoundingClientRect();
+        const text = document.querySelector('.last-reply .markdown')?.getBoundingClientRect();
+        return innerWidth <= 405 && innerHeight <= 305 && text && text.top >= pane.top && text.top + 30 <= pane.bottom;
+      })()`, 'latest answer or receipt starts in view at 200%');
+      assert.match(await run("document.querySelector('.chat-usage summary').textContent"), /210 tokens/);
     };
     const type = async text => {
       await run("document.querySelector('#message-box').focus()");
@@ -109,12 +118,14 @@ module.exports = function offlinePhotos() {
       const stop = document.querySelector('[aria-label="Stop"]').getBoundingClientRect();
       return ring.top >= pane.top && ring.bottom <= pane.bottom && stop.top >= pane.bottom && stop.bottom <= innerHeight;
     })()`, 'full progress ring and Stop at 200%');
-    contents.setZoomFactor(1);
     paused.get(9)();
     await wait(() => { if (failure) throw failure; return paused.has(21); }, 'text synthesis', 45_000);
     await until("document.querySelector('.photo-read')?.textContent.includes('Combining notes from 200')", 'combining notes');
+    await run("document.querySelector('#message-box').focus()");
     paused.get(21)();
     await until("!!document.querySelector('.photo-reference')", 'combined answer');
+    await resultVisible();
+    assert.equal(await run('document.activeElement.id'), 'message-box');
     await click('.photo-reference');
     await until("document.querySelector('.image-viewer img')?.alt === 'receipt-37.png'", 'batch reference');
     await click('[aria-label="Close image"]');
@@ -128,6 +139,8 @@ module.exports = function offlinePhotos() {
     await wait(() => { if (failure) throw failure; return paused.has(23); }, 'second read');
     await click('[aria-label="Stop"]');
     await until("document.body.innerText.includes('Confirmed notes for 10 of 12')", 'partial receipt');
+    await resultVisible();
+    contents.setZoomFactor(1);
     check(23);
     const thread = (await saved()).threads[0];
     assert.equal(thread.resume, undefined);

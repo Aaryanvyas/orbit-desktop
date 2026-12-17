@@ -99,7 +99,8 @@ contains the question and numbered notes, not photos or earlier turns. Stop keep
 reopening or retrying a reply never repeats a batch. This isolated exchange does not become chat context.
 
 `npm run test:continuity` covers 200 synthetic receipts, 20 reads, one text request, opening photo 37,
-stopping a later run after ten confirmed notes, and reopening with no replay. The fake transport runs
+stopping a later run after ten confirmed notes, and reopening with no replay. At 200% with high
+contrast, the latest answer or stop receipt starts in view when following. The fake transport runs
 inside the test driver only. No live account is required.
 
 ### Web search
