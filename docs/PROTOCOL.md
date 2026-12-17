@@ -71,7 +71,11 @@ Error codes: `bad-request`, `not-found`, `denied`, `busy`, `rate-limited`, `unsu
 | --- | --- | --- |
 | `hello` | `protocol`, `app?` | PC name and version, the phone's id, shared folders |
 | `ping` | | `{}` |
-| `folders.list` | | `[{ id, name }]` |
+| `folders.list` | | `[{ id, name, fleet?, browse? }]` |
+| `files.list` | `folder`, `folderName`, `directory?` | `{ ticket, expiresInMs: 60000 }` |
+| `files.preview` | `folder`, `folderName`, `file` | `{ ticket, expiresInMs: 60000 }` |
+| `files.poll` | `ticket` | Pending or a one-time result, below |
+| `files.cancel` | `ticket` | `{}` |
 | `tasks.list` | | `[TaskSummary]`, newest first, only tasks in shared folders |
 | `task.start` | `folder`, `prompt` (â‰¤ 64,000 chars) | `{ task: TaskSummary, seq: 0 }`; starts in Plan mode and subscribes |
 | `task.get` | `task` | `{ task: TaskSnapshot, seq }`; subscribes |
@@ -82,7 +86,40 @@ Error codes: `bad-request`, `not-found`, `denied`, `busy`, `rate-limited`, `unsu
 | `step.decide` | `task`, `step`, `approve`, `note?` (â‰¤ 2,000), `confirmRisk?` | `{}` |
 | `task.stop` | `task` | `{}` |
 
-Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored; a wrong type refuses the request.
+Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored unless a request explicitly restricts them. A wrong type refuses the request.
+
+### Reviewing shared files
+
+Offer browsing only with `hello.result.fileReview: true` and a selected folder
+marked `browse: true`. This uses the same paired connection, independent of Fleet.
+Send its opaque `id` as `folder` and exact, unique `name` as `folderName`. Old
+folder grants without a disk identity need to be removed and added again on PC.
+These four requests reject extra fields. Never send paths.
+
+1. Ask for `files.list` without `directory` at the root. For a child folder, use
+   its returned `ref` as `directory`. Use only a file's `ref` for `files.preview`.
+2. Each request needs a new **Share once** decision in the foreground PC app.
+   The receipt is not approval. Keep the channel free for ping and task traffic.
+3. On **Check**, send `files.poll`. The reply is exactly one of:
+   - `{ state: "pending" }`
+   - `{ state: "listed", entries: [{ ref, name, kind: "folder" | "file" }], limited: boolean }`
+   - `{ state: "preview", name, text }` with the selected name unchanged.
+4. On exit, cancel any outstanding ticket and discard the view. Do not automatically
+   replay after a lost reply or reconnect. Results are never sent as events,
+   stored in history, rendered as active content or forwarded to a model.
+
+Tickets and references are lowercase UUIDv4 values bound to this connection.
+One request at a time per connection; a terminal poll consumes its ticket.
+Tickets expire after 60 seconds; up to 256 recent references last up to five
+minutes. Folder grant changes, disconnect and revocation clear both. The PC
+checks the active grant, disk identity and selected item again at collection.
+
+A listing is one level, up to 50 supported names (128 UTF-16 units each).
+`limited` signals a capped listing. Hidden, ignored, sensitive and unsupported
+entries are omitted. Previews are ordinary UTF-8 text only, at most 16 KiB.
+`denied` means declined, unavailable or changed; `not-found` means a ticket is
+no longer active. For `busy` or `rate-limited`, wait before asking again.
+No automatic retry or alternate connection.
 
 ### Events
 

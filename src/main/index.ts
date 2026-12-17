@@ -88,6 +88,7 @@ import { McpRegistry } from './mcp/registry';
 import { createMcpClient } from './mcp/http';
 import { McpOAuth, safeEndpoint } from './mcp/oauth';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
+import { fileReviewDialog } from './bridge/file-review-dialog';
 import { PhoneHost } from './bridge/host';
 import { ProtocolError } from './bridge/protocol';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
@@ -1253,6 +1254,7 @@ async function startBridge() {
   });
   bridge = new DeskBridge({
     identity, config, host: phoneHost, save: value => saveBridgeConfig(directory, value),
+    reviewFiles: fileReviewDialog(() => window, (owner, options) => dialog.showMessageBox(owner, options)),
     log: entry => { const name = phoneLogEvents[entry.event]; if (name) diagnostics?.record(name); },
     onChange: () => window?.webContents.send('orbit:phone'),
   });

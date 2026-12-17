@@ -9,7 +9,7 @@ export const qrPrefix = 'orbit-desk:1:';
 
 export type TaskState = 'working' | 'waiting' | 'finished' | 'idle';
 
-export interface FolderView { id: string; name: string; fleet?: true }
+export interface FolderView { id: string; name: string; fleet?: true; browse?: true }
 export interface TaskSummary {
   id: string; title: string; folder: string; mode: 'plan' | 'act';
   state: TaskState; updated: number; pending: number;
@@ -77,6 +77,9 @@ export type Request =
   | { id: number; type: 'hello'; protocol: number; app?: string }
   | { id: number; type: 'ping' }
   | { id: number; type: 'folders.list' }
+  | { id: number; type: 'files.list'; folder: string; folderName: string; directory?: string }
+  | { id: number; type: 'files.preview'; folder: string; folderName: string; file: string }
+  | { id: number; type: 'files.poll' | 'files.cancel'; ticket: string }
   | { id: number; type: 'tasks.list' }
   | { id: number; type: 'task.start'; folder: string; prompt: string }
   | { id: number; type: 'task.send'; task: string; text: string }
@@ -113,6 +116,13 @@ const id = (value: unknown, name: string) => {
   return result;
 };
 
+function reference(value: unknown) {
+  if (typeof value !== 'string' || !/^[a-f0-9]{8}-[a-f0-9]{4}-4[a-f0-9]{3}-[89ab][a-f0-9]{3}-[a-f0-9]{12}$/.test(value)) {
+    throw new ProtocolError('bad-request', 'Choose a current item.');
+  }
+  return value;
+}
+
 /** Parses one request from the phone. Unknown fields are ignored; wrong types are refused. */
 export function parseRequest(raw: Buffer): Request {
   let value: unknown;
@@ -128,6 +138,17 @@ export function parseRequest(raw: Buffer): Request {
       return { ...base, type: 'hello', protocol: input.protocol as number, ...(input.app === undefined ? {} : { app: text(input.app, 80, 'app name') }) };
     case 'ping': case 'folders.list': case 'tasks.list':
       return { ...base, type: input.type };
+    case 'files.list': case 'files.preview': {
+      const allowed = ['id', 'type', 'folder', 'folderName', input.type === 'files.preview' ? 'file' : 'directory'];
+      if (Object.keys(input).some(key => !allowed.includes(key))) throw new ProtocolError('bad-request', 'Choose one shared item.');
+      const selected = { ...base, folder: id(input.folder, 'folder'), folderName: text(input.folderName, 80, 'folder name') };
+      return input.type === 'files.preview'
+        ? { ...selected, type: input.type, file: reference(input.file) }
+        : { ...selected, type: input.type, ...(input.directory === undefined ? {} : { directory: reference(input.directory) }) };
+    }
+    case 'files.poll': case 'files.cancel':
+      if (Object.keys(input).some(key => !['id', 'type', 'ticket'].includes(key))) throw new ProtocolError('bad-request', 'Check one request.');
+      return { ...base, type: input.type, ticket: reference(input.ticket) };
     case 'fleet.list':
       return { ...base, type: 'fleet.list' };
     case 'fleet.start': {

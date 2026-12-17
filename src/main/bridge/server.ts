@@ -1,4 +1,5 @@
 import { phoneJson, phoneText } from './privacy';
+import { FileReviews, shareableName, type ReviewFiles } from './files';
 import type { FleetFolderGrant } from '../fleet/service';
 import { portErrorMessage } from '../../friendly-error';
 import { createServer, type Server, type Socket } from 'node:net';
@@ -92,6 +93,7 @@ export class DeskBridge {
   #fleetEpoch = 0;
   readonly #sessions = new Set<Session>();
   readonly #guard: AddressGuard;
+  readonly #files?: FileReviews;
   readonly #journals = new Map<string, Journal>();
   #offer: Offer | undefined;
   #error: string | undefined;
@@ -100,10 +102,11 @@ export class DeskBridge {
   constructor(private readonly options: {
     identity: KeyPair; config: BridgeConfig; host: DeskHost;
     save: (config: BridgeConfig) => Promise<void>; log?: BridgeLog; now?: () => number;
-    addresses?: () => string[]; bind?: string; onChange?: () => void;
+    addresses?: () => string[]; bind?: string; onChange?: () => void; reviewFiles?: ReviewFiles;
   }) {
     this.#config = structuredClone(options.config);
     this.#guard = new AddressGuard(this.now);
+    if (options.reviewFiles) this.#files = new FileReviews(options.reviewFiles, this.now);
   }
 
   private now = () => (this.options.now ?? Date.now)();
@@ -174,6 +177,7 @@ export class DeskBridge {
     if (this.#config.folders.length >= 20) throw new Error('Allow at most 20 folders.');
     const folder = { id: randomBytes(9).toString('base64url'), name: name.slice(0, 80) || 'Folder', path, workspaceId };
     this.#config.folders.push(folder);
+    for (const session of this.#sessions) this.#files?.clear(session);
     await this.persist();
     this.changed();
     return folder;
@@ -181,6 +185,7 @@ export class DeskBridge {
 
   async removeFolder(id: string) {
     this.#config.folders = this.#config.folders.filter(folder => folder.id !== id);
+    for (const session of this.#sessions) this.#files?.clear(session);
     this.#journals.clear();
     await this.persist();
     this.changed();
@@ -192,7 +197,10 @@ export class DeskBridge {
 
   async revoke(id: string) {
     this.#config.devices = this.#config.devices.filter(device => device.id !== id);
-    for (const session of this.#sessions) if (session.device?.id === id || session.pairingDevice?.id === id) session.socket.destroy();
+    for (const session of this.#sessions) if (session.device?.id === id || session.pairingDevice?.id === id) {
+      this.#files?.clear(session);
+      session.socket.destroy();
+    }
     await this.persist();
     this.log({ event: 'revoked', device: id });
     this.changed();
@@ -235,7 +243,10 @@ export class DeskBridge {
     this.#server = undefined;
     this.#offer = undefined;
     this.#journals.clear();
-    for (const session of this.#sessions) session.socket.destroy();
+    for (const session of this.#sessions) {
+      this.#files?.clear(session);
+      session.socket.destroy();
+    }
     if (server) await new Promise<void>(done => server.close(() => done()));
     this.changed();
   }
@@ -281,6 +292,7 @@ export class DeskBridge {
     socket.on('error', () => undefined);
     socket.on('close', () => {
       clearTimeout(session.timer);
+      this.#files?.clear(session);
       this.#sessions.delete(session);
       if (session.authenticated) { this.log({ event: 'disconnected', device: session.device?.id }); this.changed(); }
     });
@@ -390,16 +402,26 @@ export class DeskBridge {
   }
 
   /** A phone must see one exact, unambiguous label for an owner-pinned folder. */
-  private sharedForFleet(folder: BridgeFolder) {
+  private pinnedFolder(folder: BridgeFolder) {
     const { id, name, workspaceId } = folder;
-    return this.#config.fleetAccess && Boolean(workspaceId && /^\d+:\d+$/.test(workspaceId))
+    return Boolean(workspaceId && /^\d+:\d+$/.test(workspaceId))
       && name === basename(folder.path) && phoneText(name) === name && name.trim() === name
       && name.length > 0 && name.length <= 80 && !/[\p{Cf}\p{Cc}\p{Cs}\p{Zl}\p{Zp}]/u.test(name)
       && !this.#config.folders.some(other => other !== folder && (other.id === id || other.name.normalize().toLowerCase() === name.normalize().toLowerCase()));
   }
 
+  private sharedForFleet(folder: BridgeFolder) {
+    return this.#config.fleetAccess && this.pinnedFolder(folder);
+  }
+
+  private browsable(folder: BridgeFolder) {
+    return this.#files && this.pinnedFolder(folder) && shareableName(folder.name);
+  }
+
   private folders(): FolderView[] {
-    return this.#config.folders.map(folder => ({ id: folder.id, name: folder.name, ...(this.sharedForFleet(folder) ? { fleet: true as const } : {}) }));
+    return this.#config.folders.map(folder => ({ id: folder.id, name: folder.name,
+      ...(this.sharedForFleet(folder) ? { fleet: true as const } : {}),
+      ...(this.browsable(folder) ? { browse: true as const } : {}) }));
   }
 
   private async handle(session: Session, request: Request): Promise<unknown> {
@@ -410,9 +432,24 @@ export class DeskBridge {
     switch (request.type) {
       case 'hello':
         if (request.protocol !== protocolVersion) throw new ProtocolError('unsupported', 'Update Orbit on this phone or PC so both speak the same version.');
-        return { protocol: protocolVersion, fleetReadPage: true, desk: { name: host.name(), version: host.version() }, device: { id: session.device!.id, name: session.device!.name }, folders: this.folders() };
+        return { protocol: protocolVersion, fleetReadPage: true, ...(this.#files ? { fileReview: true } : {}),
+          desk: { name: host.name(), version: host.version() }, device: { id: session.device!.id, name: session.device!.name }, folders: this.folders() };
       case 'ping': return {};
       case 'folders.list': return this.folders();
+      case 'files.list': case 'files.preview': {
+        if (!this.#files) throw new ProtocolError('unsupported', 'File review is unavailable on this PC.');
+        const folder = this.folder(request.folder);
+        const device = session.device;
+        if (!folder || !device) throw new ProtocolError('denied', 'Choose a current shared folder.');
+        const { path, workspaceId } = folder;
+        return this.#files.start(session, request, folder, fingerprint(Buffer.from(device.key, 'base64url')), () =>
+          this.#config.enabled && session.authenticated && !session.socket.destroyed && this.#sessions.has(session)
+          && this.#config.devices.includes(device) && this.folder(request.folder) === folder && !!this.browsable(folder)
+          && folder.name === request.folderName && folder.workspaceId === workspaceId && folder.path === path);
+      }
+      case 'files.poll': case 'files.cancel':
+        if (!this.#files) throw new ProtocolError('unsupported', 'File review is unavailable on this PC.');
+        return this.#files.result(session, request);
       case 'tasks.list': return host.tasks();
       case 'task.start': {
         const folder = this.folder(request.folder);
