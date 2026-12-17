@@ -1,7 +1,7 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import path from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { Workspace, isSecret, relativeWorkspacePath, requiresReview } from '../src/main/workspace';
 import { commandEnvironment, outputForModel, reviewShellCommand } from '../src/main/shell';
 
@@ -147,15 +147,34 @@ describe('workspace files on disk', () => {
     expect((await scope.list('logs')).map(entry => entry.path).sort()).toEqual(['logs/.gitignore', 'logs/keep.log']);
   });
 
-  it('refuses empty, long and invalid search patterns and reports no matches plainly', async () => {
-    const root = await project();
-    await writeFile(path.join(root, 'a.txt'), 'alpha\nbeta');
-    const scope = await Workspace.open(root);
+  it('rejects bad search patterns before inspecting the workspace', async () => {
+    const scope = await Workspace.open(await project());
+    const resolve = vi.spyOn(scope, 'resolve');
     await expect(scope.search('')).rejects.toThrow('short regular expression');
     await expect(scope.search('x'.repeat(181))).rejects.toThrow('short regular expression');
     await expect(scope.search('(unclosed')).rejects.toThrow('Invalid regular expression.');
+    await expect(scope.search(42 as unknown as string)).rejects.toThrow('short regular expression');
+    expect(resolve).not.toHaveBeenCalled();
+  });
+
+  it('reports no matches plainly and matches without regard to case', async () => {
+    const root = await project();
+    await writeFile(path.join(root, 'a.txt'), 'alpha\nbeta');
+    const scope = await Workspace.open(root);
     expect(await scope.search('gamma')).toBe('No matching lines.');
     expect(await scope.search('BETA')).toBe('a.txt:2: beta');
+  });
+
+  it('bounds the lines searched, previews and number of results', async () => {
+    const root = await project();
+    const line = 'Blue '.repeat(105);
+    const rows = [' '.repeat(4000) + 'Blue', ...Array(101).fill(line)];
+    await writeFile(path.join(root, 'notes.txt'), rows.join('\n'));
+    const scope = await Workspace.open(root);
+    const hits = (await scope.search('bl[ue]e', 'notes.txt')).split('\n');
+    expect(hits).toHaveLength(100);
+    expect(hits[0]).toBe('notes.txt:2: ' + line.slice(0, 500));
+    expect(hits[99]).toBe('notes.txt:101: ' + line.slice(0, 500));
   });
 });
 
