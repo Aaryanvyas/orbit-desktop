@@ -1,4 +1,5 @@
 import { readBookmark } from './reply-journal';
+import { maxRelayTargets, relayRoute } from '../relay';
 import { fontsFor, optionsFor } from '../preferences';
 import { randomUUID } from 'node:crypto';
 import type { HistoryProblem } from '../history-notice';
@@ -124,6 +125,10 @@ function recoverThread(value: unknown): Thread {
   else delete thread.resume;
   for (const turn of allTurns(thread)) {
     if (!message(turn)) throw new Error('Invalid saved message.');
+    if (turn.relay && (turn.role !== 'assistant' || !Array.isArray(turn.relay) || turn.relay.length >= maxRelayTargets ||
+        !turn.relay.every(item => object(item) && [item.from, item.to, item.host, item.model].every(value =>
+          typeof value === 'string' && value.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(value)) &&
+          [item.carried, item.full].every(value => Number.isSafeInteger(value) && value > 0)))) delete turn.relay;
     if (turn.status === 'streaming' && turn.id !== entry?.messageId) turn.status = 'cancelled';
   }
   return thread;
@@ -157,6 +162,11 @@ export function decodeHistory(raw: string): DecodedHistory {
       connection.url = presets.codex.url;
       connection.toolProtocol = 'native';
     }
+  }
+  if (data.relay !== undefined) {
+    const route = relayRoute(data.relay, data.connections);
+    if (route) data.relay = route;
+    else { delete data.relay; problem.settingsReset = true; }
   }
   // Prompt titles and persona names are their stable identities in every released desktop schema.
   data.prompts = list('prompts', item => id(item.title) && typeof item.text === 'string') as AppData['prompts'];

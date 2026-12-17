@@ -4,6 +4,14 @@ import { presets, requiresProviderKey, requiresWebSearch, type Connection } from
 export type RelayTarget = Pick<Connection, 'id' | 'name' | 'kind' | 'model' | 'url' | 'contextTokens'>;
 export type RelayCarry = 'light' | 'balanced' | 'full';
 export type RelayRoute = { enabled: true; carry: RelayCarry; order: RelayTarget[] };
+export type RelayReceipt = {
+  from: string; to: string; host: string; model: string; carried: number; full: number;
+};
+export type RelayPreview = {
+  from: RelayTarget; to: RelayTarget; reason: string; carry: RelayCarry; continuing: boolean;
+  system: string; messages: { role: 'assistant' | 'user'; text: string }[];
+  carried: number; full: number; summarized: number;
+};
 export const maxRelayTargets = 5;
 const local = new Set(['localhost', '127.0.0.1', '[::1]']);
 

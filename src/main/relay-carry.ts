@@ -54,10 +54,14 @@ function digest(earlier: Message[]) {
  * A clean desktop chat only. The caller must also exclude remote, queued, recovery and comparison entry points.
  * Refuse rather than export hidden prompt additions, tool output, inherited sessions or unconfirmed uploads.
  */
+export function relaySystem(thread: Thread) {
+  const style = thread.options?.output;
+  return defaultReplyStyle + (style ? '\n\nUse a ' + style + ' writing style.' : '');
+}
+
 export function chatCarry(thread: Thread, turns: readonly Message[], system: string, carry: RelayCarry, partial = '') {
   if (carry !== 'light' && carry !== 'balanced' && carry !== 'full') return;
-  const style = thread.options?.output;
-  const expected = defaultReplyStyle + (style ? '\n\nUse a ' + style + ' writing style.' : '');
+  const expected = relaySystem(thread);
   if (thread.mode !== 'chat' || thread.persona || thread.systemPrompt || thread.temporary || thread.archived || thread.projectId || thread.workspace ||
       thread.steps?.length || thread.todos?.length || thread.plan || thread.workspaceId || thread.resume || thread.finished ||
       thread.summary || thread.instructions || thread.options?.webSearch ||

@@ -10,37 +10,42 @@ export const relayReasons = {
 } as const;
 export type RelayReason = keyof typeof relayReasons;
 
-/** Only a definite server rejection can offer another service. Never pass raw error text onward. */
+/** Recognize a small catalog of explicit, internally consistent service refusals, never arbitrary prose.
+ * On ambiguity (even if the HTTP status is usually transient), leave the normal error untouched. */
 export function relayReason(status: number, detail: string): RelayReason | undefined {
-  if (detail.length > 8192 || ![400, 402, 413, 422, 429, 503, 529].includes(status)) return;
-  if (!detail.trim()) return status === 429 ? 'rate' : undefined;
-  let error;
-  try { error = JSON.parse(detail)?.error; } catch { return; }
-  if (!error || typeof error !== 'object' || Array.isArray(error)) return;
-  // Authentication, spend controls, plan/region restrictions and policy refusals are never retries.
-  const forbidden = /spend|usage.limit|hard.limit|billing.verif|payment|verif[yic]|forbidden|authenti|authoriz|permission|policy|safety|content.filter|region|country|plan.limit|suspend|restricted|blocked|disabled|access.denied|invalid.(?:api.)?(?:key|token)|credential|moderation|not.allowed/i;
-  if (forbidden.test(JSON.stringify(error))) return;
+  if (!detail.trim() || detail.length > 8192 || ![400, 402, 413, 422, 429, 503, 529].includes(status)) return;
+  let packet;
+  try { packet = JSON.parse(detail); } catch { return; }
+  const error = packet?.error;
+  if (!error || typeof error !== 'object' || Array.isArray(error) ||
+      Object.keys(packet).some(key => !['error', 'id', 'object', 'model', 'created', 'provider', 'request_id', 'type', 'choices'].includes(key)) ||
+      (packet.choices !== undefined && (!Array.isArray(packet.choices) || packet.choices.length)) ||
+      (packet.type !== undefined && packet.type !== 'error') ||
+      Object.keys(error).some(key => !['code', 'type', 'status', 'message', 'param'].includes(key)) ||
+      (error.param != null && error.param !== 'messages' && error.param !== 'input') ||
+      (error.message !== undefined && typeof error.message !== 'string')) return;
   if (typeof error.code === 'number' && error.code !== status) return;
   const tags = [error.code, error.type, error.status].filter(x => x != null && x !== status);
   if (tags.some(tag => typeof tag !== 'string')) return;
   const code = tags.map(x => x.toLowerCase());
-  const known = /^(?:invalid_request_error|invalid_argument|bad_request|billing_error|credit_balance_exhausted|insufficient_(?:credits|quota)|daily_quota_exceeded|context_(?:length|window)_exceeded|input_too_long|rate_limit_(?:exceeded|error)|resource_exhausted|too_many_requests|service_unavailable_error|server_is_overloaded|overloaded_error|unavailable|tokens|requests)$/;
-  if (!code.every(tag => known.test(tag))) return;
-  const message = typeof error.message === 'string' ? error.message.toLowerCase() : '';
-  const has = (...tags: string[]) => code.some(tag => tags.includes(tag));
-  if ([400, 413, 422].includes(status) && (has('context_length_exceeded', 'context_window_exceeded', 'input_too_long') ||
-      /^(?:prompt is too long|this model's maximum context length|input token count .+ exceeds the maximum)/.test(message))) return 'context';
-  if ([400, 402, 429].includes(status) && (has('insufficient_credits', 'credit_balance_exhausted', 'insufficient_quota') ||
-      /^(?:your )?(?:credit balance is too low|insufficient credits|prepaid credits (?:are )?depleted)/.test(message))) return 'credits';
+  const message = (error.message ?? '').trim().toLowerCase().replace(/[.!]$/, '');
+  // All supplied tags must belong to one family, and any supplied message must confirm the same reason.
+  const matches = (positive: string[], also: string[], wording: RegExp) =>
+    code.every(tag => positive.includes(tag) || also.includes(tag)) &&
+    (message ? wording.test(message) : code.some(tag => positive.includes(tag)));
+  if ([400, 413, 422].includes(status) && matches(['context_length_exceeded', 'context_window_exceeded', 'input_too_long'],
+    ['invalid_request_error', 'invalid_argument', 'bad_request'],
+    /^(?:context (?:length|window) exceeded|input is too long|prompt is too long(?:: \d+ tokens(?: > \d+ maximum)?)?|this model's maximum context length is \d+ tokens(?:\. however, you requested \d+ tokens)?|input token count \d+ exceeds the maximum \d+)$/)) return 'context';
+  if ([400, 402, 429].includes(status) && matches(['insufficient_credits', 'credit_balance_exhausted', 'insufficient_quota'],
+    ['invalid_request_error', 'billing_error'], /^(?:your )?(?:credit balance is too low|insufficient credits|prepaid credits (?:are )?depleted|out of credits)$/)) return 'credits';
   if (status === 429) {
-    if (has('daily_quota_exceeded') || /daily (?:quota|limit)|per[ _-]?day/i.test(message)) return 'quota';
-    if (has('rate_limit_exceeded', 'rate_limit_error', 'resource_exhausted', 'too_many_requests') ||
-        /^(?:too many requests|rate limit)/.test(message)) return 'rate';
+    if (matches(['daily_quota_exceeded'], ['rate_limit_exceeded', 'resource_exhausted', 'rate_limit_error'],
+      /^(?:daily (?:quota|limit)|(?:requests|tokens) per day) exceeded$/)) return 'quota';
+    if (matches(['rate_limit_exceeded', 'rate_limit_error', 'too_many_requests'], ['tokens', 'requests', 'resource_exhausted'],
+      /^(?:too many requests|rate limit (?:reached|exceeded)|(?:requests|tokens) per minute exceeded)$/)) return 'rate';
   }
-  // An internal error or a gateway losing the reply does not establish that processing stopped.
-  if ([503, 529].includes(status) && !/timeout|timed out|upstream|gateway|network|connection reset/.test(message) &&
-      (has('service_unavailable_error', 'server_is_overloaded', 'overloaded_error', 'unavailable') ||
-      /^(?:service unavailable|overloaded)[.!]?$/.test(message))) return 'outage';
+  if ([503, 529].includes(status) && matches(['service_unavailable_error', 'server_is_overloaded', 'overloaded_error', 'unavailable'],
+    [], /^(?:service (?:temporarily )?unavailable|(?:server is )?overloaded|server busy)(?:[.,] (?:please )?try again later)?$/)) return 'outage';
 }
 
 function retryAfter(header: string | null, now: number) {
@@ -114,10 +119,14 @@ export class RelayTurn {
     return this.pending;
   }
 
+  valid(input: unknown, saved: readonly Connection[]) {
+    const route = relayRoute(input, saved);
+    return !this.stopped && !!route && this.currentRoute(route);
+  }
+
   /** Only the exact object held by the main process can be consumed, once, for unchanged settings. */
   accept(offer: RelayOffer, input: unknown, saved: readonly Connection[]) {
-    const route = relayRoute(input, saved);
-    if (this.stopped || this.pending !== offer || !route || !this.currentRoute(route) || this.waits.reason(offer.to)) {
+    if (this.pending !== offer || !this.valid(input, saved) || this.waits.reason(offer.to)) {
       this.stop();
       return;
     }

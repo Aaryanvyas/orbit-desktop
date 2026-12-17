@@ -85,12 +85,25 @@ it('refuses uncertain, policy, account, payment, spend, regional and malicious e
     expect(relayReason(429, detail)).toBeUndefined();
   expect(relayReason(402, '{"error":{"type":"billing_error"}}')).toBeUndefined();
   expect(relayReason(413, '{"error":{"message":"file too large"}}')).toBeUndefined();
-  expect(relayReason(429, '')).toBe('rate');
+  expect(relayReason(429, '')).toBeUndefined();
   for (const status of [500, 502, 503, 529]) {
     expect(relayReason(status, '')).toBeUndefined();
     for (const type of ['server_error', 'api_error'])
       expect(relayReason(status, JSON.stringify({ error: { type } }))).toBeUndefined();
   }
+});
+
+it('requires a consistent affirmative refusal, even for a familiar HTTP code or structured error tag', () => {
+  for (const [status, error] of [
+    [503, { status: 'UNAVAILABLE', message: 'Reply lost' }],
+    [529, { type: 'overloaded_error', message: 'Overloaded after starting the job' }],
+    [429, { type: 'rate_limit_error', message: 'Accepted, waiting for results' }],
+    [429, { type: 'rate_limit_error', code: 'context_length_exceeded' }],
+    [429, { type: 'rate_limit_error', message: 'Rate limit exceeded', accepted: true }],
+    [429, { status: 'RESOURCE_EXHAUSTED' }], [429, { type: 'rate_limit_error', message: {} }],
+    [400, { code: 'context_length_exceeded', message: 'Queued' }],
+    [402, { type: 'insufficient_credits', message: 'Charged for part of the run' }],
+  ] as const) expect(relayReason(status, JSON.stringify({ error }))).toBeUndefined();
 });
 
 it('only permits one short busy retry before output; honors long Retry-After dates without caps', () => {

@@ -19,19 +19,19 @@ const events = (value: string) => new Response(value, { headers: { 'content-type
 afterEach(() => vi.unstubAllGlobals());
 
 it('keeps a typed reason and Retry-After only for an opted-in, definite rejection; never reflects error text', async () => {
-  const busy = () => new Response('{"error":{"type":"rate_limit_error","message":"untrusted response"}}',
+  const busy = () => new Response('{"error":{"type":"rate_limit_error","message":"Requests per minute exceeded"}}',
     { status: 429, headers: { 'retry-after': '120' } });
   const failure = await read(busy()).catch(e => e);
   expect(failure).toBeInstanceOf(HttpStatusError);
   expect(failure).toMatchObject({ status: 429, retryAfter: '120', relay: 'rate', interrupted: false });
-  expect(failure.message + JSON.stringify(failure)).not.toContain('untrusted response');
+  expect(failure.message + JSON.stringify(failure)).not.toContain('Requests per minute exceeded');
   await expect(read(busy(), false)).rejects.toMatchObject({ status: 429, relay: undefined });
   await expect(read(busy(), true, undefined, [{ id: 'tool', role: 'tool', text: 'result' }]))
     .rejects.toMatchObject({ status: 429, relay: undefined });
 });
 
-it('distinguishes empty 429s from unreadable bodies, policy responses, escaped denials and failed reads', async () => {
-  await expect(read(new Response(null, { status: 429 }))).rejects.toMatchObject({ relay: 'rate' });
+it('refuses empty 429s, unreadable bodies, policy responses, escaped denials and failed reads', async () => {
+  await expect(read(new Response(null, { status: 429 }))).rejects.toMatchObject({ relay: undefined });
   const broken = new ReadableStream<Uint8Array>({ pull(controller) { controller.error(new Error('read failed')); } });
   for (const data of [broken, ' '.repeat(8193), new Uint8Array([0xff]), '{"error":',
     '{"error":{"code":"project_spend_limit_exceeded","message":"rate limit"}}',
