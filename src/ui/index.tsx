@@ -20,7 +20,7 @@ import { rewindBlocked, rewindCheckpoints, rewoundMessages, type RewindScope } f
 import { localVoice, speakable } from './speech';
 import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
-import { defaultContinuity, maxQueued, searchConfirmation, searchInputIssue } from '../shared';
+import { defaultContinuity, maxDraftUploads, maxQueued, searchConfirmation, searchInputIssue, type SendOptions } from '../shared';
 import { SearchAnswer } from './search-answer';
 import { ChatUsage } from './chat-usage';
 import { replyWatch } from '../continuity-status';
@@ -83,6 +83,7 @@ const ChangesPanel = lazy(() => import('./changes-panel').then(({ ChangesPanel }
 const Library = lazy(() => import('./library').then(({ Library }) => ({ default: Library })));
 const Phone = lazy(() => import('./library').then(({ Phone }) => ({ default: Phone })));
 const Settings = lazy(() => import('./settings'));
+const PhotoBatches = lazy(() => import('./photo-batch-review'));
 const Canvas = lazy(() => import('./canvas').then(({ Canvas }) => ({ default: Canvas })));
 const ShortcutsSheet = lazy(() => import('./shortcuts-sheet'));
 const Onboarding = lazy(() => import('./onboarding').then(({ Onboarding }) => ({ default: Onboarding })));
@@ -134,6 +135,7 @@ function App() {
   const [status, setStatus] = useState('');
   const [pendingAction, setPending] = useState<string>();
   const [watch, setWatch] = useState<StreamEvent['watch']>();
+  const [photoProgress, setPhotoProgress] = useState<StreamEvent['photoProgress']>();
   useEffect(() => { if (!pendingAction) setWatch(undefined); }, [pendingAction]);
   const [waitingForModel, setWaitingForModel] = useState(false);
   const [streamText, setStreamText] = useState('');
@@ -437,6 +439,7 @@ function App() {
     const unsubscribe = window.orbit.onStream((event: StreamEvent) => {
       if (stream.current.threadId !== event.threadId) return;
       if (event.watch) setWatch(event.watch);
+      if (event.photoProgress || event.done) setPhotoProgress(event.photoProgress);
       if (event.waiting !== undefined || event.done) setWaitingForModel(event.waiting === true);
       stream.current.text += event.delta ?? '';
       stream.current.thinking += event.thinking ?? '';
@@ -537,12 +540,13 @@ function App() {
     void submit(next.value, true);
   }, [pending, thread, connection, approval, queue, view, keeping, voice.recording, uploadDraft.reading]);
 
-  async function submit(supplied?: string, queued = false) {
+  async function submit(supplied?: string, queued = false, photoReview?: SendOptions['photoReview']) {
     const text = supplied ?? draft;
     let value = text.trim();
     const uploads = queued ? [] : uploadDraft.files;
     if ((!value && !uploads.length) || pending || approval || uploadDraft.reading || keeping || voice.recording) return;
-    if (!queued && needsConsent) { setStatus('Review the attached files before sending.'); return; }
+    if (photoReview && (queued || mode !== 'chat' || !value || /^[!/]/.test(value) || destination?.webSearch)) return;
+    if (!queued && !photoReview && needsConsent) { setStatus('Review the attached files before sending.'); return; }
     if (destination?.webSearch) {
       const issue = searchInputIssue(value, supplied === undefined && !queued);
       if (issue) { setStatus(issue); return; }
@@ -580,7 +584,7 @@ function App() {
     setOutgoing(value); setOutgoingFiles(uploads); setStreamText(''); setStatus(''); setPending(target.id);
     const result = await window.orbit.send(target.id, value, { workspaceFiles: queued ? [] : attachments, uploads: uploads.map(file => file.id),
       ...(!queued && destination?.webSearch ? { searchConfirmation: searchConfirmation(destination, text.trim()) } : {}),
-      ...(uploads.length ? { uploadConfirmation } : {}), ...(queued ? { fromQueue: true } : {}) });
+      ...(photoReview ? { photoReview } : uploads.length ? { uploadConfirmation } : {}), ...(queued ? { fromQueue: true } : {}) });
     if (result.ok) { if (queued) queueRetries.current = 0; record(result.value); if (!queued) { setAttachments([]); uploadDraft.clear(false); } }
     else if (queued && queueRetries.current < 3) {
       // The reply before it may still be closing. Put the follow-up back at the front and try again shortly.
@@ -599,7 +603,7 @@ function App() {
     if (stream.current.frame) cancelAnimationFrame(stream.current.frame);
     stream.current = { frame: 0, text: '', thinking: '', threadId: '' };
     setStreamThinking('');
-    setPending(undefined); setOutgoing(''); setOutgoingFiles([]); setStreamText('');
+    setPhotoProgress(undefined); setPending(undefined); setOutgoing(''); setOutgoingFiles([]); setStreamText('');
   }
   async function choose(id: string, model: string) {
     const chat = thread?.mode === 'chat' ? thread : undefined;
@@ -1510,7 +1514,8 @@ function App() {
               attach={pickFiles} setPrompt={text => { setDraft(text); compose.current?.focus(); }}/>
             : <EmptyTask hasWorkspace={inTask} openFolder={() => void chooseWorkspace()}/>
             : <div className="messages" role="log" aria-label="Messages" aria-relevant="additions"
-              aria-busy={Boolean(visiblePending)} key={active}>
+              aria-busy={Boolean(visiblePending)} key={active}
+              data-photo-result={!visiblePending && visibleMessages.at(-1)?.photoBatch ? '' : undefined}>
               <h1 className="visually-hidden">{thread?.title || 'Chat'}</h1>
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'
@@ -1585,7 +1590,7 @@ function App() {
                             <Icon name={reading === message.id ? 'stop' : 'speak'} size={17}/>
                           </button>
                         </>}
-                        {mode === 'chat' && message.status !== 'error' && <RetryMenu connection={connection}
+                        {mode === 'chat' && !message.photoBatch && message.status !== 'error' && <RetryMenu connection={connection}
                           model={message.model ?? thread?.model ?? connection?.model}
                           disabled={Boolean(pending || openComparison || keeping)} retry={(style, model) => retryMessage(message, style, model)}
                           compare={model => void startComparison(message, model)}/>}
@@ -1619,7 +1624,8 @@ function App() {
                 <span className="assistant-marker"><OrbitIndicator writing={Boolean(streamText)}/></span>
                 <div className="answer">
                   {watch && <ReplyWatch message={{ status: 'streaming', ...watch }} settings={data.continuity ?? defaultContinuity} retryAt={watch.retryAt}/>}
-                  {!streamText && !watch?.retryAt && <ThoughtLine running/>}
+                  {photoProgress ? <Suspense fallback={null}><PhotoBatches progress={photoProgress}/></Suspense>
+                    : !streamText && !watch?.retryAt && <ThoughtLine running/>}
                   {waitingForModel && <p className="muted" role="status">Still waiting for the model.</p>}
                   {destination?.webSearch
                     ? streamText ? <div ref={replyEntry} className="web-answer-text">{streamText}</div> : <p role="status">Waiting for search results…</p>
@@ -1669,8 +1675,12 @@ function App() {
               }}>{data.prompts.map(prompt => <button type="button" key={prompt.text} onClick={() => { setDraft(prompt.text); setPromptMenu(false); compose.current?.focus(); }}><strong>{prompt.title}</strong></button>)}<button type="button" onClick={() => { setPromptMenu(false); setView('library'); }}>Open prompt library</button></div>}
               {!visiblePending && <AttachmentList rows={uploadDraft.rows} remove={uploadDraft.remove} removeMany={uploadDraft.removeMany}
                 retry={key => void uploadDraft.retry(key, thread?.id)} open={file => void showUpload(file)}/>}
-              {!visiblePending && !uploadDraft.reading && reviewFiles && <UploadReview review={reviewFiles}
-                confirmed={!needsConsent} change={confirmUpload}/>}
+              {!visiblePending && !uploadDraft.reading && reviewFiles && (mode === 'chat' && destination?.kind === 'openai'
+                && !destination.webSearch && uploadDraft.files.length > maxDraftUploads
+                && uploadDraft.rows.every(row => row.file?.kind === 'image' && !row.error)
+                ? <Suspense fallback={null}><PhotoBatches chat={thread?.id} question={draft} files={uploadDraft.files}
+                    connection={destination} note={reviewFiles.note} send={review => void submit(undefined, false, review)}/></Suspense>
+                : <UploadReview review={reviewFiles} confirmed={!needsConsent} change={confirmUpload}/>)}
               {attachments.length > 0 && <div className="attached">{attachments.map(file => <button type="button" key={file} aria-label={'Remove ' + file} title={'Remove ' + file} onClick={() => setAttachments(current => current.filter(item => item !== file))}><Icon name="file" size={14}/>{file}<Icon name="close" size={12}/></button>)}</div>}
               {voice.recording ? <VoiceDraft recording={voice.recording}/> : <textarea ref={compose} value={draft} onChange={event => { setDraft(event.target.value); setCursor(event.target.selectionStart); setMenuClosed(undefined); voice.clearError(); }} onKeyDown={composerKey}
                 onSelect={event => setCursor(event.currentTarget.selectionStart)} aria-autocomplete="list"

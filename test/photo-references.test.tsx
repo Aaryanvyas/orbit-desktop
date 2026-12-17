@@ -7,6 +7,8 @@ import { uploadReview, imageBatchLimit } from '../src/upload-sharing';
 import { forkChat } from '../src/preferences';
 import { chatJson } from '../src/chat-export';
 import { photoLinks } from '../src/ui/photo-links';
+import { contextTurns } from '../src/main/compaction';
+import PhotoBatches from '../src/ui/photo-batch-review';
 import { RenderMessage } from '../src/ui/visuals';
 
 const model: Connection = { id: 'local', name: 'Demo', kind: 'custom', model: 'reader', url: 'http://127.0.0.1:8910/v1' };
@@ -28,6 +30,43 @@ function conversation() {
   const thread: Thread = { id: 'review', title: 'Review', updated: 0, mode: 'chat', messages: [...messages, answer] };
   return { messages, answer, reply, thread };
 }
+
+describe('isolated photo reviews', () => {
+  it('links photo 37 only to its adjacent reviewed set, without including that exchange in later requests', () => {
+    const attachments = Array.from({ length: 200 }, (_, n) => image(n + 1));
+    const receipt = 'e'.repeat(64);
+    const user: Message = { id: 'batch', role: 'user', text: 'Read these', status: 'done', displayOnly: true,
+      photoBatch: true, firstPhoto: 1, uploadReceipt: receipt, attachments };
+    const answer: Message = { id: 'final', role: 'assistant', text: 'See photo 37', model: 'reader', status: 'done',
+      photoBatch: true, displayOnly: true, photoSources: { chat: 'one', model: 'reader', groups: [
+        { turn: 'batch', receipt, first: 1, ids: attachments.map(file => file.id) },
+      ] } };
+    const turns = [user, answer];
+    expect(photoLinks('one', turns).get('final')?.get(37)).toBe(attachments[36]);
+    expect(contextTurns(turns)).toEqual([]);
+    expect(photoReply(turns, model, 'one').sources).toBeUndefined();
+    expect(share(1, 1, turns).firstPhoto).toBe(1);
+    expect(photoLinks('elsewhere', turns).size).toBe(0);
+    expect(photoLinks('one', [user, share(1, 1, []), answer]).size).toBe(0);
+    for (const change of [{ photoBatch: false }, { displayOnly: false }, { uploadReceipt: 'changed' },
+      { inherited: true }, { attachments: [...attachments].reverse() }]) {
+      expect(photoLinks('one', [{ ...user, ...change }, answer]).size).toBe(0);
+    }
+    for (const change of [{ photoBatch: false }, { displayOnly: false }, { status: 'cancelled' as const }, { photoSources: undefined }]) {
+      expect(photoLinks('one', [user, { ...answer, ...change }]).size).toBe(0);
+    }
+  });
+
+  it('distinguishes the active request range from confirmed progress and the final text step', () => {
+    const markup = renderToStaticMarkup(<PhotoBatches progress={{ completed: 80, last: 90, total: 214 }}/>);
+    expect(markup).toContain('aria-valuenow="80"');
+    expect(markup).toContain('aria-valuemax="214"');
+    expect(markup).toContain('Reading 81 to 90 of 214');
+    const end = renderToStaticMarkup(<PhotoBatches progress={{ completed: 214, total: 214 }}/>);
+    expect(end).toContain('Combining notes from 214 photos');
+    expect(end).not.toContain('Reading');
+  });
+});
 
 describe('the photos actually sent for an answer', () => {
   it('numbers only approved image parts in the order read, without mutating the original user text', async () => {

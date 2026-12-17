@@ -70,7 +70,7 @@ See [the v1 contract](docs/PROTOCOL.md#answering-a-fleet-question).
 
 Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.
 The range and ring show **local preparation**, not model activity. Expand the stack to inspect or
-remove photos by number. Share still requires explicit confirmation and at most ten files with
+remove photos by number. Ordinary Send requires explicit confirmation and at most ten files with
 12 MB of resized images per message. Keeping just the first photos edits the draft, never the
 originals. The Windows fixture stages 214 synthetic receipts, checks the 37th and sends nothing.
 In a short window at 200%, the photo list scrolls before the sharing notice or destination
@@ -91,8 +91,17 @@ receipt 37 without another request. This is not automatic batch sending.
 
 ### Large photo reviews
 
-The [bounded request contract](docs/PHOTO-BATCHES.md) is exercised by `test/photo-batches.test.ts`.
-The dispatch helper requires its own one-time review; staging and the ordinary Send action never start it.
+In desktop Chat, select a [supported direct vision model](docs/PHOTO-BATCHES.md), add 11–500
+photos and a short question, then choose **Review batches**. Verify the destination, request count,
+group boundaries and billing notice. Cancel returns to the draft. Only **Send all N requests** starts
+the run. Unlike local preparation, the reading ring advances on confirmed notes. The final request
+contains the question and numbered notes, not photos or earlier turns. Stop keeps confirmed notes;
+reopening or retrying a reply never repeats a batch. This isolated exchange does not become chat context.
+
+`npm run test:continuity` covers 200 synthetic receipts, 20 reads, one text request, opening photo 37,
+stopping a later run after ten confirmed notes, and reopening with no replay. At 200% with high
+contrast, the latest answer or stop receipt starts in view when following. The fake transport runs
+inside the test driver only. No live account is required.
 
 ### Web search
 

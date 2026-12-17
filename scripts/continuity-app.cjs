@@ -6,6 +6,7 @@ const assert = require('node:assert/strict');
 const root = resolve('.cache');
 const profile = app.commandLine.getSwitchValue('user-data-dir');
 const stage = app.commandLine.getSwitchValue('stage');
+const photoBatches = stage.startsWith('photo-batch') && require('./photo-batch-fixture.cjs')();
 assert.ok(dirname(profile) === root && basename(profile).startsWith('continuity-test-'));
 app.disableHardwareAcceleration();
 app.commandLine.appendSwitch('disable-renderer-backgrounding');
@@ -103,12 +104,14 @@ async function check(win) {
       ink.fillStyle = ['#F5C291', '#96D8CF', '#FFDDBF'][n % 3]; ink.fillRect(0, 0, 120, 160);
       ink.fillStyle = '#18191B'; ink.font = '16px sans-serif'; ink.fillText('Receipt', 12, 27);
       ink.font = 'bold 30px sans-serif'; ink.fillText(String(n), 12, 68);
+      if (${!!photoBatches}) { ink.font = '15px sans-serif'; ink.fillText(['Books', 'Transit', 'Food'][n % 3], 12, 88); }
       for (let y = 98; y < 136; y += 9) ink.fillRect(12, y, 92, 2);
       const blob = Uint8Array.from(atob(canvas.toDataURL().split(',')[1]), ch => ch.charCodeAt(0));
       dataTransfer.items.add(new File([blob], 'receipt-' + n + '.png', { type: 'image/png' }));
     }
     window.dispatchEvent(new DragEvent('drop', { dataTransfer }));
   })()`);
+  if (photoBatches) return photoBatches({ win, run, contents, click, until, wait, saved, dropReceipts, stage });
   if (stage === 'photo-answer') {
     for (let batch = 1; batch <= 4; batch++) {
       await dropReceipts(10 * (batch - 1) + 1, 10);
