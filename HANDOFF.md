@@ -80,6 +80,11 @@ unavailable or differently scoped references cannot launch a file or remote link
 Windows check sends four separately approved groups of ten to a loopback fixture, then opens
 receipt 37 without another request. This is not automatic batch sending.
 
+### Large photo reviews
+
+The [bounded request contract](docs/PHOTO-BATCHES.md) is exercised by `test/photo-batches.test.ts`.
+The dispatch helper requires its own one-time review; staging and the ordinary Send action never start it.
+
 ### Web search
 
 Turn on **Search the web** in Chat or Task controls. Each direct question goes to the selected

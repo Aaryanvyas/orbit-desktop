@@ -171,6 +171,19 @@ export function searchConfirmation(connection: Connection, text: string) {
   return JSON.stringify([connection.id, connection.kind, connection.model, text]);
 }
 
+export interface PhotoBatchReview {
+  token: string;
+  provider: string;
+  host: string;
+  model: string;
+  ranges: { first: number; last: number }[];
+}
+export interface PhotoBatchProgress {
+  total: number;
+  completed: number;
+  last?: number;
+}
+
 export interface SendOptions {
   searchConfirmation?: string;
   workspaceFiles?: string[]; uploads?: string[];

@@ -7,7 +7,7 @@ import { reachErrorMessage, replyCutOffMessage, statusMessage } from '../friendl
 import { UsageMeter } from './usage-meter';
 import type { ReplyUsage } from '../shared';
 import { addSource, reportSources, type ReportSources } from './search-sources';
-import { presets, requiresWebSearch, webSearchProblem, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
+import { presets, requiresWebSearch, webSearchProblem, maxDraftUploads, type Attachment, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 type Packet = { choices?: { finish_reason?: unknown; delta?: {
@@ -192,7 +192,7 @@ export async function sendSetupTest(connection: Connection, key?: string): Promi
 }
 
 export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, requireEnd = false, report?: ReportSources, meter = new UsageMeter(), signal?: AbortSignal) {
+  onThinking: (text: string) => void = () => {}, requireEnd: boolean | 'stop' = false, report?: ReportSources, meter = new UsageMeter(), signal?: AbortSignal) {
   const reader = responseReader(body, signal);
   const decoder = new TextDecoder();
   const calls = new Map<number, ToolCall>();
@@ -228,7 +228,13 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     if (!data || typeof data !== 'object' || data.error) throw new Error('The server reported an error during streaming.');
     if (data.usage) meter.read(data.usage);
     const choice = data.choices?.[0];
-    if (typeof choice?.finish_reason === 'string' && choice.finish_reason) terminalPacket = true;
+    if (requireEnd === 'stop' && ((data.choices?.length ?? 0) > 1 || terminalPacket && choice)) {
+      throw new Error('Unexpected photo reply.');
+    }
+    if (typeof choice?.finish_reason === 'string' && choice.finish_reason) {
+      if (requireEnd === 'stop' && (choice.finish_reason !== 'stop' || terminalPacket)) throw new Error('Incomplete photo reply.');
+      terminalPacket = true;
+    }
     const delta = choice?.delta;
     cite(delta?.annotations);
     cite(choice?.message?.annotations);
@@ -265,7 +271,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     if (!signal?.aborted) emit(split.finish());
   }
   signal?.throwIfAborted();
-  if (requireEnd && !finished && !terminalPacket) throw new Error('The stream ended before the model finished.');
+  if (requireEnd && !terminalPacket && (requireEnd === 'stop' || !finished)) throw new Error('The stream ended before the model finished.');
   if (report) reportSources(report, sources);
   else if (sources.size) {
     const list = sourceList(sources);
@@ -425,6 +431,33 @@ export async function streamChat(connection: Connection, key: string | undefined
       throw new Error(reachErrorMessage(error, connection.name) ?? "The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
   } finally { clearWait(); }
+}
+
+/** Exactly one approved request, with no tools, search, retries, or continuation. */
+export async function photoCompletion(connection: Connection, key: string | undefined, text: string, system: string,
+  signal: AbortSignal, outputLimit: number, photos?: { files: Attachment[]; labels: string[]; reader: UploadReader }) {
+  if (connection.kind !== 'openai' || connection.webSearch || connection.url !== presets.openai.url ||
+    photos && (!photos.files.length || photos.files.length > maxDraftUploads || photos.files.length !== photos.labels.length ||
+      photos.files.some(file => file.kind !== 'image'))) throw new Error('Review the photo destination again.');
+  const [content] = await attachmentContent([{ role: 'user', id: 'photos', text, attachments: photos?.files }], photos?.reader);
+  if (Array.isArray(content)) {
+    for (const part of content) if (part.type === 'image_url') Object.assign(part.image_url, { detail: 'high' });
+  }
+  const schema = photos && { type: 'object', additionalProperties: false, required: photos.labels,
+    properties: Object.fromEntries(photos.labels.map(label => [label, { type: 'string' }])) };
+  const response = await request(connection, 'chat/completions', key, signal, {
+    model: connection.model, ...reasoning(connection), stream: true, stream_options: { include_usage: true },
+    max_completion_tokens: outputLimit, messages: [{ role: 'system', content: system }, { role: 'user', content }],
+    ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'photo_notes', strict: true, schema } } } : {}),
+  });
+  if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
+    void response.body?.cancel().catch(() => undefined);
+    throw new Error('Incomplete photo reply.');
+  }
+  const meter = new UsageMeter();
+  const result = await consumeStream(response.body, () => {}, undefined, 'stop', undefined, meter, signal);
+  if (result.calls.length || !result.content.trim()) throw new Error('Incomplete photo reply.');
+  return { content: result.content.trim(), usage: meter.snapshot(connection) };
 }
 
 /** Turns for a native searched reply: tool results are read as the owner's text, and tool calls are left out. */
