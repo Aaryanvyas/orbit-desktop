@@ -159,6 +159,16 @@ for coverage and pricing assumptions.
 
 ## Sessions and review
 
+### Read an exported conversation file
+
+The local reader accepts the [extracted conversation JSON](https://help.openai.com/en/articles/9106926)
+one file at a time, including numbered files. This step has no picker or save action.
+Only visible text on the selected branch is kept. A missing branch pointer requires one
+unbroken path. Hidden messages, instructions, tools and files stay out. Repeated chats
+keep their local edits. Run `npm test -- test/history-import.test.ts` with synthetic data.
+Limits per file: 128 MB, 5,000 chats, 50,000 saved turns and 10 million text characters.
+Each record is limited to 16 MB, 10,000 nodes and two million characters of conversation.
+
 ### Choose changes in a review
 
 In a desktop file or restore review, expand **Choose changes**. Uncheck edits to leave
