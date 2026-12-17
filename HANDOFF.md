@@ -111,6 +111,12 @@ Electron app at #186. The fan and pointer are illustrated. An offline fixture ma
 in order, simulated 20 reads and one text request, then opened **photo 37** to check the €17 Lyon fare.
 The waits are shortened. Keep the [still image](docs/brand/photo-fares.png) for reduced motion.
 
+### Desktop downloads
+
+Keep [English](README.md) and [简体中文](README.zh-CN.md) in sync. Both use the same demo files.
+The Download link follows the latest release. Keep the signed-in Windows package route for builds
+from `main` and the direct model requirement for the photo demo.
+
 ### Web search
 
 Turn on **Search the web** in Chat or Task controls. Each direct question goes to the selected
