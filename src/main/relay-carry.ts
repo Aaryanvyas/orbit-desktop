@@ -40,6 +40,13 @@ function content(system: string, messages: Message[], original: Message[], summa
   };
 }
 
+/** Only the exact text that was already prepared for the final answer, never a file or earlier chat. */
+export function noteCarry(system: string, synthesis: string) {
+  if (sensitive(synthesis)) return;
+  const turns = [plain('user', synthesis)];
+  return content(system, turns, turns);
+}
+
 /** Keep the goal and latest decision excerpts locally. No paid or unreviewed summary request. */
 function digest(earlier: Message[]) {
   const sample = earlier.length <= 24 ? earlier : [...earlier.slice(0, 2), ...earlier.slice(-22)];

@@ -10,7 +10,7 @@ export type RelayReceipt = {
 export type RelayPreview = {
   from: RelayTarget; to: RelayTarget; reason: string; carry: RelayCarry; continuing: boolean;
   system: string; messages: { role: 'assistant' | 'user'; text: string }[];
-  carried: number; full: number; summarized: number;
+  carried: number; full: number; summarized: number; photoCount?: number;
 };
 export type RelayReview = { chat: string; token: string; share: RelayPreview };
 /** Never silently re-enable a route when a changed model or saved credential is later restored. */

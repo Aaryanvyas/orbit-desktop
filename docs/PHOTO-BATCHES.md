@@ -14,6 +14,12 @@ In Chat, add a question and a photo-only selection. **Review batches** shows the
 
 The chat records local-only turns, not a continuation bookmark. Before each dispatch the saved receipt reflects the previous acknowledged count and the next uncertain range. A new opening does not replay an interrupted run. Only a complete final answer can resolve numbered photo links against its own adjacent reviewed set. On Stop, read failure or a declined synthesis, confirmed notes remain in the chat when available.
 
+## If the final answer is declined
+
+The photo review never lets a second service see the images. If you enabled **Provider relay** and the first service explicitly declines the final text request, Orbit may offer a separate review. Check the destination, instructions, question and numbered notes. The notes can contain private details from your photos.
+
+**Share once** sends that text for one more answer, which may cost money. Another service needs a new review. **Cancel** keeps the confirmed notes in chat without sharing them. An interrupted image batch or an uncertain reply never triggers this offer.
+
 ## Capability check
 
 Only direct chat completions at `api.openai.com/v1` with the following exact IDs are included. The provider's model pages list image input, streaming, structured output, at least 400,000 tokens of context and 128,000 maximum output tokens:

@@ -366,7 +366,7 @@ export function reasoning(connection: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean; noteLimit?: number }) {
   // A single turn is bounded even if the enclosing task has a much longer
   // budget. The caller's Stop, setup deadline or silent-reply watch can win first.
   signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
@@ -433,6 +433,7 @@ export async function streamChat(connection: Connection, key: string | undefined
         fetch, connection, nativeSearchHeaders(native, key))
       : await request(connection, 'chat/completions', key, signal, {
         model: connection.model, stream: true, ...reasoning(connection), ...search,
+        ...(relay && wait?.noteLimit ? { max_tokens: wait.noteLimit } : {}),
         // Fleet can reach the same LM Studio endpoint through a custom connection.
         ...(['openai', 'google', 'anthropic', 'ollama'].includes(connection.kind)
           || providerUrl(connection.kind, connection.url) === presets.lmstudio.url
@@ -448,7 +449,7 @@ export async function streamChat(connection: Connection, key: string | undefined
     try {
       const meter = new UsageMeter(native);
       const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
-        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter, signal, relay);
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), wait?.noteLimit ? 'stop' : true, wait?.sources, meter, signal, relay);
       checkSignal(signal, connection.name);
       wait?.usage?.(meter.snapshot(connection));
       return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
@@ -464,7 +465,7 @@ export async function streamChat(connection: Connection, key: string | undefined
 
 /** Exactly one approved request, with no tools, search, retries, or continuation. */
 export async function photoCompletion(connection: Connection, key: string | undefined, text: string, system: string,
-  signal: AbortSignal, outputLimit: number, photos?: { files: Attachment[]; labels: string[]; reader: UploadReader }) {
+  signal: AbortSignal, outputLimit: number, photos?: { files: Attachment[]; labels: string[]; reader: UploadReader }, reviewNotes = false) {
   if (connection.kind !== 'openai' || connection.webSearch || connection.url !== presets.openai.url ||
     photos && (!photos.files.length || photos.files.length > maxDraftUploads || photos.files.length !== photos.labels.length ||
       photos.files.some(file => file.kind !== 'image'))) throw new Error('Review the photo destination again.');
@@ -478,7 +479,7 @@ export async function photoCompletion(connection: Connection, key: string | unde
     model: connection.model, ...reasoning(connection), stream: true, stream_options: { include_usage: true },
     max_completion_tokens: outputLimit, messages: [{ role: 'system', content: system }, { role: 'user', content }],
     ...(schema ? { response_format: { type: 'json_schema', json_schema: { name: 'photo_notes', strict: true, schema } } } : {}),
-  });
+  }, !photos && reviewNotes);
   if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
     void response.body?.cancel().catch(() => undefined);
     throw new Error('Incomplete photo reply.');
