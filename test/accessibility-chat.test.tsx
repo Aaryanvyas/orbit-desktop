@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { renderToStaticMarkup } from 'react-dom/server';
+import { renderReady } from './render-ready';
 import { describe, expect, it } from 'vitest';
 import { CopyMessage } from '../src/ui/message-actions';
 import { imageName, RenderMessage, ThoughtLine } from '../src/ui/visuals';
@@ -42,16 +43,16 @@ describe('copy buttons', () => {
     expect(html).not.toContain('hello');
   });
 
-  it('names code block copy buttons after the language and announces through a hidden status', () => {
-    const html = renderToStaticMarkup(<RenderMessage text={'```python\nprint(1)\n```'}/>);
+  it('names code block copy buttons after the language and announces through a hidden status', async () => {
+    const html = await renderReady(<RenderMessage text={'```python\nprint(1)\n```'}/>);
     expect(html).toContain('aria-label="Copy python code"');
     expect(html).toMatch(/<span class="visually-hidden" role="status" aria-live="polite"><\/span>/);
-    const plain = renderToStaticMarkup(<RenderMessage text={'```\nplain\n```'}/>);
+    const plain = await renderReady(<RenderMessage text={'```\nplain\n```'}/>);
     expect(plain).toContain('aria-label="Copy code"');
   });
 
-  it('keeps the table copy name matching its visible text', () => {
-    const html = renderToStaticMarkup(<RenderMessage text={'| a | b |\n| - | - |\n| 1 | 2 |'}/>);
+  it('keeps the table copy name matching its visible text', async () => {
+    const html = await renderReady(<RenderMessage text={'| a | b |\n| - | - |\n| 1 | 2 |'}/>);
     expect(html).toContain('aria-label="Copy as CSV"');
     expect(html).toContain('role="status"');
   });
@@ -82,15 +83,15 @@ describe('reasoning disclosure', () => {
 });
 
 describe('Markdown links and images', () => {
-  it('never renders a live link that could open outside the app', () => {
-    const html = renderToStaticMarkup(<RenderMessage text="[docs](https://example.com/docs)"/>);
+  it('never renders a live link that could open outside the app', async () => {
+    const html = await renderReady(<RenderMessage text="[docs](https://example.com/docs)"/>);
     expect(html).not.toContain('<a ');
     expect(html).not.toContain('href=');
   });
 
-  it('describes images by alt text, then by file name', () => {
-    expect(renderToStaticMarkup(<RenderMessage text="![chart of sales](https://example.com/a.png)"/>)).toContain('chart of sales');
-    expect(renderToStaticMarkup(<RenderMessage text="![](https://example.com/img/sales%20chart.png?size=2)"/>)).toContain('sales chart.png');
+  it('describes images by alt text, then by file name', async () => {
+    expect(await renderReady(<RenderMessage text="![chart of sales](https://example.com/a.png)"/>)).toContain('chart of sales');
+    expect(await renderReady(<RenderMessage text="![](https://example.com/img/sales%20chart.png?size=2)"/>)).toContain('sales chart.png');
     expect(imageName('')).toBe('');
     expect(imageName(undefined)).toBe('');
     expect(imageName('photo.jpg#top')).toBe('photo.jpg');

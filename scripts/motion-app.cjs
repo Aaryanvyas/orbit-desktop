@@ -13,6 +13,10 @@ const chat = { id: 'work', title: 'Sample chat', mode: 'chat', updated: 2, conne
   messages: [{ id: 'before', role: 'user', text: 'Earlier note', status: 'done' }] };
 const later = { id: 'other', title: 'Another chat', mode: 'chat', updated: 1, connectionId: 'local',
   messages: [{ id: 'other-note', role: 'user', text: 'Another note', status: 'done' }] };
+const history = { ...later, id: 'long', title: 'Long chat', messages: Array.from({ length: 2000 }, (_, i) => ({
+  id: 'past-' + i, role: i % 2 ? 'assistant' : 'user', status: 'done',
+  text: i % 2 ? 'Earlier **answer ' + i + '**\n\n- Read the first entry\n- Measure another line\n- Finish the note\n- Keep a copy' : 'Question ' + i,
+})) };
 const answer = 'The lamp is on.\n\n~~~text lamps.txt\n1 lamp\n~~~';
 const ok = value => ({ ok: true, value });
 const pause = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -20,7 +24,7 @@ let releaseInitial;
 const ready = new Promise(resolve => { releaseInitial = resolve; });
 for (const [name, value] of Object.entries({
   initial: {
-    firstRun: false, theme: 'dark', activeConnection: 'local', threads: [chat, later], prompts: [], personas: [],
+    firstRun: false, theme: 'dark', activeConnection: 'local', threads: [chat, later, history], prompts: [], personas: [],
     connections: [{ id: 'local', name: 'Demo', model: 'Local model', kind: 'custom', url: 'http://127.0.0.1:1/v1' }],
     whatsNew: { available: false, show: false }, sidebarCollapsed: false,
   },
@@ -30,6 +34,9 @@ for (const [name, value] of Object.entries({
   if (name === 'initial') await ready;
   return ok(value);
 });
+
+let copied;
+ipcMain.handle('orbit:copy', (_event, text) => { copied = text; return ok(); });
 
 let count = 0;
 let finishStream;
@@ -65,7 +72,7 @@ app.whenReady().then(async () => {
   });
   const wait = async (expression, label) => {
     for (let attempt = 0; attempt < 240; attempt++) {
-      if (await run('Boolean(' + expression + ')')) return;
+      if (typeof expression === 'function' ? expression() : await run('Boolean(' + expression + ')')) return;
       await pause(25);
     }
     throw Error('Missing ' + label);
@@ -74,6 +81,12 @@ app.whenReady().then(async () => {
     const query = 'document.querySelector(' + JSON.stringify(selector) + ')';
     await wait(`(() => { const target = ${query}; if (!target) return false; target.click(); return true; })()`, selector);
   };
+  // Hold the actual production chunk: the first streamed and saved reply must remain usable.
+  let releaseFormatter;
+  contents.session.webRequest.onBeforeRequest(({ url }, done) => {
+    if (/\/reply-markdown-[\w-]+\.js$/.test(url)) releaseFormatter = () => done({});
+    else done({});
+  });
   await contents.loadFile(resolve('dist/ui/index.html'));
   contents.debugger.attach('1.3');
   await contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride', {
@@ -138,6 +151,39 @@ app.whenReady().then(async () => {
   };
 
   await selectChat('Sample chat');
+  assert.equal(releaseFormatter, undefined, 'No Markdown request on an empty or user-only chat');
+  const first = await send('Slow reply');
+  await wait("document.querySelector('.assistant-row[aria-busy] .plain-reply')?.textContent === 'The lamp'", 'readable streamed text');
+  finishStream(false);
+  await wait("document.querySelector('.last-reply .plain-reply')", 'readable saved text');
+  await verify(first, ['send', 'answer']);
+  await click('.last-reply [aria-label="Copy reply"]');
+  await wait("document.querySelector('.last-reply [aria-label=\"Copy reply\"]')?.title === 'Copied'", 'copy before formatting');
+  assert.equal(copied, answer);
+  // Open a long transcript while the first import is outstanding. A reader can already
+  // move through history and focus a reply before list spacing and code blocks settle.
+  await selectChat('Long chat');
+  await wait("document.querySelectorAll('.plain-reply').length === 30", 'latest page as text');
+  assert.equal(await run("document.querySelectorAll('[data-message-id]').length"), 60);
+  const row = "document.querySelector('[data-message-id=past-1971]')";
+  const rowTop = () => run(row + '.getBoundingClientRect().top');
+  await run("document.fonts.ready.then(() => true)");
+  await run("document.querySelector('.thread').addEventListener('scroll', () => { window.readerMoved = true; }, { once: true })");
+  await run(row + ".scrollIntoView({block: 'center'}); " + row + ".querySelector('[aria-label=\"Copy reply\"]').focus({preventScroll: true})");
+  await wait("window.readerMoved", 'scrolling to an earlier reply');
+  const before = await rowTop();
+  await wait(() => typeof releaseFormatter === 'function', 'local reply formatter request');
+  releaseFormatter();
+  await wait("document.querySelector('.last-reply strong')?.textContent === 'answer 1999' && !document.querySelector('.plain-reply')", 'formatted history');
+  await run('new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)))');
+  assert.ok(Math.abs(await rowTop() - before) < 2, 'Formatting keeps the selected message in place');
+  assert.equal(await run("document.activeElement === " + row + ".querySelector('[aria-label=\"Copy reply\"]')"), true);
+  assert.deepEqual(await messages(), [], 'Loading formatting must not replay the reply entrance');
+  await click('.earlier-messages');
+  await wait("document.querySelectorAll('[data-message-id]').length === 120", 'earlier page');
+  assert.ok(Math.abs(await rowTop() - before) < 2, 'Earlier replies preserve the reading position');
+  await selectChat('Sample chat');
+  await wait("document.querySelector('.last-reply .code-block')", 'formatted answer');
   console.log('Motion: instant turns at ' + await run('innerWidth') + ' CSS pixels');
   for (let index = 0; index < 3; index++) {
     await verify(await send('Same prompt'), ['send', 'answer']);

@@ -1,6 +1,5 @@
 import { createElement } from 'react';
-import { PassThrough } from 'node:stream';
-import { renderToPipeableStream } from 'react-dom/server';
+import { renderReady } from './render-ready';
 import { expect, it } from 'vitest';
 import { moonPosition, greeting } from '../src/ui/horizon';
 import { toCsv } from '../src/ui/csv';
@@ -37,18 +36,7 @@ it('quotes commas, quotes and line breaks, and uses flattened cell text', () => 
 
 it('renders inline and display math through Markdown with no errors', async () => {
   const text = '$x^2$\n\n$$\n' + String.raw`\int_0^1 x\,dx` + '\n$$';
-  const html = await new Promise<string>((resolve, reject) => {
-    const result = new PassThrough();
-    let markup = '';
-    result.setEncoding('utf8');
-    result.on('data', chunk => { markup += chunk; });
-    result.on('end', () => resolve(markup));
-    result.on('error', reject);
-    const stream = renderToPipeableStream(createElement(RenderMessage, { text }), {
-      onAllReady() { stream.pipe(result); },
-      onError: reject,
-    });
-  });
+  const html = await renderReady(createElement(RenderMessage, { text }));
   expect(html).toContain('class="katex"');
   expect(html).toContain('class="katex-display"');
   expect(html).not.toContain('katex-error');
