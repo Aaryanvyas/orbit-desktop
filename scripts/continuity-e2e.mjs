@@ -121,6 +121,10 @@ try {
   assert.equal(counts.size + unexpected + photoRequests, 0, 'Reviewing 214 local photos sends nothing');
   await stage('photo-answer', true, config);
   assert.equal(photoRequests, 4, 'Four deliberately confirmed messages, no requests on opening a reference');
+  await stage('photo-batch', true, { ...config, connections: [{ id: 'local', name: 'Offline photos', kind: 'openai',
+    model: 'gpt-5-mini', url: 'https://api.openai.com/v1' }] });
+  await stage('photo-batch-reopen');
+  assert.equal(photoRequests, 4, 'An isolated simulated photo run never reaches the loopback provider');
   await stage('stall', true, config);
   await stage('off', false);
   await stage('budget');

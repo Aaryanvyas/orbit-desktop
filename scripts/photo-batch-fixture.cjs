@@ -1,0 +1,141 @@
+// Test-only transport for a synthetic desktop profile. Never forward requests outside this process.
+const assert = require('node:assert/strict');
+
+module.exports = function offlinePhotos() {
+  let calls = 0, failure;
+  const paused = new Map();
+  const question = 'Sort these 200 receipts by category. Which ones tie for first?';
+  const photos = new Set();
+  globalThis.fetch = async (url, init) => {
+    try {
+      const n = ++calls;
+      assert.equal(url, 'https://api.openai.com/v1/chat/completions');
+      assert.equal(init.redirect, 'error');
+      assert.equal('Authorization' in init.headers, false);
+      const { messages, model, response_format, tools } = JSON.parse(init.body);
+      assert.equal(model, 'gpt-5-mini');
+      assert.equal(tools, undefined);
+      assert.deepEqual(messages.map(m => m.role), ['system', 'user']);
+      const parts = messages[1].content;
+      let answer;
+      if (n === 21) {
+        assert.equal(typeof parts, 'string');
+        assert.equal(parts.includes('base64'), false);
+        assert.ok(parts.startsWith(question) && parts.includes('photo 200: Receipt 200'));
+        assert.equal(photos.size, 200);
+        const counts = ['Transit', 'Food', 'Books'].map(name => parts.match(new RegExp(': Receipt \\d+ · ' + name, 'g')).length);
+        assert.deepEqual(counts, [67, 67, 66]);
+        assert.ok(parts.includes('photo 37: Receipt 37 · Transit'));
+        answer = '**Transit and food tie for first**, with 67 receipts each.\n\n'
+          + '- Transit: 67, including **photo 37**\n- Food: 67\n- Books: 66';
+      } else {
+        const first = n <= 20 ? (n - 1) * 10 + 1 : (n - 22) * 10 + 1;
+        const count = n === 23 ? 2 : 10;
+        const labels = Array.from({ length: count }, (_, i) => 'photo ' + (first + i));
+        assert.deepEqual(response_format.json_schema.schema.required, labels);
+        assert.equal(parts.length, count + 1);
+        assert.ok(parts[0].text.startsWith(n <= 20 ? question : 'Check the next twelve.'));
+        assert.ok(parts.slice(1).every(part => part.image_url.url.startsWith('data:image/png;base64,')));
+        for (const part of parts.slice(1)) photos.add(part.image_url.url);
+        answer = JSON.stringify(Object.fromEntries(labels.map((label, i) =>
+          [label, 'Receipt ' + (first + i) + ' · ' + ['Books', 'Transit', 'Food'][(first + i) % 3]])));
+      }
+      if ([9, 21, 23].includes(n)) await new Promise((resolve, reject) => {
+        paused.set(n, resolve);
+        init.signal.addEventListener('abort', () => reject(init.signal.reason), { once: true });
+      });
+      return new Response('data: ' + JSON.stringify({ choices: [{ delta: { content: answer }, finish_reason: 'stop' }] })
+        + '\n\ndata: [DONE]\n\n', { headers: { 'content-type': 'text/event-stream' } });
+    } catch (error) {
+      if (!init?.signal?.aborted) failure = error;
+      throw error;
+    }
+  };
+
+  return async ({ win, run, contents, click, until, wait, saved, dropReceipts, stage }) => {
+    const check = n => {
+      if (failure) throw failure;
+      assert.equal(calls, n);
+    };
+    const open = async () => {
+      await until("!!document.querySelector('.photo-batch-control button:enabled')", 'review batches', 60_000);
+      await click('.photo-batch-control button');
+      await until("!!document.querySelector('.photo-review-dialog[open]')", 'one-use review');
+    };
+    const type = async text => {
+      await run("document.querySelector('#message-box').focus()");
+      await contents.insertText(text);
+    };
+    if (stage === 'photo-batch-reopen') {
+      if (await run(`!!document.querySelector('[aria-label="Show sidebar"]')`)) await click('[aria-label="Show sidebar"]');
+      await until("!!document.querySelector('.chat-history-title')", 'saved chat');
+      await click('.chat-history-title');
+      await until("document.body.innerText.includes('Confirmed notes for 10 of 12')", 'saved partial receipt');
+      await until("!!document.querySelector('.photo-reference')", 'saved reference');
+      await click('.photo-reference');
+      await until("document.querySelector('.image-viewer img')?.alt === 'receipt-37.png'", 'saved photo 37');
+      check(0);
+      return win.close();
+    }
+    await type(question);
+    await dropReceipts(1, 200);
+    await open();
+    const review = await run("document.querySelector('.photo-review-dialog').textContent");
+    assert.match(review, /200 photos/);
+    assert.match(review, /api\.openai\.com/);
+    assert.match(review, /gpt-5-mini/);
+    assert.match(review, /Offline photos/);
+    assert.match(review, /Send all 21 requests/);
+    assert.match(review, /Photos 191 to 200/);
+    assert.match(review, /may be billed/);
+    assert.equal(await run("document.querySelector('.send-button').disabled"), true);
+    await click('.photo-review-dialog .secondary');
+    await until("document.activeElement?.closest('.photo-batch-control') !== null", 'cancel returns focus');
+    check(0);
+
+    await open();
+    await click('.photo-review-dialog .primary');
+    await wait(() => { if (failure) throw failure; return paused.has(9); }, 'ninth read', 45_000);
+    await until("document.querySelector('.photo-read')?.textContent.includes('Reading 81 to 90 of 200')", 'acknowledged progress');
+    assert.equal(await run("document.querySelector('.photo-read svg').getAttribute('aria-valuenow')"), '80');
+    assert.match((await saved()).threads[0].messages.at(-1).text, /Confirmed notes for 80 of 200/);
+    check(9);
+    win.setContentSize(800, 600);
+    contents.setZoomFactor(2);
+    await until(`(() => {
+      if (innerWidth > 405 || innerHeight > 305) return false;
+      const pane = document.querySelector('.thread').getBoundingClientRect();
+      const ring = document.querySelector('.photo-read').getBoundingClientRect();
+      const stop = document.querySelector('[aria-label="Stop"]').getBoundingClientRect();
+      return ring.top >= pane.top && ring.bottom <= pane.bottom && stop.top >= pane.bottom && stop.bottom <= innerHeight;
+    })()`, 'full progress ring and Stop at 200%');
+    contents.setZoomFactor(1);
+    paused.get(9)();
+    await wait(() => { if (failure) throw failure; return paused.has(21); }, 'text synthesis', 45_000);
+    await until("document.querySelector('.photo-read')?.textContent.includes('Combining notes from 200')", 'combining notes');
+    paused.get(21)();
+    await until("!!document.querySelector('.photo-reference')", 'combined answer');
+    await click('.photo-reference');
+    await until("document.querySelector('.image-viewer img')?.alt === 'receipt-37.png'", 'batch reference');
+    await click('[aria-label="Close image"]');
+    await until("!document.querySelector('.image-viewer')", 'close batch reference');
+    check(21);
+
+    await type('Check the next twelve.');
+    await dropReceipts(201, 12);
+    await open();
+    await click('.photo-review-dialog .primary');
+    await wait(() => { if (failure) throw failure; return paused.has(23); }, 'second read');
+    await click('[aria-label="Stop"]');
+    await until("document.body.innerText.includes('Confirmed notes for 10 of 12')", 'partial receipt');
+    check(23);
+    const thread = (await saved()).threads[0];
+    assert.equal(thread.resume, undefined);
+    assert.equal(thread.messages.length, 4);
+    assert.ok(thread.messages.every(message => message.displayOnly && message.photoBatch));
+    const retry = await run('window.orbit.retryMessage(' + JSON.stringify(thread.id) + ',' + JSON.stringify(thread.messages[1].id) + ')');
+    assert.equal(retry.ok, false);
+    check(23);
+    win.close();
+  };
+};

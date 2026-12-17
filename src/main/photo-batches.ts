@@ -4,10 +4,8 @@ import { maxDraftPhotos, maxDraftUploads, presets, uploadSizeMB, type Attachment
 import { imageBatchLimit, imageBytes } from '../upload-sharing';
 import type { UploadReader } from './attachment-turns';
 import { HttpStatusError, photoCompletion } from './provider';
+import { photoModel } from '../photo-models';
 
-// Direct chat completions with image input, strict structured output and >=400k context.
-// Do not infer these from a model prefix or a compatible server's advertised name.
-const supported = new Set(['gpt-5-mini', 'gpt-5.4-mini', 'gpt-5.4', 'gpt-5.5', 'gpt-6.3-astra']);
 const expired = 'The photos, question or connection changed. Review the batches again.';
 const readTokens = 8192;
 const answerTokens = 16384;
@@ -20,8 +18,7 @@ type Run = { reader: Pick<UploadReader, 'image'>; signal: AbortSignal; key?: str
   checkpoint: (progress: PhotoBatchProgress) => Promise<void> };
 
 function plan({ chat, question, files, connection }: Input) {
-  if (connection.kind !== 'openai' || connection.url !== presets.openai.url || !supported.has(connection.model)
-    || connection.webSearch) throw new Error('Choose a supported direct photo model without web search, such as gpt-5-mini.');
+  if (!photoModel(connection)) throw new Error('Choose a supported direct photo model without web search, such as gpt-5-mini.');
   if (!question.trim() || /^[!/]/.test(question.trim()) || Buffer.byteLength(question) > maxQuestionBytes) {
     throw new Error('Write a short question about the photos, without a command.');
   }
@@ -50,7 +47,7 @@ function plan({ chat, question, files, connection }: Input) {
     throw new Error('These photos need more context. Choose fewer photos or a larger context before reviewing.');
   }
   const { id, kind, url, model, effort } = connection;
-  const receipt = createHash('sha256').update(JSON.stringify(['photo-batches-v1', chat, question, id, kind, url, model, effort,
+  const receipt = createHash('sha256').update(JSON.stringify(['photo-batches-v1', chat, question, id, connection.name, kind, url, model, effort,
     connection.contextTokens, ranges, files.map(file => [file.id, file.checksum, file.size, file.mime])])).digest('hex');
   return { receipt, question, files: files.map(file => ({ ...file })), connection: { ...connection }, ranges, textLimit };
 }
@@ -59,6 +56,10 @@ function plan({ chat, question, files, connection }: Input) {
 export class PhotoReviews {
   #pending?: { token: string; receipt: string; until: number };
   #revision = new AbortController();
+
+  cancel(token: unknown) {
+    if (this.#pending?.token === token) this.#pending = undefined;
+  }
 
   invalidate() {
     this.#pending = undefined;
@@ -71,7 +72,8 @@ export class PhotoReviews {
     const { receipt, ranges, connection } = plan(input);
     const token = randomUUID();
     this.#pending = { token, receipt, until: Date.now() + 5 * 60_000 };
-    return { token, provider: presets[connection.kind].label, host: new URL(connection.url).host, model: connection.model, ranges };
+    return { token, connection: connection.name, provider: presets[connection.kind].label,
+      host: new URL(connection.url).host, model: connection.model, ranges };
   }
 
   take(token: unknown, input: Input) {

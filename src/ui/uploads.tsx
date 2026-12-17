@@ -239,7 +239,7 @@ export function SentAttachments({ files, open, firstPhoto }: { firstPhoto?: numb
 export function DropOverlay() {
   return <div className="drop-scrim" aria-hidden="true"><div><div className="drop-instructions">
     <Mark size={36}/><strong>Drop files here</strong>
-    <span>Prepare up to {maxDraftPhotos} photos here. Share up to {maxDraftUploads} files and 12 MB of photos per message.</span>
+    <span>Prepare up to {maxDraftPhotos} photos. Send up to {maxDraftUploads} files and 12 MB of photos at once. Supported models can review larger sets in batches.</span>
   </div></div></div>;
 }
 

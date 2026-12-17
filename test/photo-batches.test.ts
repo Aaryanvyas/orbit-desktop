@@ -82,6 +82,7 @@ it('binds approval to this thread, question, exact ordered content, model, and c
   const { input, reviews, requests } = setup();
   for (const change of [{ chat: 'chat-two' }, { question: 'A second question' }, { files: [...input.files].reverse() },
     { files: input.files.map(file => ({ ...file, checksum: '1'.repeat(64) })) },
+    { connection: { ...input.connection, name: 'Work' } },
     { connection: { ...input.connection, id: 'two' } }, { connection: { ...input.connection, model: 'gpt-5.4' } }]) {
     const { token } = reviews.prepare(input);
     expect(() => reviews.take(token, { ...input, ...change })).toThrow(/again/);
@@ -91,6 +92,15 @@ it('binds approval to this thread, question, exact ordered content, model, and c
   reviews.invalidate();
   expect(() => reviews.take(token, input)).toThrow(/again/);
   expect(requests).toEqual([]);
+});
+
+it('revokes a cancelled review without cancelling the next one', () => {
+  const { input, reviews, review } = setup();
+  reviews.cancel(review.token);
+  expect(() => reviews.take(review.token, input)).toThrow(/again/);
+  const next = reviews.prepare(input);
+  reviews.cancel(review.token);
+  expect(reviews.take(next.token, input).receipt).toMatch(/^[0-9a-f]{64}$/);
 });
 
 it('expires stale previews and supersedes a previous review even when all content is identical', () => {
@@ -106,7 +116,7 @@ it('expires stale previews and supersedes a previous review even when all conten
 
 it('reads exactly 200 synthetic images once in order, then combines only numbered notes and the question', async () => {
   const { review, input, take, run, buffers, requests, checkpoints } = setup(200);
-  expect(review).toMatchObject({ model: 'gpt-5-mini', host: 'api.openai.com' });
+  expect(review).toMatchObject({ connection: 'Photos', model: 'gpt-5-mini', host: 'api.openai.com' });
   expect(requests).toHaveLength(0);
   const approved = take();
   expect(() => take()).toThrow();

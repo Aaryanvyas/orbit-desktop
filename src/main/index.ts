@@ -13,7 +13,7 @@ import { createShellWindow } from './window-material';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
-import { defaultContinuity, maxQueued, recommendedOllamaModel } from '../shared';
+import { defaultContinuity, maxDraftPhotos, maxQueued, recommendedOllamaModel } from '../shared';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, pageActions, delegateTool, driveTool } from './tools';
@@ -54,6 +54,7 @@ import { attachmentFixtures, captureRoute, captureScreens, reviewScreens, fixtur
 import { addComparedReply, comparisonParent, keepComparedReply } from '../comparison';
 import { activePath, addChild, allTurns, fromLinear, switchSibling, treeOf } from '../tree';
 import { currentTurn, isRewindScope, rewindBlocked, rewindChat, rewindCheckpoints } from '../rewind';
+import { PhotoReviews } from './photo-batches';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget, confirmUploads, mentionedPhotos, photoReply, uploadsForReply } from './attachment-turns';
 import { checkSearch, searchQuestion } from './search-question';
@@ -138,6 +139,7 @@ let storage: Storage;
 let fleet: FleetService | undefined;
 let mcp: McpRegistry | undefined;
 let uploads: AttachmentStore;
+const photoReviews = new PhotoReviews();
 let closingUploads = false;
 let state: AppData;
 let openedHistory: HistoryStartup | undefined;
@@ -325,6 +327,9 @@ function chatMessage(thread: Thread, id: unknown, role?: Message['role']) {
   if (!thread.messages.some(message => message.id === key)) throw new Error('This chat changed. Open it again.');
   const message = treeOf(thread).nodes[key];
   if (!message || (role && message.role !== role)) throw new Error('Choose a message in this chat.');
+  if (message.photoBatch && role === 'assistant') {
+    throw new Error('Photo batches cannot be sent again. Start a new review instead.');
+  }
   return message;
 }
 
@@ -1533,6 +1538,7 @@ function handleIpc() {
     const model = expectText(choice, 256).trim();
     if (!model) throw new Error('Choose a model.');
     const thread = threadId === undefined ? undefined : findThread(threadId);
+    photoReviews.invalidate();
     if (thread?.mode === 'chat') {
       canChangeChat(thread);
       thread.connectionId = connection.id;
@@ -1661,6 +1667,7 @@ function handleIpc() {
   });
   channel('model', async id => {
     if (!state.connections.some(item => item.id === id)) throw new Error('Choose a saved connection.');
+    photoReviews.invalidate();
     state.activeConnection = id as string;
     await persist();
   });
@@ -1678,8 +1685,10 @@ function handleIpc() {
     const previous = matchingConnection(connection);
     if (requiresProviderKey(connection.kind) && !key && !previous?.keyMask) throw new Error('Enter your ' + presets[connection.kind].label + ' API key.');
     connection.id = previous?.id ?? randomUUID();
+    photoReviews.invalidate();
     if (key && !fixtureMode) {
       await storage.storeKey(connection.id, key, providerBinding(connection));
+      photoReviews.invalidate();
       connection.keyMask = maskKey(key);
     } else if (!key && connection.kind !== 'codex') {
       connection.keyMask = previous?.keyMask;
@@ -1799,6 +1808,7 @@ function handleIpc() {
     const thread = findThread(id);
     canChangeChat(thread);
     const previous = chatMessage(thread, messageId, 'user');
+    if (previous.photoBatch) throw new Error('Start a new photo review instead of editing this batch.');
     const text = expectText(value, 64_000, true).trim();
     if (!text && !previous.attachments?.length) throw new Error('Write a message or add a file.');
     const connection = chatConnection(thread);
@@ -1944,6 +1954,7 @@ function handleIpc() {
     const options = optionsFor(value);
     if (options.trusted && options.trusted !== (await hookFile(await taskWorkspace(thread))).digest)
       throw new Error('The hooks changed. Review them again.');
+    if (thread.mode === 'chat') photoReviews.invalidate();
     thread.options = options;
     await persist();
     return thread;
@@ -2358,6 +2369,16 @@ function handleIpc() {
     saveProposals.set(proposal, { path: result.filePath, text: data });
     return { id: proposal, path: result.filePath };
   });
+  channel('cancelPhotoReview', token => photoReviews.cancel(token));
+  channel('reviewPhotos', (id, input, ids, connectionId) => {
+    const thread = id === undefined ? undefined : findThread(id);
+    if (thread) canChangeChat(thread);
+    const connection = thread ? selectedModel(thread, chatConnection(thread))
+      : state.connections.find(item => item.id === state.activeConnection);
+    if (!connection || connection.id !== connectionId) throw new Error('Check the photo connection again.');
+    return photoReviews.prepare({ chat: thread?.id ?? '', connection, question: expectText(input, 64_000).trim(),
+      files: draftPhotos(ids, thread?.temporary) });
+  });
   channel('send', (id, input, value) => sendMessage(findThread(id), input, value, 'desktop'));
 }
 
@@ -2421,6 +2442,66 @@ async function searchOnce(thread: Thread, text: string, connection: Connection) 
   }
 }
 
+function draftPhotos(ids: unknown, temporary = false) {
+  if (!Array.isArray(ids) || ids.length > maxDraftPhotos) throw new Error('Review up to 500 photos.');
+  // Resolve only owner-prepared drafts. Ordinary message validation still rejects more than ten.
+  return ids.map(id => uploads.drafts([id], temporary)[0]);
+}
+
+async function sendPhotos(thread: Thread, question: string, connection: Connection,
+  review: NonNullable<SendOptions['photoReview']>, ids: unknown) {
+  const files = draftPhotos(ids, thread.temporary);
+  const approved = photoReviews.take(review.token, { chat: review.chat ?? '', connection, question, files });
+  const controller = new AbortController();
+  const budget = runBudget(deadline(thread.options?.budgetMinutes, Date.now()), () => {}, controller.signal);
+  const messageId = randomUUID();
+  const turn = randomUUID();
+  streams.set(thread.id, controller);
+  try {
+    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    let answer: Message | undefined;
+    const result = await approved.run({ key, reader: uploads, signal: budget.signal, checkpoint: async progress => {
+      budget.throwIfAborted();
+      if (!answer) {
+        // No bytes leave before the first non-replayable checkpoint. Never restore a sent draft on later failure.
+        draftPhotos(ids, thread.temporary);
+        uploads.commit(files);
+        if (!thread.messages.length) thread.title = question.split(/\r?\n/)[0].slice(0, 54);
+        thread.connectionId = connection.id;
+        delete thread.resume;
+        appendTurn(thread, { id: turn, role: 'user', text: question, status: 'done', displayOnly: true, photoBatch: true,
+          firstPhoto: 1, attachments: files, uploadReceipt: approved.receipt });
+        answer = appendTurn(thread, { id: messageId, role: 'assistant', model: connection.model, status: 'done',
+          displayOnly: true, photoBatch: true, text: '' });
+      }
+      thread.updated = Date.now();
+      const { completed, total, last } = progress;
+      answer.text = 'Interrupted. Confirmed notes for ' + completed + ' of ' + total + ' photos. '
+        + (last ? 'Photos ' + (completed + 1) + ' to ' + last : 'The final text request')
+        + ' may have been received and billed. Nothing will restart automatically.';
+      await persist();
+      budget.throwIfAborted();
+      emitStream({ threadId: thread.id, messageId, photoProgress: progress });
+    } });
+    if (!answer) throw new Error('No request was sent. Review the photos again.');
+    answer.text = result.text;
+    if (result.complete) {
+      answer.usage = result.usage;
+      answer.photoSources = mentionedPhotos({ chat: thread.id, model: connection.model,
+        groups: [{ turn, receipt: approved.receipt, first: 1, ids: files.map(file => file.id) }] }, answer.text);
+    }
+    thread.updated = Date.now();
+    try { await persist(); } catch {
+      answer.text += '\n\nOrbit could not save this result. Copy it before closing the chat.';
+    }
+    return thread;
+  } finally {
+    budget.dispose();
+    streams.delete(thread.id);
+    emitStream({ threadId: thread.id, messageId, done: true });
+  }
+}
+
 async function sendMessage(thread: Thread, input: unknown, value?: unknown, source: 'desktop' | 'phone' = 'phone') {
   const text = expectText(input, 64_000, true).trim();
   if (replyBusy(thread)
@@ -2433,6 +2514,13 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
   sending.add(thread.id);
   try {
     const selected = selectedModel(thread, connection);
+    if (options?.photoReview !== undefined) {
+      if (source !== 'desktop' || thread.mode !== 'chat' || options.fromQueue || options.searchConfirmation !== undefined
+        || options.uploadConfirmation !== undefined || options.workspaceFiles?.length || !options.photoReview
+        || (options.photoReview.chat === undefined ? thread.messages.length || thread.temporary || thread.model
+          : options.photoReview.chat !== thread.id)) throw new Error('Review the photos directly in this chat.');
+      return await sendPhotos(thread, text, selected, options.photoReview, options.uploads);
+    }
     if (selected.webSearch || options?.searchConfirmation !== undefined) {
       checkSearch(selected, text, source === 'desktop', options);
       if (isScreenQuestion(text)) throw new Error('Turn off web search before asking about the screen.');

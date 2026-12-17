@@ -173,6 +173,7 @@ export function searchConfirmation(connection: Connection, text: string) {
 
 export interface PhotoBatchReview {
   token: string;
+  connection: string;
   provider: string;
   host: string;
   model: string;
@@ -185,6 +186,7 @@ export interface PhotoBatchProgress {
 }
 
 export interface SendOptions {
+  photoReview?: { token: string; chat?: string };
   searchConfirmation?: string;
   workspaceFiles?: string[]; uploads?: string[];
   uploadConfirmation?: string;
@@ -217,6 +219,8 @@ export interface Message {
   attachments?: Attachment[];
   /** Digest of the chosen file IDs, endpoint and model. Absent on old chats. */
   uploadReceipt?: string;
+  /** Isolated photo review. Never replay, compare, or reuse in conversation context. */
+  photoBatch?: boolean;
   /** One-based image number within this branch and approved destination. */
   firstPhoto?: number;
   /** Local only. The precise numbered image groups sent for this completed answer. */
@@ -372,6 +376,7 @@ export interface StreamEvent {
   thinking?: string;
   done?: boolean;
   waiting?: boolean;
+  photoProgress?: PhotoBatchProgress;
   watch?: { restarts: number; resumed?: boolean; retryAt?: number };
 }
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
@@ -454,6 +459,8 @@ export interface Orbit {
   probeLocal(kind: LocalProviderKind): Promise<Reply<string[]>>;
   testConnection(connection: Connection, key: string): Promise<Reply<string>>;
   dismissSetup(): Promise<Reply<void>>;
+  cancelPhotoReview(token: string): Promise<Reply<void>>;
+  reviewPhotos(threadId: string | undefined, text: string, ids: string[], connectionId: string): Promise<Reply<PhotoBatchReview>>;
   send(threadId: string, text: string, options?: SendOptions): Promise<Reply<Thread>>;
   addImage(name: string, bytes: Uint8Array, threadId?: string): Promise<Reply<Attachment>>;
   addFile(name: string, bytes: Uint8Array, threadId?: string): Promise<Reply<Attachment>>;

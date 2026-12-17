@@ -8,6 +8,12 @@ A draft stays on the PC. An ordinary send still allows ten files and 12 MiB of n
 - Keep one request in flight. Each has a two-minute timeout, no redirects, retries or automatic recovery. Stop, receipt mismatch, unconfirmed output, size limit or revocation ends the run. A partially sent request may have reached the provider. A count is confirmation of returned notes, not proof of their accuracy.
 - Use high detail with a conservative 10,000-token reserve per image (longest dimension at most 2048 pixels), plus the question, 4096 tokens of framing headroom and up to 8192 completion tokens per read. Reserve 16,384 completion tokens for the final answer. Use UTF-8 bytes as an upper bound for text tokens and cap effective context at the lower of the configured size and 200,000. Stop rather than truncate notes or add requests.
 
+## Desktop review
+
+In Chat, add a question and a photo-only selection. **Review batches** shows the saved connection, provider, model, host, exact question and a disclosure of every numbered range. **Cancel** revokes the review without sharing anything. **Send all N requests** approves the reads and the text synthesis together. The progress ring counts returned notes; the text shows the group in flight. The ordinary Send button is still unavailable for an oversized draft.
+
+The chat records local-only turns, not a continuation bookmark. Before each dispatch the saved receipt reflects the previous acknowledged count and the next uncertain range. A new opening does not replay an interrupted run. Only a complete final answer can resolve numbered photo links against its own adjacent reviewed set. On Stop, read failure or a declined synthesis, confirmed notes remain in the chat when available.
+
 ## Capability check
 
 Only direct chat completions at `api.openai.com/v1` with the following exact IDs are included. The provider's model pages list image input, streaming, structured output, at least 400,000 tokens of context and 128,000 maximum output tokens:

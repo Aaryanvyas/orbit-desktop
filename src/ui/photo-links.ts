@@ -1,6 +1,6 @@
 import { photoReference } from '../upload-sharing';
 import type { Element, ElementContent, Root } from 'hast';
-import { maxDraftUploads, type Attachment, type Message } from '../shared';
+import { maxDraftPhotos, maxDraftUploads, type Attachment, type Message } from '../shared';
 
 export type PhotoLinks = ReadonlyMap<number, Attachment>;
 
@@ -9,18 +9,21 @@ export function photoLinks(chat: string, messages: readonly Message[]) {
   const answers = new Map<string, PhotoLinks>();
   if (!messages.some(turn => turn.photoSources)) return answers;
   const earlier = new Map<string, Message>();
-  for (const answer of messages) {
-    if (answer.inherited || answer.displayOnly || answer.status !== 'done') continue;
+  for (const [index, answer] of messages.entries()) {
+    const batch = answer.photoBatch === true;
+    if (answer.inherited || Boolean(answer.displayOnly) !== batch || answer.status !== 'done') continue;
     if (answer.role === 'user' && answer.uploadReceipt) earlier.set(answer.id, answer);
     const sources = answer.photoSources;
     if (answer.role !== 'assistant' || answer.search || answer.toolCalls?.length ||
       !sources || sources.chat !== chat || !answer.model || sources.model !== answer.model ||
-      !Array.isArray(sources.groups) || sources.groups.length > 6) continue;
+      !Array.isArray(sources.groups) || (batch ? sources.groups.length !== 1 : sources.groups.length > 6)) continue;
     const files = new Map<number, Attachment>();
     const valid = sources.groups.every(group => {
       const user = earlier.get(group?.turn);
       const photos = user?.attachments?.filter(file => file.kind === 'image');
-      if (!photos?.length || photos.length > maxDraftUploads || !Array.isArray(group.ids) || photos.length !== group.ids.length ||
+      if (Boolean(user?.photoBatch) !== batch || !photos?.length || (batch
+        ? user !== messages[index - 1] || group.first !== 1 || photos.length <= maxDraftUploads || photos.length > maxDraftPhotos
+        : photos.length > maxDraftUploads) || !Array.isArray(group.ids) || photos.length !== group.ids.length ||
         !Number.isSafeInteger(group.first) || group.first < 1 || user?.firstPhoto !== group.first || user.uploadReceipt !== group.receipt) return false;
       for (const [index, file] of photos.entries()) {
         const number = group.first + index;
