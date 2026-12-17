@@ -96,6 +96,22 @@ See [the v1 contract](docs/PROTOCOL.md#answering-a-fleet-question).
 
 ## Context and tools
 
+### Windows region picker
+
+The standalone **Snip to ask** picker takes no region arguments. It checks the
+foreground app against Orbit’s exclusions and the owner’s lists, then waits for
+the person to drag a rectangle or mark two corners with Space and the arrow keys.
+It uses physical pixels inside one client area on the display under the pointer.
+Escape, focus loss, a display change, an overlapping window or a detected protected
+field cancels the selection. This helper alone does not register a shortcut or
+contact a model. The Windows fixture tests synthetic geometry and pixels only.
+
+On a real PC, use a non-sensitive test drawing. Check both drag directions and an
+Escape cancellation, display scaling at 125%, 150% and 200%, a left-hand monitor,
+a pointer on a different display from the active app, the visible notice and
+focus returning to the original app. Never select sensitive information. Windows
+cannot identify every secret in an image.
+
 ### Provider relay decisions
 
 The route policy is off by default. It recognizes two to five distinct saved services,

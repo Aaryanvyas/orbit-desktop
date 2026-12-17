@@ -129,7 +129,7 @@ internal static partial class Drive {
         "cmd","powershell","pwsh","WindowsTerminal","wt","OpenConsole","conhost","regedit","mmc","taskmgr",
         "consent","LogonUI","LockApp","CredentialUIBroker","SecHealthUI","SecurityHealthHost",
         "UserAccountControlSettings","KeePass","KeePassXC","1Password","Bitwarden","Dashlane","LastPass","Enpass",
-        "mstsc","msrdc","Orbit","OrbitDrive","electron"
+        "mstsc","msrdc","Orbit","OrbitDrive","OrbitSnip","electron"
     };
     static readonly Dictionary<string, string> Friendly = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase) {
         {"CalculatorApp","Calculator"}, {"Notepad","Notepad"}, {"mspaint","Paint"}, {"explorer","File Explorer"},

@@ -6,7 +6,7 @@ import type { DriveApps } from '../../drive-types';
 export const neverDriven = ['cmd', 'powershell', 'pwsh', 'windowsterminal', 'wt', 'openconsole', 'conhost',
   'regedit', 'mmc', 'taskmgr', 'consent', 'logonui', 'lockapp', 'credentialuibroker', 'sechealthui',
   'securityhealthhost', 'useraccountcontrolsettings', 'keepass', 'keepassxc', '1password', 'bitwarden', 'dashlane',
-  'lastpass', 'enpass', 'mstsc', 'msrdc', 'orbit', 'orbitdrive', 'electron'] as const;
+  'lastpass', 'enpass', 'mstsc', 'msrdc', 'orbit', 'orbitdrive', 'orbitsnip', 'electron'] as const;
 
 const name = /^[\p{L}\p{N} _.()&+-]{1,60}$/u;
 
