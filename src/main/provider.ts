@@ -1,4 +1,5 @@
 import { responseReader } from './response-reader';
+import { relayReason, type RelayReason } from './relay-policy';
 import { streamCodex } from './codex-provider';
 import { attachmentContent, type UploadReader } from './attachment-turns';
 import { ThinkingSplitter, type ReplyChunk } from './thinking';
@@ -11,6 +12,7 @@ import { presets, requiresWebSearch, webSearchProblem, maxDraftUploads, type Att
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
 type Packet = { choices?: { finish_reason?: unknown; delta?: {
+  role?: unknown;
   content?: string | null;
   reasoning_content?: unknown;
   reasoning?: unknown;
@@ -33,14 +35,15 @@ export function providerBinding(connection: Pick<Connection, 'kind' | 'url'>) {
   return JSON.stringify([connection.kind, providerUrl(connection.kind, connection.url)]);
 }
 
-async function request(connection: Connection, suffix: string, key: string | undefined, signal: AbortSignal, body?: object) {
+async function request(connection: Connection, suffix: string, key: string | undefined, signal: AbortSignal, body?: object, relay = false) {
   const base = providerUrl(connection.kind, connection.url);
-  return requestAt(base + '/' + suffix, key, signal, body, fetch, body ? connection : undefined);
+  return requestAt(base + '/' + suffix, key, signal, body, fetch, body ? connection : undefined, undefined, relay);
 }
 
 /** A failed provider response that keeps its HTTP status, so the key pool can schedule around it. */
 export class HttpStatusError extends Error {
-  constructor(message: string, readonly status: number, readonly retryAfter: string | null = null) {
+  constructor(message: string, readonly status: number, readonly retryAfter: string | null = null,
+    readonly relay?: RelayReason, readonly interrupted = false) {
     super(message);
   }
 }
@@ -64,31 +67,35 @@ function checkSignal(signal: AbortSignal, name = 'The server') {
   throw new Error(name + ' took too long to respond. Try again in a moment.');
 }
 
-async function errorDetail(response: Response, signal: AbortSignal) {
+async function errorDetail(response: Response, signal: AbortSignal, relay: boolean) {
   if (!response.body) return '';
-  if ([401, 403, 429].includes(response.status)) {
+  if (response.status === 401 || response.status === 403 || !relay && response.status === 429) {
     void response.body.cancel().catch(() => undefined);
     return '';
   }
   const reader = responseReader(response.body, AbortSignal.any([signal, AbortSignal.timeout(3000)]));
   let result = '';
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: relay });
   try {
-    while (result.length < 8192) {
+    let bytes = 0;
+    for (;;) {
       const chunk = await reader.read();
-      if (chunk.done) break;
-      result += decoder.decode(chunk.value.subarray(0, 8192 - result.length), { stream: true });
+      if (chunk.done) return result + decoder.decode();
+      if (bytes + chunk.value.length > 8192)
+        return relay ? undefined : result + decoder.decode(chunk.value.subarray(0, 8192 - bytes));
+      bytes += chunk.value.length;
+      result += decoder.decode(chunk.value, { stream: true });
     }
-    return result;
   } catch {
-    return '';
+    // A failed, truncated or oversized error body is not a confirmed empty rejection.
+    return;
   } finally {
     reader.close();
   }
 }
 
 async function requestAt(url: string, key: string | undefined, signal: AbortSignal, body?: object,
-  fetcher = fetch, connection?: Connection, auth?: Record<string, string>) {
+  fetcher = fetch, connection?: Connection, auth?: Record<string, string>, relay = false) {
   checkSignal(signal, connection?.name);
   let response: Response;
   try {
@@ -113,10 +120,10 @@ async function requestAt(url: string, key: string | undefined, signal: AbortSign
   }
   if (!response.ok) {
     if (connection) {
-      const detail = await errorDetail(response, signal);
+      const detail = await errorDetail(response, signal, relay);
       checkSignal(signal, connection.name);
       throw new HttpStatusError(providerError(connection.name, response.status, detail), response.status,
-        response.headers.get('retry-after'));
+        response.headers.get('retry-after'), relay && detail !== undefined ? relayReason(response.status, detail) : undefined);
     }
     void response.body?.cancel().catch(() => undefined);
     if (response.status === 401) throw new Error('The server rejected the API key.');
@@ -192,9 +199,10 @@ export async function sendSetupTest(connection: Connection, key?: string): Promi
 }
 
 export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (text: string) => void,
-  onThinking: (text: string) => void = () => {}, requireEnd: boolean | 'stop' = false, report?: ReportSources, meter = new UsageMeter(), signal?: AbortSignal) {
+  onThinking: (text: string) => void = () => {}, requireEnd: boolean | 'stop' = false, report?: ReportSources, meter = new UsageMeter(),
+  signal?: AbortSignal, relay = false) {
   const reader = responseReader(body, signal);
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: relay });
   const calls = new Map<number, ToolCall>();
   let buffer = '';
   let content = '';
@@ -219,13 +227,27 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
     if (chunk.thinking) onThinking(chunk.thinking);
     if (chunk.answer) onDelta(chunk.answer);
   };
-  const packet = (frame: string) => {
+  const packet = (frame: string, delimited = true) => {
     const value = frame.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
     if (!value) return;
     if (value.trim() === '[DONE]') { finished = true; return; }
     let data: Packet;
     try { data = JSON.parse(value) as Packet; } catch { throw new Error('The server sent an invalid streaming response.'); }
-    if (!data || typeof data !== 'object' || data.error) throw new Error('The server reported an error during streaming.');
+    if (!data || typeof data !== 'object') throw new Error('The server reported an error during streaming.');
+    if (relay && Object.keys(data).some(key =>
+        !['id', 'object', 'created', 'model', 'system_fingerprint', 'service_tier', 'provider', 'choices', 'usage', 'error'].includes(key))) relay = false;
+    if (data.error) {
+      // Only a separate, explicit terminal rejection after plain visible text. EOF is not proof of rejection.
+      if (relay && delimited && content && !thinking && !calls.size && !terminalPacket && !data.usage &&
+          (data.choices === undefined || Array.isArray(data.choices) && data.choices.length === 0)) {
+        const code = (data.error as { code?: unknown }).code;
+        if (typeof code === 'number') {
+          const reason = relayReason(code, value);
+          if (reason) throw new HttpStatusError(replyCutOffMessage, code, null, reason, true);
+        }
+      }
+      throw new Error('The server reported an error during streaming.');
+    }
     if (data.usage) meter.read(data.usage);
     const choice = data.choices?.[0];
     if (requireEnd === 'stop' && ((data.choices?.length ?? 0) > 1 || terminalPacket && choice)) {
@@ -236,6 +258,10 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
       terminalPacket = true;
     }
     const delta = choice?.delta;
+    if (relay && (data.usage || !Array.isArray(data.choices) || data.choices.length !== 1 || !delta ||
+        Object.keys(choice).some(key => !['index', 'delta', 'finish_reason', 'logprobs'].includes(key)) ||
+        delta.role !== undefined && delta.role !== 'assistant' || Object.keys(delta).some(key => key !== 'content' && key !== 'role') ||
+        delta.content != null && typeof delta.content !== 'string')) relay = false;
     cite(delta?.annotations);
     cite(choice?.message?.annotations);
     const reasoning = typeof delta?.reasoning_content === 'string' ? delta.reasoning_content
@@ -264,7 +290,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
         if (finished) break;
       }
       if (finished) break;
-      if (part.done) { if (buffer.trim()) packet(buffer.replace(/\r\n/g, '\n')); break; }
+      if (part.done) { if (buffer.trim()) packet(buffer.replace(/\r\n/g, '\n'), false); break; }
     }
   } finally {
     reader.close();
@@ -340,7 +366,7 @@ export function reasoning(connection: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean }) {
   // A single turn is bounded even if the enclosing task has a much longer
   // budget. The caller's Stop, setup deadline or silent-reply watch can win first.
   signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
@@ -392,6 +418,8 @@ export async function streamChat(connection: Connection, key: string | undefined
     };
   }
   const search = webSearchFields(connection);
+  const relay = wait?.relay === true && !tools?.length && !uploads && !connection.webSearch &&
+    !visible.some(turn => turn.attachments?.length || turn.role === 'tool' || turn.toolId || turn.toolCalls?.length);
   const native = usesNativeSearch(connection) ? connection.kind : undefined;
   try {
     if (connection.kind === 'codex') {
@@ -412,7 +440,7 @@ export async function streamChat(connection: Connection, key: string | undefined
         messages: system ? [{ role: 'system', content: system }, ...turns] : turns,
         // A search can never run a task tool, even through a general model gateway.
         ...(tools?.length && !connection.webSearch ? { tools } : {}),
-      });
+      }, relay);
     if (!response.body || !response.headers.get('content-type')?.includes('text/event-stream')) {
       void response.body?.cancel().catch(() => undefined);
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
@@ -420,12 +448,13 @@ export async function streamChat(connection: Connection, key: string | undefined
     try {
       const meter = new UsageMeter(native);
       const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
-        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter, signal);
+        : await consumeStream(response.body, progress(onDelta), progress(onThinking), true, wait?.sources, meter, signal, relay);
       checkSignal(signal, connection.name);
       wait?.usage?.(meter.snapshot(connection));
       return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
     } catch (error) {
       checkSignal(signal, connection.name);
+      if (relay && error instanceof HttpStatusError && error.interrupted) throw error;
       // Words that already arrived stay on screen; the line below them says the reply was cut off.
       if (hadOutput) throw new Error(replyCutOffMessage);
       throw new Error(reachErrorMessage(error, connection.name) ?? "The model sent a reply Orbit couldn't read. Check the server and try again.");
