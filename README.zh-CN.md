@@ -1,6 +1,6 @@
 ![Windows 版 Orbit Desktop。多个模型，一个工作区。](docs/brand/orbit-banner.jpg)
 
-**[下载](https://github.com/orcaonmars/orbit-desktop/releases/latest)**（正式发布后） · [安装说明](#安装到-windows-x64) · [English](README.md)
+**[下载](https://github.com/orcaonmars/orbit-desktop/releases/latest)**（正式发布后） · [安装说明](#安装到-windows-x64) · [English](README.md) · [常见问题（英文）](docs/FAQ.md)
 
 **在 Windows 上边聊天，边处理多个项目任务。** 可以接入 OpenAI、Anthropic、Gemini 或 OpenRouter，也可以用 Ollama 在本机运行模型。
 

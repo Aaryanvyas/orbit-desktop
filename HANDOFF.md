@@ -169,6 +169,16 @@ Electron app at #186. The fan and pointer are illustrated. An offline fixture ma
 in order, simulated 20 reads and one text request, then opened **photo 37** to check the €17 Lyon fare.
 The waits are shortened. Keep the [still image](docs/brand/photo-fares.png) for reduced motion.
 
+### Desktop landing page
+
+GitHub Pages source: `main` → `/docs`. Choose **Deploy from a branch** in Pages settings.
+Set the repository About website to the verified public site once enabled. The static page
+uses relative assets, existing demo captures and a silent 10-second MP4 made from the README
+GIF. Keep its still alternative and manual controls. Keep `docs/site/fonts` identical to
+`public/fonts` including licenses. Run `npm test -- test/desktop-pages.test.ts`.
+When a stable build is published, switch the primary download to the release.
+See [contributor checks](CONTRIBUTING.md) and the [FAQ](docs/FAQ.md).
+
 ### Desktop downloads
 
 Keep [English](README.md) and [简体中文](README.zh-CN.md) in sync. Both use the same demo files.
