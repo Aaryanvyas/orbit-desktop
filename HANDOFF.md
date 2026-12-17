@@ -576,6 +576,8 @@ scope and phone access. Local test repositories use the project’s public norep
 The four built-in read operations run directly on bounded workspace snapshots, without launching a shell.
 Stop and deadlines discard late results. Directory results are sorted, and sign-in records stay out of
 workspace listings and reads. Reviewed scripts still use the separate Windows command runner.
+Check search syntax before reading files so worker startup cannot turn invalid input into a timeout.
+Run matches only in the worker, with the same 1.5-second deadline and line, preview and result limits.
 
 ### Phone decision scope
 
