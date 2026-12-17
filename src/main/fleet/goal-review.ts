@@ -3,7 +3,6 @@ import { lstat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import { planLimits, previewPlan, type FleetPlan } from '../../fleet-plan';
 import { execFile } from 'node:child_process';
-import { devNull } from 'node:os';
 import { Workspace } from '../workspace';
 
 export interface GoalPin { folder: string; workspaceId: string; commit: string }
@@ -14,11 +13,15 @@ const invalid = () => new Error('Choose the root of a local Git project with a f
 
 /** Ignore inherited repository, index, credential and tool settings. Only run fixed local Git plumbing. */
 export function projectGit(folder: string, linked = false) {
-  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
-    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' };
+  // Windows workers can preserve mixed-case keys in a case-sensitive environment.
+  const names = Object.keys(process.env);
+  const read = (key: string) => process.env[key] ?? process.env[names.find(name => name.toUpperCase() === key.toUpperCase()) ?? key];
+  // Git for Windows translates /dev/null itself; Node's native device path is not Git's sentinel.
+  const env = { PATH: read('PATH'), SystemRoot: read('SystemRoot'), TEMP: read('TEMP'), TMP: read('TMP'),
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: '/dev/null', GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' };
   const flags = ['--no-lazy-fetch', '--no-replace-objects', '-C', folder,
     ...(linked ? [] : ['--git-dir=' + join(folder, '.git')]), '--work-tree=' + folder,
-    '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + devNull, '-c', 'protocol.allow=never',
+    '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
     '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false'];
   return (args: string[]) => new Promise<string>((resolve, reject) => {
     execFile('git', [...flags, ...args], { env, windowsHide: true, timeout: 15_000,
