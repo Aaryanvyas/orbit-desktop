@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { planLimits, planProblem, previewPlan, proposePlan, type FleetPlan, type PlanPart } from '../fleet-plan';
 import { Icon } from './visuals';
 
-function Preview({ plan, slots, edit }: { plan: FleetPlan; slots: number; edit: () => void }) {
+function Preview({ plan, slots, edit, started }: { plan: FleetPlan; slots: number; edit: () => void; started: () => void }) {
   const { budget, limits, waves, text } = previewPlan(plan, slots);
   const [receipt, setReceipt] = useState('');
   async function copy() {
@@ -34,11 +34,12 @@ function Preview({ plan, slots, edit }: { plan: FleetPlan; slots: number; edit: 
       <button className="primary" onClick={() => void copy()}>Copy plan</button>
     </div>
     {receipt && <p role="status" className="fleet-note">{receipt}</p>}
+    <LocalPlanCheck plan={plan} started={started}/>
   </>;
 }
 
 /** Keep this draft across Fleet tabs, never in saved task history or a phone snapshot. */
-export function FleetPlanEditor({ active, slots }: { active: boolean; slots: number }) {
+export function FleetPlanEditor({ active, slots, started = () => {} }: { active: boolean; slots: number; started?: () => void }) {
   const [plan, setPlan] = useState<FleetPlan>({ goal: '', folder: '', tasks: [], parallel: 1, turns: 8, minutes: 15 });
   const [review, setReview] = useState<FleetPlan>();
   const [picking, setPicking] = useState(false);
@@ -63,7 +64,7 @@ export function FleetPlanEditor({ active, slots }: { active: boolean; slots: num
     setPicking(true);
     setNotice('');
     try {
-      const result = await window.orbit.fleetPickWorkspace();
+      const result = await window.orbit.fleetPickWorkspace('plan');
       if (!result.ok) throw Error();
       if (result.value) change({ folder: result.value });
     } catch { setNotice('Could not choose a folder. Try again.'); }
@@ -74,9 +75,9 @@ export function FleetPlanEditor({ active, slots }: { active: boolean; slots: num
     <div className="section-label"><span className="section-icon"><Icon name="fleet"/></span><div>
       <h2 id="plan-heading" ref={heading} tabIndex={-1}>{preview ? 'Plan preview' : first ? 'Plan a goal' : 'Divide the work'}</h2>
       <p>{first ? 'Split a project change into tasks. Orbit won’t read the folder or contact a model.' :
-        preview ? 'Check the order and limits, then copy the outline.' : 'Adjust the suggested paths to match your project. Give each task its own area.'}</p>
+        preview ? 'Check the order and limits. Copy the outline or run it locally.' : 'Adjust the suggested paths to match your project. Give each task its own area.'}</p>
     </div></div>
-    {preview ? <Preview plan={plan} slots={slots} edit={() => setReview(undefined)}/> : <>
+    {preview ? <Preview plan={plan} slots={slots} edit={() => setReview(undefined)} started={() => { setReview(undefined); started(); }}/> : <>
       <div className="fleet-form">
         <label className="fleet-wide">Goal
           <input id="plan-goal" maxLength={planLimits.goal} placeholder="Export selected receipts as a CSV"
@@ -135,5 +136,68 @@ export function FleetPlanEditor({ active, slots }: { active: boolean; slots: num
         </div>
       </>}
     </>}
+  </section>;
+}
+
+function LocalPlanCheck({ plan, started }: { plan: FleetPlan; started: () => void }) {
+  const [models, setModels] = useState<string[]>([]);
+  const [model, choose] = useState('');
+  const [receipt, setReceipt] = useState<{ id: string; commit: string }>();
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState('');
+  const checking = useRef(false);
+  function forget() {
+    if (!checking.current) return;
+    checking.current = false;
+    void window.orbit.fleetForgetGoal().catch(() => {});
+  }
+  useEffect(() => forget, []);
+  async function act(action: 'list' | 'check' | 'start') {
+    setBusy(true);
+    setProblem('');
+    setReceipt(undefined);
+    try {
+      if (action === 'list') {
+        forget();
+        choose('');
+        setModels([]);
+        const reply = await window.orbit.probeLocal('lmstudio');
+        if (!reply.ok || !reply.value.length) throw Error('Load a local model in LM Studio, then try again.');
+        setModels(reply.value);
+      } else if (action === 'check') {
+        checking.current = true;
+        const reply = await window.orbit.fleetCheckGoal(plan, model);
+        if (!reply.ok) throw Error(reply.error);
+        setReceipt(reply.value);
+      } else if (receipt) {
+        const reply = await window.orbit.fleetStartGoal(receipt.id);
+        if (!reply.ok) throw Error(reply.error);
+        started();
+      }
+    } catch (error) { setProblem(error instanceof Error ? error.message : 'Check this plan again.'); }
+    finally { setBusy(false); }
+  }
+  return <section className="fleet-task fleet-plan-local">
+    <div className="fleet-task-title">
+      <strong>Run on this PC</strong>
+      <p className="fleet-note">Use a model running locally in LM Studio. Orbit checks the last commit and available slots.
+        Starting creates a separate Git worktree per task. Each sees only its folder’s text files, up to 128 files and 4 MB.
+        Hidden names, known secret filenames, binary and large files are skipped. Only choose projects you trust. Every change asks on this PC. No commands or web access.</p>
+      <div className="fleet-row-actions">
+        <button className="secondary" disabled={busy} onClick={() => void act('list')}>{models.length ? 'Refresh models' : 'List local models'}</button>
+        {models.length > 0 && <label>Local model <select disabled={busy} value={model}
+          onChange={e => { forget(); choose(e.target.value); setReceipt(undefined); setProblem(''); }}>
+          <option value="">Choose a model</option>
+          {models.map(name => <option key={name}>{name}</option>)}
+        </select></label>}
+        {!!model && !receipt && <button className="secondary" disabled={busy} onClick={() => void act('check')}>Check project</button>}
+      </div>
+      {busy && <p role="status">Checking…</p>}
+      {problem && <p role="alert" className="error">{problem}</p>}
+      {receipt && <div className="fleet-row-actions">
+        <span role="status">Use commit <code>{receipt.commit.slice(0, 12)}</code> with {model}. Copies stay on this PC.</span>
+        <button className="primary" disabled={busy} onClick={() => void act('start')}>Start plan</button>
+      </div>}
+    </div>
   </section>;
 }

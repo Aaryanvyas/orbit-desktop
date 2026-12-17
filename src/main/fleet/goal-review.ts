@@ -1,0 +1,109 @@
+import { randomUUID } from 'node:crypto';
+import { lstat } from 'node:fs/promises';
+import { join, relative } from 'node:path';
+import { planLimits, previewPlan, type FleetPlan } from '../../fleet-plan';
+import { execFile } from 'node:child_process';
+import { devNull } from 'node:os';
+import { Workspace } from '../workspace';
+
+export interface GoalPin { folder: string; workspaceId: string; commit: string }
+export type CheckedGoal = { plan: FleetPlan; pin: GoalPin; model: string; waves: number[][] };
+
+const stale = () => new Error('The project or plan changed. Check it again on this PC.');
+const invalid = () => new Error('Choose the root of a local Git project with a first commit.');
+
+/** Ignore inherited repository, index, credential and tool settings. Only run fixed local Git plumbing. */
+export function projectGit(folder: string, linked = false) {
+  const env = { PATH: process.env.PATH, SystemRoot: process.env.SystemRoot, TEMP: process.env.TEMP, TMP: process.env.TMP,
+    GIT_TERMINAL_PROMPT: '0', GIT_CONFIG_NOSYSTEM: '1', GIT_CONFIG_GLOBAL: devNull, GIT_ALLOW_PROTOCOL: '', LC_ALL: 'C' };
+  const flags = ['--no-lazy-fetch', '--no-replace-objects', '-C', folder,
+    ...(linked ? [] : ['--git-dir=' + join(folder, '.git')]), '--work-tree=' + folder,
+    '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=' + devNull, '-c', 'protocol.allow=never',
+    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false'];
+  return (args: string[]) => new Promise<string>((resolve, reject) => {
+    execFile('git', [...flags, ...args], { env, windowsHide: true, timeout: 15_000,
+      maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => error ? reject(invalid()) : resolve(stdout));
+  });
+}
+
+/** Inspect metadata only. Never follow a link to a different project or accept a parent repository. */
+export async function pinProject(plan: FleetPlan, previous?: GoalPin): Promise<GoalPin> {
+  const workspace = await Workspace.open(plan.folder, previous?.workspaceId);
+  if (relative(plan.folder, workspace.directory) !== '') throw invalid();
+  const gitDir = await lstat(join(workspace.directory, '.git')).catch(() => undefined);
+  if (!gitDir?.isDirectory() || gitDir.isSymbolicLink()) throw invalid();
+  const git = projectGit(workspace.directory);
+  const commit = (await git(['rev-parse', '--verify', 'HEAD^{commit}']).catch(() => '')).trim();
+  if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit)) throw invalid();
+  if (previous && (previous.folder !== workspace.directory || previous.commit !== commit)) throw stale();
+  for (const [index, { scope }] of plan.tasks.entries()) {
+    const target = await workspace.resolve(scope).catch(() => undefined);
+    const entry = target?.stat?.isDirectory() && await git(['ls-tree', '-dz', commit, '--', ':(literal)' + scope]).catch(() => '');
+    if (!entry || !entry.startsWith('040000 tree ') || !entry.endsWith('\t' + scope + '\0')) {
+      throw new Error('Choose a committed folder in this project for task ' + (index + 1) + '.');
+    }
+  }
+  return { folder: workspace.directory, workspaceId: workspace.id, commit };
+}
+
+const exact = (value: unknown, keys: string[]) => !!value && typeof value === 'object' &&
+  !Array.isArray(value) && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+
+/** Never spread renderer fields into a task request. Only the main process retains the plan. */
+function parsePlan(input: unknown, slots: number) {
+  const plan = input as FleetPlan;
+  if (!exact(plan, ['goal', 'folder', 'tasks', 'parallel', 'turns', 'minutes']) || !Array.isArray(plan.tasks)
+    || plan.tasks.length > planLimits.tasks || !plan.tasks.every(part => exact(part, ['name', 'scope', 'after']))) throw stale();
+  const waves = previewPlan(plan, slots).waves;
+  return { plan: structuredClone(plan), waves };
+}
+
+type Receipt = CheckedGoal & { id: string; expires: number };
+
+/** A PC-only, single-use review. No calls to a provider or project until the owner chooses Check. */
+export class GoalReview {
+  #selected?: string;
+  #sequence = 0;
+  #receipt?: Receipt;
+
+  constructor(private readonly capacity: () => number, private readonly models: () => Promise<string[]>,
+    private readonly now = Date.now) {}
+
+  picked(folder?: string) {
+    this.#selected = folder;
+    this.cancel();
+  }
+
+  cancel() {
+    this.#receipt = undefined;
+    this.#sequence++;
+  }
+
+  async check(input: unknown, model: unknown) {
+    this.#receipt = undefined;
+    const sequence = ++this.#sequence;
+    const { plan, waves } = parsePlan(input, this.capacity());
+    if (!this.#selected || plan.folder !== this.#selected) throw stale();
+    if (typeof model !== 'string' || model.length > 180 || !/^[a-z0-9][a-z0-9._/-]*$/i.test(model)
+      || /(?:^|[./_-])cloud(?:$|[./_-])/i.test(model) || model.includes('..')) throw new Error('Choose an installed local model.');
+    const pin = await pinProject(plan);
+    if (sequence !== this.#sequence) throw stale();
+    if (!(await this.models()).includes(model)) throw new Error('Choose a model currently loaded in LM Studio.');
+    if (sequence !== this.#sequence) throw stale();
+    const id = randomUUID();
+    this.#receipt = { id, plan, waves, model, pin, expires: this.now() + 120_000 };
+    return { id, commit: pin.commit };
+  }
+
+  async take(id: unknown): Promise<CheckedGoal> {
+    const receipt = this.#receipt;
+    this.#receipt = undefined;
+    const sequence = this.#sequence;
+    if (!receipt || receipt.id !== id || this.now() >= receipt.expires) throw stale();
+    const { pin, plan, model, waves } = receipt;
+    await pinProject(plan, pin);
+    if (sequence !== this.#sequence || !(await this.models()).includes(model)) throw stale();
+    if (sequence !== this.#sequence || this.now() >= receipt.expires || this.capacity() < plan.parallel) throw stale();
+    return { pin, plan, model, waves };
+  }
+}

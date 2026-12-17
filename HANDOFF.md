@@ -7,9 +7,21 @@
 **Task fleet → Plan a goal** drafts a local outline for a project. Adjust the suggested
 paths, task names, dependencies and limits. **Preview plan** groups independent tasks
 and totals their budgets. **Copy plan** omits the selected folder. Closing Fleet clears
-the draft. Planning does not read the project, contact a model, create a Git copy or
-start a task. The Windows continuity test edits the plan at 200% zoom in high
-contrast and checks the task list stays empty.
+the draft. Drafting does not read the project, call a model or start a task.
+
+**List local models** uses LM Studio on loopback. **Check project** binds a two-minute,
+single-use review to the chosen Git root, commit, folder scopes, available slots and
+loaded model. Only **Start plan** runs tasks. Use trusted local projects with ordinary
+committed text. Each task gets a detached worktree populated only with its scoped
+text files. Edits wait for PC review and stay in the copies. There is no shell,
+web access, automatic commit or push. Existing phone controls apply only to tasks in
+an already shared project. Stopping a task ends its plan. Task cards are session-only;
+after an interruption, inspect the copies in Fleet or with Git's worktree list.
+No plan restarts automatically.
+
+Check the isolated renderer at 200% with Windows continuity; it changes models
+and refreshes a preview without starting anything. The Fleet goal tests use a
+throwaway project and stubbed requests for actual task starts and Stop.
 
 ### A provider that stops responding
 

@@ -41,7 +41,9 @@ export interface FleetBrowser {
 const browseNames: ToolName[] = ['ask_user', 'finish'];
 
 /** The tools a task may use: workspace tools with a folder, and the browser when the owner let it open web pages. */
-export function fleetToolNames(task: Pick<FleetTask, 'workspace'>, browsing: boolean): string[] {
+export function fleetToolNames(task: Pick<FleetTask, 'workspace' | 'group'>, browsing: boolean): string[] {
+  if (task.group) return task.workspace && !browsing
+    ? ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'ask_user', 'finish'] : [];
   const names: string[] = task.workspace ? [...fleetTools] : browsing ? [...browseNames] : [];
   return browsing ? [...names, 'browse_page', 'browser_action'] : names;
 }
@@ -121,7 +123,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
       case 'edit_file': {
         const change = await preview(workspace, call.name, params);
         const summary = (call.name === 'write_file' ? 'Write ' : 'Edit ') + String(params.path);
-        if (task.autonomy === 'auto' && !requiresReview(change.path)) {
+        if (!task.group && task.autonomy === 'auto' && !requiresReview(change.path)) {
           await context.beforeEffect?.();
           context.signal.throwIfAborted();
           await apply(workspace, context.userData, task.id, [change]);
@@ -154,6 +156,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 /** Carries out a step the owner approved. The result goes back to the model. */
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal,
   browser?: FleetBrowser): Promise<string> {
+  if (task.group && !['write_file', 'edit_file'].includes(approval.kind)) throw new Error('That operation is not in this plan.');
   if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
     if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
     return runBrowse(task, browser, approval.kind, approval.params, signal);

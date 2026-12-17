@@ -60,7 +60,7 @@ export function planProblem(plan: FleetPlan, slots: number): string | undefined 
     scopes.push(scope);
     const after = task.after;
     if (!Array.isArray(after) || after.length > i || new Set(after).size !== after.length ||
-        !after.every(n => bounded(n, 1, i))) return `Task ${i + 1} can only wait for earlier tasks.`;
+        !Array.from(after).every(n => bounded(n, 1, i))) return `Task ${i + 1} can only wait for earlier tasks.`;
   }
 }
 

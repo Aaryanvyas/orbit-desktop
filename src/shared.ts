@@ -543,7 +543,11 @@ export interface Orbit {
   fleetCreateSchedule(input: Parameters<Orbit['fleetCreateTask']>[0] & { repeat: ScheduleRepeat; time: string; day?: number }): Promise<Reply<FleetSchedule>>;
   fleetScheduleControl(id: string, action: 'enable' | 'disable' | 'run' | 'remove'): Promise<Reply<void>>;
   fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
-  fleetPickWorkspace(): Promise<Reply<string | undefined>>;
+  fleetCheckGoal(plan: import('./fleet-plan').FleetPlan, model: string): Promise<Reply<{ id: string; commit: string }>>;
+  fleetForgetGoal(): Promise<Reply<void>>;
+  fleetStartGoal(id: string): Promise<Reply<string>>;
+  fleetStopGoal(id: string): Promise<Reply<void>>;
+  fleetPickWorkspace(purpose?: 'plan'): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;

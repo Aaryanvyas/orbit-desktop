@@ -70,7 +70,18 @@ export interface FleetWorktree {
   source: string;
 }
 
+export interface FleetGoalStatus {
+  copies?: string;
+  id?: string;
+  state: 'running' | 'stopped' | 'complete' | 'interrupted' | 'failed';
+  goal?: string;
+  completed?: number;
+  total?: number;
+}
+
 export interface FleetTask {
+  /** Only created by the local plan scheduler. Never serialized as a restartable task. */
+  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string };
   id: string;
   title: string;
   goal: string;
@@ -189,6 +200,7 @@ export interface FleetTotals {
 }
 
 export interface FleetSnapshot {
+  goalRun?: FleetGoalStatus;
   now: number;
   concurrency: number;
   keys: FleetKey[];

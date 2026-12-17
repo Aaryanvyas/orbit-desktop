@@ -47,6 +47,41 @@ module.exports = async ({ win, run, click, until }) => {
   await until("document.querySelector('.fleet-plan [role=status]')?.textContent.includes('Copied')", 'local copy');
   assert.match(copy, /src\/receipts/);
   assert.ok(!copy.includes(folder));
+  // Local discovery and the review are mocked. Nothing can start, even if the renderer regresses.
+  const models = ['local/' + 'a'.repeat(120), 'local/second'];
+  const checks = [];
+  let forgotten = 0;
+  let starts = 0;
+  for (const name of ['probeLocal', 'fleetCheckGoal', 'fleetForgetGoal', 'fleetStartGoal']) ipcMain.removeHandler('orbit:' + name);
+  ipcMain.handle('orbit:probeLocal', (_, kind) => ({ ok: kind === 'lmstudio', value: models }));
+  ipcMain.handle('orbit:fleetCheckGoal', (_, checked, model) => {
+    checks.push({ checked, model });
+    return { ok: true, value: { id: 'fixture', commit: 'a'.repeat(40) } };
+  });
+  ipcMain.handle('orbit:fleetForgetGoal', () => { forgotten++; return { ok: true }; });
+  ipcMain.handle('orbit:fleetStartGoal', () => { starts++; return { ok: false, error: 'Fixture only.' }; });
+  const choose = index => run('(() => { const select = document.querySelector(".fleet-plan-local select"); select.selectedIndex = ' +
+    index + '; select.dispatchEvent(new Event("change", { bubbles: true })); })()');
+  await click('.fleet-plan-local .secondary');
+  await until("!!document.querySelector('.fleet-plan-local select:enabled')", 'mock models');
+  assert.equal(await run("document.querySelector('.fleet-plan-local select').value"), '');
+  const check = async index => {
+    await choose(index);
+    await until("!!document.querySelector('.fleet-plan-local .secondary:last-child:enabled')", 'project check');
+    await click('.fleet-plan-local .secondary:last-child:enabled');
+    await until("!!document.querySelector('.fleet-plan-local .primary:enabled')", 'explicit start available');
+    assert.equal(checks.at(-1).checked.tasks[0].scope, 'src/receipts');
+    assert.equal(checks.at(-1).model, models[index - 1]);
+  };
+  await check(1);
+  assert.equal(await run("document.querySelector('.fleet').scrollWidth <= document.querySelector('.fleet').clientWidth + 1"), true);
+  await choose(2);
+  await until("!document.querySelector('.fleet-plan-local .primary')", 'model invalidates receipt');
+  await check(2);
+  await click('.fleet-plan-local .secondary');
+  await until("!document.querySelector('.fleet-plan-local .primary') && document.querySelector('.fleet-plan-local select:enabled')?.value === ''", 'refresh resets choice');
+  assert.equal(forgotten, 2);
+  assert.equal(starts, 0);
   await click('.fleet-plan .secondary');
   await until("!!document.querySelector('.fleet-plan fieldset') && !document.querySelector('.fleet-plan h3')", 'preview dismissed');
   await fill('#plan-goal', 'Export receipts in order');

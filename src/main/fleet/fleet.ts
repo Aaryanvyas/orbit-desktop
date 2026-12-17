@@ -74,6 +74,7 @@ export class StopError extends Error {
 }
 
 export interface CreateTaskInput {
+  group?: FleetTask['group'];
   /** Chosen ahead when the task's separate copy is named after it. */
   id?: string;
   title?: string;
@@ -180,6 +181,7 @@ export class Fleet {
     const budgetMs = budgetFromHours(input.budgetHours);
     const task: FleetTask = {
       id: input.id ?? randomUUID(),
+      ...(input.group ? { group: input.group } : {}),
       title: (input.title ?? '').trim().slice(0, fleetLimits.maxTitleLength) || goal.split('\n')[0].slice(0, 60),
       goal,
       provider: input.provider,
@@ -228,6 +230,8 @@ export class Fleet {
     if (task.status !== 'paused' && task.status !== 'needs-attention' && task.status !== 'stopped') {
       throw new Error('This task is already running or finished.');
     }
+    if (task.group && (task.status !== 'paused' || task.turns.length >= task.maxTurns ||
+        (task.budgetUsedMs ?? 0) >= (task.budgetMs ?? Infinity))) throw new Error('Check a new plan to start this work again.');
     // Resume grants up to 20 more turns past the owner's limit. The limit the owner set is never changed.
     const reach = Math.min(task.turns.length + 20, fleetLimits.maxTurns);
     if (task.turns.length >= turnLimitOf(task) && reach > turnLimitOf(task)) task.turnGrant = reach - task.maxTurns;
@@ -240,7 +244,7 @@ export class Fleet {
     task.stalls = 0;
     task.consecutiveErrors = 0;
     // Each Resume grants a fresh time budget.
-    if (task.budgetMs) task.budgetUsedMs = 0;
+    if (task.budgetMs && !task.group) task.budgetUsedMs = 0;
     this.#budgetMarks.delete(id);
     // Older saved tasks can still carry the initial instruction after a completed turn.
     if (task.pendingNudge === nudges.start && task.turns.at(-1)?.status === 'done') task.pendingNudge = nudges.next;
@@ -327,6 +331,12 @@ export class Fleet {
       .filter(task => (task.status === 'queued' || task.status === 'waiting-key') && (task.retryAt === undefined || task.retryAt <= now))
       .sort((a, b) => a.turns.length - b.turns.length || a.lastActivity - b.lastActivity || a.createdAt - b.createdAt);
     for (const task of pending) {
+      if (task.group && task.turns.length >= task.maxTurns) {
+        task.status = 'needs-attention';
+        task.error = 'The plan reached its turn limit.';
+        this.#save(task);
+        continue;
+      }
       if (!isKeylessProvider(task.provider) && !this.#pool.hasUsableKey(task.provider)) {
         task.status = 'needs-attention';
         task.health = 'healthy';

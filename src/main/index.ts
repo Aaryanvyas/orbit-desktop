@@ -2249,14 +2249,24 @@ function handleIpc() {
   channel('fleetCreateTask', input => requireFleet().createTask((input ?? {}) as Parameters<FleetService['createTask']>[0]));
   channel('fleetDecide', (id, approvalId, approved) => {
     const owner = requireFleet();
+    if (approved === true && owner.hasPlanReview(id) && !window?.isFocused()) throw new Error('Review this change on the PC first.');
     if (approved === true && owner.hasPageReview(id) && !window?.isFocused()) throw new Error('Review this page on the PC first.');
     return owner.approve(id, approvalId, approved);
   });
-  channel('fleetPickWorkspace', async () => {
+  channel('fleetCheckGoal', (plan, model) => {
+    if (!window?.isFocused()) throw new Error('Check this plan on the PC.');
+    return requireFleet().goalReview.check(plan, model);
+  });
+  channel('fleetForgetGoal', () => requireFleet().goalReview.cancel());
+  channel('fleetStartGoal', id => requireFleet().startGoal(id, () => Boolean(window?.isFocused())));
+  channel('fleetStopGoal', id => requireFleet().stopGoal(id));
+  channel('fleetPickWorkspace', async purpose => {
     const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };
     const selection = owner ? await dialog.showOpenDialog(owner, picked) : await dialog.showOpenDialog(picked);
-    return selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
+    const chosen = selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
+    if (purpose === 'plan' && chosen) requireFleet().goalReview.picked(chosen);
+    return chosen;
   });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetCreateSchedule', input => requireFleet().createSchedule((input ?? {}) as Parameters<FleetService['createSchedule']>[0]));
