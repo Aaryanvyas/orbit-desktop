@@ -62,11 +62,48 @@ export function formatRunTime(at: number, now: number): string {
 
 const runLabels: Record<FleetSchedule['runs'][number]['result'], string> = { started: 'Started', skipped: 'Skipped', failed: 'Could not start' };
 
+// Stable within each group, so a poll doesn't shuffle peers or change the source snapshot.
+function taskPriority(task: FleetTask) {
+  if (task.approval || task.question) return 0;
+  if (task.status === 'needs-attention') return 1;
+  if (task.status === 'running') return 2;
+  if (task.status === 'queued' || task.status === 'waiting-key') return 3;
+  return task.status === 'paused' ? 4 : 5;
+}
+
+function hasTurnLimit(task: FleetTask) {
+  return Number.isSafeInteger(task.maxTurns) && task.maxTurns > 0;
+}
+
 // A follow-up may run past the limit; the limit is still shown as the owner set it.
 function turnCount(task: FleetTask) {
   const used = task.turns.length;
+  if (!hasTurnLimit(task)) return `${used} ${used === 1 ? 'turn' : 'turns'} · limit unknown`;
   if (used > task.maxTurns) return `${used} turns · limit ${task.maxTurns}`;
   return `${used} of ${task.maxTurns} ${task.maxTurns === 1 ? 'turn' : 'turns'}`;
+}
+
+// This is budget consumption, never an estimate of how close a task is to finishing.
+function TurnArc({ task, stale }: { task: FleetTask; stale: boolean }) {
+  const limit = hasTurnLimit(task) ? task.maxTurns : undefined;
+  const used = limit ? Math.min(task.turns.length, limit) : undefined;
+  const fraction = limit && used ? used / limit : 0;
+  const icon = task.question ? 'chat' : task.approval ? 'file' : task.status === 'done' ? 'check'
+    : task.status === 'running' ? 'bolt' : task.status === 'waiting-key' ? 'key' : task.status === 'stopped' ? 'stop' : 'more';
+  return <span className="fleet-turn-arc" role="progressbar" aria-label={'Turn budget used for ' + task.title}
+    aria-describedby={`fleet-budget-${task.id}`} aria-valuemin={limit ? 0 : undefined} aria-valuemax={limit} aria-valuenow={used}
+    aria-valuetext={(stale ? 'Last update: ' : '') + turnCount(task)}>
+    <svg aria-hidden="true" viewBox="0 0 48 48" fill="none" stroke="currentColor" strokeWidth="2.5">
+      <circle className="fleet-arc-track" cx="24" cy="24" r="20" strokeDasharray={limit ? undefined : '3 4'}/>
+      {fraction > 0 && <>
+        <circle className="fleet-arc-value" cx="24" cy="24" r="20" transform="rotate(-90 24 24)" pathLength={100}
+          strokeDasharray="100" strokeDashoffset={100 * (1 - fraction)}/>
+        <circle className="fleet-arc-tip" cx="24" cy="4" r="3" fill="currentColor" stroke="none"
+          transform={`rotate(${360 * fraction} 24 24)`}/>
+      </>}
+    </svg>
+    <Icon name={icon} size={18}/>
+  </span>;
 }
 
 function excerpt(text: string, limit = 360) {
@@ -75,17 +112,28 @@ function excerpt(text: string, limit = 360) {
 }
 
 function taskTone(task: FleetTask) {
+  if (task.approval || task.question) return 'review';
   if (task.status === 'done') return 'done';
   if (task.status === 'needs-attention' || task.health === 'stalled' || task.health === 'drifting' || task.health === 'looping') return 'warn';
   if (task.status === 'running') return 'live';
   return 'idle';
 }
 
+function cardStatus(task: FleetTask, watch: ReturnType<typeof fleetWatch>) {
+  if (task.approval) return 'Review requested';
+  if (task.question) return 'Question';
+  if (task.status === 'queued') return 'Queued';
+  if (task.status === 'waiting-key') return 'Waiting for a key';
+  if (task.status === 'stopped') return 'Stopped';
+  if (task.status === 'running' && watch.label === 'Watching') return 'Running';
+  return watch.label;
+}
+
 /** What a screen reader hears about a task: its status, or the prompt that waits for an answer. */
 export function fleetTaskStatus(task: FleetTask): string {
   if (task.approval) return 'Waiting for your approval';
   if (task.question) return 'Has a question for you';
-  return fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length).label;
+  return cardStatus(task, fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length));
 }
 
 /** One polite announcement for the tasks whose status changed since the last snapshot. Empty when none changed. */
@@ -151,6 +199,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const [confirmation, setConfirmation] = useState('');
   const [announcement, setAnnouncement] = useState('');
   const [serverError, setServerError] = useState('');
+  const [details, setDetails] = useState(false);
   const refreshing = useRef(false);
   const serverRequest = useRef(0);
   const seen = useRef<{ status: Map<string, string>; prompts: Map<string, string> }>();
@@ -216,7 +265,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   }, [snapshot]);
 
   const keys = snapshot?.keys ?? [];
-  const tasks = snapshot?.tasks ?? [];
+  const tasks = [...(snapshot?.tasks ?? [])].sort((a, b) => taskPriority(a) - taskPriority(b));
+  const needsYou = tasks.filter(task => taskPriority(task) < 2).length;
   const schedules = snapshot?.schedules ?? [];
   const totals = snapshot?.totals;
   const missing = loadError ? 'Unknown' : '…';
@@ -224,7 +274,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
 
   return <section className="settings scroll fleet"><div className="page-inner">
     <div className="page-heading">
-      <div><h1>Task fleet</h1><p>See what’s running and what needs your attention.</p></div>
+      <div><h1>Task fleet</h1><p>{section === 'tasks' && tasks.length
+        ? 'Questions and approvals come first. Rings show turns used.' : 'See what’s running and what needs your attention.'}</p></div>
       <button className="icon-plain" aria-label="Close fleet" title="Close fleet" onClick={close}><Icon name="close"/></button>
     </div>
     <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
@@ -240,22 +291,6 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
-    {section === 'tasks' && <div className="fleet-summary" role="group" aria-label="Fleet totals" aria-busy={!snapshot && !loadError}>
-      <div className="fleet-capacity">
-        {snapshot && <CapacityTrack running={snapshot.totals.running} limit={snapshot.concurrency}/>}
-        <Stat label="Running" value={snapshot ? String(snapshot.totals.running) + ' of ' + snapshot.concurrency : missing}/>
-      </div>
-      <Stat label="Queued" value={totals ? String(totals.queued) : missing}/>
-      <Stat label="Keys ready" value={totals ? String(totals.ready) + ' of ' + totals.keys : missing}/>
-      <details className="fleet-usage">
-        <summary>Usage and rate limits</summary>
-        <div>
-          <Stat label="Requests" value={totals ? compact.format(totals.requests) : missing}/>
-          <Stat label="Tokens" value={totals ? compact.format(totals.tokens) : missing}/>
-          <Stat label="Rate limits" value={totals ? compact.format(totals.rateLimits) : missing}/>
-        </div>
-      </details>
-    </div>}
 
     {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keys</h2>
@@ -525,21 +560,27 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     </section>}
 
     {section === 'tasks' && <section className="fleet-tasks" aria-label="Tasks">
-      {tasks.length > 0 && <div className="fleet-list-label">
-        <h2>Tasks</h2><p>Newest first. Open a task to see its turns.</p>
-      </div>}
+      <div className="fleet-list-label">
+        <h2>{needsYou ? (needsYou === 1 ? '1 task needs you' : `${needsYou} tasks need you`) : 'Tasks'}</h2>
+        <button type="button" className="fleet-details" aria-controls="fleet-totals" aria-expanded={details}
+          onClick={() => setDetails(!details)}>Details<Icon name="down" size={15}/></button>
+      </div>
+      <div className="fleet-summary" id="fleet-totals" role="group" aria-label="Fleet totals" aria-busy={!snapshot && !loadError} hidden={!details}>
+        <div className="fleet-capacity">
+          {snapshot && <CapacityTrack running={snapshot.totals.running} limit={snapshot.concurrency}/>}
+          <Stat label="Running" value={snapshot ? String(snapshot.totals.running) + ' of ' + snapshot.concurrency : missing}/>
+        </div>
+        <Stat label="Queued" value={totals ? String(totals.queued) : missing}/>
+        <Stat label="Keys ready" value={totals ? String(totals.ready) + ' of ' + totals.keys : missing}/>
+        <Stat label="Requests" value={totals ? compact.format(totals.requests) : missing}/>
+        <Stat label="Tokens" value={totals ? compact.format(totals.tokens) : missing}/>
+        <Stat label="Rate limits" value={totals ? compact.format(totals.rateLimits) : missing}/>
+      </div>
       {snapshot && !tasks.length && !loadError && <div className="fleet-empty">
         <Icon name="fleet" size={26}/>
         <h2>No tasks yet</h2>
         <p>Choose New task to use a local server or a provider with a key.</p>
       </div>}
-      {snapshot && keys.length === 0 && snapshot.savedKeys?.length ? <div className="fleet-offer" role="note">
-        <p>{snapshot.savedKeys.length === 1 ? `The key you saved for ${snapshot.savedKeys[0].name} in Settings can run tasks here too.` : 'Keys you saved in Settings can run tasks here too.'}</p>
-        {snapshot.savedKeys.length === 1
-          ? <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(snapshot.savedKeys![0].connectionId),
-            () => setConfirmation(`Fleet can now use the key saved for ${snapshot.savedKeys![0].name}.`))}>Use this key</button>
-          : <button className="secondary" onClick={() => setSection('keys')}>Choose keys</button>}
-      </div> : null}
       {!snapshot && !loadError && <p className="fleet-note" role="status">Loading tasks...</p>}
       {tasks.length > 0 && <div className="fleet-task-list" role="list" aria-label="Task list">
       {tasks.map(task => {
@@ -551,8 +592,12 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         <header>
           <div className="fleet-task-title"><span role="heading" aria-level={3} id={`fleet-task-${task.id}-title`} tabIndex={-1}><strong>{task.title}</strong></span>
             <span className="visually-hidden" id={`fleet-task-${task.id}-status`}>{fleetTaskStatus(task)}</span>
-            <small className={'watch-status ' + watch.tone} data-watch={watch.label}><b>{watch.label}</b><span>{watch.detail}</span></small>
-            <small>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{turnCount(task)}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</small>
+            <TurnArc task={task} stale={Boolean(loadError)}/>
+            <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={task.approval || task.question ? undefined : watch.detail}>
+              <b>{cardStatus(task, watch)}</b>
+              <span id={`fleet-budget-${task.id}`}>{task.health !== 'finished' && healthLabels[task.health] ? `${healthLabels[task.health]} · ` : ''}{turnCount(task)}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</span>
+            </small>
+            {watch.label === 'Restarted' && <small>{watch.detail}</small>}
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="secondary" aria-label={'Pause ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
@@ -598,24 +643,26 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         {task.healthNote && <p className="fleet-note">{task.healthNote}</p>}
         {task.error && <ErrorNote error={task.error}/>}
         {task.checkpoint && <p className="fleet-checkpoint"><strong>Checkpoint</strong> {excerpt(task.checkpoint, 260)}</p>}
-        {!task.question && task.status !== 'done' && task.status !== 'stopped' && <details className="fleet-steer">
-          <summary>Add guidance</summary>
-          <form onSubmit={event => {
-            event.preventDefault();
-            void run(() => window.orbit.fleetSteer(task.id, answers['steer:' + task.id]), () => setAnswers(old => ({ ...old, ['steer:' + task.id]: '' })));
-          }}>
-            <textarea aria-label={'Guidance for ' + task.title} maxLength={2000} rows={2} value={answers['steer:' + task.id] ?? ''}
-              placeholder="For example: keep the public API as it is."
-              onChange={event => setAnswers({ ...answers, ['steer:' + task.id]: event.target.value })}/>
-            <span className="fleet-steer-row"><small>The task reads it at its next step and keeps following it.</small>
-              <button className="secondary" disabled={busy || !answers['steer:' + task.id]?.trim() || (task.guidance?.length ?? 0) >= 5}>Send guidance</button></span>
-          </form>
-        </details>}
-        {task.guidance?.length ? <div className="fleet-guidance" role="status"><strong>Waiting for the next step</strong>
-          <ul>{task.guidance.map((item, index) => <li key={index}>{item}</li>)}</ul></div> : null}
-        <button className="fleet-toggle" aria-controls={open === task.id ? `fleet-task-${task.id}-turns` : undefined} aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
-          {open === task.id ? 'Hide turns' : `Show turns (${task.turns.length})`}
-        </button>
+        <div className="fleet-task-tools">
+          {!task.question && task.status !== 'done' && task.status !== 'stopped' && <details className="fleet-steer">
+            <summary>Add guidance</summary>
+            <form onSubmit={event => {
+              event.preventDefault();
+              void run(() => window.orbit.fleetSteer(task.id, answers['steer:' + task.id]), () => setAnswers(old => ({ ...old, ['steer:' + task.id]: '' })));
+            }}>
+              <textarea aria-label={'Guidance for ' + task.title} maxLength={2000} rows={2} value={answers['steer:' + task.id] ?? ''}
+                placeholder="For example: keep the public API as it is."
+                onChange={event => setAnswers({ ...answers, ['steer:' + task.id]: event.target.value })}/>
+              <span className="fleet-steer-row"><small>The task reads it at its next step and keeps following it.</small>
+                <button className="secondary" disabled={busy || !answers['steer:' + task.id]?.trim() || (task.guidance?.length ?? 0) >= 5}>Send guidance</button></span>
+            </form>
+          </details>}
+          {task.guidance?.length ? <div className="fleet-guidance" role="status"><strong>Waiting for the next step</strong>
+            <ul>{task.guidance.map((item, index) => <li key={index}>{item}</li>)}</ul></div> : null}
+          <button className="fleet-toggle" aria-controls={open === task.id ? `fleet-task-${task.id}-turns` : undefined} aria-expanded={open === task.id} onClick={() => setOpen(open === task.id ? undefined : task.id)}>
+            {open === task.id ? 'Hide turns' : `Show turns (${task.turns.length})`}
+          </button>
+        </div>
         {open === task.id && <ol className="fleet-turns" id={`fleet-task-${task.id}-turns`} aria-label={'Turns for ' + task.title}>
           {task.turns.length === 0 && <li className="fleet-turn-empty">No turns yet.</li>}
           {task.turns.slice(-12).reverse().map(turn => <li key={turn.index}>
@@ -627,6 +674,13 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       </article>; })}
       </div>}
       <span id="fleet-tasks-end" className="visually-hidden" tabIndex={-1}>End of tasks</span>
+      {snapshot && keys.length === 0 && snapshot.savedKeys?.length ? <div className="fleet-offer" role="note">
+        <p>{snapshot.savedKeys.length === 1 ? `The key you saved for ${snapshot.savedKeys[0].name} in Settings can run tasks here too.` : 'Keys you saved in Settings can run tasks here too.'}</p>
+        {snapshot.savedKeys.length === 1
+          ? <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetUseSavedKey(snapshot.savedKeys![0].connectionId),
+            () => setConfirmation(`Fleet can now use the key saved for ${snapshot.savedKeys![0].name}.`))}>Use this key</button>
+          : <button className="secondary" onClick={() => setSection('keys')}>Choose keys</button>}
+      </div> : null}
     </section>}
   </div></section>;
 }

@@ -305,9 +305,11 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
   reduced transparency, fixture captures and floating navigation use solid surfaces. On a real PC,
   toggle contrast and transparency with Orbit open, then check light and dark themes, title buttons,
   dragging, restore and 200% zoom. Only the title bar and docked sidebar should show the backdrop.
-- Fleet shows live capacity, queue and ready keys first. Usage, concurrency and optional task settings
-  stay in named disclosures. The readout differentiates a pending first poll from a failed refresh;
-  retained values carry a last-update notice. Task reviews, questions and Stop remain visible.
+- Fleet puts questions and reviews first, preserving order within each group. The ring shows
+  turns used against the original limit, not percent complete. A dashed ring means the limit
+  is unknown. A follow-up can exceed the limit; read the actual count beside the full ring.
+  Details opens all six counters. Test Enter/Space, a refresh while answering, a failed poll,
+  and Stop at 200% zoom. A stale snapshot keeps the last-update notice. Approvals stay on the PC.
 - Library leads with reusable prompts and persona selection. Import and session migration remain
   in named disclosures; plugin review still comes before any install. Phone shows its connection
   check, pairing, and paired devices before optional network and folder access.
