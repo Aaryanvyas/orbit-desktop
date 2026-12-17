@@ -226,3 +226,13 @@ it('restores only a valid route and safe receipts, not changed settings or untru
   expect(restored.threads[0].messages.at(-1)?.relay).toBeUndefined();
   expect(restored.relay).toBeUndefined();
 });
+
+it('discards false or malformed receipts without losing an otherwise usable conversation', async () => {
+  const app = setup(rejected(402, 'insufficient_credits'), done());
+  await app.send();
+  for (const invalid of [false, '', 0, null, [null], {}]) {
+    const restored = decodeHistory(JSON.stringify(app.data, (key, value) => key === 'relay' && Array.isArray(value) ? invalid : value)).data;
+    expect(restored.threads[0].messages.at(-1)?.text).toBe('Finished');
+    expect(restored.threads[0].messages.at(-1)?.relay).toBeUndefined();
+  }
+});

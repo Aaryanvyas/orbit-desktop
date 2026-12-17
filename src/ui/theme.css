@@ -267,6 +267,7 @@ p,h1,h2,h3 { margin:0; }
 .assistant-row { position:relative; margin:0 0 24px; min-width:0; }
 .assistant-marker { position:absolute; left:-36px; top:1px; display:flex; align-items:center; gap:6px; }
 .answer { min-width:0; }
+.relay-receipt { overflow-wrap:anywhere; }
 .markdown { font-size:15.5px; line-height:1.65; overflow-wrap:anywhere; }
 .markdown > :last-child { margin-bottom:0; }
 .markdown:empty { min-height:1lh; }

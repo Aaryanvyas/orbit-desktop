@@ -12,6 +12,11 @@ export type RelayPreview = {
   system: string; messages: { role: 'assistant' | 'user'; text: string }[];
   carried: number; full: number; summarized: number;
 };
+export type RelayReview = { chat: string; token: string; share: RelayPreview };
+/** Never silently re-enable a route when a changed model or saved credential is later restored. */
+export function afterRelayEdit(route: RelayRoute | undefined, id: string, model?: string) {
+  return route?.order.some(item => item.id === id && item.model !== model) ? undefined : route;
+}
 export const maxRelayTargets = 5;
 const local = new Set(['localhost', '127.0.0.1', '[::1]']);
 

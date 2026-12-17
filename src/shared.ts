@@ -186,6 +186,8 @@ export interface PhotoBatchProgress {
 }
 
 export interface SendOptions {
+  /** A direct text send, not a command, background action or queued entry. Does not approve sharing. */
+  reviewRelay?: boolean;
   photoReview?: { token: string; chat?: string };
   searchConfirmation?: string;
   workspaceFiles?: string[]; uploads?: string[];
@@ -453,6 +455,9 @@ export interface Orbit {
   setCanvasWidth(width: number): Promise<Reply<void>>;
   saveArtifactEdit(threadId: string, key: string, source: string): Promise<Reply<string>>;
   selectModel(id: string): Promise<Reply<void>>;
+  setRelay(route: import('./relay').RelayRoute | null): Promise<Reply<import('./relay').RelayRoute | undefined>>;
+  relayDecision(token: string, approved: boolean): Promise<Reply<void>>;
+  onRelayReview(listener: (review?: import('./relay').RelayReview) => void): () => void;
   saveConnection(connection: Connection, key: string): Promise<Reply<Connection>>;
   models(connection: Connection, key?: string): Promise<Reply<string[]>>;
   codexStatus(): Promise<Reply<CodexStatus>>;
