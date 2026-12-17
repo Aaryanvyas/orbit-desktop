@@ -265,6 +265,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     if (target && !typing) document.getElementById(target)?.focus();
   }, [snapshot]);
 
+  const runStatus = snapshot?.goalRun;
   const keys = snapshot?.keys ?? [];
   const tasks = [...(snapshot?.tasks ?? [])].sort((a, b) => taskPriority(a) - taskPriority(b));
   const needsYou = tasks.filter(task => taskPriority(task) < 2).length;
@@ -292,6 +293,22 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', plan: 'Plan a goal', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
+
+    {runStatus && <section className="setting-card fleet-plan">
+      <p role="status">{runStatus.state === 'running' ? 'Plan · ' + runStatus.completed + ' of ' + runStatus.total + ' complete' :
+        runStatus.state === 'complete' ? 'Plan complete. Review the copies before bringing changes into your project.' :
+        runStatus.state === 'interrupted' ? 'A plan was interrupted. Nothing restarted. Check your Git worktrees before starting again.' :
+        runStatus.state === 'failed' ? 'The plan stopped. Check task limits, available slots and project folders before trying again.' :
+        'Plan stopped. Existing copies have been kept.'}</p>
+      {runStatus.goal && <span>{runStatus.goal}</span>}
+      {runStatus.copies && <details>
+        <summary>Where are the copies?</summary>
+        <p className="fleet-note">Each task has a folder here. Changes stay in the copies, even if the plan stops.</p>
+        <code className="fleet-folder-path">{runStatus.copies}</code>
+      </details>}
+      {runStatus.state === 'running' && runStatus.id && <button className="secondary"
+        onClick={() => void run(() => window.orbit.fleetStopGoal(runStatus.id!))}>Stop plan</button>}
+    </section>}
 
     {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2>Keys</h2>
@@ -348,7 +365,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       </details>
     </section>}
 
-    <FleetPlanEditor active={section === 'plan'} slots={loadError ? 0 : snapshot?.concurrency ?? 0}/>
+    <FleetPlanEditor started={() => setSection('tasks')} active={section === 'plan'} slots={loadError ? 0 : snapshot?.concurrency ?? 0}/>
 
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>New task</h2>
@@ -604,11 +621,12 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           </div>
           <span className="fleet-row-actions">
             {(task.status === 'queued' || task.status === 'waiting-key' || task.status === 'running' && !task.healthNote) && <button className="secondary" aria-label={'Pause ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'pause'))}>Pause</button>}
-            {!task.question && !task.approval && task.turns.length < fleetLimits.maxTurns && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" aria-label={'Resume ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
+            {(!task.group || task.status === 'paused') && !task.question && !task.approval && task.turns.length < fleetLimits.maxTurns && (task.status === 'paused' || task.status === 'needs-attention' || task.status === 'stopped') && <button className="primary" aria-label={'Resume ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'resume'))}>Resume</button>}
             {task.status !== 'done' && task.status !== 'stopped' && <button className="secondary" aria-label={'Stop ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'stop'))}>Stop</button>}
             <button className="secondary" aria-label={'Remove ' + task.title} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>Remove</button>
           </span>
         </header>
+        {task.group && <p className="fleet-folder-note">Plan task {task.group.number} of {task.group.total} · <code>{task.group.scope}</code> · Stop ends this plan.</p>}
         {task.readPage && !task.approval && <p className="fleet-folder-note">Read only: <code>{task.readPage}</code></p>}
         {task.browse && <p className="fleet-folder-note">{task.browse === 'allow' ? 'Opens pages automatically. Page input waits for approval.' : 'Web pages wait for your approval.'}</p>}
         {task.workspace && !task.worktree && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? 'Changes apply automatically.' : 'Changes wait for your approval.'}</p>}

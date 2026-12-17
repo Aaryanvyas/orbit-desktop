@@ -1316,6 +1316,9 @@ button.context-ring { padding:0; width:24px; height:24px; }
   .fleet-plan section.fleet-task { grid-template-columns:minmax(0,10rem) minmax(0,1fr); }
   .fleet-plan section.fleet-task .fleet-task-title { grid-column:2; }
 }
+.fleet-plan .fleet-plan-local label { display:grid; gap:var(--space-1); min-width:0; max-width:100%; }
+.fleet-plan .fleet-plan-local select { min-width:0; width:100%; }
+.fleet-plan .fleet-plan-local span, .fleet-plan > span { overflow-wrap:anywhere; }
 .fleet-plan .fleet-form { margin:0; }
 .fleet-plan .fleet-form label { grid-template-columns:minmax(0,1fr); }
 .fleet-plan .fleet-task legend, .fleet-plan .fleet-task h3 { font:600 var(--type-note)/1.4 var(--ui-font); color:var(--accent); }

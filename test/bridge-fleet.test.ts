@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { steerLimits, type FleetTask } from '../src/fleet-types';
 import { fleetView, PhoneHost, type FleetBridge, type HostDeps } from '../src/main/bridge/host';
 import { fleetAnswerLimit, fleetQuestionLimit, parseRequest, ProtocolError, steerTextLimit } from '../src/main/bridge/protocol';
@@ -91,6 +91,23 @@ describe('fleet views for the phone', () => {
     expect(host.fleetTasks().map(item => item.id)).toEqual(['two', 'copy']);
     expect(() => host.controlFleet('task-1', 'resume')).toThrow('not shared');
     expect(() => host.steerFleet('task-1', 'Go on')).toThrow('not shared');
+  });
+
+  it('shares grouped work by its chosen project only, with no new phone controls or checkout paths', () => {
+    let allowed = true;
+    const steer = vi.fn();
+    const group = { id: 'plan', number: 1, total: 2, source: 'receipts', scope: 'docs', commit: 'base' };
+    const host = new PhoneHost({ allows: (folder: string) => allowed && folder === group.source,
+      fleet: { tasks: () => [task({ group, workspace: 'isolated-copy' })], steer } } as unknown as HostDeps);
+    const [view] = host.fleetTasks();
+    expect(view).not.toHaveProperty('group');
+    expect(view).not.toHaveProperty('workspace');
+    host.steerFleet('task-1', 'Explain the total');
+    expect(steer).toHaveBeenCalledWith('task-1', 'Explain the total');
+    allowed = false;
+    expect(host.fleetTasks()).toEqual([]);
+    expect(() => host.steerFleet('task-1', 'Keep going')).toThrow('not shared');
+    expect(steer).toHaveBeenCalledTimes(1);
   });
 
   it('sends guidance to a shared task and passes on why the fleet refused it', () => {

@@ -2,7 +2,7 @@ import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { isKeylessProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
-import { streamChat, providerBinding, providerUrl } from '../provider';
+import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
@@ -13,6 +13,8 @@ import { FleetBrowsers } from './browser-lifetime';
 import { matchesPageReview, pageProposal } from '../page-scope';
 import type { PageReader } from '../read-page';
 import { Workspace } from '../workspace';
+import { GoalReview } from './goal-review';
+import { availableForGoal, GoalRun } from './goal-run';
 import { createWorktree, finishWorktree } from './worktree';
 import { createSchedule, dueAction, maxSchedules, nextRun, readRepeat, recordRun, type ScheduleInput } from './schedules';
 
@@ -82,6 +84,8 @@ export class FleetService {
   readonly #savedKeys?: SavedKeys;
   readonly #pool = new KeyPool();
   readonly #fleet: Fleet;
+  readonly #goalRun: GoalRun;
+  readonly goalReview: GoalReview;
   readonly #onChange: () => void;
   readonly #onError: (error: unknown) => void;
   #writes: Promise<unknown> = Promise.resolve();
@@ -110,6 +114,8 @@ export class FleetService {
       onError: this.#onError,
       onFinished: options.onFinished,
     });
+    this.goalReview = new GoalReview(() => availableForGoal(this.#fleet), () => probeLocalModels('lmstudio'), this.#now);
+    this.#goalRun = new GoalRun(this.#fleet, this.#userData, id => this.#store.markGoal(id), this.#onChange);
     this.#fleet.subscribe(() => {
       this.#browsers.releaseEnded(id => this.#fleet.task(id));
       for (const id of this.#pages.keys()) {
@@ -127,6 +133,8 @@ export class FleetService {
         typeof connectionId === 'string' && /^[\w-]{1,64}$/.test(connectionId) ? { ...key, connectionId } : key));
       this.#fleet.setConcurrency(saved.concurrency);
     }
+    const interrupted = await this.#store.interruptedGoal();
+    if (interrupted) this.#goalRun.interrupted(interrupted);
     this.#fleet.load(await this.#store.loadTasks());
     this.#schedules = await this.#store.loadSchedules();
     await this.#recoverRuns();
@@ -138,6 +146,8 @@ export class FleetService {
   /** Stop scheduling, pause anything running, and wait until the files are written. */
   async dispose() {
     clearInterval(this.#scheduleTimer);
+    this.goalReview.picked();
+    await this.#goalRun.dispose();
     await this.#checking?.catch(() => undefined);
     await Promise.allSettled(this.#starting.values());
     this.#fleet.dispose();
@@ -153,8 +163,16 @@ export class FleetService {
     const linked = new Set(snapshot.keys.map(key => key.connectionId).filter(Boolean));
     const savedKeys = this.#savedKeyList().filter(item => !linked.has(item.connectionId))
       .map(({ connectionId, provider, name, mask }) => ({ connectionId, provider, name, mask }));
-    return { ...snapshot, schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
+    return { ...snapshot, ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}), schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
   }
+
+  async startGoal(id: unknown, focused: () => boolean) {
+    const goal = await this.goalReview.take(id);
+    if (!focused()) throw new Error('Start this plan on the PC.');
+    return this.#goalRun.start(goal);
+  }
+
+  stopGoal(id: unknown) { this.#goalRun.stop(id); }
 
   /** Saves a schedule that starts the same task again and again while Orbit is open. */
   async createSchedule(input: Parameters<FleetService['createTask']>[0] & ScheduleInput): Promise<FleetSchedule> {
@@ -480,6 +498,11 @@ export class FleetService {
   control(id: unknown, action: unknown) {
     if (typeof id !== 'string') throw new Error('That task is no longer in the fleet.');
     if (action !== 'stop') this.#checkOpen(id);
+    const task = this.#fleet.require(id);
+    if (task.group?.id && task.group.id === this.#goalRun.status?.id && this.#goalRun.status?.state === 'running') {
+      if (action === 'stop' && task.status !== 'done') return this.#goalRun.stop(task.group.id);
+      if (action === 'remove') throw new Error('Stop the plan before removing a task.');
+    }
     switch (action) {
       case 'pause': return this.#fleet.pause(id);
       case 'resume': return this.#fleet.resume(id);
@@ -518,6 +541,8 @@ export class FleetService {
 
   async #runTurn(request: TurnRequest): Promise<TurnResult> {
     const { key, task } = request;
+    if (task.group && (task.provider !== 'lmstudio' || key || !task.workspace || task.autonomy !== 'review' ||
+        task.browse || task.readPage || task.worktree)) throw new Error('Check this plan on the PC.');
     const kind = isKeylessProvider(task.provider) ? task.provider : key?.provider;
     if (!kind) throw new Error('Choose a provider for this task.');
     const connection: Connection = {
@@ -566,6 +591,10 @@ export class FleetService {
     const secret = await this.#savedKeys?.read(connectionId);
     if (!secret) throw new Error('The key saved in Settings is gone. Remove it from the pool or save it again in Settings.');
     return secret;
+  }
+
+  hasPlanReview(id: unknown) {
+    return typeof id === 'string' && Boolean(this.#fleet.task(id)?.group);
   }
 
   hasPageReview(id: unknown) {

@@ -45,7 +45,15 @@ export class FleetStore {
     return tasks.sort((a, b) => a.createdAt - b.createdAt);
   }
 
+  async interruptedGoal() {
+    const id = await readFile(join(this.#dir, 'active-goal'), 'utf8').catch(() => '');
+    return /^[0-9a-f-]{36}$/.test(id) ? id : undefined;
+  }
+
+  markGoal(id?: string) { return this.#atomic(this.#dir, 'active-goal', id ?? ''); }
+
   async saveTask(task: FleetTask): Promise<void> {
+    if (task.group) return;
     await this.#atomic(join(this.#dir, 'tasks'), `${task.id}.json`, JSON.stringify(task, null, 2));
   }
 
@@ -172,6 +180,7 @@ function budgetOf(task: Partial<FleetTask>): Pick<FleetTask, 'budgetMs' | 'budge
 export function sanitizeTask(value: unknown): FleetTask | undefined {
   if (!value || typeof value !== 'object') return undefined;
   const task = value as Partial<FleetTask>;
+  if ('group' in task) return undefined;
   if (typeof task.id !== 'string' || !idPattern.test(task.id)) return undefined;
   if (!providerValues.includes(task.provider as ProviderKind | 'any')) return undefined;
   const status = taskStatuses.includes(task.status as FleetTaskStatus) ? task.status as FleetTaskStatus : 'paused';
