@@ -615,6 +615,12 @@ Allowing page opens does not authorize input. Chat and Fleet require a separate 
 click, entry, menu choice and command. A review belongs to one URL, control and input. The browser
 checks for Stop after asynchronous lookups and before sending input.
 
+### Windows test order
+
+Run `npm test -- --testTimeout=60000` as in CI. The regular suites run in parallel first.
+The screen fixture, sandbox and Fleet command suites then run one at a time on Windows:
+all three start the .NET compiler. Keep them in distinct groups, not behind longer timeouts.
+
 ### Windows command scope
 
 Approved task and Fleet shell commands require the Windows write sandbox. A verified task folder
