@@ -3,14 +3,14 @@ import { presets, requiresProviderKey, requiresWebSearch, type Connection } from
 /** Public destination snapshot. Never copy authentication, a key hint, or arbitrary saved fields. */
 export type RelayTarget = Pick<Connection, 'id' | 'name' | 'kind' | 'model' | 'url' | 'contextTokens'>;
 export type RelayCarry = 'light' | 'balanced' | 'full';
-export type RelayRoute = { enabled: true; carry: RelayCarry; order: RelayTarget[] };
+export type RelayRoute = { enabled: true; carry: RelayCarry; order: RelayTarget[]; cache?: true };
 export type RelayReceipt = {
-  from: string; to: string; host: string; model: string; carried: number; full: number;
+  from: string; to: string; host: string; model: string; carried: number; full: number; cache?: true;
 };
 export type RelayPreview = {
   from: RelayTarget; to: RelayTarget; reason: string; carry: RelayCarry; continuing: boolean;
   system: string; messages: { role: 'assistant' | 'user'; text: string }[];
-  carried: number; full: number; summarized: number; photoCount?: number;
+  carried: number; full: number; summarized: number; photoCount?: number; cache?: true;
 };
 export type RelayReview = { chat: string; token: string; share: RelayPreview };
 /** Never silently re-enable a route when a changed model or saved credential is later restored. */
@@ -19,6 +19,13 @@ export function afterRelayEdit(route: RelayRoute | undefined, id: string, model?
 }
 export const maxRelayTargets = 5;
 const local = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/** Never add explicit cache writes to a custom server or an arbitrary gateway model. */
+export function relayCache(target?: RelayTarget) {
+  if (target?.kind === 'anthropic' && target.url === presets.anthropic.url) return 'messages';
+  if (target?.kind === 'openrouter' && target.url === presets.openrouter.url &&
+      /^anthropic\/[a-z0-9][a-z0-9.-]*$/.test(target.model)) return 'gateway';
+}
 
 /** A different model, account, port or path is not a different service. */
 export function relayService(target: RelayTarget) {
@@ -65,5 +72,6 @@ export function relayRoute(input: unknown, saved: readonly Connection[]): RelayR
     order.push(Object.freeze(target));
     hosts.add(relayService(target));
   }
-  return { enabled: true, carry: value.carry!, order };
+  if (value.cache !== undefined && (value.cache !== true || !order.slice(1).some(relayCache))) return;
+  return { enabled: true, carry: value.carry!, order, ...(value.cache ? { cache: true } : {}) };
 }

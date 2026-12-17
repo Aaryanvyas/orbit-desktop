@@ -129,12 +129,13 @@ export function geminiEvent(data: Event, sink: Sink) {
 }
 
 /** Reads a server-sent event stream and hands each JSON payload to the reader. */
-export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: Event) => boolean | void, signal?: AbortSignal) {
+export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: Event) => boolean | void, signal?: AbortSignal, strict = false) {
   const reader = responseReader(body, signal);
-  const decoder = new TextDecoder();
+  const decoder = new TextDecoder('utf-8', { fatal: strict });
   let buffer = '';
   const frame = (text: string) => {
     const value = text.split('\n').filter(line => line.startsWith('data:')).map(line => line.slice(5).trimStart()).join('\n');
+    if (strict && value.trim() === '[DONE]') throw new Error('Unexpected end of reply.');
     if (!value || value.trim() === '[DONE]') return false;
     let data: unknown;
     try { data = JSON.parse(value); } catch { throw new Error('The server sent an invalid streaming response.'); }
@@ -151,6 +152,7 @@ export async function readEvents(body: ReadableStream<Uint8Array>, read: (data: 
         buffer = buffer.slice(separator.index + separator[0].length);
         if (done) return;
       }
+      if (part.done && strict && buffer.trim()) throw new Error('Incomplete event.');
       if (part.done) { if (buffer.trim()) frame(buffer.replace(/\r\n/g, '\n')); return; }
     }
   } finally {

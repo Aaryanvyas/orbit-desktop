@@ -1614,6 +1614,7 @@ function App() {
                       {message.relay?.map((receipt, index) => <p className="muted relay-receipt" key={index}>
                         <bdi>{receipt.from}</bdi> to <bdi>{receipt.to}</bdi> · <bdi>{receipt.model}</bdi> · <bdi>{receipt.host}</bdi><br/>
                         Estimated tokens: {receipt.carried.toLocaleString()} approved, {receipt.full.toLocaleString()} for {message.photoBatch ? 'all notes' : 'full history'}.
+                        {receipt.cache && ' Five-minute cache requested.'}
                       </p>)}
                       <ThoughtLine text={message.thinking} milliseconds={message.thinkingMs}/>
                       {message.text && <div className="markdown"><RenderMessage text={message.text} save={saveReplyCode} canvas={showReplyCanvas}

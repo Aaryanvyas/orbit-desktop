@@ -1,4 +1,4 @@
-import { matchesTarget, relayRoute, relayService, relayTarget, type RelayRoute, type RelayTarget } from '../relay';
+import { matchesTarget, relayCache, relayRoute, relayService, relayTarget, type RelayRoute, type RelayTarget } from '../relay';
 import type { Connection } from '../shared';
 
 export const relayReasons = {
@@ -86,7 +86,7 @@ export class RelayCooldowns {
   }
 }
 
-export type RelayOffer = { from: RelayTarget; to: RelayTarget; reason: RelayReason };
+export type RelayOffer = { from: RelayTarget; to: RelayTarget; reason: RelayReason; cache?: true };
 
 /** One turn, always forward. An offer does not authorize a network request. */
 export class RelayTurn {
@@ -115,7 +115,8 @@ export class RelayTurn {
     const to = this.route.order.slice(this.index + 1).find(item => !this.waits.reason(item) &&
       (!this.minimum || (item.contextTokens ?? 0) > this.minimum) && (!item.contextTokens || item.contextTokens > requiredTokens));
     if (!to) { this.stop(); return; }
-    this.pending = Object.freeze({ from: this.current, to, reason });
+    this.pending = Object.freeze({ from: this.current, to, reason,
+      ...(this.route.cache && relayCache(to) ? { cache: true as const } : {}) });
     return this.pending;
   }
 
@@ -136,7 +137,7 @@ export class RelayTurn {
   }
 
   private currentRoute(route: RelayRoute) {
-    return route.carry === this.route.carry && route.order.length === this.route.order.length &&
+    return route.carry === this.route.carry && route.cache === this.route.cache && route.order.length === this.route.order.length &&
       route.order.every((item, index) => matchesTarget(item, this.route.order[index]));
   }
 }

@@ -327,3 +327,35 @@ it('asks separately after each explicit rejection, never after an incomplete or 
     expect(app.requests.slice(2).every(({ settings }) => !String(settings.body).includes('image_url'))).toBe(true);
   }
 });
+
+it('applies the reviewed cache choice to numbered notes only, never to the original photo requests', async () => {
+  const events = [
+    { type: 'message_start', message: { role: 'assistant', content: [], usage: { input_tokens: 12 } } },
+    { type: 'content_block_start', index: 0, content_block: { type: 'text', text: '' } },
+    { type: 'content_block_delta', index: 0, delta: { type: 'text_delta', text: 'See photo 11.' } },
+    { type: 'content_block_stop', index: 0 },
+    { type: 'message_delta', delta: { stop_reason: 'end_turn' }, usage: { output_tokens: 4 } },
+    { type: 'message_stop' },
+  ];
+  const native = () => new Response(events.map(row => 'data: ' + JSON.stringify(row) + '\n\n').join(''),
+    { headers: { 'content-type': 'text/event-stream' } });
+  const app = transferExample(n => n === 3 ? refusal() : n === 4 ? native() : undefined);
+  const target: Connection = { id: 'direct', name: 'Direct', kind: 'anthropic', url: presets.anthropic.url, model: 'text', keyMask: '••••' };
+  app.data.connections = [app.data.connections[0], target];
+  app.data.relay = { enabled: true, carry: 'light', cache: true, order: app.data.connections.map(item => relayTarget(item)!) };
+  app.read.mockImplementation(async id => id);
+  expect(await app.run()).toMatchObject({ complete: true, text: 'See photo 11.', usage: { total: 96 } });
+  expect(app.requests).toHaveLength(4);
+  expect(app.buffers).toHaveLength(11);
+  expect(app.review).toHaveBeenCalledOnce();
+  const reviewed = app.review.mock.calls[0][0];
+  expect(reviewed).toMatchObject({ cache: true, photoCount: 11 });
+  expect(reviewed.messages).toHaveLength(1);
+  expect(reviewed.messages[0].text).toContain('photo 11: Note for photo 11');
+  expect(app.record).toHaveBeenCalledWith(expect.objectContaining({ cache: true, to: target.name }));
+  for (const request of app.requests.slice(0, 3)) expect(request.body).not.toHaveProperty('cache_control');
+  expect(app.requests[3].url).toBe(target.url + '/messages');
+  expect(app.requests[3].body).toEqual({ model: target.model, stream: true, max_tokens: 16_384,
+    system: reviewed.system, messages: [{ role: 'user', content: reviewed.messages[0].text }], cache_control: { type: 'ephemeral' } });
+  expect(JSON.stringify(app.requests[3].body)).not.toMatch(/private-name|image_url|base64|Earlier conversation/);
+});

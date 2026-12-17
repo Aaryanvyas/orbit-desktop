@@ -22,7 +22,7 @@ const changed = () => new Error('This chat or connection changed. Send your mess
 export function preview(offer: RelayOffer, carry: RelayCarry, content: RelayContent, continuing: boolean): RelayPreview {
   const { system, messages, carried, full, summarized } = content;
   // Use plain copies. Approval never accepts request text or a destination from the window.
-  return { from: { ...offer.from }, to: { ...offer.to }, reason: relayReasons[offer.reason], carry, continuing,
+  return { from: { ...offer.from }, to: { ...offer.to }, reason: relayReasons[offer.reason], carry, continuing, cache: offer.cache,
     system, messages: messages.map(turn => ({ role: turn.role === 'assistant' ? 'assistant' : 'user', text: turn.text })),
     carried, full, summarized };
 }
@@ -94,7 +94,7 @@ export function chatRelay(data: AppData, thread: Thread, selected: Connection, a
         if (before !== assistant.text || access.waits.reason(target)) throw changed();
         if (offer) {
           (assistant.relay ??= []).push({ from: offer.from.name, to: target.name, host: new URL(target.url).host,
-            model: target.model, carried: content.carried, full: content.full });
+            model: target.model, carried: content.carried, full: content.full, cache: offer.cache });
           assistant.model = target.model;
         }
         const append = joinContinuation(before, run.text);
@@ -105,7 +105,7 @@ export function chatRelay(data: AppData, thread: Thread, selected: Connection, a
           const result = await run.stream(switched ? { ...target } : { ...selected }, key,
             switched ? content.messages : primary, signal, value => { if (live()) append(value); }, system, undefined,
             value => { if (live()) { hidden = true; run.thinking(value); } }, undefined,
-            { relay: true, change: on => { if (live()) run.waiting(on); }, usage: value => { if (live()) run.usage(value); } });
+            { relay: true, cache: offer?.cache, change: on => { if (live()) run.waiting(on); }, usage: value => { if (live()) run.usage(value); } });
           signal.throwIfAborted();
           append('', true);
           if (result.calls.length || assistant.text === before) throw new Error('The model did not finish this reply.');

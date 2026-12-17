@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { maxRelayTargets, relayRoute, relayService, relayTarget, type RelayCarry, type RelayRoute } from '../relay';
+import { maxRelayTargets, relayCache, relayRoute, relayService, relayTarget, type RelayCarry, type RelayRoute } from '../relay';
 import type { Connection, Reply } from '../shared';
 import './relay-settings.css';
 
@@ -13,10 +13,12 @@ export default function RelaySettings({ connections, active, saved, disabled, co
   const suggested = options.find(option => option.id === active)?.id ?? '';
   const [order, setOrder] = useState(() => current?.order.map(option => option.id) ?? [suggested, '']);
   const [carry, setCarry] = useState<RelayCarry>(current?.carry ?? 'balanced');
+  const [cache, setCache] = useState(current?.cache === true);
   const [saving, setSaving] = useState(false);
   const [notice, setNotice] = useState('');
   const rows = order.map(id => options.find(item => item.id === id));
-  const next = relayRoute({ enabled: true, carry, order: rows }, connections);
+  const supportsCache = rows.slice(1).some(relayCache);
+  const next = relayRoute({ enabled: true, carry, order: rows, ...(cache && supportsCache ? { cache: true } : {}) }, connections);
   const count = new Set(options.map(relayService)).size;
   const unavailable = saving || disabled;
   async function save(route: RelayRoute | null) {
@@ -25,6 +27,7 @@ export default function RelaySettings({ connections, active, saved, disabled, co
     setNotice('');
     try {
       const result = await commit(route);
+      if (result.ok && !result.value) setCache(false);
       setNotice(result.ok ? result.value ? 'Saved. Choose the first model in chat to use this order.' : 'Provider relay is off.' : result.error);
     } catch { setNotice('Could not save this order. Try again.'); }
     finally { setSaving(false); }
@@ -43,6 +46,7 @@ export default function RelaySettings({ connections, active, saved, disabled, co
             if (id && other !== -1) updated[other] = order[index];
             updated[index] = id;
             setOrder(updated);
+            setCache(false);
             setNotice('');
           }}>
             <option value="">Choose a connection</option>
@@ -52,7 +56,7 @@ export default function RelaySettings({ connections, active, saved, disabled, co
         {choice && <span className="muted"><bdi>{choice.model}</bdi> · <bdi>{choice.url}</bdi>
           {choice.contextTokens ? ' · ' + choice.contextTokens.toLocaleString() + ' tokens' : ''}</span>}
         {order.length > 2 && <button type="button" className="secondary" disabled={unavailable} aria-label={'Remove choice ' + (index + 1)}
-          onClick={() => { setOrder(order.filter((_, i) => i !== index)); setNotice(''); }}>Remove</button>}
+          onClick={() => { setOrder(order.filter((_, i) => i !== index)); setCache(false); setNotice(''); }}>Remove</button>}
       </div>)}
       {!next && rows.every(Boolean) && <p role="status" className="error">Choose different services, not two connections on the same server.</p>}
       {order.length < Math.min(maxRelayTargets, count) && <button type="button" className="secondary" disabled={unavailable || !next}
@@ -64,6 +68,10 @@ export default function RelaySettings({ connections, active, saved, disabled, co
           <option value="full">Full · all chat text</option>
         </select>
       </label>
+      {supportsCache && <label className="checkbox">
+        <input type="checkbox" checked={cache} disabled={unavailable} onChange={event => { setCache(event.target.checked); setNotice(''); }}/>
+        Ask Anthropic models to cache shared text for five minutes, directly or through OpenRouter. Writes can cost extra. Reuse refreshes the timer.
+      </label>}
       <p className="muted">Orbit summarizes locally with excerpts. It can retry a busy first service once, never a silent or interrupted request. Each change of provider needs your approval. Editing a connection in this list turns relay off.</p>
       <div className="form-actions">
         {current && <button type="button" className="secondary" disabled={unavailable} onClick={() => void save(null)}>Turn off</button>}

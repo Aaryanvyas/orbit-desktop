@@ -27,6 +27,7 @@ export default function RelayDialog({ review, answer }: {
       <h2 id="relay-title">{share.photoCount ? 'Share numbered notes' : continuing ? 'Continue this reply' : 'Share this text'}?</h2>
       <p id="relay-destination"><bdi>{to.url}</bdi></p>
       <p id="relay-cost">One text request. It may cost money. No files or tools.
+        {share.cache && ' Ask this service to cache the shared text for five minutes. Writes can cost extra. Reuse refreshes the timer.'}
         {share.photoCount && <> Only your question and notes from {share.photoCount} photos. No images, file metadata or earlier chat.
           Check the notes for private details.</>}
         {continuing && ' The interrupted service may also charge you. Token totals cover only the finished request.'}</p>

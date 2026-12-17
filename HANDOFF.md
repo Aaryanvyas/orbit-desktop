@@ -130,6 +130,13 @@ private details. No files, draft metadata or earlier messages switch providers.
 Decline, Stop or an uncertain reply leaves confirmed notes in chat. Test with
 `npm test -- test/photo-batches.test.ts test/relay-ui.test.tsx` (synthetic images).
 
+**Prompt caching** is a separate, optional request for the text in the review.
+For supported Anthropic destinations, direct or via OpenRouter, enable the
+five-minute option in the order. Each matching review mentions the cache,
+the possible write fee and the refresh on reuse. The receipt records the request,
+not a promised hit. Short inputs can miss. Other services can already cache
+prompts automatically. See `npm test -- test/relay-cache.test.tsx`.
+
 ### Sharing files
 
 Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.

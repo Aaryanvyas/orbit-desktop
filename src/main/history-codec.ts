@@ -126,7 +126,7 @@ function recoverThread(value: unknown): Thread {
   for (const turn of allTurns(thread)) {
     if (!message(turn)) throw new Error('Invalid saved message.');
     if (turn.relay !== undefined && (turn.role !== 'assistant' || !Array.isArray(turn.relay) || turn.relay.length >= maxRelayTargets ||
-        !turn.relay.every(item => object(item) && [item.from, item.to, item.host, item.model].every(value =>
+        !turn.relay.every(item => object(item) && (item.cache === undefined || item.cache === true) && [item.from, item.to, item.host, item.model].every(value =>
           typeof value === 'string' && value.length <= 256 && !/[\p{Cc}\p{Cf}]/u.test(value)) &&
           [item.carried, item.full].every(value => Number.isSafeInteger(value) && value > 0)))) delete turn.relay;
     if (turn.status === 'streaming' && turn.id !== entry?.messageId) turn.status = 'cancelled';
