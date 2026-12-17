@@ -2,6 +2,15 @@
 
 ## Fleet and continuity
 
+### Plan a goal
+
+**Task fleet → Plan a goal** drafts a local outline for a project. Adjust the suggested
+paths, task names, dependencies and limits. **Preview plan** groups independent tasks
+and totals their budgets. **Copy plan** omits the selected folder. Closing Fleet clears
+the draft. Planning does not read the project, contact a model, create a Git copy or
+start a task. The Windows continuity test edits the plan at 200% zoom in high
+contrast and checks the task list stays empty.
+
 ### A provider that stops responding
 
 Stopping a task or detecting a stall releases its Fleet slot even if a provider

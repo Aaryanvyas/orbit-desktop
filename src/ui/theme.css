@@ -1306,6 +1306,25 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-turn-empty { color:var(--faint); font-size:13px; }
 @media (max-width: 760px) { .fleet-form { grid-template-columns:1fr; } .fleet-keys li { grid-template-columns:1fr; } }
 
+/* Repository planning uses the same cards and form controls as individual tasks. */
+.fleet-plan { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--space-3); justify-items:stretch; }
+.fleet-plan .fleet-task { margin:0; min-width:0; background:none; border:none; border-radius:0; border-top:1px solid var(--rule);
+  padding:var(--space-2) 0 var(--space-1); }
+.fleet-plan section.fleet-task { grid-template-columns:minmax(0,1fr); }
+@container flight (min-width:560px) {
+  .fleet-plan .fleet-form.fleet-plan-limits { grid-template-columns:repeat(3,minmax(0,1fr)); }
+  .fleet-plan section.fleet-task { grid-template-columns:minmax(0,10rem) minmax(0,1fr); }
+  .fleet-plan section.fleet-task .fleet-task-title { grid-column:2; }
+}
+.fleet-plan .fleet-form { margin:0; }
+.fleet-plan .fleet-form label { grid-template-columns:minmax(0,1fr); }
+.fleet-plan .fleet-task legend, .fleet-plan .fleet-task h3 { font:600 var(--type-note)/1.4 var(--ui-font); color:var(--accent); }
+.fleet-plan .fleet-task legend { padding-inline-end:var(--space-2); }
+.fleet-plan .fleet-choice { align-items:center; min-height:32px; font-size:var(--type-note); }
+.fleet-plan > button { justify-self:start; }
+.fleet-plan-summary { display:grid; gap:var(--space-1); font-variant-numeric:tabular-nums; }
+.fleet-plan-summary strong { font:400 var(--type-number)/1.3 var(--display-font); }
+
 /* Fleet folders, autonomy and approvals */
 .fleet-folder { display: grid; gap: 6px; }
 .fleet-folder-label { font-size: 0.9rem; }

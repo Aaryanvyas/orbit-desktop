@@ -8,6 +8,7 @@ import { Icon } from './visuals';
 import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
+import { FleetPlanEditor } from './fleet-plan';
 import { ErrorNote } from './error-note';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
@@ -288,7 +289,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     </div>}
 
     <nav className="fleet-nav" aria-label="Fleet sections" onKeyDown={event => moveFocus(event, 'horizontal')}>
-      {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', create: 'New task' }).map(([id, name]) =>
+      {Object.entries({ tasks: 'Tasks', schedules: 'Schedules', keys: 'Keys', mcp: 'MCP servers', plan: 'Plan a goal', create: 'New task' }).map(([id, name]) =>
         <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
     </nav>
 
@@ -346,6 +347,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         </label>
       </details>
     </section>}
+
+    <FleetPlanEditor active={section === 'plan'} slots={loadError ? 0 : snapshot?.concurrency ?? 0}/>
 
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>New task</h2>
