@@ -3,6 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { FleetGoalStatus, FleetTask } from '../../fleet-types';
 import type { Fleet } from './fleet';
+import { GoalEdits } from './goal-edits';
 import { makeGoalCopy } from './goal-copy';
 import { pinProject, type CheckedGoal } from './goal-review';
 
@@ -20,7 +21,17 @@ export class GoalRun {
     private readonly mark: (id?: string) => Promise<void>, private readonly changed: () => void,
     private readonly copy = makeGoalCopy) {}
 
-  get status() { return this.#status && { ...this.#status }; }
+  readonly edits = new GoalEdits();
+
+  get status() {
+    if (!this.#status) return;
+    return { ...this.#status, ...(this.#status.id && !this.#active ? { edits: this.edits.list() } : {}) };
+  }
+
+  previewEdit(editId: unknown) {
+    if (!this.#active && this.#status?.id) return this.edits.preview(editId);
+    throw new Error('Wait for the plan to finish before reviewing its edits.');
+  }
   interrupted(id: string) { this.#status = { state: 'interrupted', copies: this.#copies(id) }; }
 
   #copies(id: string) { return join(this.directory, 'fleet-plan-' + id); }
@@ -29,6 +40,7 @@ export class GoalRun {
     if (this.#active) throw new Error('Finish the current plan first.');
     const controller = this.#active = new AbortController();
     const id = randomUUID();
+    this.edits.begin(id);
     this.#status = { id, state: 'running', goal: goal.plan.goal, total: goal.plan.tasks.length, completed: 0 };
     this.#job = this.#execute(id, goal, controller);
     this.changed();
@@ -45,6 +57,7 @@ export class GoalRun {
 
   async dispose() {
     this.#active?.abort();
+    this.edits.clear();
     await this.#job;
   }
 

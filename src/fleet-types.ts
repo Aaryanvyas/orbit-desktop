@@ -70,7 +70,11 @@ export interface FleetWorktree {
   source: string;
 }
 
+/** Metadata only: approved text stays on the PC and is not sent with Fleet polling. */
+export type FleetGoalEdit = { id: string; taskId: string; path: string; created: boolean; preview: boolean };
+
 export interface FleetGoalStatus {
+  edits?: FleetGoalEdit[];
   copies?: string;
   id?: string;
   state: 'running' | 'stopped' | 'complete' | 'interrupted' | 'failed';

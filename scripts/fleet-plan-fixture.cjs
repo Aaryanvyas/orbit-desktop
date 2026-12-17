@@ -89,6 +89,68 @@ module.exports = async ({ win, run, click, until }) => {
   await fill(path, 'test');
   await until("document.querySelector('.fleet-plan .primary')?.disabled", 'earlier preview no longer valid');
   assert.equal(await run("window.orbit.fleetSnapshot().then(reply => reply.value.tasks.length)"), 0);
+  // Synthetic plan results only. No real files, providers or task execution.
+  const current = await run("window.orbit.fleetSnapshot().then(reply => reply.value)");
+  const file = { id: 'first', taskId: 'one', path: 'docs/' + 'long'.repeat(22) + '.md', created: false, preview: true };
+  current.goalRun = { id: 'report', state: 'complete', total: 2, edits: [file, { ...file, id: 'big', preview: false }] };
+  const example = {
+    id: 'one', group: { id: 'report', number: 1, total: 2, scope: 'docs' }, title: 'Explain exports', goal: 'Example',
+    status: 'done', health: 'finished', provider: 'lmstudio', model: 'Example', lastActivity: Date.now(), maxTurns: 5,
+    turns: [{ index: 1, status: 'done', at: Date.now(), text: 'Read <a href="#">this</a>.\nSTATUS: DONE', tokens: 10 }],
+  };
+  current.tasks = [
+    { ...example, id: 'ordinary', group: undefined, title: 'Ordinary task' },
+    { ...example, id: 'previous', group: { ...example.group, id: 'old' }, title: 'Earlier plan' },
+    { ...example, id: 'two', group: { ...example.group, number: 2 }, title: 'Second task' },
+    example,
+  ];
+  const requests = [];
+  let release;
+  for (const name of ['fleetSnapshot', 'fleetGoalEdit']) ipcMain.removeHandler('orbit:' + name);
+  ipcMain.handle('orbit:fleetSnapshot', () => ({ ok: true, value: current }));
+  ipcMain.handle('orbit:fleetGoalEdit', (_, id) => {
+    requests.push(id);
+    if (requests.length === 1) return { ok: false, error: 'Unavailable' };
+    if (requests.length === 3) return new Promise(resolve => {
+      release = () => resolve({ ok: true, value: { path: file.path, before: 'Earlier', after: 'Late' } });
+    });
+    return { ok: true, value: { path: file.path, before: 'Before', after: 'After <img>' } };
+  });
+  await click('[data-fleet=tasks]');
+  await until("document.querySelectorAll('.fleet-results summary').length === 2", 'current plan only');
+  assert.match(await run("document.querySelector('.fleet-results summary').textContent"), /^1\. Explain exports/);
+  await click('.fleet-results summary');
+  const open = '.fleet-results .fleet-result-edit button';
+  await until("!!document.querySelector('.fleet-results .fleet-result-edit button')", 'approved copy change');
+  assert.equal(await run("document.querySelectorAll('.fleet-results button').length"), 1);
+  assert.equal(await run("document.querySelector('.fleet-results details').textContent.includes('<a href=')"), true);
+  assert.equal(requests.length, 0);
+  await run("document.querySelector('.fleet-results button').focus()");
+  await click(open);
+  await until("document.querySelector('.fleet-results [role=status]')?.textContent.includes('Check the copy')", 'expired preview');
+  await click(open);
+  await until("document.querySelector('.fleet-results button')?.getAttribute('aria-expanded') === 'true'", 'edit snapshot');
+  assert.equal(await run("document.activeElement.matches('.fleet-results button')"), true);
+  assert.equal(await run("document.querySelector('.fleet').scrollWidth <= document.querySelector('.fleet').clientWidth + 1"), true);
+  assert.deepEqual(await run("Array.from(document.querySelectorAll('.fleet-results pre'), e => e.textContent)"), ['Before', 'After <img>']);
+  assert.equal(await run("!!document.querySelector('.fleet-results img, .fleet-results a')"), false);
+  await click('.fleet-results summary');
+  await until("!document.querySelector('.fleet-results pre')", 'preview removed on collapse');
+  // A delayed response must never repopulate a row the user closed and reopened.
+  await click('.fleet-results summary');
+  await until("!!document.querySelector('.fleet-results button')", 'first report reopened');
+  await click(open);
+  await until("document.querySelector('.fleet-results button')?.getAttribute('aria-disabled') === 'true'", 'pending review');
+  await click('.fleet-results summary');
+  await until("!document.querySelector('.fleet-results button')", 'pending preview removed');
+  await click('.fleet-results summary');
+  await until("!!document.querySelector('.fleet-results button')", 'report reopened');
+  release();
+  await run("window.orbit.fleetSnapshot().then(() => new Promise(done => requestAnimationFrame(() => done(true))))");
+  assert.equal(await run("document.querySelector('.fleet-results button').getAttribute('aria-expanded')"), 'false');
+  assert.equal(await run("!!document.querySelector('.fleet-results pre')"), false);
+  assert.deepEqual(requests, ['first', 'first', 'first']);
+  assert.equal(starts, 0);
   win.webContents.setZoomFactor(1);
   return win.close();
 };

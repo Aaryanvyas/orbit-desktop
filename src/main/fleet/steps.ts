@@ -155,7 +155,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 
 /** Carries out a step the owner approved. The result goes back to the model. */
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal,
-  browser?: FleetBrowser): Promise<string> {
+  browser?: FleetBrowser, onChange?: (change: WorkspaceChange) => void): Promise<string> {
   if (task.group && !['write_file', 'edit_file'].includes(approval.kind)) throw new Error('That operation is not in this plan.');
   if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
     if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
@@ -182,6 +182,7 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
   if (approval.digest !== changeDigest(change) || approval.detail !== changeDetail(change)) throw new Error('The file changed after review. Request a new preview.');
   signal.throwIfAborted();
   await apply(workspace, userData, task.id, [change]);
+  onChange?.(change);
   return 'Updated ' + String(approval.params.path) + '.';
 }
 

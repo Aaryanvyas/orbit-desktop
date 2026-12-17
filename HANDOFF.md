@@ -23,6 +23,15 @@ Check the isolated renderer at 200% with Windows continuity; it changes models
 and refreshes a preview without starting anything. The Fleet goal tests use a
 throwaway project and stubbed requests for actual task starts and Stop.
 
+### Review a plan in Tasks
+
+Open each task in the latest plan to read its report. The edit list comes from
+successful PC approvals, not the model's text. **Review edit** shows the approved
+before and after in that copy, not a live comparison or a way to apply it.
+For large edits or interrupted work, inspect the copies directly. Removing a task,
+starting another plan or quitting clears the corresponding session previews.
+Reports never start work, merge a file or grant the phone new access.
+
 ### A provider that stops responding
 
 Stopping a task or detecting a stall releases its Fleet slot even if a provider
@@ -254,6 +263,13 @@ Plan can inspect workspace files, update its checklist and gather delegated advi
 Delegated work asks by default, so a request is reviewed before it reaches the provider; choose Allow in Task controls to skip that. An approval runs only while the task keeps the folder, mode and connection it was requested in, and never after delegation is set to Deny. Reviewers can use only the task's allowed list, read and search operations. The runtime pairs requests with their results, caps read context, and discards late output after Stop. At most four reviewer calls run across the app at once.
 
 ### Requests for other lanes
+
+- Updates: guard **Restart to update** for an active Fleet plan, including preparation
+  and waits for PC review. The current `restartToUpdate` Fleet predicate checks only
+  running or queued tasks. A local predicate check returned false both before the
+  first card and with a sole `needs-attention` approval, despite the plan still
+  running. Add mocked restart coverage for these states and completion. No live
+  installer or update was run for this check.
 
 - For larger photo sends, first design a provider-specific size and count contract, cost review,
   cancellation and retry boundaries. Do not split or dispatch a selection automatically.
