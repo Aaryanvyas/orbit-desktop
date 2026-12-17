@@ -211,6 +211,7 @@ export interface ReplyUsage {
 
 export interface Message {
   usage?: ReplyUsage;
+  relay?: import('./relay').RelayReceipt[];
   id: string;
   /** Context from another session, not a proposal to act in this one. */
   inherited?: boolean;
@@ -318,6 +319,7 @@ export interface Persona {
   starters: { title: string; hint: string; prompt: string; icon: string }[];
 }
 export interface AppData {
+  relay?: import('./relay').RelayRoute;
   lastSeenVersion?: string;
   quickAsk?: QuickOptions;
   quickAskNotice?: string;

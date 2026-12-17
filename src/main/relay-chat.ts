@@ -1,0 +1,138 @@
+import type { AppData, Connection, Message, ReplyUsage, Thread } from '../shared';
+import type { RelayCarry, RelayPreview, RelayTarget } from '../relay';
+import { pauseFor } from './continuity';
+import { HttpStatusError, providerBinding, type streamChat } from './provider';
+import { chatCarry, relaySystem, type RelayContent } from './relay-carry';
+import { RelayTurn, relayReasons, relayWait, type RelayCooldowns, type RelayOffer } from './relay-policy';
+import { joinContinuation } from './reply-journal';
+
+export type RelayAccess = {
+  revision: AbortSignal;
+  waits: RelayCooldowns;
+  read: (id: string, binding: string) => Promise<string>;
+  review: (share: RelayPreview, signal: AbortSignal) => Promise<boolean>;
+};
+type Run = {
+  stream: typeof streamChat; signal: AbortSignal; assistant: Message; system: string;
+  retry: () => boolean; pause: (on: boolean) => void; waiting: (on: boolean) => void;
+  text: (text: string) => void; thinking: (text: string) => void; usage: (usage: ReplyUsage) => void;
+};
+const changed = () => new Error('This chat or connection changed. Send your message again when ready.');
+
+export function preview(offer: RelayOffer, carry: RelayCarry, content: RelayContent, continuing: boolean): RelayPreview {
+  const { system, messages, carried, full, summarized } = content;
+  // Use plain copies. Approval never accepts request text or a destination from the window.
+  return { from: { ...offer.from }, to: { ...offer.to }, reason: relayReasons[offer.reason], carry, continuing,
+    system, messages: messages.map(turn => ({ role: turn.role === 'assistant' ? 'assistant' : 'user', text: turn.text })),
+    carried, full, summarized };
+}
+
+async function credential(target: RelayTarget, data: AppData, access: RelayAccess) {
+  if (!data.connections.find(item => item.id === target.id)?.keyMask) return;
+  const key = await access.read(target.id, providerBinding(target));
+  if (!key) throw changed();
+  return key;
+}
+
+/** Prepare only at the trusted direct-send entry point, before a journal or assistant turn is created. */
+export function chatRelay(data: AppData, thread: Thread, selected: Connection, access: RelayAccess) {
+  const route = data.relay;
+  const turn = RelayTurn.start(route, data.connections, selected, access.waits);
+  function current() {
+    return turn?.valid(data.relay, data.connections) && !access.revision.aborted && data.threads.includes(thread) &&
+      thread.connectionId === selected.id && (thread.model ? thread.model === selected.model : data.activeConnection === selected.id) &&
+      !data.activePersona && !data.personal?.about && !data.personal?.reply && !(data.memory?.length && data.useMemory);
+  }
+  const first = relaySystem(thread);
+  if (!turn || !route || !current() || !chatCarry(thread, thread.messages, first, route.carry)) return;
+  const { carry } = route;
+  const source = thread.messages.map(({ id, text, role, displayOnly }) => ({ id, text, role, displayOnly }));
+  const primary = source.filter(row => !row.displayOnly).slice(-48).map(({ role, text }) => ({ id: '', role, text }));
+  let used = false;
+
+  return async (run: Run) => {
+    if (used) throw changed();
+    used = true;
+    const { assistant, system } = run;
+    const signal = AbortSignal.any([run.signal, access.revision]);
+    const verify = () => {
+      signal.throwIfAborted();
+      if (!current() || system !== first || thread.messages.at(-1) !== assistant || assistant.status !== 'streaming' ||
+          thread.messages.length !== source.length + 1 || source.some((row, i) => {
+            const next = thread.messages[i];
+            return row.id !== next.id || row.role !== next.role || row.text !== next.text || row.displayOnly !== next.displayOnly;
+          })) throw changed();
+      const content = chatCarry(thread, thread.messages.slice(0, -1), system, carry, assistant.text);
+      if (!content || assistant.thinking) throw changed();
+      return content;
+    };
+    let target = turn.current;
+    let reason = access.waits.reason(target);
+    let retried = false;
+    let switched = false;
+    let failure: unknown = new Error('Your first connection is still resting. Try again later.');
+    try {
+      for (;;) {
+        const content = verify();
+        const offer = reason && turn.offer(reason, content.required);
+        if (reason && !offer) throw failure;
+        if (offer) {
+          const before = assistant.text;
+          run.pause(true);
+          let approved;
+          try { approved = await access.review(preview(offer, carry, content, Boolean(before)), signal); }
+          finally { run.pause(false); }
+          verify();
+          if (approved !== true) throw new Error('Sharing cancelled. Nothing was sent to the next connection.');
+          if (assistant.text !== before || !turn.accept(offer, data.relay, data.connections)) throw changed();
+          target = offer.to;
+          switched = true;
+        }
+        const before = assistant.text;
+        const key = await credential(target, data, access);
+        verify();
+        if (before !== assistant.text || access.waits.reason(target)) throw changed();
+        if (offer) {
+          (assistant.relay ??= []).push({ from: offer.from.name, to: target.name, host: new URL(target.url).host,
+            model: target.model, carried: content.carried, full: content.full });
+          assistant.model = target.model;
+        }
+        const append = joinContinuation(before, run.text);
+        let hidden = false;
+        let active = true;
+        const live = () => active && !signal.aborted;
+        try {
+          const result = await run.stream(switched ? { ...target } : { ...selected }, key,
+            switched ? content.messages : primary, signal, value => { if (live()) append(value); }, system, undefined,
+            value => { if (live()) { hidden = true; run.thinking(value); } }, undefined,
+            { relay: true, change: on => { if (live()) run.waiting(on); }, usage: value => { if (live()) run.usage(value); } });
+          signal.throwIfAborted();
+          append('', true);
+          if (result.calls.length || assistant.text === before) throw new Error('The model did not finish this reply.');
+          return result;
+        } catch (error) {
+          active = false;
+          signal.throwIfAborted();
+          if (!(error instanceof HttpStatusError) || !error.relay || hidden) throw error;
+          append('', true);
+          const output = assistant.text !== before;
+          if (output !== error.interrupted) throw error;
+          failure = error;
+          reason = error.relay;
+          // One short retry of the first request only. Each approved destination gets one request.
+          const wait = relayWait(reason, error.retryAfter, Date.now(), !switched && !retried && !output && run.retry());
+          access.waits.record(target, reason, wait.retryMs ?? wait.cooldownMs!);
+          if (wait.retryMs) {
+            retried = true;
+            run.waiting(true);
+            try { await pauseFor(wait.retryMs, signal); }
+            finally { if (!signal.aborted) run.waiting(false); }
+            signal.throwIfAborted();
+            if (!run.retry()) throw error;
+            reason = access.waits.reason(target);
+          }
+        } finally { active = false; }
+      }
+    } finally { turn.stop(); }
+  };
+}

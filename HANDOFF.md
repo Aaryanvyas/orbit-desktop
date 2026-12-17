@@ -89,7 +89,11 @@ Balanced keep four and ten complete exchanges plus local excerpts; Full never si
 text. Counts are estimates. Private context and files do not qualify. Only an opted-in, explicit
 server rejection can carry a typed reason. Dropped sockets, broken error bodies, thought or tool
 fragments and Stop cannot. Test with `npm test -- test/relay-carry.test.ts test/relay-transport.test.ts`.
-The builder and parser do not dispatch a handoff.
+The chat dispatcher requires an explicit local review callback. Each approval applies to
+one request on the displayed service. Stop, stale settings, a changed message or refused
+review cancels the transfer. The original selection stays in place for the next turn.
+Relay turns never restart after silence or a crash. Verify the mock flow with
+`npm test -- test/relay-chat.test.ts`. No production entry point supplies the callback yet.
 
 ### Sharing files
 

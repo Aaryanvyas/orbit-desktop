@@ -1,4 +1,5 @@
 import { partialReview } from './hunk-review';
+import { chatRelay, type RelayAccess } from './relay-chat';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
 import type { ReplyJournal, SendOptions } from '../shared';
@@ -666,12 +667,14 @@ function notify(body: string) {
 export async function respond(thread: Thread, connection: Connection, branch?: ReplyBranch,
   emit: (event: StreamEvent) => void = emitStream,
   runtime = { stream: streamChat, save: persist, prompt: promptFor, data: state, controller: new AbortController() },
-  { resume, remainingDeadline }: { resume?: ReplyJournal; remainingDeadline?: number } = {}) {
+  { resume, remainingDeadline, relay }: { resume?: ReplyJournal; remainingDeadline?: number; relay?: RelayAccess } = {}) {
   const started = Date.now();
   connection = selectedModel(thread, connection);
   let fallbackUsed = false;
   if (streams.has(thread.id)) throw new Error('A response is already in progress.');
   const controller = runtime.controller;
+  const dispatch = relay && !branch && !resume && remainingDeadline === undefined && thread.id !== quickActive
+    ? chatRelay(runtime.data, thread, connection, relay) : undefined;
   streams.set(thread.id, controller);
   // Continuity state for this one user message: the replies so far, automatic continuations and stall retries.
   const continuity = runtime.data.continuity ?? defaultContinuity;
@@ -683,7 +686,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
   let retryAt = resume?.retryAt;
   const enabled = () => continuity.autoContinue && !disabledRuns.has(controller) &&
     (runtime.data.continuity ?? defaultContinuity).autoContinue;
-  const canSave = () => thread.mode === 'chat' && !thread.temporary && !thread.archived && !branch?.comparison && !branch?.hint &&
+  const canSave = () => !dispatch && thread.mode === 'chat' && !thread.temporary && !thread.archived && !branch?.comparison && !branch?.hint &&
     thread.id !== quickActive && enabled() && thread.connectionId === connection.id && !controller.signal.aborted;
   const limit = remainingDeadline ?? resume?.deadline ?? deadline(thread.options?.budgetMinutes, started);
   // Retrying a silent connection must fit both the three attempts and the backoff waits.
@@ -703,7 +706,7 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
       await runtime.save();
       return thread;
     }
-    const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
+    const key = !dispatch && connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
     // Only Act can request MCP tools. Each call uses the policy for this server configuration.
     externalTools = thread.mode === 'act' ? await chatMcpTools() : [];
     const externalByName = new Map(externalTools.map(tool => [tool.name, tool] as const));
@@ -810,20 +813,26 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
           photoSources = reply.sources;
           return reply.turns;
         };
-        const request = () => runtime.stream(connection, key, forRequest(), attempt.signal, delta => {
+        const text = (delta: string) => {
           if (budget.elapsed() || attempt.signal.aborted) return;
           watch.touch();
           append(delta);
-        }, system, connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thinking => {
+        };
+        const thought = (thinking: string) => {
           if (budget.elapsed() || attempt.signal.aborted) return;
           watch.touch();
           assistant.thinking = (assistant.thinking ?? '') + thinking;
           assistant.thinkingMs = performance.now() - thinkingStart;
           emit({ threadId: thread.id, messageId: assistant.id, thinking });
-        }, uploads, { usage: value => { assistant.usage = value; }, change: waiting => {
-          emit({ threadId: thread.id, messageId: assistant.id, waiting });
-        } });
-        const result = await request().catch(async error => {
+        };
+        const usage = (value: NonNullable<Message['usage']>) => { assistant.usage = value; };
+        const change = (waiting: boolean) => emit({ threadId: thread.id, messageId: assistant.id, waiting });
+        const request = () => runtime.stream(connection, key, forRequest(), attempt.signal, text, system,
+          connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thought,
+          uploads, { usage, change });
+        const result = dispatch ? await dispatch({ assistant, system, signal: attempt.signal, stream: runtime.stream,
+          text, thinking: thought, waiting: change, usage, retry: enabled, pause: on => watch.pause(on) })
+          : await request().catch(async error => {
           checkDispatch();
           const fallback = thread.options?.fallback;
           if (!(error instanceof HttpStatusError) || error.status !== 429 || fallbackUsed || !fallback ||
@@ -1050,10 +1059,10 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
       } catch (error) {
         const stalled = watch.stalled && !controller.signal.aborted;
         if (budget.elapsed()) {
-          markBudgetReached(assistant, thread, connection);
+          markBudgetReached(assistant, thread, dispatch ? undefined : connection);
         } else if (controller.signal.reason === closingReply && thread.resume && enabled()) {
           keepJournal = true;
-        } else if (enabled() && !comparison && stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
+        } else if (!dispatch && enabled() && !comparison && stalled && stalls < stallRetries && turn < 7 && !signal.aborted) {
           // With the switch off a silent reply ends with an error and is never restarted.
           stalls++;
           retryAt = Date.now() + retryDelayMs(stalls);
