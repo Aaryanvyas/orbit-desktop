@@ -66,6 +66,15 @@ See [the v1 contract](docs/PROTOCOL.md#answering-a-fleet-question).
 
 ## Context and tools
 
+### Provider relay decisions
+
+The route policy is off by default. It recognizes two to five distinct saved services,
+not a list of accounts on the same host. A short busy retry can precede an offer.
+A context rejection needs a larger declared window. Credit, quota and service waits
+respect Retry-After. Review binds one exact destination and turn, and expires when
+settings change or the turn stops. This policy alone cannot make a provider request.
+Check with `npm test -- test/relay-policy.test.ts`.
+
 ### Sharing files
 
 Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.
