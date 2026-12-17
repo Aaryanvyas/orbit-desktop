@@ -141,13 +141,36 @@ async function check(win) {
     assert.equal(await run("document.querySelectorAll('.photo-stack img').length"), 3);
     win.setContentSize(800, 600);
     contents.setZoomFactor(2);
+    await until("innerWidth <= 405 && innerHeight <= 305 && matchMedia('(forced-colors:active)').matches", 'small high contrast viewport');
+    const assertDisclosureVisible = async () => {
+      const layout = await run(`(() => {
+        const caption = document.querySelector('.composer-caption');
+        const review = document.querySelector('.upload-review');
+        const send = document.querySelector('.send-button');
+        const visible = node => node.getBoundingClientRect().bottom <= innerHeight
+          && node.getBoundingClientRect().top >= 0 && node.scrollHeight <= node.clientHeight + 1;
+        return { caption: visible(caption), review: visible(review), send: visible(send), text: caption.textContent };
+      })()`);
+      assert.match(layout.text, /Your messages and files go to Demo Connection/);
+      assert.deepEqual({ caption: layout.caption, review: layout.review, send: layout.send },
+        { caption: true, review: true, send: true });
+    };
+    await assertDisclosureVisible();
     await click('.photo-toggle');
     await until("!!document.querySelector('.photo-pages select')", 'paged review');
-    assert.equal(await run("document.querySelector('.send-button').getBoundingClientRect().bottom <= innerHeight"), true);
+    await assertDisclosureVisible();
     await run(`(() => { const s = document.querySelector('.photo-pages select'); s.value = '3';
       s.dispatchEvent(new Event('change', { bubbles: true })); })()`);
     await until("document.querySelector('.photo-thumb')?.title === 'receipt-37.png'", 'correct page');
     assert.equal(await run("document.querySelectorAll('.photo-grid img').length"), 12);
+    await run("document.querySelector('.photo-grid li:last-child .photo-thumb').focus()");
+    await until(`(() => {
+      const photo = document.querySelector('.photo-grid li:last-child .photo-thumb');
+      const list = document.querySelector('.composer .upload-list').getBoundingClientRect();
+      const target = photo.getBoundingClientRect();
+      return document.activeElement === photo && target.bottom <= list.bottom && target.top >= list.top;
+    })()`, 'photo reached by keyboard focus');
+    await assertDisclosureVisible();
     await click('.photo-thumb');
     await until("document.querySelector('.image-viewer img')?.naturalWidth === 120", 'full local preview');
     assert.equal(await run("document.querySelector('.image-viewer img').alt"), 'receipt-37.png');
@@ -157,7 +180,11 @@ async function check(win) {
     await click('.photo-trim');
     await until("!!document.querySelector('.upload-review input')", 'fresh confirmation');
     assert.equal(await run("document.querySelector('.upload-review input').checked"), false);
-    assert.match(await run("document.querySelector('.upload-review').textContent"), /Share 10 files/);
+    assert.match(await run("document.querySelector('.upload-review').textContent"),
+      /Share 10 files with Local model at photos\.invalid for up to six turns/);
+    await run("document.querySelector('.upload-review input').focus()");
+    assert.equal(await run("document.activeElement.matches('.upload-review input')"), true);
+    await assertDisclosureVisible();
     await click('[aria-label="Remove all 10 photos"]');
     await until("!document.querySelector('.upload-list')", 'selection cleared');
     contents.setZoomFactor(1);
