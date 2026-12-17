@@ -559,6 +559,7 @@ export interface Orbit {
   fleetForgetGoal(): Promise<Reply<void>>;
   fleetStartGoal(id: string): Promise<Reply<string>>;
   fleetStopGoal(id: string): Promise<Reply<void>>;
+  fleetGoalEdit(id: string): Promise<Reply<WorkspaceChange>>;
   fleetPickWorkspace(purpose?: 'plan'): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;

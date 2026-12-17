@@ -9,6 +9,7 @@ import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 import { FleetPlanEditor } from './fleet-plan';
+import { FleetSummary } from './fleet-summary';
 import { ErrorNote } from './error-note';
 
 const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
@@ -296,11 +297,12 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
 
     {runStatus && <section className="setting-card fleet-plan">
       <p role="status">{runStatus.state === 'running' ? 'Plan · ' + runStatus.completed + ' of ' + runStatus.total + ' complete' :
-        runStatus.state === 'complete' ? 'Plan complete. Review the copies before bringing changes into your project.' :
+        runStatus.state === 'complete' ? 'Plan complete. Review the results in Tasks.' :
         runStatus.state === 'interrupted' ? 'A plan was interrupted. Nothing restarted. Check your Git worktrees before starting again.' :
         runStatus.state === 'failed' ? 'The plan stopped. Check task limits, available slots and project folders before trying again.' :
         'Plan stopped. Existing copies have been kept.'}</p>
       {runStatus.goal && <span>{runStatus.goal}</span>}
+      {section === 'tasks' && <FleetSummary key={runStatus.id} status={runStatus} tasks={tasks}/>}
       {runStatus.copies && <details>
         <summary>Where are the copies?</summary>
         <p className="fleet-note">Each task has a folder here. Changes stay in the copies, even if the plan stops.</p>

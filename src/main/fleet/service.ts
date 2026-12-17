@@ -174,6 +174,8 @@ export class FleetService {
 
   stopGoal(id: unknown) { this.#goalRun.stop(id); }
 
+  goalEdit(id: unknown) { return this.#goalRun.previewEdit(id); }
+
   /** Saves a schedule that starts the same task again and again while Orbit is open. */
   async createSchedule(input: Parameters<FleetService['createTask']>[0] & ScheduleInput): Promise<FleetSchedule> {
     if (this.#schedules.length >= maxSchedules) throw new Error(`Fleet keeps up to ${maxSchedules} schedules. Remove one first.`);
@@ -518,6 +520,7 @@ export class FleetService {
     if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
     return this.#closeTask(id, async () => {
       if (task.worktree) await finishWorktree(task.worktree, task.title, 'keep');
+      if (task.group && task.group.id === this.#goalRun.status?.id) this.#goalRun.edits.forget(id);
       await this.#fleet.remove(id);
     });
   }
@@ -639,7 +642,8 @@ export class FleetService {
     const snapshot = { ...task, approval };
     // Bind before the checkpoint write. A later Settings change invalidates this exact browser instance.
     const browser = approval.kind === 'browse_page' || approval.kind === 'browser_action' ? this.#browsers.forTask(task) : undefined;
-    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, browser));
+    this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, browser,
+      task.group ? change => this.#goalRun.edits.record(task, change) : undefined));
   }
 
   #savePool() {

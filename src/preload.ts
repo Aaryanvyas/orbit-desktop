@@ -206,6 +206,7 @@ const orbit: Orbit = {
   fleetForgetGoal: () => ipcRenderer.invoke('orbit:fleetForgetGoal'),
   fleetStartGoal: id => ipcRenderer.invoke('orbit:fleetStartGoal', id),
   fleetStopGoal: id => ipcRenderer.invoke('orbit:fleetStopGoal', id),
+  fleetGoalEdit: id => ipcRenderer.invoke('orbit:fleetGoalEdit', id),
   fleetPickWorkspace: purpose => ipcRenderer.invoke('orbit:fleetPickWorkspace', purpose),
   fleetConcurrency: value => ipcRenderer.invoke('orbit:fleetConcurrency', value),
   mcpStatus: () => ipcRenderer.invoke('orbit:mcpStatus'),

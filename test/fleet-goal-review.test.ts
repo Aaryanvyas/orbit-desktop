@@ -207,6 +207,42 @@ it('runs approved waves only through one local service, never sends credentials,
   } finally { await resumed.dispose(); }
 }, 25_000);
 
+it('reports only approved copy edits, never the task’s claims or a later change to the disk', async () => {
+  let count = 0;
+  const { service, requests } = localRunner(() => ++count <= 2
+    ? { name: 'edit_file', args: { path: 'notes.md', find: 'first', replace: 'approved' } }
+    : { name: 'finish', args: { summary: 'Edited hidden.md' } });
+  try {
+    await service.start();
+    const receipt = await service.goalReview.check(plan(), model);
+    await service.startGoal(receipt.id, () => true);
+    await vi.waitFor(() => expect(service.snapshot().tasks.filter(t => t.approval)).toHaveLength(2), { timeout: 14_000 });
+    const tasks = service.snapshot().tasks;
+    const first = tasks.find(task => task.group?.number === 1)!;
+    const other = tasks.find(task => task.group?.number === 2)!;
+    expect(service.snapshot().goalRun?.edits).toBeUndefined();
+    expect(() => service.goalEdit('anything')).toThrow(/finish/);
+    service.approve(first.id, first.approval!.id, true);
+    service.approve(other.id, other.approval!.id, false);
+    await vi.waitFor(() => expect(service.snapshot().goalRun?.state).toBe('complete'), { timeout: 15_000 });
+    const report = service.snapshot().goalRun!;
+    expect(report.edits).toEqual([{ id: expect.any(String), path: 'src/notes.md', created: false, preview: true, taskId: first.id }]);
+    expect(JSON.stringify(report)).not.toContain('approved line');
+    const edit = report.edits![0];
+    const copy = join(first.workspace!, 'notes.md');
+    expect(await readFile(copy, 'utf8')).toBe('approved line\n');
+    await writeFile(copy, 'later work');
+    expect(service.goalEdit(edit.id)).toEqual({ path: edit.path, before: 'first line\n', after: 'approved line\n' });
+    expect(await readFile(copy, 'utf8')).toBe('later work');
+    expect(await readFile(join(root, edit.path), 'utf8')).toBe('first line\n');
+    expect(await new FleetStore(directory).loadTasks()).toEqual([]);
+    await service.control(first.id, 'remove');
+    expect(service.snapshot().goalRun?.edits).toEqual([]);
+    expect(() => service.goalEdit(edit.id)).toThrow(/unavailable/);
+    expect(requests).toHaveLength(5);
+  } finally { await service.dispose(); vi.unstubAllGlobals(); }
+}, 35_000);
+
 it('requires review, prevents command approvals and stops pending work and late approvals as one plan', async () => {
   const { service, requests } = localRunner(() => ({ name: 'edit_file', args: { path: 'notes.md', find: 'first', replace: 'next' } }));
   try {
@@ -230,6 +266,7 @@ it('requires review, prevents command approvals and stops pending work and late 
     expect(() => service.approve(task.id, task.approval!.id, true)).toThrow();
     await vi.waitFor(() => expect(service.snapshot().goalRun?.state).toBe('stopped'));
     expect(service.snapshot().tasks.map(item => item.status)).toEqual(['stopped', 'stopped']);
+    expect(service.snapshot().goalRun?.edits).toEqual([]);
     expect(task.workspace).toContain(service.snapshot().goalRun!.copies);
     expect(() => service.control(task.id, 'resume')).toThrow(/new plan/);
     expect(() => service.approve(task.id, task.approval!.id, true)).toThrow();

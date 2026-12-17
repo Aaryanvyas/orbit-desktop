@@ -2301,6 +2301,10 @@ function handleIpc() {
   channel('fleetForgetGoal', () => requireFleet().goalReview.cancel());
   channel('fleetStartGoal', id => requireFleet().startGoal(id, () => Boolean(window?.isFocused())));
   channel('fleetStopGoal', id => requireFleet().stopGoal(id));
+  channel('fleetGoalEdit', id => {
+    if (!window?.isFocused()) throw new Error('Review this edit on the PC.');
+    return requireFleet().goalEdit(id);
+  });
   channel('fleetPickWorkspace', async purpose => {
     const owner = BrowserWindow.getFocusedWindow() ?? BrowserWindow.getAllWindows()[0];
     const picked = { title: 'Choose a folder for this task', properties: ['openDirectory' as const] };

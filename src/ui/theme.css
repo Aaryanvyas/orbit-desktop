@@ -1324,6 +1324,15 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-plan .fleet-plan-local label { display:grid; gap:var(--space-1); min-width:0; max-width:100%; }
 .fleet-plan .fleet-plan-local select { min-width:0; width:100%; }
 .fleet-plan .fleet-plan-local span, .fleet-plan > span { overflow-wrap:anywhere; }
+.fleet-results, .fleet-result-body, .fleet-result-edit { display:grid; grid-template-columns:minmax(0,1fr);
+  gap:var(--space-2); overflow-wrap:anywhere; }
+.fleet-results details { border-top:1px solid var(--rule); }
+.fleet-results summary { cursor:pointer; font-weight:600; padding:var(--space-3) 0; }
+.fleet-results p { margin:0; white-space:pre-wrap; }
+.fleet-result-body { padding:0 0 var(--space-3); }
+.fleet-result-edit .secondary { justify-self:start; }
+.fleet-results pre { white-space:pre-wrap; overflow-wrap:anywhere; max-height:32vh; overflow:auto; padding:var(--space-3);
+  margin:var(--space-1) 0 var(--space-2); background:var(--inset); border:1px solid var(--rule); border-radius:var(--radius-small); }
 .fleet-plan .fleet-form { margin:0; }
 .fleet-plan .fleet-form label { grid-template-columns:minmax(0,1fr); }
 .fleet-plan .fleet-task legend, .fleet-plan .fleet-task h3 { font:600 var(--type-note)/1.4 var(--ui-font); color:var(--accent); }
