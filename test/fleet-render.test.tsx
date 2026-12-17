@@ -21,7 +21,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'readPage', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'readPage', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError', 'details'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -128,7 +128,7 @@ describe('fleet totals', () => {
   it('shows a real capacity track without a decorative zero or excess arc', () => {
     const quarter = render({ snapshot: snapshot() });
     expect(quarter).toContain('stroke-dasharray="25 100"');
-    expect(quarter).toContain('<summary>Usage and rate limits</summary>');
+    expect(quarter).toContain('aria-controls="fleet-totals" aria-expanded="false">Details');
     const noCapacity = render({ snapshot: snapshot({ concurrency: 0 }) });
     expect(noCapacity).not.toMatch(/NaN|Infinity|pathLength="100"/);
     const full = render({ snapshot: snapshot({ totals: { ...snapshot().totals, running: 8 } }) });
@@ -155,6 +155,19 @@ describe('fleet totals', () => {
     expect(html.indexOf('Turn limit')).toBeGreaterThan(disclosure);
     expect(html).toContain('8 turns · 2 h · Every day at 17:30');
     expect(render({ section: 'create', budgetHours: '-1' })).toContain('Check the time budget');
+  });
+
+  it('keeps all six metrics, but not task controls, behind one Details button', () => {
+    const sample = snapshot({ tasks: [task('a', 'running')] });
+    for (const details of [false, true]) {
+      const html = render({ snapshot: sample, details });
+      expect(html).toContain(`aria-controls="fleet-totals" aria-expanded="${details}">Details`);
+      const totals = html.slice(html.indexOf('id="fleet-totals"'), html.indexOf('class="fleet-task-list"'));
+      expect(totals.includes('hidden=""')).toBe(!details);
+      expect(count(totals, 'class="fleet-stat"')).toBe(6);
+      expect(totals).not.toContain('Stop Task a');
+      expect(html).toContain('aria-label="Stop Task a">Stop</button>');
+    }
   });
 
   it('shows running, queued, key and usage totals in short numbers', () => {
@@ -189,10 +202,75 @@ describe('fleet tasks', () => {
     expect(html).toContain('Choose New task to use a local server or a provider with a key.');
   });
 
+  it('puts questions and reviews before active work without changing source order or reordering peers', () => {
+    const rows = [
+      task('done', 'done'), task('first', 'running'), task('waiting', 'waiting-key'), task('paused', 'paused'),
+      task('question', 'needs-attention', { question: 'Which day?', questionRevision: 'r1' }),
+      task('second', 'running'), task('review', 'needs-attention', { approval: { id: 'p', kind: 'browse_page',
+        summary: 'Read one page', detail: 'One public page', params: {}, requestedAt: 1 } }),
+      task('retry', 'needs-attention'), task('queued', 'queued'), task('stop', 'stopped'),
+    ];
+    const received = [...rows];
+    const html = render({ snapshot: snapshot({ tasks: rows }) });
+    expect(html).toContain('3 tasks need you');
+    expect([...html.matchAll(/<strong>Task (\w+)<\/strong>/g)].map(match => match[1])).toEqual([
+      'question', 'review', 'retry', 'first', 'second', 'waiting', 'queued', 'paused', 'done', 'stop',
+    ]);
+    expect(rows).toEqual(received);
+    expect(count(html, 'role="progressbar"')).toBe(10);
+    expect(article(html, 'Task question')).toContain('<b>Question</b>');
+    expect(article(html, 'Task review')).toContain('<b>Review requested</b>');
+    expect(article(html, 'Task waiting')).toContain('<b>Waiting for a key</b>');
+    expect(article(html, 'Task stop')).toContain('<b>Stopped</b>');
+    expect(article(html, 'Task question')).toContain('Which day?');
+    expect(article(html, 'Task review')).toContain('>Decline</button>');
+  });
+
+  it('names distinct queue, start and stop states for screen readers as well as sighted readers', () => {
+    const html = render({ snapshot: snapshot({ tasks: [
+      task('next', 'queued'), task('key', 'waiting-key'), task('run', 'running'), task('halt', 'stopped'),
+    ] }) });
+    for (const [id, status] of Object.entries({ next: 'Queued', key: 'Waiting for a key', run: 'Running', halt: 'Stopped' })) {
+      const row = article(html, 'Task ' + id);
+      expect(row).toContain(`id="fleet-task-${id}-status">${status}</span>`);
+      expect(row).toContain(`<b>${status}</b>`);
+    }
+  });
+
+  it('tracks actual turns rather than completion, even for early finishes and extra turns', () => {
+    const turn = { index: 1, at: 1, keyLabel: 'Local', nudge: '', status: 'done' as const, text: '', tokens: 1 };
+    const html = render({ snapshot: snapshot({ tasks: [
+      task('zero', 'running'), task('early', 'done', { turns: [turn], maxTurns: 4 }),
+      task('extra', 'running', { turns: [turn, { ...turn, index: 2 }], maxTurns: 1 }),
+    ] }) });
+    const zero = article(html, 'Task zero');
+    expect(zero).toContain('aria-valuenow="0"');
+    expect(zero).not.toContain('class="fleet-arc-tip"');
+    const early = article(html, 'Task early');
+    expect(early).toContain('aria-label="Turn budget used for Task early"');
+    expect(early).toContain('aria-describedby="fleet-budget-early"');
+    expect(early).toContain('id="fleet-budget-early">1 of 4 turns');
+    expect(early).toContain('aria-valuemin="0" aria-valuemax="4" aria-valuenow="1" aria-valuetext="1 of 4 turns"');
+    expect(early).toContain('stroke-dashoffset="75"');
+    const extra = article(html, 'Task extra');
+    expect(extra).toContain('aria-valuemax="1" aria-valuenow="1" aria-valuetext="2 turns · limit 1"');
+    expect(extra).toContain('stroke-dashoffset="0"');
+    expect(article(render({ snapshot: snapshot({ tasks: [task('a', 'running')] }), loadError: 'Offline' }), 'Task a'))
+      .toContain('aria-valuetext="Last update: 0 of 40 turns"');
+  });
+
+  it.each([0, -1, Infinity, NaN, 1.5, undefined])('leaves a missing or invalid limit (%s) indeterminate', maxTurns => {
+    const html = render({ snapshot: snapshot({ tasks: [task('a', 'running', { maxTurns })] }) });
+    const row = article(html, 'Task a');
+    expect(row).toContain('role="progressbar"');
+    expect(row).toContain('aria-valuetext="0 turns · limit unknown"');
+    expect(row).not.toMatch(/aria-value(?:now|min|max)|NaN|Infinity|undefined|fleet-arc-value|fleet-arc-tip/);
+  });
+
   it('offers the right controls for each status', () => {
     const statuses: FleetTask['status'][] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
     const html = render({ snapshot: snapshot({ tasks: statuses.map(status => task(status, status)) }) });
-    expect(html).toContain('Newest first. Open a task to see its turns.');
+    expect(html).toContain('Questions and approvals come first. Rings show turns used.');
     const buttons = (status: string) => [...article(html, 'Task ' + status).matchAll(/<button class="(?:primary|secondary)" aria-label="[^"]+">([^<]+)<\/button>/g)].map(match => match[1]);
     expect(buttons('queued')).toEqual(['Pause', 'Stop', 'Remove']);
     expect(buttons('waiting-key')).toEqual(['Pause', 'Stop', 'Remove']);
@@ -209,13 +287,15 @@ describe('fleet tasks', () => {
       task('e', 'running', { turns: [{ index: 1, at: 1, keyLabel: 'Key 1', nudge: '', status: 'stalled', text: '', tokens: 0 }] }),
     ] }) });
     expect(html).toContain('<article role="listitem" class="fleet-task live" aria-labelledby="fleet-task-a-title fleet-task-a-status"><header><div class="fleet-task-title"><span role="heading" aria-level="3" id="fleet-task-a-title" tabindex="-1"><strong>Task a</strong>');
-    expect(article(html, 'Task a')).toContain('<b>Watching</b>');
+    expect(article(html, 'Task a')).toContain('<b>Running</b>');
+    expect(article(html, 'Task a')).toContain('data-watch="Watching"');
     expect(html).toContain('<article role="listitem" class="fleet-task done"');
-    expect(article(html, 'Task b')).toContain('<b>Done</b><span>Finished.</span>');
+    expect(article(html, 'Task b')).toContain('<b>Done</b>');
     expect(html).toContain('<article role="listitem" class="fleet-task warn"');
     expect(article(html, 'Task c')).toContain('<b>Needs you</b>');
-    expect(article(html, 'Task d')).toContain('<b>Paused</b><span>Paused. Resume to continue.</span>');
+    expect(article(html, 'Task d')).toContain('<b>Paused</b>');
     expect(article(html, 'Task e')).toContain('<b>Restarted</b>');
+    expect(article(html, 'Task e')).toContain('Orbit restarted this task after a silent step.');
   });
 
   it('uses a singular turn limit and offers Resume only when more turns are possible', () => {
@@ -241,7 +321,7 @@ describe('fleet tasks', () => {
       health: 'looping', healthNote: 'It keeps repeating the same step.', budgetMs: 90 * 60_000, budgetUsedMs: 10 * 60_000, maxTurns: 30,
     })] }) });
     const row = article(html, 'Task a');
-    expect(row).toContain('<small>Repeating itself · 0 of 30 turns · 1 h 20 min left · model-x</small>');
+    expect(row).toContain('<span id="fleet-budget-a">Repeating itself · 0 of 30 turns · 1 h 20 min left · model-x</span>');
     expect(row).toContain('<p class="fleet-note">It keeps repeating the same step.</p>');
     expect(row).toContain('<article role="listitem" class="fleet-task warn"');
     expect(row).not.toContain('>Pause</button>');
