@@ -451,6 +451,10 @@ details.thought-line { display:block; }
 .library-import > summary,.phone-network > summary { color:var(--text); cursor:pointer; font-size:var(--type-ui); font-weight:600; }
 .library-import > summary::marker,.phone-network > summary::marker { color:var(--accent); }
 .library-import[open] > summary,.phone-network[open] > summary { margin-bottom:var(--space-3); }
+.history-reference { margin:var(--space-2) 0; font-size:var(--type-note); text-align:center; }
+.history-picker { overflow-wrap:anywhere; }
+.history-picker .form-actions { flex-wrap:wrap; }
+.history-picker [role=status] p { margin:var(--space-2) 0 0; font-size:var(--type-note); }
 .phone-network { padding-top:var(--space-3); margin-top:var(--space-3); border-top:1px solid var(--rule); }
 .phone-network > p { font-size:var(--type-note); margin-bottom:var(--space-2); }
 .phone-retry { margin:0 0 var(--space-3); }

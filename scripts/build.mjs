@@ -10,7 +10,8 @@ await import('./check-bundle.mjs');
 await mkdir('.cache/build', { recursive: true });
 const icon = orbitIcon();
 await Promise.all([writeFile('.cache/build/orbit.ico', icon), writeFile('dist/ui/orbit.ico', icon)]);
-for (const [name, entry] of [['main', 'src/main/index.ts'], ['preload', 'src/preload.ts']]) {
+for (const [name, entry] of [['main', 'src/main/index.ts'], ['preload', 'src/preload.ts'],
+  ['history-reader', 'src/main/history-file-worker.ts']]) {
   await build({
     configFile: false,
     build: {

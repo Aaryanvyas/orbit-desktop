@@ -1,6 +1,7 @@
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
+import { HistoryPicker } from './history-picker';
 import { ErrorNote } from './error-note';
 import { moveFocus } from './keyboard';
 import { itemName } from './personal';
@@ -9,7 +10,7 @@ import { phoneDot } from './phone-health';
 const Plugins = lazy(() => import('./plugins').then(module => ({ default: module.Plugins })));
 
 export function Library({ data, update, close, usePrompt, openChat, initial = 'prompts', reviewPlugin = false }: {
-  data: AppData; update: (value: AppData) => void; close: () => void; usePrompt: (value: string) => void; openChat?: (id: string) => void;
+  data: AppData; update: React.Dispatch<React.SetStateAction<AppData>>; close: () => void; usePrompt: (value: string) => void; openChat?: (id: string) => void;
   initial?: 'prompts' | 'persona' | 'backups' | 'plugins'; reviewPlugin?: boolean;
 }) {
   const [tab, setTab] = useState(initial);
@@ -115,6 +116,7 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
         {!code.trim() && <p id="import-code-reason" className="visually-hidden">Paste a share code to import it.</p>}
       </form>
     </details> : <section className="setting-card"><div className="section-label"><span className="section-icon"><Icon name="file"/></span><div><h2>Import Android chats</h2><p>Choose an Orbit chat backup JSON file. Existing chats stay in your library.</p></div></div><button className="primary" disabled={backupPending} onClick={() => void importBackup()}>Choose a backup</button></section>}
+    {tab === 'backups' && <HistoryPicker blocked={blocked} busy={setBackupPending} update={update} open={openChat}/>}
     {tab === 'backups' && <details className="setting-card library-import"><summary>Import a session file</summary><div className="section-label"><span className="section-icon"><Icon name="file"/></span><div><h2>Continue a Claude Code or Codex session</h2><p>Choose a session file (.jsonl). Claude Code keeps them in .claude/projects and Codex in .codex/sessions, in your user folder. Orbit imports the conversation text; tool calls and their output stay out. The file is read on this PC and nothing is uploaded.</p></div></div><button className="secondary" disabled={backupPending} onClick={() => void importSession()}>Choose a session</button></details>}
   </div></section>;
 }

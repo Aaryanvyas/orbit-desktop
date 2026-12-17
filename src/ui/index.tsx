@@ -336,7 +336,7 @@ function App() {
   }, []);
   const photosByAnswer = useMemo(() => thread?.mode === 'chat' ? photoLinks(thread.id, thread.messages) : undefined,
     [thread?.id, thread?.mode, thread?.messages]);
-  const canvasMessages = useMemo(() => thread?.messages.filter(message => !message.search) ?? [], [thread?.messages]);
+  const canvasMessages = useMemo(() => thread?.messages.filter(message => !message.search && !(message.inherited && message.displayOnly)) ?? [], [thread?.messages]);
   const currentCanvas = useMemo(() => latestCanvas(canvasMessages), [canvasMessages]);
   const versions = useMemo(() => canvas ? canvasVersions(canvasMessages, canvas) : [], [canvas, canvasMessages]);
   const canvasIndex = canvas ? Math.max(0, versions.findIndex(item => item.source === canvas.source)) : 0;
@@ -1283,7 +1283,7 @@ function App() {
       else if (!modal && (action === 'copy-reply' || action === 'copy-code')) {
         const replies = [...visibleMessages].reverse().filter(message => message.role === 'assistant' && message.text);
         const text = action === 'copy-reply' ? replies[0]?.text
-          : replies.map(message => codeCanvases(message.text).at(-1)?.source).find(Boolean);
+          : replies.filter(message => !(message.inherited && message.displayOnly)).map(message => codeCanvases(message.text).at(-1)?.source).find(Boolean);
         if (text) void copyCanvas(text);
       } else return;
       event.preventDefault();
@@ -1538,6 +1538,16 @@ function App() {
               {historyStart > 0 && <button type="button" className="secondary earlier-messages" onClick={showOlder}>Show earlier messages</button>}
               {paintedMessages.map(message => message.notice === 'summary'
                 ? <SummaryNotice key={message.id} text={message.text} replaced={thread?.summary?.text === message.text ? thread.summary.replaced : undefined}/>
+                : message.inherited && message.displayOnly
+                ? <div key={message.id} className={message.role === 'user' ? 'user-row' : 'assistant-row'}
+                    role="article" aria-label={message.role === 'user' ? 'You, imported' : 'Imported reply'} data-message-id={message.id} tabIndex={-1}>
+                    <div className={message.role === 'user' ? 'user-bubble' : 'answer markdown'}>
+                      <div className="plain-reply">{message.text}</div>
+                    </div>
+                    <div className="message-actions"><span className="muted">Imported text</span>
+                      <CopyMessage text={message.text} label={message.role === 'user' ? 'Copy message' : 'Copy reply'}/>
+                    </div>
+                  </div>
                 : message.search && message.role === 'assistant'
                 ? <div key={message.id} className="assistant-row" role="article" aria-label="Web search" data-message-id={message.id} tabIndex={-1}>
                     <span className="assistant-marker"><Icon name="search"/></span>
@@ -1633,6 +1643,8 @@ function App() {
                       </div>
                     </div>
                   </div> : null)}
+              {!visiblePending && paintedMessages.at(-1)?.inherited && paintedMessages.at(-1)?.displayOnly &&
+                <p className="history-reference muted" role="note">Imported messages stay out of model requests.</p>}
               {visiblePending && comparing !== thread?.id && <>{(outgoing || outgoingFiles.length > 0) && <div ref={sentEntry} className="user-row" role="article" aria-label="You">
                 <SentAttachments files={outgoingFiles} open={file => void showUpload(file)}/>
                 {outgoing && <div className="user-bubble">{outgoing}</div>}

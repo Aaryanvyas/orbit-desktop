@@ -96,6 +96,7 @@ async function check(win) {
   }
   await until(`!!document.querySelector('textarea[aria-label="Message Orbit"]')`, 'composer');
   if (stage === 'fleet-plan') return require('./fleet-plan-fixture.cjs')({ win, run, click, until });
+  if (stage.startsWith('history-')) return require('./history-import-fixture.cjs')({ win, run, click, until, saved, profile, stage });
   const dropReceipts = (first, count) => run(`(() => {
     const dataTransfer = new DataTransfer();
     const canvas = document.createElement('canvas');

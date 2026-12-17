@@ -209,6 +209,10 @@ export interface ReplyUsage {
   credits?: number; estimatedUsd?: number;
 }
 
+export type HistoryPreview = {
+  token?: string; count: number; messages: number; duplicates: number; skipped: number; latest?: number;
+};
+
 export interface Message {
   usage?: ReplyUsage;
   relay?: import('./relay').RelayReceipt[];
@@ -527,6 +531,9 @@ export interface Orbit {
   copyShareCode(type: 'prompts' | 'persona', name?: string): Promise<Reply<void>>;
   persona(name: string | undefined): Promise<Reply<AppData>>;
   importBackup(): Promise<Reply<{ added: number; skipped: number; data: AppData } | undefined>>;
+  chooseHistory(request: string): Promise<Reply<HistoryPreview | undefined>>;
+  cancelHistory(request: string): Promise<Reply<void>>;
+  confirmHistory(token: string): Promise<Reply<Thread[]>>;
   /** Opens a Claude Code or Codex session file and adds its conversation as a chat. */
   importSession(): Promise<Reply<{ added: number; title: string; id: string; data: AppData } | undefined>>;
   phoneHealth(): Promise<Reply<PhoneHealth>>;
