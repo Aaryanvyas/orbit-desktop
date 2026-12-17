@@ -201,6 +201,7 @@ app.whenReady().then(async () => {
     await motionDone();
     await events();
     await preference(reduce, forced);
+    if (narrow) await click('[aria-label="Collapse sidebar"]');
     await verify(await send('Motion disabled'), []);
     if (await run("!!document.querySelector('.sidebar')")) await click('[aria-label="Collapse sidebar"]');
     await wait("!document.querySelector('.sidebar')", 'sidebar clears before reopening');
@@ -220,6 +221,35 @@ app.whenReady().then(async () => {
     await pause(250);
     assert.deepEqual(await events(), ['panel']);
     await run('window.pausePanel = false');
+  }
+  if (narrow) {
+    const viewport = (width, height) => contents.debugger.sendCommand('Emulation.setDeviceMetricsOverride',
+      { width, height, deviceScaleFactor: 1, mobile: false });
+    const key = async (key, windowsVirtualKeyCode, modifiers = 0) => {
+      const event = { key, code: key, windowsVirtualKeyCode, modifiers };
+      await contents.debugger.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'rawKeyDown' });
+      if (key === 'Enter') await contents.debugger.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'char', text: '\r' });
+      await contents.debugger.sendCommand('Input.dispatchKeyEvent', { ...event, type: 'keyUp' });
+    };
+    await click('[aria-label="Collapse sidebar"]');
+    await viewport(800, 600);
+    contents.focus();
+    await contents.debugger.sendCommand('Emulation.setFocusEmulationEnabled', { enabled: true });
+    await preference(true, true);
+    await run("document.querySelector('[aria-label=\"Show sidebar\"]').focus()");
+    await key('Enter', 13);
+    await wait("document.activeElement.getAttribute('aria-label') === 'Collapse sidebar'", 'sidebar receives focus');
+    assert.equal(await run("document.querySelector('main').inert"), true);
+    await key('Tab', 9, 8);
+    await wait("document.activeElement.closest('.sidebar') && document.activeElement.getAttribute('aria-label') !== 'Collapse sidebar'", 'reverse wrap');
+    await key('Tab', 9);
+    await wait("document.activeElement.getAttribute('aria-label') === 'Collapse sidebar'", 'forward wrap');
+    await key('Escape', 27);
+    await wait("document.activeElement.getAttribute('aria-label') === 'Show sidebar' && !document.querySelector('main').inert", 'Escape returns focus');
+    await key('Enter', 13);
+    await wait("document.querySelector('.sidebar[aria-modal=true]')", 'reopen navigation');
+    await viewport(2000, 1040);
+    await wait("!document.querySelector('.sidebar[aria-modal=true]') && !document.querySelector('main').inert", 'wide workspace remains nonmodal');
   }
   console.log('Renderer motion: instant and streamed replies, history, three panels, focus and accessibility passed.');
   app.exit(0);
