@@ -31,6 +31,15 @@ Older shares must be removed and added again to record the disk identity.
 On a PC, confirm that turning Fleet access off or unsharing during a start
 prevents it, and that changes still wait for review on the PC.
 
+### Review files from a paired phone
+
+The [paired file contract](docs/PROTOCOL.md#reviewing-shared-files) uses
+the existing Desktop connection. The owner must keep Orbit in front and
+approve each folder listing and each text preview separately. On Windows,
+check that Decline is the default, Cancel closes the prompt, and unsharing
+or disconnecting prevents collection. Use a throwaway folder with test notes.
+Only the encrypted loopback and dialog fixtures have been exercised here.
+
 ### Recover after interruption
 
 Fleet writes a checkpoint before an approved step, automatic edit or automatic
