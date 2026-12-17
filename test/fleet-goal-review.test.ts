@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -27,7 +27,8 @@ const owner = () => {
 };
 
 beforeEach(async () => {
-  directory = await mkdtemp(join(tmpdir(), 'orbit-goal-check-'));
+  // Windows TEMP can use a short-name alias. Match the canonical path from a folder picker.
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'orbit-goal-check-')));
   root = join(directory, 'Receipts');
   await mkdir(root);
   git('init', '--quiet', '--initial-branch=main');
@@ -77,6 +78,15 @@ it('refuses an unpicked path, unknown operations, extra task fields, and unsuita
   }
   review.picked(join(root, 'src'));
   await expect(review.check({ ...plan(), folder: join(root, 'src') }, model)).rejects.toThrow(/root/);
+  expect(models).not.toHaveBeenCalled();
+});
+
+it('refuses an alias to the same project rather than silently switching the reviewed path', async () => {
+  const { review, models } = owner();
+  const alias = join(directory, 'another-name');
+  await symlink(root, alias, process.platform === 'win32' ? 'junction' : 'dir');
+  review.picked(alias);
+  await expect(review.check({ ...plan(), folder: alias }, model)).rejects.toThrow(/root/);
   expect(models).not.toHaveBeenCalled();
 });
 
