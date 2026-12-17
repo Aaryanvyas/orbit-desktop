@@ -1,6 +1,7 @@
 import { partialReview } from './hunk-review';
 import { chatRelay, type RelayAccess } from './relay-chat';
 import { afterRelayEdit } from '../relay';
+import { transferNotes } from './relay-notes';
 import { RelayReviews } from './relay-reviews';
 import { approvalDeadline, deadline, readBudget, runBudget } from '../time-budget';
 import { bookmark, budgetConnection, checkpointWriter, closingReply, continuationPrompt, discardBookmark, joinContinuation, markBudgetReached, recovery } from './reply-journal';
@@ -2513,7 +2514,7 @@ function draftPhotos(ids: unknown, temporary = false) {
 }
 
 async function sendPhotos(thread: Thread, question: string, connection: Connection,
-  review: NonNullable<SendOptions['photoReview']>, ids: unknown) {
+  review: NonNullable<SendOptions['photoReview']>, ids: unknown, offerNotes: boolean) {
   const files = draftPhotos(ids, thread.temporary);
   const approved = photoReviews.take(review.token, { chat: review.chat ?? '', connection, question, files });
   const controller = new AbortController();
@@ -2524,7 +2525,15 @@ async function sendPhotos(thread: Thread, question: string, connection: Connecti
   try {
     const key = connection.keyMask ? await storage.key(connection.id, providerBinding(connection)) : undefined;
     let answer: Message | undefined;
-    const result = await approved.run({ key, reader: uploads, signal: budget.signal, checkpoint: async progress => {
+    const relay = offerNotes && state.relay ? relayReviews.access(thread.id, (id, binding) => storage.key(id, binding)) : undefined;
+    const transfer = relay ? transferNotes(state, thread, connection, relay, async receipt => {
+      budget.throwIfAborted();
+      if (!answer || thread.messages.at(-1) !== answer) throw new Error('The photo thread changed.');
+      (answer.relay ??= []).push(receipt);
+      answer.model = receipt.model;
+      await persist();
+    }) : undefined;
+    const result = await approved.run({ key, reader: uploads, signal: budget.signal, transfer, checkpoint: async progress => {
       budget.throwIfAborted();
       if (!answer) {
         // No bytes leave before the first non-replayable checkpoint. Never restore a sent draft on later failure.
@@ -2551,7 +2560,7 @@ async function sendPhotos(thread: Thread, question: string, connection: Connecti
     answer.text = result.text;
     if (result.complete) {
       answer.usage = result.usage;
-      answer.photoSources = mentionedPhotos({ chat: thread.id, model: connection.model,
+      answer.photoSources = mentionedPhotos({ chat: thread.id, model: answer.model ?? connection.model,
         groups: [{ turn, receipt: approved.receipt, first: 1, ids: files.map(file => file.id) }] }, answer.text);
     }
     thread.updated = Date.now();
@@ -2583,7 +2592,7 @@ async function sendMessage(thread: Thread, input: unknown, value?: unknown, sour
         || options.uploadConfirmation !== undefined || options.workspaceFiles?.length || !options.photoReview
         || (options.photoReview.chat === undefined ? thread.messages.length || thread.temporary || thread.model
           : options.photoReview.chat !== thread.id)) throw new Error('Review the photos directly in this chat.');
-      return await sendPhotos(thread, text, selected, options.photoReview, options.uploads);
+      return await sendPhotos(thread, text, selected, options.photoReview, options.uploads, options.reviewRelay === true);
     }
     if (selected.webSearch || options?.searchConfirmation !== undefined) {
       checkSearch(selected, text, source === 'desktop', options);

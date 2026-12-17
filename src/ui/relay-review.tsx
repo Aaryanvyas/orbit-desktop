@@ -24,12 +24,14 @@ export default function RelayDialog({ review, answer }: {
     onCancel={() => decide(false)} onKeyDown={event => event.stopPropagation()}>
     <div className="relay-details" tabIndex={0} role="region" aria-label="Transfer details">
       <p className="muted">{reason}</p>
-      <h2 id="relay-title">{continuing ? 'Continue this reply' : 'Share this text'}?</h2>
+      <h2 id="relay-title">{share.photoCount ? 'Share numbered notes' : continuing ? 'Continue this reply' : 'Share this text'}?</h2>
       <p id="relay-destination"><bdi>{to.url}</bdi></p>
       <p id="relay-cost">One text request. It may cost money. No files or tools.
+        {share.photoCount && <> Only your question and notes from {share.photoCount} photos. No images, file metadata or earlier chat.
+          Check the notes for private details.</>}
         {continuing && ' The interrupted service may also charge you. Token totals cover only the finished request.'}</p>
       <p id="relay-model">From <bdi>{from.name}</bdi> to <bdi>{to.name}</bdi><br/><strong><bdi>{to.model}</bdi></strong></p>
-      <p className="muted">{carry === 'light' ? 'Light' : carry === 'balanced' ? 'Balanced' : 'Full'} · About {carried.toLocaleString()} of {full.toLocaleString()} tokens.
+      <p className="muted">{share.photoCount ? 'Photo notes' : carry === 'light' ? 'Light' : carry === 'balanced' ? 'Balanced' : 'Full'} · About {carried.toLocaleString()} of {full.toLocaleString()} tokens.
         {summarized > 0 && ' Includes local excerpts from ' + summarized + ' earlier ' + (summarized === 1 ? 'turn.' : 'turns.')}</p>
       <div className="relay-exact" role="region" aria-label="Exact text to share">
         <strong>Instructions</strong><p dir="auto">{share.system}</p>

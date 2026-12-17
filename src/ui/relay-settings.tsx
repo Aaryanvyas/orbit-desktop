@@ -33,7 +33,7 @@ export default function RelaySettings({ connections, active, saved, disabled, co
     <summary>Provider relay · {current ? 'On' : 'Off'}</summary>
     <p>When the first service is busy, out of credits or over its limit, review the exact text before sharing it elsewhere. Each request may cost money.</p>
     {count < 2 ? <p className="muted">Save two text connections on different servers first. Use HTTPS or a server on this PC.</p> : <>
-      <p className="muted">For regular saved chats only, without files, web search or personal context. For a full context window, set a larger context length on another connection.</p>
+      <p className="muted">For saved chats without web search or personal context. Files never switch providers. Photo batches can offer a separate review of numbered notes. For a full context window, set a larger context length on another connection.</p>
       {rows.map((choice, index) => <div key={index} className="relay-setting">
         <label>{index === 0 ? 'First choice' : 'Next choice ' + (index + 1)}
           <select disabled={unavailable} value={choice?.id ?? ''} onChange={event => {

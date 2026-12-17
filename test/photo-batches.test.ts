@@ -1,7 +1,12 @@
+import { transferNotes } from '../src/main/relay-notes';
+import { relayTarget, type RelayReceipt } from '../src/relay';
+import { defaultData } from '../src/main/history-codec';
+import type { RelayAccess } from '../src/main/relay-chat';
+import { RelayCooldowns } from '../src/main/relay-policy';
 import { createHash } from 'node:crypto';
 import { afterEach, expect, it, vi } from 'vitest';
 import { PhotoReviews } from '../src/main/photo-batches';
-import { presets, type Attachment, type Connection, type PhotoBatchProgress } from '../src/shared';
+import { presets, type Attachment, type Connection, type PhotoBatchProgress, type Thread } from '../src/shared';
 import { imageBatchLimit } from '../src/upload-sharing';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -206,4 +211,119 @@ it('does not request a larger plan or truncate the question when notes exceed th
   const result = await take().run(run);
   expect(result.text).toContain('context limit');
   expect(requests.length).toBeLessThan(20);
+});
+
+const refusal = () => new Response('{"error":{"type":"service_unavailable_error"}}', { status: 503 });
+function transferExample(intercept?: (n: number) => Response | undefined, count = 11) {
+  const app = setup(count, intercept);
+  const data = defaultData();
+  const source = { ...app.input.connection, keyMask: '••••' };
+  const thread: Thread = { id: app.input.chat, mode: 'chat', updated: 0, title: 'Private title',
+    messages: [{ id: 'm', role: 'user', text: 'Earlier conversation' }] };
+  data.threads = [thread];
+  data.activeConnection = source.id;
+  data.connections = [source, ...['second', 'last'].map((id): Connection =>
+    ({ id, kind: 'custom', name: id, model: id, url: 'https://' + id + '.example/v1' }))];
+  data.relay = { enabled: true, carry: 'light', order: data.connections.map(item => relayTarget(item)!) };
+  const revision = new AbortController();
+  const review = vi.fn<RelayAccess['review']>(async () => true);
+  const read = vi.fn<RelayAccess['read']>(async () => { throw new Error('No stored credentials.'); });
+  const access = { revision: revision.signal, read, waits: new RelayCooldowns(), review };
+  const record = vi.fn(async (_: RelayReceipt) => {});
+  const run = () => app.take().run({ ...app.run, transfer: transferNotes(data, thread, source, access, record) });
+  return { ...app, run, data, thread, revision, read, review, record, access };
+}
+
+it('shares approved numbered notes only, with no image, previous text, file name, key or tool in the new request', async () => {
+  const app = transferExample(n => n === 21 ? refusal() : undefined, 200);
+  app.review.mockImplementation(async preview => {
+    expect(app.requests).toHaveLength(21);
+    expect(preview.photoCount).toBe(200);
+    expect(preview.messages).toHaveLength(1);
+    expect(preview.messages[0].text).toContain('photo 200: Note for photo 200');
+    expect(preview.messages[0].text).toContain(app.input.question);
+    expect(preview.to.url).toBe('https://second.example/v1');
+    expect(JSON.stringify(preview)).not.toMatch(/Private title|Earlier conversation|private-name|••••|base64/);
+    preview.to.url = 'https://edited.example';
+    preview.messages[0].text = 'Changed text';
+    return true;
+  });
+  const outcome = await app.run();
+  expect(outcome).toMatchObject({ complete: true, text: 'Earliest receipt: photo 37.', usage: { total: 840 } });
+  expect(app.review).toHaveBeenCalledOnce();
+  expect(app.read).not.toHaveBeenCalled();
+  expect(app.record).toHaveBeenCalledWith(expect.objectContaining({ to: 'second', model: 'second' }));
+  expect(app.requests).toHaveLength(22);
+  expect(app.buffers).toHaveLength(200);
+  expect(app.buffers.every(data => data.every(byte => byte === 0))).toBe(true);
+  const target = app.requests[21];
+  expect(target.url).toBe('https://second.example/v1/chat/completions');
+  expect(target.body.messages).toEqual(app.requests[20].body.messages);
+  expect(target.body.max_tokens).toBe(16_384);
+  expect(target.body).not.toHaveProperty('tools');
+  expect(target.settings.headers).not.toHaveProperty('Authorization');
+  expect(JSON.stringify(target.body)).not.toMatch(/private-name|image_url|base64|Earlier conversation/);
+});
+
+it('never offers a transfer for an image, partial text, hidden metadata or ambiguous transport failure', async () => {
+  for (const [issue, expected] of [
+    ['image', 1], ['partial', 3], ['unknown', 3], ['sensitive', 3], ['socket', 3], ['empty', 3],
+  ] as const) {
+    const app = transferExample(n => {
+      if (issue === 'image' && n === 1) return refusal();
+      if (issue === 'sensitive' && n === 2) return response('{"photo 11":"Password:"}');
+      if (n !== 3) return;
+      if (issue === 'partial') return response('Started', 'length');
+      if (issue === 'unknown') return new Response('{"error":{"message":"Reply lost"}}', { status: 503 });
+      if (issue === 'socket') throw new Error('Interrupted');
+      if (issue === 'empty') return new Response('', { status: 429 });
+      return refusal();
+    });
+    expect((await app.run()).complete).toBe(false);
+    expect(app.requests).toHaveLength(expected);
+    expect(app.review).not.toHaveBeenCalled();
+    expect(app.record).not.toHaveBeenCalled();
+  }
+});
+
+it('refuses declined, stopped, edited and private note transfers, including after the durable checkpoint', async () => {
+  for (const issue of ['decline', 'stop', 'edit', 'address', 'private', 'project', 'profile', 'inherited', 'new order', 'checkpoint', 'storage']) {
+    const app = transferExample(n => n === 3 ? refusal() : undefined);
+    if (issue === 'private') app.thread.temporary = true;
+    if (issue === 'inherited') app.thread.messages[0].inherited = true;
+    if (issue === 'project') app.thread.projectId = 'other';
+    if (issue === 'profile') app.data.personal = { name: '', about: 'private', reply: '' };
+    if (issue === 'storage') app.record.mockRejectedValueOnce(new Error('Not saved'));
+    if (issue === 'checkpoint') app.record.mockImplementation(async () => { app.revision.abort(); });
+    app.review.mockImplementation(async () => {
+      if (issue === 'stop') app.controller.abort();
+      if (issue === 'edit') app.revision.abort();
+      if (issue === 'address') app.data.connections[1].url = 'https://other.example/v1';
+      if (issue === 'new order') delete app.data.relay;
+      return issue !== 'decline';
+    });
+    const result = await app.run();
+    expect(result.complete).toBe(false);
+    expect(result.text).toContain('photo 11: Note for photo 11');
+    expect(app.review).toHaveBeenCalledTimes(['private', 'project', 'profile', 'inherited'].includes(issue) ? 0 : 1);
+    expect(app.requests).toHaveLength(3);
+  }
+});
+
+it('asks separately after each explicit rejection, never after an incomplete or tool-bearing answer', async () => {
+  for (const issue of ['refused', 'unfinished', 'tool']) {
+    const app = transferExample(n => {
+      if (n === 3) return refusal();
+      if (n !== 4) return;
+      if (issue === 'refused') return refusal();
+      if (issue === 'tool') return response('Tool', 'stop', { tool_calls: [{ index: 0, id: 'one' }] });
+      return response('Cut off', 'length');
+    });
+    const outcome = await app.run();
+    expect(outcome.complete).toBe(issue === 'refused');
+    expect(app.review.mock.calls.map(([preview]) => preview.to.name)).toEqual(issue === 'refused' ? ['second', 'last'] : ['second']);
+    expect(app.requests).toHaveLength(issue === 'refused' ? 5 : 4);
+    expect(app.buffers).toHaveLength(11);
+    expect(app.requests.slice(2).every(({ settings }) => !String(settings.body).includes('image_url'))).toBe(true);
+  }
 });

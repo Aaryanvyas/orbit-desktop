@@ -124,6 +124,12 @@ offer. Saving a connection in the order turns relay off. No request is made when
 enabling the order. The Windows continuity check uses simulated replies at 200%
 in high contrast, verifies one continuation and refuses an unfocused approval.
 
+For an approved photo batch, a confirmed refusal of the **final text request**
+can offer the question and numbered notes to another service. Review them for
+private details. No files, draft metadata or earlier messages switch providers.
+Decline, Stop or an uncertain reply leaves confirmed notes in chat. Test with
+`npm test -- test/photo-batches.test.ts test/relay-ui.test.tsx` (synthetic images).
+
 ### Sharing files
 
 Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.

@@ -27,7 +27,7 @@ export function preview(offer: RelayOffer, carry: RelayCarry, content: RelayCont
     carried, full, summarized };
 }
 
-async function credential(target: RelayTarget, data: AppData, access: RelayAccess) {
+export async function credential(target: RelayTarget, data: AppData, access: RelayAccess) {
   if (!data.connections.find(item => item.id === target.id)?.keyMask) return;
   const key = await access.read(target.id, providerBinding(target));
   if (!key) throw changed();
