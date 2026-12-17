@@ -94,6 +94,7 @@ const limitError = 'These files are too long for one message. Remove some, or sp
 export interface UploadReader {
   text(id: string): Promise<string>;
   image(id: string): Promise<{ file: Attachment; data: Buffer }>;
+  releaseImage?(data: Buffer): void;
 }
 type Part = { type: 'text'; text: string } | { type: 'image_url'; image_url: { url: string } };
 
@@ -132,9 +133,11 @@ export async function attachmentContent(messages: readonly Message[], reader?: U
     for (const file of files) {
       if (file.kind === 'image') {
         const { data, file: stored } = await reader.image(file.id);
-        imageCount += data.length;
-        if (imageCount > imageBatchLimit) throw new Error(imageBatchProblem);
-        images.push({ type: 'image_url', image_url: { url: 'data:' + stored.mime + ';base64,' + data.toString('base64') } });
+        try {
+          imageCount += data.length;
+          if (imageCount > imageBatchLimit) throw new Error(imageBatchProblem);
+          images.push({ type: 'image_url', image_url: { url: 'data:' + stored.mime + ';base64,' + data.toString('base64') } });
+        } finally { reader.releaseImage?.(data); }
       } else {
         const text = await reader.text(file.id);
         textCount += text.length;
