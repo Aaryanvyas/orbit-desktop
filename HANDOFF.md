@@ -103,6 +103,14 @@ stopping a later run after ten confirmed notes, and reopening with no replay. At
 contrast, the latest answer or stop receipt starts in view when following. The fake transport runs
 inside the test driver only. No live account is required.
 
+### README fare demo
+
+The [ten-second walkthrough](docs/brand/photo-fares.gif) uses 200 fictional train fares.
+The drag target, composer, review, progress, answer and opened ticket are crops of the built
+Electron app at #186. The fan and pointer are illustrated. An offline fixture matched every image
+in order, simulated 20 reads and one text request, then opened **photo 37** to check the €17 Lyon fare.
+The waits are shortened. Keep the [still image](docs/brand/photo-fares.png) for reduced motion.
+
 ### Web search
 
 Turn on **Search the web** in Chat or Task controls. Each direct question goes to the selected
