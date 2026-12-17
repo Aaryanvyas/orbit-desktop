@@ -243,6 +243,21 @@ function App() {
   }, [searchTarget, active, view, historyStart, paintedMessages.length]);
   useEffect(() => { setShowJumpToLatest(false); }, [active, view]);
   const sidebarHidden = narrow ? !narrowSidebar : Boolean(data.sidebarCollapsed || (canvas && compact));
+  const sidebarModal = narrow && narrowSidebar;
+  useLayoutEffect(() => {
+    const main = document.getElementById('orbit-main');
+    if (!sidebarModal || !main) return;
+    main.inert = true;
+    document.querySelector<HTMLElement>('.sidebar button')?.focus();
+    return () => { main.inert = false; };
+  }, [sidebarModal]);
+  const wasSidebarModal = useRef(false);
+  useLayoutEffect(() => {
+    if (wasSidebarModal.current && !sidebarModal && document.activeElement === document.body) {
+      document.querySelector<HTMLElement>('[aria-label="Show sidebar"], .sidebar button')?.focus();
+    }
+    wasSidebarModal.current = sidebarModal;
+  }, [sidebarModal]);
   useLayoutEffect(() => {
     setNarrowSidebar(false);
   }, [active, projectDialog, taskDialog, paletteOpen, shortcutsOpen]);
@@ -1213,7 +1228,9 @@ function App() {
       if (modal && event.key === 'Tab') {
         const items = Array.from(modal.querySelectorAll<HTMLElement>('button:not(:disabled), input:not(:disabled), textarea:not(:disabled), select:not(:disabled), a[href], summary, [tabindex="0"]'));
         if (!items.length) return;
-        const first = items[0], last = items[items.length - 1];
+        const visible = items.filter(item => item.tabIndex >= 0 && item.getClientRects().length);
+        const first = visible[0], last = visible.at(-1);
+        if (!first || !last) return;
         if (!modal.contains(document.activeElement) || (event.shiftKey ? document.activeElement === first : document.activeElement === last)) {
           event.preventDefault(); (event.shiftKey ? last : first).focus();
         }
@@ -1336,11 +1353,11 @@ function App() {
     </main> : <Suspense fallback={<p role="status">Opening Orbit…</p>}><Onboarding connections={data.connections} onFinish={finishSetup} onSkip={() => finishSetup()}/></Suspense>}
   </div>;
   return <div className="app-shell">
-    <a className="skip-workspace" href="#orbit-main" onClick={event => {
+    <a tabIndex={sidebarModal ? -1 : undefined} className="skip-workspace" href="#orbit-main" onClick={event => {
       event.preventDefault();
       document.getElementById('orbit-main')?.focus();
     }}>Skip to workspace</a>
-    {view === 'thread' && !voice.recording && <a className="skip-workspace" href="#message-box" onClick={event => {
+    {view === 'thread' && !voice.recording && <a tabIndex={sidebarModal ? -1 : undefined} className="skip-workspace" href="#message-box" onClick={event => {
       event.preventDefault();
       compose.current?.focus();
     }}>Skip to message box</a>}
@@ -1350,9 +1367,10 @@ function App() {
       void addUploads(files);
     }}/>
     <div className="workspace">
-      {narrow && narrowSidebar && <button type="button" className="sidebar-scrim" aria-label="Close navigation"
+      {narrow && narrowSidebar && <button type="button" className="sidebar-scrim" tabIndex={-1} aria-hidden="true"
         onClick={() => setNarrowSidebar(false)}/>}
-      {!sidebarHidden && <aside className="sidebar" ref={sidebarEntry}
+      {!sidebarHidden && <aside className="sidebar" ref={sidebarEntry} role={sidebarModal ? 'dialog' : undefined}
+        aria-modal={sidebarModal || undefined} aria-label={sidebarModal ? 'Navigation' : undefined}
         style={{ '--sidebar-sized': (sidebarWidth ?? data.sidebarWidth ?? SIDEBAR_DEFAULT) + 'px' } as CSSProperties}>
         <div className="sidebar-brand"><div className="title-brand"><Mark size={26}/><strong>Orbit</strong></div>
           <button className="icon-plain" aria-label="Collapse sidebar" title="Collapse sidebar (Ctrl+B)" onClick={() => void toggleSidebar()}><Icon name="sidebar" size={18}/></button>
