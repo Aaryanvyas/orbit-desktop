@@ -333,6 +333,11 @@ Where Orbit Desktop stands after the December 2026 integration work. Nothing has
 
 ### Motion, icon and continuity
 
+Compact navigation keeps keyboard focus inside the sidebar until it closes. Escape
+returns to Show sidebar; the wide sidebar remains nonmodal. The Electron continuity
+fixture checks this at 200% in forced colors and reduced motion.
+
+
 Chat sends and first replies enter once, including answers delivered in one piece.
 Opening a thread, paging history and later tokens stay still. Sidebar, Canvas and
 review panels slide from their own edge. Reduced motion and forced colors skip both
