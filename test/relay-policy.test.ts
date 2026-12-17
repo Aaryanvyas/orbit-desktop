@@ -63,7 +63,6 @@ it.each([
   [400, { type: 'invalid_request_error', message: 'Your credit balance is too low.' }, 'credits'],
   [503, { status: 'UNAVAILABLE' }, 'outage'],
   [529, { type: 'overloaded_error' }, 'outage'],
-  [500, { type: 'server_error' }, 'outage'],
   [400, { code: 'context_length_exceeded' }, 'context'],
   [413, { message: 'Prompt is too long: 201001 tokens' }, 'context'],
   [422, { code: 'input_too_long' }, 'context'],
@@ -87,7 +86,11 @@ it('refuses uncertain, policy, account, payment, spend, regional and malicious e
   expect(relayReason(402, '{"error":{"type":"billing_error"}}')).toBeUndefined();
   expect(relayReason(413, '{"error":{"message":"file too large"}}')).toBeUndefined();
   expect(relayReason(429, '')).toBe('rate');
-  expect(relayReason(503, '')).toBe('outage');
+  for (const status of [500, 502, 503, 529]) {
+    expect(relayReason(status, '')).toBeUndefined();
+    for (const type of ['server_error', 'api_error'])
+      expect(relayReason(status, JSON.stringify({ error: { type } }))).toBeUndefined();
+  }
 });
 
 it('only permits one short busy retry before output; honors long Retry-After dates without caps', () => {

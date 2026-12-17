@@ -75,6 +75,13 @@ respect Retry-After. Review binds one exact destination and turn, and expires wh
 settings change or the turn stops. This policy alone cannot make a provider request.
 Check with `npm test -- test/relay-policy.test.ts`.
 
+The text handoff builder only accepts direct saved chats with the ordinary prompt. Light and
+Balanced keep four and ten complete exchanges plus local excerpts; Full never silently shortens
+text. Counts are estimates. Private context and files do not qualify. Only an opted-in, explicit
+server rejection can carry a typed reason. Dropped sockets, broken error bodies, thought or tool
+fragments and Stop cannot. Test with `npm test -- test/relay-carry.test.ts test/relay-transport.test.ts`.
+The builder and parser do not dispatch a handoff.
+
 ### Sharing files
 
 Photo stacks prepare up to 500 photos locally, one at a time, within a 200 MB draft photo budget.
