@@ -177,13 +177,19 @@ for coverage and pricing assumptions.
 
 ### Read an exported conversation file
 
-The local reader accepts the [extracted conversation JSON](https://help.openai.com/en/articles/9106926)
-one file at a time, including numbered files. This step has no picker or save action.
+Open **Library → Chat backups → Import ChatGPT history** and choose one
+[extracted conversation JSON](https://help.openai.com/en/articles/9106926) file, including numbered
+files. A local worker reads the selection. Review the counts and latest date before importing.
+Cancel, Escape, closing the review or letting it expire makes no change. After saving, open the
+latest chat or find archived chats in Settings. Imported turns are plain text, excluded from
+model requests, retry, comparison and Canvas. They do not start a task or contact any provider.
 Only visible text on the selected branch is kept. A missing branch pointer requires one
 unbroken path. Hidden messages, instructions, tools and files stay out. Repeated chats
 keep their local edits. Run `npm test -- test/history-import.test.ts` with synthetic data.
 Limits per file: 128 MB, 5,000 chats, 50,000 saved turns and 10 million text characters.
 Each record is limited to 16 MB, 10,000 nodes and two million characters of conversation.
+Run `npm run test:continuity` after building on Windows: the offline fixture cancels and saves
+at 200% with high contrast, renames a chat and reopens the same file in a different order.
 
 ### Choose changes in a review
 

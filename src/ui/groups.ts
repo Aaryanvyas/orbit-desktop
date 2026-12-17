@@ -20,6 +20,7 @@ export function groupChats(threads: readonly Thread[], now: Date): ChatGroup[] {
     const date = new Date(thread.updated);
     const age = today - dayNumber(date);
     const label = thread.pinned ? 'Pinned'
+      : !thread.updated && thread.id.startsWith('import-') ? 'Undated'
       : age <= 0 ? 'Today'
       : age === 1 ? 'Yesterday'
       : age <= 7 ? 'Previous 7 days'

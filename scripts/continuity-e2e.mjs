@@ -95,7 +95,7 @@ async function stage(name, enabled = true, seed) {
   if (seed) await writeFile(join(profile, 'window.json'), JSON.stringify({ width: 1280, height: 800 }));
   await writeFile(file, JSON.stringify(data));
   await runElectron('scripts/continuity-app.cjs', '--stage=' + name,
-    ...(['photo-stack', 'photo-batch', 'fleet-plan'].includes(name) ? ['--force-high-contrast'] : []));
+    ...(['photo-stack', 'photo-batch', 'fleet-plan', 'history-import'].includes(name) ? ['--force-high-contrast'] : []));
 }
 
 async function runElectron(script, flag, ...options) {
@@ -121,6 +121,9 @@ try {
   console.log('First-run skip, connection retry, unsent example and restart passed.');
   await stage('fleet-plan', true, config);
   assert.equal(counts.size + unexpected + photoRequests, 0, 'Drafting a Fleet plan sends nothing');
+  await stage('history-import', true, config);
+  await stage('history-reopen');
+  assert.equal(counts.size + unexpected + photoRequests, 0, 'Choosing, saving and reopening an export sends nothing');
   const photoReview = { ...config, connections: [{ ...config.connections[0], name: 'Demo Connection', url: 'https://photos.invalid/v1' }] };
   await stage('photo-stack', true, photoReview);
   assert.equal(counts.size + unexpected + photoRequests, 0, 'Reviewing 214 local photos sends nothing');

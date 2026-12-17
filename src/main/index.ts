@@ -59,6 +59,7 @@ import { PhotoReviews } from './photo-batches';
 import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImageDimensions } from './attachments';
 import { checkUploadBudget, confirmUploads, mentionedPhotos, photoReply, uploadsForReply } from './attachment-turns';
 import { checkSearch, searchQuestion } from './search-question';
+import { HistoryReview, historyWorker } from './history-review';
 import { importLimits, parseAgentSession } from './agent-import';
 import { readPublicPage } from './read-page';
 import { parseHeadlessArgs, runHeadless } from './headless';
@@ -285,8 +286,11 @@ function matchingConnection(candidate: Connection) {
     connection.kind === candidate.kind && connection.url === candidate.url);
 }
 
+const historyReview = new HistoryReview();
+
 async function persist() {
   if (fixtureMode) return;
+  if (historyReview.saving) await historyReview.saving.catch(() => undefined);
   try { await storage.write(state); }
   catch (error) {
     // The IPC reply carries the SaveError's plain message to the window; the log keeps only the event.
@@ -328,6 +332,7 @@ function chatMessage(thread: Thread, id: unknown, role?: Message['role']) {
   if (!thread.messages.some(message => message.id === key)) throw new Error('This chat changed. Open it again.');
   const message = treeOf(thread).nodes[key];
   if (!message || (role && message.role !== role)) throw new Error('Choose a message in this chat.');
+  if (message.inherited && message.displayOnly) throw new Error('Imported messages are for reading only.');
   if (message.photoBatch && role === 'assistant') {
     throw new Error('Photo batches cannot be sent again. Start a new review instead.');
   }
@@ -2184,6 +2189,17 @@ function handleIpc() {
     await persist();
     return state;
   });
+  channel('chooseHistory', request => {
+    const owner = window;
+    if (!owner || fixtureMode || storage.sessionOnly) throw new Error('Open a window with saved history to import chats.');
+    return historyReview.choose(expectText(request, 64), state, async (ids, signal) => {
+      const selected = await dialog.showOpenDialog(owner, { title: 'Choose conversations.json',
+        properties: ['openFile', 'dontAddToRecent'], filters: [{ name: 'Conversation file', extensions: ['json'] }] });
+      if (!selected.canceled && selected.filePaths[0] && !signal.aborted) return historyWorker(selected.filePaths[0], ids, signal);
+    });
+  });
+  channel('cancelHistory', request => historyReview.cancel(expectText(request, 64)));
+  channel('confirmHistory', token => historyReview.confirm(expectText(token, 64), state, next => storage.write(next)));
   channel('importBackup', async () => {
     if (!window || fixtureMode) return undefined;
     const selected = await dialog.showOpenDialog(window, { title: 'Open an Orbit chat backup', properties: ['openFile'],
@@ -2194,6 +2210,7 @@ function handleIpc() {
     const info = await lstat(source);
     if (!info.isFile() || info.size > 80_000_000) throw new Error('Choose a regular Orbit chat backup under 80 MB.');
     const imported = decodeChatBackup(await readFile(source, 'utf8'));
+    if (historyReview.saving) throw new Error('Finish saving the current import first.');
     const merged = mergeChats(state.threads, imported);
     state.threads = merged.threads;
     await persist();
@@ -2209,6 +2226,7 @@ function handleIpc() {
     const info = await lstat(source);
     if (!info.isFile() || info.size > importLimits.bytes) throw new Error('Choose a regular session file under 80 MB.');
     const chat = parseAgentSession(await readFile(source, 'utf8'));
+    if (historyReview.saving) throw new Error('Finish saving the current import first.');
     const merged = mergeChats(state.threads, [chat]);
     state.threads = merged.threads;
     await persist();
@@ -2689,6 +2707,9 @@ function makeWindow() {
   result.on('close', () => { dictation.close(); dictationSession = undefined; });
   result.on('close', disableDrive);
   result.webContents.on('did-start-loading', disableDrive);
+  result.webContents.on('did-start-loading', () => historyReview.cancel());
+  result.webContents.on('render-process-gone', () => historyReview.cancel());
+  result.once('closed', () => historyReview.cancel());
   result.on('blur', () => talk.discard());
   result.webContents.on('before-input-event', (_event, input) => {
     if (input.key === 'Escape' || talk.sending) talk.discard();
