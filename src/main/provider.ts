@@ -1,4 +1,6 @@
 import { responseReader } from './response-reader';
+import { relayCache } from '../relay';
+import { cacheBody, readCachedAnswer } from './relay-cache';
 import { relayReason, type RelayReason } from './relay-policy';
 import { streamCodex } from './codex-provider';
 import { attachmentContent, type UploadReader } from './attachment-turns';
@@ -366,7 +368,7 @@ export function reasoning(connection: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean; noteLimit?: number }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean; noteLimit?: number; cache?: true }) {
   // A single turn is bounded even if the enclosing task has a much longer
   // budget. The caller's Stop, setup deadline or silent-reply watch can win first.
   signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
@@ -421,18 +423,24 @@ export async function streamChat(connection: Connection, key: string | undefined
   const relay = wait?.relay === true && !tools?.length && !uploads && !connection.webSearch &&
     !visible.some(turn => turn.attachments?.length || turn.role === 'tool' || turn.toolId || turn.toolCalls?.length);
   const native = usesNativeSearch(connection) ? connection.kind : undefined;
+  const cache = wait?.cache === true && relay ? relayCache(connection) : undefined;
   try {
+    if (wait?.cache !== undefined && (!cache || !visible.length || visible.some(turn => turn.role !== 'user' && turn.role !== 'assistant')))
+      throw new Error('Review this connection again before requesting a cache.');
     if (connection.kind === 'codex') {
       const plan = await streamCodex(connection.model, turns, signal, progress(onDelta), system, tools);
       wait?.usage?.({ total: plan.tokens });
       return plan;
     }
-    const response = native
-      ? await requestAt(nativeSearchUrl(native, providerUrl(connection.kind, connection.url), connection.model), key, signal,
+    const response = cache === 'messages'
+      ? await requestAt(nativeSearchUrl('anthropic', connection.url, connection.model), key, signal,
+        cacheBody(connection, visible, system, wait?.noteLimit), fetch, connection, nativeSearchHeaders('anthropic', key), true)
+      : native ? await requestAt(nativeSearchUrl(native, providerUrl(connection.kind, connection.url), connection.model), key, signal,
         native === 'anthropic' ? anthropicBody(connection, nativeTurns(visible, content), system) : geminiBody(nativeTurns(visible, content), system),
         fetch, connection, nativeSearchHeaders(native, key))
       : await request(connection, 'chat/completions', key, signal, {
         model: connection.model, stream: true, ...reasoning(connection), ...search,
+        ...(cache === 'gateway' ? { cache_control: { type: 'ephemeral' } } : {}),
         ...(relay && wait?.noteLimit ? { max_tokens: wait.noteLimit } : {}),
         // Fleet can reach the same LM Studio endpoint through a custom connection.
         ...(['openai', 'google', 'anthropic', 'ollama'].includes(connection.kind)
@@ -447,8 +455,9 @@ export async function streamChat(connection: Connection, key: string | undefined
       throw new Error("The model sent a reply Orbit couldn't read. Check the server and try again.");
     }
     try {
-      const meter = new UsageMeter(native);
-      const result = native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
+      const meter = new UsageMeter(cache === 'messages' ? 'anthropic' : native);
+      const result = cache === 'messages' ? await readCachedAnswer(response.body, progress(onDelta), meter, signal)
+        : native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
         : await consumeStream(response.body, progress(onDelta), progress(onThinking), wait?.noteLimit ? 'stop' : true, wait?.sources, meter, signal, relay);
       checkSignal(signal, connection.name);
       wait?.usage?.(meter.snapshot(connection));

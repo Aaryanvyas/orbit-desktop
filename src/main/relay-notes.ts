@@ -47,13 +47,13 @@ export function transferNotes(data: AppData, thread: Thread, selected: Connectio
         };
         verify();
         await record({ from: offer.from.name, to: target.name, host: new URL(target.url).host, model: target.model,
-          carried: carry.carried, full: carry.full });
+          carried: carry.carried, full: carry.full, cache: offer.cache });
         verify();
         let usage: ReplyUsage = {};
         const request = AbortSignal.any([active, AbortSignal.timeout(120_000)]);
         try {
           const answer = await streamChat({ ...target }, key, carry.messages, request, () => {}, instructions,
-            undefined, undefined, undefined, { relay: true, noteLimit: outputLimit, change: () => {}, usage: value => { usage = value; } });
+            undefined, undefined, undefined, { relay: true, cache: offer.cache, noteLimit: outputLimit, change: () => {}, usage: value => { usage = value; } });
           request.throwIfAborted();
           if (!answer.content.trim() || answer.calls.length) throw new Error('Incomplete reply.');
           return { content: answer.content.trim(), usage };
