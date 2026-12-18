@@ -80,3 +80,32 @@ Changed:
 Left:
 - History import and the provider relay were not walked on the phone this round; both are covered by unit tests.
 - About 130 Robolectric tests can't load their native runtime on this Windows PC. They run on CI.
+
+## Discoverability pass — December 18, 2026
+
+This is a six-area self-audit of repository presentation, **not a rerun of the 120-app study**. The study's weights, source revision and scoring code were not supplied. Its reported Orbit scores (Android 37, Desktop 40; flop mean 41, hit mean 72) cannot be independently reproduced or compared numerically with this rubric.
+
+Each row is scored out of 5: 0 absent; 1 named; 2 linked; 3 explained with verified limits; 4 complete and evidenced; 5 independently reviewed and visually verified at both widths. Baseline is this pass's starting main commit: `a939bc1ea6b88b8be7e618aca4bbf96294ca8c5f`. Scores below are draft until independent review.
+
+| Area | Before | After draft | Evidence / remaining verification |
+| --- | ---: | ---: | --- |
+| Providers and offline | 2 | 4 | Every preset/compatible route named; offline prerequisites and USB/LAN distinction explicit. |
+| Feature proof | 2 | 3 | Demo/comparison/Fleet assets preserved. New Snip/result captures are still needed; no unlimited claim. |
+| Documentation | 3 | 4 | Index, getting started, troubleshooting join provider, pairing and FAQ guides. |
+| Second language | 3 | 4 | Natural Simplified Chinese README now carries provider/offline updates and top switch. |
+| Install | 3 | 4 | Release vs current source is explicit. No release existence claimed; current Windows Actions artifact remains the fallback. |
+| Trust and discovery | 3 | 4 | Licence preserved; badges, security entry, PR form, contribution and issue forms. Topics/homepage already correct. |
+| **Total / 30** | **16** | **23** | Not the study's 0–100 score. |
+
+### Claim checks
+
+- Publisher remains Orcaonmars. No release, tag or application-code edit.
+- Presets checked in `src/shared.ts`; guides name only actual routes, not every service a custom endpoint could theoretically reach.
+- Licence remains Apache-2.0. API keys are entered in the app, not in documentation samples.
+- On December 18 public GitHub metadata already showed accurate platform/model topics, Pages enabled and homepage `https://orcaonmars.github.io/orbit-desktop/`. No setting was changed by this pass.
+- Screenshots use existing repository demo assets. The fare animation is explicitly simulated. New screenshot proof is not invented for UI it does not show.
+- Star history is an external chart, not a claim of popularity. Its service can be unavailable. The release badge may be unavailable before the owner's first release.
+
+### Verification
+
+Desktop local validation: 2,547 passed, 42 optional/platform skips, lint and build passed. Exact-head hosted CI and final independent review remain required. Phone/desktop candidate visual captures remain blocked: provided Chromium launcher has no binary; development renderer download returned HTTP 403 and was stopped; Linux Electron exited before producing a frame under managed socket restrictions. Existing approved screenshots are preserved. This is not a completed visual sign-off.
