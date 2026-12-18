@@ -1,7 +1,7 @@
 import { externalKey, permissions, type Permission } from '../preferences';
 import { useEffect, useRef, useState } from 'react';
 import type { ProviderKind } from '../shared';
-import { isLocalProvider, presets } from '../shared';
+import { isLocalProvider, keyedConnections, presets } from '../shared';
 export { formatBudget } from '../fleet-types';
 import { dayNames, formatBudget, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
 import { Icon } from './visuals';
@@ -12,7 +12,7 @@ import { FleetPlanEditor } from './fleet-plan';
 import { FleetSummary } from './fleet-summary';
 import { ErrorNote } from './error-note';
 
-const poolProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
+const poolProviders = keyedConnections;
 
 const healthLabels: Partial<Record<FleetHealth, string>> = {
   stalled: 'Stalled',
