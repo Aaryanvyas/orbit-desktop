@@ -7,15 +7,14 @@ import { Storage } from '../src/main/storage';
 import { providerBinding } from '../src/main/provider';
 
 vi.mock('electron', () => ({ safeStorage: {
-  getSelectedStorageBackend: () => 'gnome_libsecret',
-    isAsyncEncryptionAvailable: async () => true,
+  isAsyncEncryptionAvailable: async () => true,
   encryptStringAsync: async (value: string) => Buffer.from(value).reverse(),
   decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value).reverse().toString(), shouldReEncrypt: false }),
 } }));
 
 it('binds a protected credential to the account slot, provider and canonical endpoint', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orbit-credentials-'));
-  const storage = new Storage(dir);
+  const storage = new Storage(dir, undefined, 'win32');
   const base = providerBinding({kind: 'custom', url: 'https://service.example/v1/'});
   const other = providerBinding({kind: 'custom', url: 'https://other.example/v1'});
   try {
