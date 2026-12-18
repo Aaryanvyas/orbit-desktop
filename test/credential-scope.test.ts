@@ -14,7 +14,7 @@ vi.mock('electron', () => ({ safeStorage: {
 
 it('binds a protected credential to the account slot, provider and canonical endpoint', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'orbit-credentials-'));
-  const storage = new Storage(dir);
+  const storage = new Storage(dir, undefined, 'win32');
   const base = providerBinding({kind: 'custom', url: 'https://service.example/v1/'});
   const other = providerBinding({kind: 'custom', url: 'https://other.example/v1'});
   try {
