@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isLocalProvider, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
+import { isLocalProvider, presets, requiresProviderKey, type Connection, type LocalProviderKind, type ProviderKind } from '../shared';
 import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
 import { Icon } from './visuals';
@@ -21,6 +21,17 @@ function setupError(message: string, kind: ProviderKind) {
     return 'Could not reach ' + presets[kind].label + '. Start its local server and try again.';
   }
   return message;
+}
+
+/** Only read the two loopback catalogs. No keys, message, model download or chat request. */
+export async function firstLocalServer(probe: (kind: LocalProviderKind) => Promise<{ ok: boolean; value?: string[] }>) {
+  const hits = await Promise.all((['ollama', 'lmstudio'] as const).map(async kind => {
+    try {
+      const result = await probe(kind);
+      return result.ok && Array.isArray(result.value) ? { kind, ready: result.value.length > 0 } : undefined;
+    } catch { return undefined; }
+  }));
+  return hits.find(hit => hit?.ready)?.kind ?? hits.find(hit => hit)?.kind;
 }
 
 export type SetupField = 'url' | 'model' | 'key';
@@ -46,6 +57,12 @@ function errorField(message: string): SetupField | undefined {
 export function Onboarding({ connections, onFinish, onSkip }: {
   connections: Connection[]; onFinish: (connection: Connection) => void; onSkip: () => void;
 }) {
+  const [detected, setDetected] = useState<LocalProviderKind>();
+  useEffect(() => {
+    let mounted = true;
+    void firstLocalServer(kind => window.orbit.probeLocal(kind)).then(kind => { if (mounted) setDetected(kind); });
+    return () => { mounted = false; };
+  }, []);
   const [choice, setChoice] = useState<Choice>();
   const [connection, setConnection] = useState<Connection>();
   const [signedIn, setSignedIn] = useState(false);
@@ -186,9 +203,9 @@ export function Onboarding({ connections, onFinish, onSkip }: {
       </header>
       <div className="onboard-actions">
         {!choice && <div className="provider-choices" role="group" aria-labelledby="onboard-heading">{setupChoices.map(route => <button type="button" key={route.id}
-          className="provider-choice" data-route={route.id} disabled={waiting} onClick={() => choose(route)}>
+          className="provider-choice" data-route={route.id} disabled={waiting} onClick={() => choose(route, route.id === 'local' ? detected : undefined)}>
           <span className="section-icon"><Icon name={route.icon}/></span>
-          <span><strong>{route.title}</strong><small>{route.hint}</small></span>
+          <span><strong>{route.title}</strong><small>{route.id === 'local' && detected ? presets[detected].label + ' is running on this computer.' : route.hint}</small></span>
           <Icon name="right" size={18}/>
         </button>)}</div>}
         {choice && connection && <form className="onboard-panel" noValidate onSubmit={event => void test(event)}>
