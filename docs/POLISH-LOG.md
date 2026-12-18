@@ -104,8 +104,8 @@ Each row is scored out of 5: 0 absent; 1 named; 2 linked; 3 explained with verif
 - Licence remains Apache-2.0. API keys are entered in the app, not in documentation samples.
 - On December 18 public GitHub metadata already showed accurate platform/model topics, Pages enabled and homepage `https://orcaonmars.github.io/orbit-desktop/`. No setting was changed by this pass.
 - Screenshots use existing repository demo assets. The fare animation is explicitly simulated. New screenshot proof is not invented for UI it does not show.
-- Star history is an external chart, not a claim of popularity. Its service can be unavailable. The release badge may be unavailable before the owner's first release.
+- Star history is an external chart, not a claim of popularity. Its service can be unavailable. The Desktop release badge is explicitly “not published yet”, linking to Releases without implying a downloadable release.
 
 ### Verification
 
-Desktop local validation: 2,547 passed, 42 optional/platform skips, lint and build passed. Exact-head hosted CI and final independent review remain required. Phone/desktop candidate visual captures remain blocked: provided Chromium launcher has no binary; development renderer download returned HTTP 403 and was stopped; Linux Electron exited before producing a frame under managed socket restrictions. Existing approved screenshots are preserved. This is not a completed visual sign-off.
+Desktop local validation: 2,547 passed, 42 optional/platform skips, lint and build passed. Exact-head hosted CI and final independent review remain required. A real GitHub desktop-width README capture was reviewed: it exposed a red dynamic release-badge error; the badge was replaced with an explicit neutral unpublished status. Phone-width and site candidate captures remain unverified. Local renderer capture attempts remain blocked: provided Chromium launcher has no binary; development renderer download returned HTTP 403 and was stopped; Linux Electron exited before producing a frame under managed socket restrictions. Existing approved screenshots are preserved. This is not a completed visual sign-off.

@@ -2,7 +2,7 @@
 
 ![Orbit Desktop for Windows. Your models. One workspace.](docs/brand/orbit-banner.jpg)
 
-[![CI](https://github.com/orcaonmars/orbit-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/orcaonmars/orbit-desktop/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/orcaonmars/orbit-desktop)](LICENSE) [![Release](https://img.shields.io/github/v/release/orcaonmars/orbit-desktop)](https://github.com/orcaonmars/orbit-desktop/releases/latest)
+[![CI](https://github.com/orcaonmars/orbit-desktop/actions/workflows/ci.yml/badge.svg)](https://github.com/orcaonmars/orbit-desktop/actions/workflows/ci.yml) [![License](https://img.shields.io/github/license/orcaonmars/orbit-desktop)](LICENSE) [![Release: not published yet](https://img.shields.io/badge/release-not%20published%20yet-lightgrey)](https://github.com/orcaonmars/orbit-desktop/releases/latest)
 
 **[Download](https://github.com/orcaonmars/orbit-desktop/releases/latest)** (when released) · [Install](#download--windows-x64) · [FAQ](docs/FAQ.md)
 
