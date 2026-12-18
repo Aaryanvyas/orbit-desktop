@@ -1,7 +1,7 @@
 name: Native desktop packages
 on:
   pull_request:
-    paths: ['.github/workflows/native-packages.yml', 'scripts/native-package.mjs', 'package*.json', 'src/**']
+    paths: ['.github/workflows/native-packages.yml', 'scripts/native-package.mjs', 'scripts/smoke-native.sh', 'package*.json', 'src/**']
   push:
     branches: [main]
 permissions:
@@ -26,6 +26,19 @@ jobs:
       - run: npm run build
       - name: Package and inspect the native installer
         run: node scripts/native-package.mjs
+      - name: Install the Debian package and observe its window
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y xvfb xdotool ./native-artifacts/*.deb
+          xvfb-run -a bash scripts/smoke-native.sh /opt/orbit-desktop/electron
+      - name: Install the macOS package and observe its window
+        if: runner.os == 'macOS'
+        shell: bash
+        run: |
+          sudo installer -pkg "$(find native-artifacts -name '*.pkg' -print -quit)" -target /
+          bash scripts/smoke-native.sh '/Applications/Orbit Desktop.app/Contents/MacOS/Electron'
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         if: github.event_name == 'push'
         with:
