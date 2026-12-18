@@ -38,3 +38,6 @@ For docs, preview the result and check links and `git diff --check`.
 Link the issue, describe the before and after, and list the checks you ran.
 Use demo data for UI comparisons. Say which Windows or device checks still need
 a person. Wait for CI and investigate failures rather than rerunning until green.
+
+A new blank issue can start with `Bug:`, `Feature:` or `Question:` to pick a label.
+The forms already label their reports. Unmarked titles are left for a maintainer.
