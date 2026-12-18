@@ -63,7 +63,7 @@ export class Storage {
   #queue: Promise<unknown> = Promise.resolve();
   #sessionOnly = false;
 
-  constructor(directory: string, private readonly files: HistoryFiles = historyFiles) { this.#dir = directory; }
+  constructor(directory: string, private readonly files: HistoryFiles = historyFiles, private readonly platform: string = process.platform) { this.#dir = directory; }
 
   get sessionOnly() { return this.#sessionOnly; }
 
@@ -148,7 +148,9 @@ export class Storage {
 
   async storeKey(id: string, key: string, binding = 'identity') {
     if (binding !== 'identity' && /^phone-identity$/i.test(id)) throw new Error('Choose a model credential.');
-    if (!await safeStorage.isAsyncEncryptionAvailable()) throw new Error('Windows could not protect this credential.');
+    if (this.platform === 'linux') throw new Error('Saving credentials on Linux is not supported. Choose a keyless local server.');
+    if (!await safeStorage.isAsyncEncryptionAvailable())
+      throw new Error('Your system could not protect this credential. Unlock the system key store or choose a keyless connection.');
     const encrypted = await safeStorage.encryptStringAsync(credentialPrefix + JSON.stringify({ id, binding, key }));
     await this.#atomic(credentialName(id), encrypted);
   }
@@ -159,6 +161,7 @@ export class Storage {
 
   async key(id: string, binding = 'identity'): Promise<string> {
     if (binding !== 'identity' && /^phone-identity$/i.test(id)) throw new Error('Choose a model credential.');
+    if (this.platform === 'linux') throw new Error('Opening saved credentials on Linux is not supported. Choose a keyless local server.');
     let encrypted: Buffer;
     try { encrypted = await readFile(join(this.#dir, credentialName(id))); }
     catch {
@@ -177,7 +180,7 @@ export class Storage {
       // Bind legacy encrypted records on their first successful read.
       if (legacy || decrypted.shouldReEncrypt) await this.storeKey(id, key, binding);
       return key;
-    } catch { throw new Error('Windows could not unlock this saved credential.'); }
+    } catch { throw new Error('Your system could not unlock this saved credential.'); }
   }
 
   async #atomic(name: string, contents: string | Buffer) {
