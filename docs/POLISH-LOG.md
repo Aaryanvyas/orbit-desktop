@@ -102,3 +102,32 @@ Left:
 - The relay handoff on the phone only moves to another saved https service, so it needs a real hosted key to walk. It doesn't switch when a local server drops, by design.
 - The desktop site and README screenshots show Task fleet at the bottom of the sidebar. The app now has it at the top. They need a fresh capture when screenshots are back on. The Android screenshots still match.
 - On Android at 360dp, a long model and provider name in a reply header wraps beside the 2/2 pager.
+
+## Discoverability pass — December 18, 2026
+
+This is a six-area self-audit of repository presentation, **not a rerun of the 120-app study**. The study's weights, source revision and scoring code were not supplied. Its reported Orbit scores (Android 37, Desktop 40; flop mean 41, hit mean 72) cannot be independently reproduced or compared numerically with this rubric.
+
+Each row is scored out of 5: 0 absent; 1 named; 2 linked; 3 explained with verified limits; 4 complete and evidenced; 5 independently reviewed and visually verified at both widths. Baseline is this pass's starting main commit: `a939bc1ea6b88b8be7e618aca4bbf96294ca8c5f`. Scores below are draft until independent review.
+
+| Area | Before | After draft | Evidence / remaining verification |
+| --- | ---: | ---: | --- |
+| Providers and offline | 2 | 4 | Every preset/compatible route named; offline prerequisites and on-PC inference explicit. |
+| Feature proof | 2 | 3 | Demo/chat/Fleet assets preserved. New Snip/result captures are still needed; no unlimited claim. |
+| Documentation | 3 | 4 | Index, getting started, troubleshooting join provider, pairing and FAQ guides. |
+| Second language | 3 | 4 | Natural Simplified Chinese README now carries provider/offline updates and top switch. |
+| Install | 3 | 4 | Release vs current source is explicit. No release existence claimed; current Windows Actions artifact remains the fallback. |
+| Trust and discovery | 3 | 4 | Licence preserved; badges, security entry, PR form, contribution and issue forms. Topics/homepage already correct. |
+| **Total / 30** | **16** | **23** | Not the study's 0–100 score. |
+
+### Claim checks
+
+- Publisher remains Orcaonmars. No release, tag or application-code edit.
+- Presets checked in `src/shared.ts`; guides name only actual routes, not every service a custom endpoint could theoretically reach.
+- Licence remains Apache-2.0. API keys are entered in the app, not in documentation samples.
+- On December 18 public GitHub metadata already showed accurate platform/model topics, Pages enabled and homepage `https://orcaonmars.github.io/orbit-desktop/`. No setting was changed by this pass.
+- Screenshots use existing repository demo assets. The fare animation is explicitly simulated. New screenshot proof is not invented for UI it does not show.
+- Star history is an external chart, not a claim of popularity. Its service can be unavailable. The Desktop release badge is explicitly “not published yet”, linking to Releases without implying a downloadable release.
+
+### Verification
+
+Desktop local validation: 2,547 passed, 42 optional/platform skips, lint and build passed. Exact-head hosted CI and final independent review remain required. A real GitHub desktop-width README capture was reviewed: it exposed a red dynamic release-badge error; the badge was replaced with an explicit neutral unpublished status. Phone-width and site candidate captures remain unverified. Local renderer capture attempts remain blocked: provided Chromium launcher has no binary; development renderer download returned HTTP 403 and was stopped; Linux Electron exited before producing a frame under managed socket restrictions. Existing approved screenshots are preserved. This is not a completed visual sign-off.
