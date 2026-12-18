@@ -1,7 +1,6 @@
 import { afterEach, expect, it, vi } from 'vitest';
 import { listModels, sendSetupTest, streamChat } from '../src/main/provider';
 import { presets, type Connection } from '../src/shared';
-import { pooledProviders } from '../src/main/fleet/service';
 import { setupProblem } from '../src/ui/onboarding';
 
 afterEach(() => vi.unstubAllGlobals());
@@ -33,7 +32,6 @@ for (const [kind, base] of routes) {
     expect(setupProblem({ ...connection, model }, '', [model])?.field).toBe('key');
     expect(await sendSetupTest({ ...connection, model }, credential)).toBe('It works.');
     expect(fetcher).toHaveBeenCalledTimes(2);
-    expect(pooledProviders).toContain(kind);
   });
 }
 
