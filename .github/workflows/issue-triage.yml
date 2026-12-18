@@ -1,0 +1,26 @@
+name: Route new issues
+on:
+  issues:
+    types: [opened]
+permissions:
+  issues: write
+jobs:
+  label:
+    # The issue templates already label reports. Do not replace an existing label.
+    if: github.event.issue.labels[0] == null
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Label a clearly marked request
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: python
+        run: |
+          import json, os, re, subprocess
+          with open(os.environ["GITHUB_EVENT_PATH"], encoding="utf-8") as event:
+              issue = json.load(event)["issue"]
+          prefix = re.match(r"^\s*(?:\[(bug|feature|question)\]|(bug|feature|question)\s*:)", issue["title"], re.I)
+          if prefix and not issue["labels"]:
+              label = {"bug": "bug", "feature": "enhancement", "question": "question"}[next(p.lower() for p in prefix.groups() if p)]
+              subprocess.run(["gh", "issue", "edit", str(int(issue["number"])), "--repo",
+                              os.environ["GITHUB_REPOSITORY"], "--add-label", label], check=True)
