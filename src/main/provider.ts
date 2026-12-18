@@ -444,6 +444,9 @@ export async function streamChat(connection: Connection, key: string | undefined
         fetch, connection, nativeSearchHeaders(native, key))
       : await request(connection, 'chat/completions', key, signal, {
         model: connection.model, stream: true, ...reasoning(connection), ...search,
+        // A reasoning-enabled tool follow-up needs the private original reasoning. Orbit does not replay it.
+        ...(connection.kind === 'deepseek' && (tools?.length || visible.some(m => m.role === 'tool' || m.toolCalls?.length))
+          ? { thinking: { type: 'disabled' } } : {}),
         ...(cache === 'gateway' ? { cache_control: { type: 'ephemeral' } } : {}),
         ...(relay && wait?.noteLimit ? { max_tokens: wait.noteLimit } : {}),
         // Fleet can reach the same LM Studio endpoint through a custom connection.

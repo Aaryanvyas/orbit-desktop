@@ -41,3 +41,30 @@ it.each([false, true])('does not quietly use a hosted agent with its own tools (
   await expect(streamChat(connection, undefined, [{ role: 'user', id: 'u', text: 'Hello' }], AbortSignal.timeout(1000), () => {})).rejects.toThrow(/search/);
   expect(fetcher).not.toHaveBeenCalled();
 });
+
+it('continues a DeepSeek tool turn without retaining or sending private reasoning', async () => {
+  const connection: Connection = { kind: 'deepseek', id: 'test', name: 'DeepSeek', model: 'chat', url: '' };
+  const bodies: Record<string, unknown>[] = [];
+  const fetcher = vi.fn(async (_url: string, init: RequestInit) => {
+    const body = JSON.parse(String(init.body));
+    bodies.push(body);
+    if (body.tools || body.messages.some((m: { role: string }) => m.role === 'tool')) {
+      if (body.thinking?.type !== 'disabled') return new Response('{}', { status: 400 });
+    }
+    const delta = body.tools ? { tool_calls: [{ index: 0, id: 'abc', function: { name: 'read_file', arguments: '{}' } }] } : { content: 'done' };
+    return new Response('data: ' + JSON.stringify({ choices: [{ delta, finish_reason: body.tools ? 'tool_calls' : 'stop' }] }) + '\n\ndata: [DONE]\n\n',
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const signal = AbortSignal.timeout(2000);
+  const question = { role: 'user' as const, id: 'u', text: 'Read my approved note' };
+  const defs = [{ type: 'function' as const, function: { name: 'read_file', description: 'Read an approved note', parameters: { type: 'object' } } }];
+  const first = await streamChat(connection, undefined, [question], signal, () => {}, undefined, defs);
+  expect(first.calls.map(c => c.name)).toEqual(['read_file']);
+  const final = await streamChat(connection, undefined, [question, { role: 'assistant', id: 'a', text: '', toolCalls: first.calls },
+    { role: 'tool', id: 't', toolId: 'abc', text: 'note' }], signal, () => {});
+  expect(final.content).toBe('done');
+  await streamChat(connection, undefined, [question], signal, () => {});
+  expect(bodies.map(b => b.thinking)).toEqual([{ type: 'disabled' }, { type: 'disabled' }, undefined]);
+  expect(JSON.stringify(bodies)).not.toContain('reasoning_content');
+});
