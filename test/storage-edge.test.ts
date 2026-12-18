@@ -7,6 +7,7 @@ import type { AppData, Thread } from '../src/shared';
 const fake = vi.hoisted(() => ({ available: true, reEncrypt: false, encrypted: 0 }));
 vi.mock('electron', () => ({
   safeStorage: {
+    getSelectedStorageBackend: () => 'gnome_libsecret',
     isAsyncEncryptionAvailable: async () => fake.available,
     encryptStringAsync: async (value: string) => { fake.encrypted++; return Buffer.from('sealed:' + value, 'utf8'); },
     decryptStringAsync: async (value: Buffer) => {
@@ -17,7 +18,7 @@ vi.mock('electron', () => ({
   },
 }));
 
-const { defaultData, maskKey, Storage } = await import('../src/main/storage');
+const { defaultData, maskKey, Storage, protectedBackend } = await import('../src/main/storage');
 
 let dir: string;
 beforeEach(async () => {
@@ -121,7 +122,7 @@ describe('Storage credentials', () => {
   it('will not read a credential under a different binding or id', async () => {
     const storage = new Storage(dir);
     await storage.storeKey('conn-1', fakeSecret(), 'provider:a');
-    await expect(storage.key('conn-1', 'provider:b')).rejects.toThrow('Windows could not unlock this saved credential.');
+    await expect(storage.key('conn-1', 'provider:b')).rejects.toThrow('Your system could not unlock this saved credential.');
     const moved = await readFile(join(dir, 'credential-conn-1.bin'));
     await writeFile(join(dir, 'credential-conn-2.bin'), moved);
     await expect(storage.key('conn-2', 'provider:a')).rejects.toThrow(/could not unlock/);
@@ -152,7 +153,7 @@ describe('Storage credentials', () => {
 
   it('refuses to store a credential when protection is unavailable', async () => {
     fake.available = false;
-    await expect(new Storage(dir).storeKey('c', 'x')).rejects.toThrow('Windows could not protect this credential.');
+    await expect(new Storage(dir).storeKey('c', 'x')).rejects.toThrow('Your system could not protect this credential.');
     expect(await readdir(dir)).toEqual([]);
   });
 
@@ -197,4 +198,10 @@ describe('keys linked from Settings outside the window', () => {
     expect(await keys.read('c2')).toBeUndefined();
     expect(await keys.read('gone')).toBeUndefined();
   });
+});
+
+it('requires a real OS key store on Linux, never the fallback password', () => {
+  for (const backend of ['basic_text', 'unknown', '']) expect(protectedBackend('linux', () => backend)).toBe(false);
+  for (const backend of ['gnome_libsecret', 'kwallet6']) expect(protectedBackend('linux', () => backend)).toBe(true);
+  expect(protectedBackend('darwin', () => { throw Error('Linux-only API'); })).toBe(true);
 });

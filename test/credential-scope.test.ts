@@ -7,7 +7,8 @@ import { Storage } from '../src/main/storage';
 import { providerBinding } from '../src/main/provider';
 
 vi.mock('electron', () => ({ safeStorage: {
-  isAsyncEncryptionAvailable: async () => true,
+  getSelectedStorageBackend: () => 'gnome_libsecret',
+    isAsyncEncryptionAvailable: async () => true,
   encryptStringAsync: async (value: string) => Buffer.from(value).reverse(),
   decryptStringAsync: async (value: Buffer) => ({ result: Buffer.from(value).reverse().toString(), shouldReEncrypt: false }),
 } }));
