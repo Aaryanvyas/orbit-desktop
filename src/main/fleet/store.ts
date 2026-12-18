@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ProviderKind } from '../../shared';
+import { keyedConnections, type ProviderKind } from '../../shared';
 import { fleetLimits, steerLimits, type FleetApproval, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
 import { pageProposal, pageReview } from '../page-scope';
 import type { PoolRecord } from './keys';
@@ -9,7 +9,7 @@ import { interruptionNote, interruptionNudge } from './monitor';
 
 const taskStatuses: FleetTaskStatus[] = ['queued', 'waiting-key', 'running', 'paused', 'needs-attention', 'done', 'stopped'];
 const healthValues: FleetHealth[] = ['healthy', 'stalled', 'drifting', 'looping', 'finished'];
-const providerValues: (ProviderKind | 'any')[] = ['any', 'codex', 'lmstudio', 'ollama', 'custom', 'google', 'openai', 'anthropic', 'openrouter'];
+const providerValues: (ProviderKind | 'any')[] = ['any', 'codex', 'lmstudio', 'ollama', ...keyedConnections];
 const idPattern = /^[a-zA-Z0-9_-]{1,64}$/;
 
 export interface PoolFile {

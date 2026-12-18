@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isLocalProvider, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
+import { isLocalProvider, keyedConnections, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
 import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
 import { Icon } from './visuals';
@@ -7,7 +7,7 @@ import { Icon } from './visuals';
 export const setupChoices = [
   { id: 'plan', title: 'Sign in with ChatGPT', hint: 'Use your plan through the installed Codex CLI.', icon: 'chat', providers: ['codex'] },
   { id: 'key', title: 'Use an API key', hint: 'Connect to a hosted provider or a compatible server.', icon: 'key',
-    providers: ['openai', 'anthropic', 'google', 'openrouter', 'custom'] },
+    providers: keyedConnections },
   { id: 'local', title: 'Use a local model', hint: 'Get a model in Ollama or choose one in LM Studio.', icon: 'desktop',
     providers: ['ollama', 'lmstudio'] },
 ] as const;

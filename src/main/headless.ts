@@ -27,7 +27,7 @@ export const headlessHelp = [
   'Runs one fleet task without opening a window, using the keys in Task fleet, or else the keys saved in Settings. LM Studio, Ollama and a signed-in ChatGPT CLI need no key.',
   '',
   '  --model <name>       Model to use, as the provider lists it (optional for codex)',
-  '  --provider <name>    openai, anthropic, google, openrouter, custom, lmstudio, ollama, codex or any (default any)',
+  '  --provider <name>    openai, anthropic, google, openrouter, mistral, groq, deepseek, custom, lmstudio, ollama, codex or any (default any)',
   '  --folder <path>      Folder the task may read; changes wait for approval unless --auto',
   '  --auto               Apply changes in the folder without asking; every command still waits for approval',
   '  --read-page <url>    Read one public https page, without a folder or interactive controls',

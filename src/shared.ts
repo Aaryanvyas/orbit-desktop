@@ -14,7 +14,10 @@ export const readingFontNames: Record<ReadingFont, string> = { sans: 'Sans', ser
 export const zoomLevels = [1, 1.25, 1.5, 2] as const;
 export type Zoom = (typeof zoomLevels)[number];
 export type Mode = 'chat' | 'plan' | 'act';
-export type ProviderKind = 'codex' | 'lmstudio' | 'ollama' | 'custom' | 'google' | 'openai' | 'anthropic' | 'openrouter';
+export const hostedProviders = ['openai', 'anthropic', 'google', 'openrouter', 'mistral', 'groq', 'deepseek'] as const;
+/** Fleet and setup also accept a custom server, where a key is optional. */
+export const keyedConnections = [...hostedProviders, 'custom'] as const;
+export type ProviderKind = 'codex' | 'lmstudio' | 'ollama' | (typeof keyedConnections)[number];
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export function isLocalProvider(value: unknown): value is LocalProviderKind {
   return value === 'lmstudio' || value === 'ollama';
@@ -85,6 +88,7 @@ export interface Connection {
 
 // These model choices can search even when no search field appears in the request.
 export function requiresWebSearch(kind: ProviderKind, model: string) {
+  if (kind === 'groq' && /^groq\/compound(?:-mini)?$/i.test(model)) return true;
   if (kind === 'openrouter' && /:online(?:$|:)|^perplexity\/sonar(?:$|[-:])/i.test(model)) return true;
   return (kind === 'openai' || kind === 'openrouter') && /(?:^|\/)gpt-[^/]+-search-(?:api|preview)(?:$|[-:])/i.test(model);
 }
@@ -100,11 +104,12 @@ export function webSearchProblem(kind: ProviderKind, model: string): string | un
   // Anthropic and Gemini search through their own APIs. See native-search.ts.
   if (kind === 'anthropic' || kind === 'google') return undefined;
   if (kind === 'codex') return 'Web search is not available with the CLI connection.';
+  if (requiresProviderKey(kind)) return 'Web search is not available with this connection.';
   return 'Local and custom servers do not search the web.';
 }
 
 export function requiresProviderKey(kind: ProviderKind) {
-  return kind === 'openai' || kind === 'anthropic' || kind === 'openrouter' || kind === 'google';
+  return (hostedProviders as readonly string[]).includes(kind);
 }
 
 export const presets: Record<ProviderKind, { label: string; url: string }> = {
@@ -115,6 +120,9 @@ export const presets: Record<ProviderKind, { label: string; url: string }> = {
   google: { label: 'Google Gemini', url: 'https://generativelanguage.googleapis.com/v1beta/openai' },
   openai: { label: 'OpenAI', url: 'https://api.openai.com/v1' },
   anthropic: { label: 'Anthropic', url: 'https://api.anthropic.com/v1' },
+  mistral: { label: 'Mistral', url: 'https://api.mistral.ai/v1' },
+  groq: { label: 'Groq', url: 'https://api.groq.com/openai/v1' },
+  deepseek: { label: 'DeepSeek', url: 'https://api.deepseek.com' },
   openrouter: { label: 'OpenRouter', url: 'https://openrouter.ai/api/v1' },
 };
 

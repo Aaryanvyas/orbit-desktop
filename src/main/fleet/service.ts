@@ -1,6 +1,6 @@
 import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
-import { isKeylessProvider, presets, type Connection, type Message, type ProviderKind } from '../../shared';
+import { isKeylessProvider, keyedConnections, presets, type Connection, type Message, type ProviderKind } from '../../shared';
 import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
@@ -20,7 +20,7 @@ import { createWorktree, finishWorktree } from './worktree';
 import { createSchedule, dueAction, maxSchedules, nextRun, readRepeat, recordRun, type ScheduleInput } from './schedules';
 
 /** Providers that take a pasted API key. Local servers need no key, so they are not pooled. */
-export const pooledProviders = ['openai', 'anthropic', 'google', 'openrouter', 'custom'] as const;
+export const pooledProviders = keyedConnections;
 export type PooledProvider = (typeof pooledProviders)[number];
 
 export interface SecretStore {

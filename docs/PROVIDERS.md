@@ -16,6 +16,9 @@ Choose **Load models** and select a chat model, or enter an exact **Model ID**.
 | Anthropic | [Anthropic console](https://platform.claude.com/settings/keys) | Select a model enabled for the workspace that issued the key. Use its ID, not a display name. |
 | Google Gemini | [Google AI Studio](https://ai.google.dev/gemini-api/docs/api-key) | Use a Gemini API key for your project and the preset address. Pick the returned model ID without adding a URL. |
 | OpenRouter | [OpenRouter keys](https://openrouter.ai/settings/keys) | Use an OpenRouter key and the full model ID, including the provider prefix. Check that model’s pricing and routing. |
+| Mistral | [Mistral Studio](https://console.mistral.ai/) | Pick a chat model. An embedding model won’t answer a chat. |
+| Groq | [Groq Console](https://console.groq.com/keys) | Choose a chat model. Compound runs its own tools and isn’t available through this connection. |
+| DeepSeek | [DeepSeek Platform](https://platform.deepseek.com/api_keys) | Load models and use the ID your account returns. |
 
 Choose **Test connection**, then **Start chatting** after a reply appears. The
 example in the composer is a draft. If you used **Settings** directly, choose
