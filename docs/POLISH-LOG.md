@@ -89,8 +89,8 @@ Each row is scored out of 5: 0 absent; 1 named; 2 linked; 3 explained with verif
 
 | Area | Before | After draft | Evidence / remaining verification |
 | --- | ---: | ---: | --- |
-| Providers and offline | 2 | 4 | Every preset/compatible route named; offline prerequisites and USB/LAN distinction explicit. |
-| Feature proof | 2 | 3 | Demo/comparison/Fleet assets preserved. New Snip/result captures are still needed; no unlimited claim. |
+| Providers and offline | 2 | 4 | Every preset/compatible route named; offline prerequisites and on-PC inference explicit. |
+| Feature proof | 2 | 3 | Demo/chat/Fleet assets preserved. New Snip/result captures are still needed; no unlimited claim. |
 | Documentation | 3 | 4 | Index, getting started, troubleshooting join provider, pairing and FAQ guides. |
 | Second language | 3 | 4 | Natural Simplified Chinese README now carries provider/offline updates and top switch. |
 | Install | 3 | 4 | Release vs current source is explicit. No release existence claimed; current Windows Actions artifact remains the fallback. |
