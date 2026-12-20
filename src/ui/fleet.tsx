@@ -304,6 +304,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const keys = snapshot?.keys ?? [];
   const tasks = [...(snapshot?.tasks ?? [])].sort((a, b) => taskPriority(a) - taskPriority(b));
   const needsYou = tasks.filter(task => taskPriority(task) < 2).length;
+  const historyWarning = snapshot?.historyWarning;
   const schedules = snapshot?.schedules ?? [];
   const totals = snapshot?.totals;
   const missing = loadError ? uiText(en.l10n_unknown) : '…';
@@ -619,7 +620,10 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         <Stat label={uiText(en.tokens_a039df)} value={totals ? compact.format(totals.tokens) : missing}/>
         <Stat label={uiText(en.rate_limits)} value={totals ? compact.format(totals.rateLimits) : missing}/>
       </div>
-      {snapshot && !tasks.length && !loadError && <div className="fleet-empty">
+      {historyWarning && <p className="fleet-note" role="status">{historyWarning.kind === 'unavailable'
+        ? uiText(en.fleet_history_unavailable)
+        : historyWarning.count === 1 ? uiText(en.fleet_history_skipped_one) : uiText(en.fleet_history_skipped_many, historyWarning.count)}</p>}
+      {snapshot && !tasks.length && !loadError && !historyWarning && <div className="fleet-empty">
         <Icon name="fleet" size={26}/>
         <h2>{uiText(en.no_tasks_yet)}</h2>
         <p>{uiText(en.choose_new_task_to_use_a_local_server_or)}</p>

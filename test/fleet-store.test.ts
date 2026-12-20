@@ -139,6 +139,38 @@ describe('fleet store', () => {
     expect(loaded.map(item => item.id)).toEqual(['good-1']);
   });
 
+  it('distinguishes first run and an empty task folder from unavailable history', async () => {
+    const store = new FleetStore(dir);
+    expect(await store.loadTaskHistory()).toEqual({ tasks: [] });
+    const folder = join(dir, 'fleet', 'tasks');
+    await mkdir(join(dir, 'fleet'), { recursive: true });
+    // A regular file at this location makes the folder unreadable on every OS.
+    await writeFile(folder, 'not a directory', 'utf8');
+    expect(await store.loadTaskHistory()).toEqual({ tasks: [], warning: { kind: 'unavailable' } });
+    expect(await readFile(folder, 'utf8')).toBe('not a directory');
+    await rm(folder);
+    await mkdir(folder);
+    expect(await store.loadTaskHistory()).toEqual({ tasks: [] });
+  });
+
+  it('counts failed records without leaking their paths or changing their bytes', async () => {
+    const store = new FleetStore(dir);
+    await store.saveTask(task({ id: 'good-1', status: 'done' }));
+    const folder = join(dir, 'fleet', 'tasks');
+    const truncated = join(folder, 'damaged-sample.json');
+    const invalid = join(folder, 'incomplete-sample.json');
+    await writeFile(truncated, '{', 'utf8');
+    await writeFile(invalid, '{}', 'utf8');
+    await writeFile(join(folder, 'ignore.txt'), 'ignored', 'utf8');
+    const history = await store.loadTaskHistory();
+    expect(history.tasks.map(item => item.id)).toEqual(['good-1']);
+    expect(history.warning).toEqual({ kind: 'skipped', count: 2 });
+    expect(await readFile(truncated, 'utf8')).toBe('{');
+    expect(await readFile(invalid, 'utf8')).toBe('{}');
+    await store.deleteTask('good-1');
+    expect(await store.loadTaskHistory()).toEqual({ tasks: [], warning: { kind: 'skipped', count: 2 } });
+  });
+
   it('deletes a task file and refuses unsafe ids', async () => {
     const store = new FleetStore(dir);
     await store.saveTask(task({ id: 'to-delete' }));

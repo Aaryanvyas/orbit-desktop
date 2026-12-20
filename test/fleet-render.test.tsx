@@ -67,6 +67,24 @@ describe('fleet state seeding', () => {
   });
 });
 
+describe('saved Fleet history', () => {
+  it('shows the normal empty state only when no warning was reported', () => {
+    expect(render({ snapshot: snapshot() })).toContain('No tasks yet');
+    const unavailable = render({ snapshot: snapshot({ historyWarning: { kind: 'unavailable' } }) });
+    expect(unavailable).toContain('<p class="fleet-note" role="status">Orbit couldn’t read saved tasks.</p>');
+    expect(unavailable).not.toContain('No tasks yet');
+    const skipped = render({ snapshot: snapshot({ historyWarning: { kind: 'skipped', count: 1 } }) });
+    expect(skipped).toContain('Orbit couldn’t read one saved task.');
+    expect(skipped).not.toContain('No tasks yet');
+  });
+
+  it('shows a counts-only warning alongside readable history', () => {
+    const html = render({ snapshot: snapshot({ historyWarning: { kind: 'skipped', count: 2 }, tasks: [task('sample', 'done')] }) });
+    expect(html).toContain('Orbit couldn’t read 2 saved tasks.');
+    expect(html).toContain('Task sample');
+  });
+});
+
 describe('fleet web pages', () => {
   it('offers web pages for a new task only while they are on in Settings', () => {
     expect(render({ snapshot: snapshot(), section: 'create' })).not.toContain('name="browse"');

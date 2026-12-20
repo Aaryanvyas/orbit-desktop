@@ -1,7 +1,7 @@
 import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { isKeylessProvider, keyedConnections, presets, type Connection, type Message, type ProviderKind } from '../../shared';
-import { budgetFromHours, fleetLimits, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
+import { budgetFromHours, fleetLimits, type FleetHistoryWarning, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
@@ -90,6 +90,7 @@ export class FleetService {
   readonly #onChange: () => void;
   readonly #onError: (error: unknown) => void;
   #writes: Promise<unknown> = Promise.resolve();
+  #historyWarning?: FleetHistoryWarning;
   #schedules: FleetSchedule[] = [];
   #scheduleTimer?: ReturnType<typeof setInterval>;
   #checking?: Promise<void>;
@@ -136,7 +137,9 @@ export class FleetService {
     }
     const interrupted = await this.#store.interruptedGoal();
     if (interrupted) this.#goalRun.interrupted(interrupted);
-    this.#fleet.load(await this.#store.loadTasks());
+    const history = await this.#store.loadTaskHistory();
+    this.#historyWarning = history.warning;
+    this.#fleet.load(history.tasks);
     this.#schedules = await this.#store.loadSchedules();
     await this.#recoverRuns();
     this.#fleet.start(1000);
@@ -164,7 +167,8 @@ export class FleetService {
     const linked = new Set(snapshot.keys.map(key => key.connectionId).filter(Boolean));
     const savedKeys = this.#savedKeyList().filter(item => !linked.has(item.connectionId))
       .map(({ connectionId, provider, name, mask }) => ({ connectionId, provider, name, mask }));
-    return { ...snapshot, ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}), schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
+    return { ...snapshot, ...(this.#historyWarning ? { historyWarning: this.#historyWarning } : {}),
+      ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}), schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
   }
 
   async startGoal(id: unknown, focused: () => boolean) {

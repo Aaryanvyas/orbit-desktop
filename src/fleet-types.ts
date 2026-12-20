@@ -215,7 +215,11 @@ export interface FleetTotals {
   queued: number;
 }
 
+/** A local history warning; no names, paths, or saved content. */
+export type FleetHistoryWarning = { kind: 'unavailable' } | { kind: 'skipped'; count: number };
+
 export interface FleetSnapshot {
+  historyWarning?: FleetHistoryWarning;
   goalRun?: FleetGoalStatus;
   now: number;
   concurrency: number;
