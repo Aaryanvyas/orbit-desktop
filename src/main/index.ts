@@ -23,6 +23,7 @@ import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
 import { answerLink } from '../answer-links';
 import { defaultContinuity, keyPages, maxDraftPhotos, maxQueued, recommendedOllamaModel } from '../shared';
+import { ollamaDownloadUrl } from '../ollama-download';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, pageActions, delegateTool, driveTool } from './tools';
@@ -1822,7 +1823,7 @@ function handleIpc() {
   });
   channel('ollamaCancel', cancelOllamaPull);
   channel('ollamaDownload', () => {
-    if (!fixtureMode && window?.isFocused()) return shell.openExternal('https://ollama.com/download/windows');
+    if (!fixtureMode && window?.isFocused()) return shell.openExternal(ollamaDownloadUrl(process.platform));
   });
   channel('openLink', async value => {
     const address = answerLink(value);
