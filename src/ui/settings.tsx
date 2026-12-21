@@ -128,7 +128,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     const provider = edit.kind === 'custom' ? edit.name.trim() || en.setup_your_server : presets[edit.kind].label;
     const displayProvider = edit.kind === 'custom' && !edit.name.trim() ? uiText(en.setup_your_server) : provider;
     const model = edit.model.trim();
-    const fail = (error: string) => { setBusy(false); setBad(true); setNotice(edit.kind === 'codex' ? error : localizedConnectionFailure(connectionTestMessage(error, provider, model), provider, model, displayProvider)); };
+    const fail = (error: string) => { setBusy(false); setBad(true); setNotice(edit.kind === 'codex' ? error : localizedConnectionFailure(connectionTestMessage(error, provider, model, edit.kind !== 'ollama'), provider, model, displayProvider)); };
     const result = await checkDraft({ edit, key }, () => shown.current, window.orbit);
     if (result === 'changed') return setBusy(false);
     if (result.models) setModels(result.models);
@@ -401,6 +401,7 @@ export function localizedConnectionFailure(message: string, provider: string, mo
     en.settings_connection_certificate,
     en.settings_connection_model_missing,
     en.settings_connection_key_rejected,
+    en.settings_connection_access_refused_local,
     en.settings_connection_no_answer_local,
     en.settings_connection_no_answer,
     en.settings_connection_timeout_local,
