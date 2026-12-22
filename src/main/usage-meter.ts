@@ -17,6 +17,8 @@ export class UsageMeter {
   readonly #counts = new Map<string, number>();
   #credits?: number;
   #malformed = false;
+  /** The model the reply says it came from. */
+  served?: string;
   constructor(private readonly format: 'chat' | 'anthropic' | 'google' = 'chat') {}
 
   read(value: unknown) {

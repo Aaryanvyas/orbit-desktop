@@ -180,10 +180,13 @@ it.each([
 it('keeps local paths out of problems, decisions and refusals', async () => {
   await hello();
   run = { ...run!, phase: 'interrupted', revision: undefined, problem: `fatal: cannot change to '${folder}'`,
-    log: [{ seq: 1, at: 1, by: 'orbit', kind: 'interrupted', detail: `Lost ${folder}` }, { seq: 2, at: 2, by: 'lead', kind: 'result-accepted', detail: 'src/new.md and/or test' }] };
+    log: [{ seq: 1, at: 1, by: 'orbit', kind: 'interrupted', detail: `Lost ${folder}` }, { seq: 2, at: 2, by: 'lead', kind: 'result-accepted', detail: 'src/new.md and/or test' },
+      { seq: 3, at: 3, by: 'lead', kind: 'model-raised', task: 1, detail: 'local → hosted', leaves: true }] };
   const view = (await get())!;
   expect(JSON.stringify(view)).not.toContain(JSON.stringify(folder).slice(1, -1));
   expect(view.log[1].detail).toBe('src/new.md and/or test');
+  // The phone has no words of its own for this yet, and its reader takes only the fields it knows.
+  expect(view.log[2]).toEqual({ seq: 3, at: 3, by: 'lead', kind: 'model-raised', task: 1, detail: 'local → hosted. This task no longer stays on the PC.' });
   lead!.resume = async () => { throw new Error(`Cannot read ${folder}`); };
   await expect(act({ action: 'continue' })).rejects.toMatchObject({ code: 'denied', message: 'See the PC for details.' });
   const twice = 'Orbit closed before a paid request was finished, and sending it again may be billed a second time. Continue this run in Orbit on the PC.';

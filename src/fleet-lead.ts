@@ -23,7 +23,9 @@ export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-
 export type LeadDecisionKind = (typeof leadDecisions)[number];
 
 /** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
-export interface LeadDecision { seq: number; at: number; by: LeadActor; kind: LeadDecisionKind; task?: number; detail?: string }
+export interface LeadDecision { seq: number; at: number; by: LeadActor; kind: LeadDecisionKind; task?: number; detail?: string;
+  /** The task moved from a model on this PC to one at a provider. */
+  leaves?: true }
 
 /** One model a run may use. Effort is the provider's own reasoning setting, where it has one. */
 export interface LeadModel { provider: ProviderKind; model: string; effort?: Effort;
@@ -53,7 +55,9 @@ export type LeadCostKind = (typeof leadCostKinds)[number];
  * What one model was used for. `micros` is the reported cost. `unknown` counts requests or workers whose cost never fully
  * arrived, and `unknownMicros` is what the cap holds for them. That amount is a limit, not a bill.
  */
-export interface LeadCost { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; count: number; micros: number; unknown: number; unknownMicros: number }
+export interface LeadCost { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; count: number; micros: number; unknown: number; unknownMicros: number;
+  /** The models the replies named themselves, which can differ from the one asked for. An empty name is a reply that named none. */
+  served?: string[] }
 
 /** One paid request of the lead or a worker that was sent. `task` is absent for the plan. */
 export interface LeadUnfinished { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; task?: number }
@@ -151,6 +155,8 @@ export interface LeadRunView {
   tasks: LeadTaskView[];
   /** Identifies one exact plan. An approval for any other revision is refused. */
   revision?: string;
+  /** Who approved the plan that is running, and when. */
+  approval?: { by: LeadActor; at: number };
   /** This run was started in Full autonomy and it is still on. */
   full: boolean;
   branch?: string;
@@ -216,7 +222,7 @@ export const maxLeadRate = 10_000;
 export const validRate = (rate?: LeadPrice) => Boolean(rate && [rate.input, rate.output].every(item => Number.isFinite(item) && item >= 0 && item <= maxLeadRate));
 
 export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
-  tasks: 12, racers: 3, fixes: 2, findings: 5, attempts: 20, sendBack: 1000, comment: 500, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
+  served: 5, tasks: 12, racers: 3, fixes: 2, findings: 5, attempts: 20, sendBack: 1000, comment: 500, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
-import { turnCostMicros } from '../src/main/fleet/spend';
+import { refused, turnCostMicros } from '../src/main/fleet/spend';
 import { sanitizeTask } from '../src/main/fleet/store';
 import { spendCapFromUsd, spendCapNote, spendUnpricedNote } from '../src/fleet-types';
 
@@ -129,6 +129,36 @@ describe('Fleet spending cap', () => {
     env.clock.now += 3_600_000;
     await settle(env.fleet);
     expect(task.unknownReplies).toBe(2);
+  });
+
+  it.each([[400, true], [401, true], [402, true], [404, true], [413, true], [429, true], [503, true], [529, true], [408, false], [499, false], [500, false], [502, false], [504, false], [524, false], [302, false]])(
+    'reads status %i as a clear refusal: %s', (status, free) => {
+      expect(refused({ status })).toBe(free);
+      // The same number can also end a reply that had already begun.
+      expect(refused({ status, interrupted: true })).toBe(false);
+    });
+
+  it('never takes a failure without a status for a refusal', () => {
+    for (const error of [undefined, null, new Error('Lost.'), { status: '429' }]) expect(refused(error)).toBe(false);
+  });
+
+  it.each([[502, 1], [503, undefined]])('counts a %i that may be billed as unknown, and carries on by itself either way', async (status, unknown) => {
+    const env = setup();
+    let failed = false;
+    env.respondWith(async () => {
+      if (failed) return { text: reply(1), tokens: 50, costMicros: 10_000 };
+      failed = true;
+      throw Object.assign(new Error('Unavailable.'), { status });
+    });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'gpt-5-mini', spendCapUsd: 5 });
+    await settle(env.fleet);
+    expect(task).toMatchObject({ status: 'queued', spentMicros: 0 });
+    expect(task.unknownReplies).toBe(unknown);
+    expect(task.spendUnpriced).toBeUndefined();
+    env.clock.now += 3_600_000;
+    await settle(env.fleet);
+    expect(task).toMatchObject({ status: 'queued', spentMicros: 10_000 });
+    expect(task.unknownReplies).toBe(unknown);
   });
 
   it('takes a stopped reply off the unknown ones when its cost arrives after all', async () => {

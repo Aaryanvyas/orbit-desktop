@@ -3,69 +3,24 @@ import { standardPrice } from '../model-prices';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadCostKind, type LeadOutcome, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
-  type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
+import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadModel, type LeadClosing,
+  type LeadPicks, type LeadPreset, type LeadPrice, type LeadRunView, type LeadScore, type LeadStatus } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
 import { isCloudModel } from '../cloud-model';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
 import { ChangePreview } from './diff';
 import { keepDialogFocus } from './keyboard';
+import { actors, checkStates, costKinds, decisions, effortNames, outcomes, phases, presetNames, roles, spent, taskStates, usd } from './lead-labels';
+import { runRecord, servedNames } from './lead-record';
 import { Icon } from './visuals';
 
-const phases = {
-  planning: en.fleet_lead_planning, 'plan-review': en.fleet_lead_plan_review, running: en.fleet_lead_running, interrupted: en.fleet_lead_interrupted,
-  ready: en.fleet_lead_ready, failed: en.fleet_lead_failed, stopped: en.fleet_lead_stopped, applied: en.fleet_lead_applied,
-} as const satisfies Record<LeadPhase, string>;
-
-const taskStates = {
-  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, entered: en.fleet_lead_task_entered, done: en.fleet_lead_task_done,
-  unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
-} as const satisfies Record<LeadTaskState, string>;
-
-const outcomes = {
-  accepted: en.fleet_lead_scores_accepted, unreviewed: en.fleet_lead_outcome_unreviewed, entered: en.fleet_lead_outcome_entered, 'not-kept': en.fleet_lead_outcome_not_kept, 'no-changes': en.fleet_lead_outcome_no_changes,
-  rejected: en.fleet_lead_outcome_rejected, conflict: en.fleet_lead_outcome_conflict, 'handed-over': en.fleet_lead_outcome_handed_over, failed: en.fleet_lead_outcome_failed, stopped: en.fleet_lead_outcome_stopped, interrupted: en.fleet_lead_outcome_interrupted,
-} as const satisfies Record<LeadOutcome, string>;
-
-const actors = {
-  owner: en.fleet_lead_by_owner, phone: en.fleet_lead_by_phone, lead: en.fleet_lead_by_lead, orbit: en.fleet_lead_by_orbit,
-} as const satisfies Record<LeadDecision['by'], string>;
-
-const decisions = {
-  'goal-set': en.fleet_lead_log_goal_set, 'plan-drafted': en.fleet_lead_log_plan_drafted, 'plan-changes': en.fleet_lead_log_plan_changes,
-  'plan-approved': en.fleet_lead_log_plan_approved, 'plan-declined': en.fleet_lead_log_plan_declined, 'worker-started': en.fleet_lead_log_worker_started,
-  'worker-failed': en.fleet_lead_log_worker_failed, 'worker-retry': en.fleet_lead_log_worker_retry, 'result-accepted': en.fleet_lead_log_result_accepted,
-  'result-rejected': en.fleet_lead_log_result_rejected, 'result-unreviewed': en.fleet_lead_log_result_unreviewed, conflict: en.fleet_lead_log_conflict,
-  'edit-approved': en.fleet_lead_log_edit_approved, 'question-answered': en.fleet_lead_log_question_answered, 'task-skipped': en.fleet_lead_log_task_skipped,
-  interrupted: en.fleet_lead_log_interrupted, continued: en.fleet_lead_log_continued, stopped: en.fleet_lead_log_stopped,
-  'budget-stop': en.fleet_lead_log_budget_stop, 'candidate-ready': en.fleet_lead_log_candidate_ready, 'run-failed': en.fleet_lead_log_run_failed,
-  applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off, 'model-changed': en.fleet_lead_log_model_changed,
-  'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
-  'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
-  'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
-  'race-set': en.fleet_lead_log_race_set, 'race-off': en.fleet_lead_log_race_off, 'race-entered': en.fleet_lead_log_race_entered, 'race-kept': en.fleet_lead_log_race_kept,
-  'fix-started': en.fleet_lead_log_fix_started, 'sent-back': en.fleet_lead_log_sent_back, 'no-changes': en.fleet_lead_log_no_changes,
-} as const satisfies Record<LeadDecisionKind, string>;
-
-const checkStates = {
-  waiting: en.fleet_lead_check_waiting, running: en.fleet_lead_check_running, passed: en.fleet_lead_check_passed, failed: en.fleet_lead_check_failed,
-  'timed-out': en.fleet_lead_check_timed_out, stopped: en.fleet_lead_check_stopped,
-} as const satisfies Record<LeadCheckStep['state'], string>;
 const checkResults = {
   running: en.fleet_lead_checks_running, passed: en.fleet_lead_checks_passed, failed: en.fleet_lead_checks_failed, stopped: en.fleet_lead_checks_stopped,
 } as const;
 
 const testResults = { needed: en.fleet_lead_tested_needed, passed: en.fleet_lead_tested_passed, off: en.fleet_lead_tested_off } as const satisfies Record<LeadApplyReview['tested'], string>;
 
-const roles = { scout: en.fleet_lead_role_scout, build: en.fleet_lead_role_build, test: en.fleet_lead_role_test } as const satisfies Record<LeadRole, string>;
-const presetNames = { cheapest: en.fleet_lead_preset_cheapest, balanced: en.fleet_lead_preset_balanced, best: en.fleet_lead_preset_best } as const satisfies Record<LeadPreset, string>;
-const effortNames = { low: en.reasoning_low, medium: en.reasoning_medium, high: en.reasoning_high } as const satisfies Record<Effort, string>;
-
-const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
-/** Money already spent. Less than a cent is still not nothing. */
-const spent = (micros: number) => micros > 0 && micros < 10_000 ? (Math.max(micros, 100) / 1_000_000).toFixed(4) : usd(micros);
-const costKinds = { plan: en.fleet_lead_cost_plan, work: en.fleet_lead_cost_work, review: en.fleet_lead_cost_review, compare: en.fleet_lead_cost_compare, answer: en.fleet_lead_cost_answer } as const satisfies Record<LeadCostKind, string>;
 // Text from a model is never rendered as Markdown, a link or a control.
 const plain = (text: string) => text.replace(/[\p{Bidi_Control}\p{Cc}]/gu, ' ');
 
@@ -82,7 +37,8 @@ function DecisionLog({ log }: { log: LeadDecision[] }) {
       {[...log].reverse().map(entry => <li key={entry.seq}>
         <time dateTime={new Date(entry.at).toISOString()}>{new Date(entry.at).toLocaleTimeString(dateLocale())}</time>
         <span><strong>{uiText(actors[entry.by])}</strong> {uiText(decisions[entry.kind])}{entry.task ? ' · ' + uiText(en.task_724742, entry.task) : ''}
-          {entry.detail && <small><bdi>{plain(entry.detail)}</bdi></small>}</span>
+          {entry.detail && <small><bdi>{plain(entry.detail)}</bdi></small>}
+          {entry.leaves && <small>{uiText(en.fleet_lead_log_leaves)}</small>}</span>
       </li>)}
     </ol>
   </details>;
@@ -210,9 +166,9 @@ function RunCost({ run }: { run: LeadRunView }) {
     {unknownMicros > 0 && <p className="fleet-note">{uiText(en.fleet_lead_costs_unknown, spent(unknownMicros))}</p>}
     {heldMicros > 0 && <p className="fleet-note">{uiText(en.fleet_lead_costs_held, usd(heldMicros))}</p>}
     <div className="table-wrap" tabIndex={0} role="region" aria-label={uiText(en.fleet_lead_costs)}><table>
-      <thead><tr>{([en.fleet_lead_costs_for, en.model, en.fleet_lead_costs_count, en.fleet_lead_costs_reported, en.l10n_unknown] as const).map(name => <th key={name} scope="col">{uiText(name)}</th>)}</tr></thead>
+      <thead><tr>{([en.fleet_lead_costs_for, en.model, en.fleet_lead_costs_served, en.fleet_lead_costs_count, en.fleet_lead_costs_reported, en.l10n_unknown] as const).map(name => <th key={name} scope="col">{uiText(name)}</th>)}</tr></thead>
       <tbody>{costs.map((item, index) => <tr key={index}>
-        <th scope="row">{uiText(costKinds[item.kind])}</th><td>{presets[item.provider].label} · <bdi>{modelName(item)}</bdi></td><td>{item.count}</td>
+        <th scope="row">{uiText(costKinds[item.kind])}</th><td>{presets[item.provider].label} · <bdi>{modelName(item)}</bdi></td><td><bdi>{plain(servedNames(item))}</bdi></td><td>{item.count}</td>
         <td>{isLocalProvider(item.provider) ? uiText(en.fleet_lead_cost_free) : item.count === item.unknown && !item.micros ? '–' : 'US$' + spent(item.micros)}</td>
         <td>{item.unknown ? uiText(en.fleet_lead_costs_up_to, item.unknown, spent(item.unknownMicros)) : '–'}</td>
       </tr>)}</tbody>
@@ -606,6 +562,26 @@ function ClearRun({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolea
   })}>{uiText(en.fleet_lead_new)}</button>;
 }
 
+/** One readable file about this run. Nothing is written before the owner picks a place for it. */
+function SaveRecord({ run }: { run: LeadRunView }) {
+  const [state, setState] = useState<'saving' | 'saved' | { problem: string }>();
+  const save = async () => {
+    setState('saving');
+    try {
+      const place = await window.orbit.proposeSave(runRecord(run), 'run-record');
+      if (!place.ok) return setState({ problem: place.error });
+      if (!place.value) return setState(undefined);
+      const reply = await window.orbit.decideSave(place.value.id, true);
+      setState(reply.ok ? 'saved' : { problem: reply.error });
+    } catch { setState({ problem: uiText(en.fleet_lead_record_problem) }); }
+  };
+  return <div className="fleet-lead-record">
+    <button className="secondary" disabled={state === 'saving'} onClick={() => void save()}>{uiText(en.fleet_lead_record_save)}</button>
+    <p className="fleet-note" role="status">{uiText(state === 'saved' ? en.fleet_lead_record_saved : en.fleet_lead_record_help)}</p>
+    {typeof state === 'object' && <p className="error" role="alert">{state.problem}</p>}
+  </div>;
+}
+
 /** One goal from plan to candidate branch, with every decision on view. */
 export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatus; keys: FleetKey[]; stale: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -657,6 +633,7 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
         {!leadActive(run.phase) && <ClearRun key={run.id + run.phase} run={run} act={act} busy={blocked}/>}
       </div>
       <RunCost run={run}/>
+      <SaveRecord run={run}/>
       <DecisionLog log={run.log}/>
     </>}
   </section>;
