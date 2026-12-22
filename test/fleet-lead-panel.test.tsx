@@ -5,10 +5,10 @@ import { AutonomyBadge, FullAutonomySetting, LeadPanel } from '../src/ui/fleet-l
 import { chooseLanguage } from '../src/ui/locale';
 
 const run = (patch: Partial<LeadRunView> = {}): LeadRunView => ({
-  id: 'run', phase: 'plan-review', goal: 'Add a receipt column', folder: 'C:\\Projects\\Receipts', commit: 'a'.repeat(40), provider: 'openai', model: 'gpt-5-mini',
+  id: 'run', phase: 'plan-review', goal: 'Add a receipt column', folder: 'C:\\Projects\\Receipts', commit: 'a'.repeat(40), provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini', price: { input: .25, output: 2 } }], preset: 'balanced',
   capMicros: 2_000_000, spentMicros: 10_000, parallel: 2, turns: 20, minutes: 30, full: false, createdAt: 1, revision: 'revision',
-  tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0 },
-    { number: 2, name: 'Cover the column', scope: 'test', after: [1], state: 'waiting', attempt: 0 }],
+  tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, role: 'build', model: 0 },
+    { number: 2, name: 'Cover the column', scope: 'test', after: [1], state: 'waiting', attempt: 0, role: 'test', model: 0 }],
   log: [{ seq: 1, at: 1, by: 'owner', kind: 'goal-set' }, { seq: 2, at: 2, by: 'lead', kind: 'plan-drafted' }], ...patch,
 });
 const render = (value?: LeadRunView, full = false, stale = false) =>
@@ -71,4 +71,21 @@ it('has no English left over in Chinese', async () => {
   const html = render(run({ phase: 'ready', branch: 'orbit/lead-1', log: leadDecisions.map((kind, index) => ({ seq: index + 1, at: 1, by: 'lead', kind })) }));
   expect(html).toContain('审核更改');
   expect(html).not.toMatch(/Review|Decision|approved|worker/);
+});
+
+it('shows each task’s model, reason and cost before approval, and lets the owner change it', async () => {
+  const models: LeadRunView['models'] = [{ provider: 'lmstudio', model: 'local/reader-7b' }, { provider: 'openai', model: 'gpt-5-mini', effort: 'high', price: { input: .25, output: 2 } }];
+  const base = run();
+  const mixed = run({ models, tasks: [{ ...base.tasks[0], model: 1, why: 'Touches the export code' }, base.tasks[1]] });
+  let html = render(mixed);
+  for (const text of ['Model for task 1', 'gpt-5-mini (High)', 'Touches the export code', 'About US$0.01 to US$0.20', 'Free on this PC', 'Tester', 'Rough cost of all tasks', 'OpenAI receives', 'LM Studio on this PC reads']) expect(html).toContain(text);
+  html = render({ ...mixed, models: [models[0], { provider: 'openai', model: 'new-model' }] });
+  expect(html).toContain('Cost unknown');
+  expect(html).toContain('no known price');
+  html = render({ ...mixed, phase: 'running', tasks: [{ ...mixed.tasks[1], number: 1, state: 'asking', raise: 1 }] });
+  expect(html).toContain('This task failed twice. gpt-5-mini (High) is stronger');
+  expect(html).toContain('Leave it out');
+  expect(render({ ...mixed, phase: 'ready', branch: 'orbit/lead-1' })).not.toContain('<select');
+  await language('zh-CN');
+  expect(render({ ...mixed, phase: 'running', tasks: [{ ...mixed.tasks[0], state: 'asking', raise: 1, switching: 0 }] })).not.toMatch(/Cost|Free|Builder|stronger|Leave|Moves/);
 });

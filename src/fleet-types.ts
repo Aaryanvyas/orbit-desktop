@@ -103,12 +103,13 @@ export interface FleetGoalStatus {
 
 export interface FleetTask {
   /** Only created by the local plan scheduler. Never serialized as a restartable task. */
-  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string; lead?: true };
+  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string; lead?: true; readOnly?: true };
   id: string;
   title: string;
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  effort?: import('./preferences').Effort;
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
   workspaceId?: string;

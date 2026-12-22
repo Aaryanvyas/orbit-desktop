@@ -37,12 +37,12 @@ beforeEach(async () => {
   workspace = await Workspace.open(join(data, 'Receipts'));
   folder = workspace.directory;
   calls = [];
-  run = { id: 'run-1', phase: 'plan-review', goal: 'Add a receipt column', folder, commit: 'a'.repeat(40), provider: 'openai', model: 'gpt-5-mini',
+  run = { id: 'run-1', phase: 'plan-review', goal: 'Add a receipt column', folder, commit: 'a'.repeat(40), provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }], preset: 'balanced',
     capMicros: 2_000_000, spentMicros: 10_000, parallel: 2, turns: 20, minutes: 30, revision: 'plan-1', full: false, createdAt: 1,
-    tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, note: 'private note', paths: ['src/a.md'], taskId: 'task-9' }],
+    tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, role: 'build', model: 0, note: 'private note', paths: ['src/a.md'], taskId: 'task-9' }],
     log: [{ seq: 1, at: 1, by: 'owner', kind: 'goal-set' }] };
   const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
-  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), resume: record('resume'), stop: record('stop') };
+  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), resume: record('resume'), stop: record('stop') };
   const host = new PhoneHost({ name: () => 'Desktop', version: () => '1', allows: (path: string) => bridge.allows(path),
     fleet: { tasks: () => [], get lead() { return lead; } } } as unknown as HostDeps);
   bridge = new DeskBridge({ identity: generateKeyPair(), host, bind: '127.0.0.1', addresses: () => ['192.168.1.20'],
@@ -139,4 +139,37 @@ it('has no phone route to start a run, apply a result or switch on Full autonomy
   for (const type of ['fleet.lead.start', 'fleet.lead.apply', 'fleet.lead.review', 'fleet.lead.full']) {
     await expect(phone.request(type, {})).rejects.toMatchObject({ code: expect.stringMatching(/unsupported|bad-request/) });
   }
+});
+
+const mixed = () => {
+  run = { ...run!, models: [{ provider: 'openai', model: 'gpt-5-mini', price: { input: .25, output: 2 } }, { provider: 'anthropic', model: 'claude-sonnet-5-5' }],
+    tasks: [{ ...run!.tasks[0], model: 1, why: 'Hard part' }] };
+};
+
+it('lets only a phone that shows each model approve a plan with mixed models', async () => {
+  expect(await hello()).toMatchObject({ fleetLeadPicks: true });
+  mixed();
+  expect(await get()).toMatchObject({ reviewOnPc: true });
+  expect(await get()).not.toHaveProperty('models');
+  await expect(act({ action: 'approve', revision: 'plan-1' })).rejects.toMatchObject({ code: 'denied' });
+  const { run: view } = await phone.request<{ run?: LeadPhoneView }>('fleet.lead.get', { picks: true });
+  expect(view).toMatchObject({ revision: 'plan-1', models: [{ provider: 'OpenAI', model: 'gpt-5-mini' }, { model: 'claude-sonnet-5-5' }],
+    tasks: [{ role: 'build', model: 1, why: 'Hard part' }] });
+  expect(view!.tasks[0]).not.toHaveProperty('estimateUsd');
+  await act({ action: 'approve', revision: 'plan-1', picks: true });
+  expect(calls).toEqual([['approve', 'plan-1']]);
+});
+
+it('changes a model from the phone on the plan it showed, and later without one', async () => {
+  await hello();
+  mixed();
+  await expect(act({ action: 'assign', task: 1, model: 0 })).rejects.toMatchObject({ code: 'denied' });
+  await act({ action: 'assign', revision: 'plan-1', task: 1, model: 0 });
+  run = { ...run!, phase: 'running', revision: undefined };
+  await act({ action: 'assign', task: 1, model: null });
+  expect(calls).toEqual([['assign', 'plan-1', 1, 0], ['assign', undefined, 1, null]]);
+  for (const input of [{ task: 0, model: 0 }, { task: 1 }, { task: 1, model: 1.5 }, { task: 1, model: 0, note: 'x' }]) {
+    expect(() => parse({ run: 'r', action: 'assign', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+  expect(() => parse({ run: 'r', action: 'stop', task: 1 })).toThrow(ProtocolError);
 });

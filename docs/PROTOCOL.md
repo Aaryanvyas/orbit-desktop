@@ -283,7 +283,7 @@ shared with `fleet: true`. A shared parent folder isn't enough.
 
 | Request | Fields | Result |
 |---|---|---|
-| `fleet.lead.get` | none | `{ run? }`. No `run` means there is none, or its project isn't shared. |
+| `fleet.lead.get` | `picks?: true`, only when `hello` has `fleetLeadPicks` | `{ run? }`. No `run` means there is none, or its project isn't shared. |
 | `fleet.lead.act` | `run` (id), `action`: `approve`, `decline`, `stop` or `continue`; `revision` (required for `approve` and `decline`, refused otherwise); `note?` (up to 500 characters, `decline` only) | `{}` |
 
 `run` has `run` (id), `phase` (`planning`, `plan-review`, `running`, `interrupted`, `ready`, `failed`,
@@ -297,6 +297,17 @@ A task has `number`, `name`, `scope`, `after`, `state` and `attempt`. A decision
 hidden or shortened. Otherwise `reviewOnPc: true` says to review it on the PC. Send back the revision
 that was on screen. A changed plan returns `denied`, and an earlier or unshared run returns `not-found`.
 Declining with a note asks for a new plan; without one it ends the run.
+
+`fleetLeadPicks: true` in `hello` means workers can use different models. Send `picks: true` with
+`fleet.lead.get` and with `approve` only if the app shows every task's model before approval. The run then
+has `models` (each with `provider`, `model`, `effort?` and `free?`), and each task has `role`, `model` (its
+place in that list, from 0), and optionally `why`, `estimateUsd` (a rough low and high), `switching` and
+`raise`. Without `picks`, a plan that uses any model other than the lead's has `reviewOnPc: true`.
+
+To change a model, send `action: "assign"` with `task` (its number) and `model` (its place in the list).
+While the plan waits, `revision` is required, and the plan gets a new one. A working task moves when its
+current reply ends. A task in the state `asking` failed twice and needs a stronger model that could pass its
+share of the cap: assign the model in `raise` to go on, or `model: null` to leave the task out.
 
 ```json
 { "id": 14, "type": "fleet.lead.act", "run": "0b0e", "action": "approve", "revision": "5a1c" }

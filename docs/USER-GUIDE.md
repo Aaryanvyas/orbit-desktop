@@ -111,6 +111,19 @@ profile menu. Use **Revoke** on the PC to remove a phone.
 
 ## Task fleet
 
+### Models for a lead run
+
+In the **Fleet lead** tab, open **Worker models** to list up to six models the workers may use. The lead gives each task one of them, with a role, a reason and a rough cost, before anything starts. Pick **Cheapest that works**, **Balanced** or **Best results** to guide it, and set a price ceiling to refuse models above it. Orbit offers the same choices the next time you open that project.
+
+- Change any task's model on the plan, or write what you want, such as “use the cheaper model for the tests”, and ask for a new plan.
+- Change the model of a task that is already working. The new model takes over in the same copy when the current reply ends.
+- After two failures, a task moves to the next stronger model on your list. If that could use more than the task's share of the cap, Orbit asks you first. In Full autonomy it goes on, and the cap still holds.
+- A model from a different maker checks each result when your list has one. Every provider on the list can receive task files or changes.
+
+Costs are estimates from standard prices, and a model without a known price says so. If you list an OpenRouter model, Orbit reads OpenRouter's public model list for prices and abilities. That request contains no key or project data.
+
+### Running tasks
+
 Open **Task fleet** in the sidebar to run several long tasks at once. Add API keys for one or more providers (up to 50). Each running task takes one key, so rate limits on one key do not stop the others. A key that is rate limited rests for the time the provider gives, and Orbit moves the task to a free key.
 
 Orbit checks each running task. If it gets no response for two minutes, Orbit cancels the request and retries from the task's checkpoint. If the last replies repeat each other or stop mentioning the goal, Orbit sends a correction. After a few corrections in a row, it stops and asks you to look. Tasks are saved after every turn; a task that was running when Orbit closed comes back paused, and you resume it when you are ready.

@@ -1,4 +1,5 @@
-import type { ProviderKind, WorkspaceChange } from './shared';
+import type { Effort } from './preferences';
+import { isLocalProvider, type ProviderKind, type WorkspaceChange } from './shared';
 
 /**
  * planning: the lead is drafting. plan-review: waiting for one exact approval. interrupted: Orbit closed mid-run.
@@ -6,7 +7,8 @@ import type { ProviderKind, WorkspaceChange } from './shared';
  */
 export const leadPhases = ['planning', 'plan-review', 'running', 'interrupted', 'ready', 'failed', 'stopped', 'applied'] as const;
 export type LeadPhase = (typeof leadPhases)[number];
-export const leadTaskStates = ['waiting', 'running', 'reviewing', 'done', 'unchanged', 'failed', 'skipped'] as const;
+export const leadTaskStates = ['waiting', 'asking', 'running', 'reviewing', 'done', 'unchanged', 'failed', 'skipped'] as const;
+/** asking: two attempts failed, and the next stronger model may cost more than the task has left. The owner decides. */
 export type LeadTaskState = (typeof leadTaskStates)[number];
 export const leadActors = ['owner', 'phone', 'lead', 'orbit'] as const;
 export type LeadActor = (typeof leadActors)[number];
@@ -14,11 +16,23 @@ export type LeadActor = (typeof leadActors)[number];
 export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-approved', 'plan-declined', 'worker-started', 'worker-failed',
   'worker-retry', 'result-accepted', 'result-rejected', 'result-unreviewed', 'conflict', 'edit-approved', 'question-answered',
   'task-skipped', 'interrupted', 'continued', 'stopped', 'budget-stop', 'candidate-ready', 'run-failed', 'applied',
-  'autonomy-off'] as const;
+  'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined'] as const;
 export type LeadDecisionKind = (typeof leadDecisions)[number];
 
 /** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
 export interface LeadDecision { seq: number; at: number; by: LeadActor; kind: LeadDecisionKind; task?: number; detail?: string }
+
+/** One model a run may use. Effort is the provider's own reasoning setting, where it has one. */
+export interface LeadModel { provider: ProviderKind; model: string; effort?: Effort }
+/** Standard US dollars per million tokens, when Orbit knows them. */
+export interface LeadPrice { input: number; output: number }
+export const leadPresets = ['cheapest', 'balanced', 'best'] as const;
+export type LeadPreset = (typeof leadPresets)[number];
+/** The models chosen for a project, offered again the next time. */
+export interface LeadPicks extends LeadModel { models: LeadModel[]; preset: LeadPreset; maxOutputUsd?: number }
+export const leadRoles = ['scout', 'build', 'test'] as const;
+/** scout: reads and reports, with no tool that can change a file. */
+export type LeadRole = (typeof leadRoles)[number];
 
 export interface LeadTaskView {
   number: number;
@@ -29,6 +43,15 @@ export interface LeadTaskView {
   attempt: number;
   note?: string;
   paths?: string[];
+  role: LeadRole;
+  /** Position in the run's models, from 0. */
+  model: number;
+  /** Why the lead chose this model. Absent when the owner chose it. */
+  why?: string;
+  /** The model this worker moves to when its current reply ends. */
+  switching?: number;
+  /** The stronger model the lead asks to use. Present only while asking. */
+  raise?: number;
   /** The Fleet task doing this work now, if any. */
   taskId?: string;
 }
@@ -40,8 +63,12 @@ export interface LeadRunView {
   folder: string;
   /** The exact commit the plan was reviewed against. Every result starts here. */
   commit: string;
+  /** The lead's own model. Workers use `models`. */
   provider: ProviderKind;
   model: string;
+  effort?: Effort;
+  models: (LeadModel & { price?: LeadPrice })[];
+  preset: LeadPreset;
   capMicros: number;
   spentMicros: number;
   parallel: number;
@@ -59,9 +86,13 @@ export interface LeadRunView {
   createdAt: number;
 }
 
-export interface LeadStatus { full: boolean; run?: LeadRunView }
+export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks> }
 
-export interface LeadStartInput { goal: string; folder: string; provider: ProviderKind; model: string; capUsd: number }
+export interface LeadStartInput { goal: string; folder: string; provider: ProviderKind; model: string; effort?: Effort; capUsd: number;
+  /** Models the workers may use. Empty means the lead's own model. */
+  models?: LeadModel[]; preset?: LeadPreset;
+  /** The most a worker's model may cost per million output tokens. */
+  maxOutputUsd?: number }
 
 /** What the owner sees before the final apply. The id works once and expires. */
 export interface LeadApplyReview {
@@ -75,6 +106,20 @@ export interface LeadApplyReview {
   expires: number;
 }
 
-export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000 } as const;
+export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
+
+/** Whether anything in this run can cost money. */
+export const leadPaid = (run: Pick<LeadRunView, 'provider' | 'models'>) => !isLocalProvider(run.provider) || run.models.some(item => !isLocalProvider(item.provider));
+
+/**
+ * A rough cost range for one worker in millionths of a dollar: from a few short replies to every allowed turn with a full context.
+ * Undefined when the price is unknown. It is a guide. The spending cap is what holds.
+ */
+export function leadEstimate({ provider, price }: LeadModel & { price?: LeadPrice }, turns: number): [low: number, high: number] | undefined {
+  if (isLocalProvider(provider)) return [0, 0];
+  if (!price) return;
+  const cost = (replies: number, input: number, output: number) => Math.ceil(replies * (input * price.input + output * price.output));
+  return [cost(Math.min(3, turns), 6_000, 800), cost(turns, 24_000, 2_000)];
+}

@@ -159,3 +159,18 @@ it('asks for the final apply in a native prompt that defaults to Cancel', async 
   expect(await leadApplyDialog(() => undefined, show)(review)).toBe(false);
   expect(show).not.toHaveBeenCalled();
 });
+
+it('sends a worker’s reasoning level and still offers the project’s models after the run is cleared', async () => {
+  await service.addKeys({ provider: 'openai', text: 'sk-test-000000000000000000000001\nsk-test-000000000000000000000002' });
+  model({ src: 'new.md', test: 'new.md' });
+  const models = [{ provider: 'openai' as const, model: 'gpt-5-nano', effort: 'low' as const }];
+  await service.lead.start({ goal: 'Add a receipt column', folder: root, provider: 'openai', model: 'gpt-5-mini', effort: 'high', capUsd: 1, models, preset: 'cheapest' });
+  await phase('plan-review');
+  await service.lead.approve(run().revision, 'owner');
+  await phase('ready');
+  const sent = (tools: boolean) => new Set(requests.filter(item => Boolean(item.body.tools) === tools).map(({ body }) => body.model + ' ' + (body as Body & { reasoning_effort?: string }).reasoning_effort));
+  expect([...sent(false)]).toEqual(['gpt-5-mini high']);
+  expect([...sent(true)]).toEqual(['gpt-5-nano low']);
+  await service.lead.dismiss();
+  expect(service.snapshot().lead).toEqual({ full: false, picks: { [root]: { provider: 'openai', model: 'gpt-5-mini', effort: 'high', models, preset: 'cheapest' } } });
+}, 60_000);

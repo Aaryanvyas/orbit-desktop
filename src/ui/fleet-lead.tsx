@@ -2,9 +2,10 @@ import * as en from './locales/en';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, type LeadApplyReview, type LeadDecision, type LeadDecisionKind, type LeadPhase, type LeadRunView, type LeadStatus,
-  type LeadTaskState } from '../fleet-lead';
+import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+  type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
+import { efforts, type Effort } from '../preferences';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
 import { ChangePreview } from './diff';
 import { keepDialogFocus } from './keyboard';
@@ -16,7 +17,7 @@ const phases = {
 } as const satisfies Record<LeadPhase, string>;
 
 const taskStates = {
-  waiting: en.fleet_lead_task_waiting, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, done: en.fleet_lead_task_done,
+  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, done: en.fleet_lead_task_done,
   unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
 } as const satisfies Record<LeadTaskState, string>;
 
@@ -32,8 +33,13 @@ const decisions = {
   'edit-approved': en.fleet_lead_log_edit_approved, 'question-answered': en.fleet_lead_log_question_answered, 'task-skipped': en.fleet_lead_log_task_skipped,
   interrupted: en.fleet_lead_log_interrupted, continued: en.fleet_lead_log_continued, stopped: en.fleet_lead_log_stopped,
   'budget-stop': en.fleet_lead_log_budget_stop, 'candidate-ready': en.fleet_lead_log_candidate_ready, 'run-failed': en.fleet_lead_log_run_failed,
-  applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off,
+  applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off, 'model-changed': en.fleet_lead_log_model_changed,
+  'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
 } as const satisfies Record<LeadDecisionKind, string>;
+
+const roles = { scout: en.fleet_lead_role_scout, build: en.fleet_lead_role_build, test: en.fleet_lead_role_test } as const satisfies Record<LeadRole, string>;
+const presetNames = { cheapest: en.fleet_lead_preset_cheapest, balanced: en.fleet_lead_preset_balanced, best: en.fleet_lead_preset_best } as const satisfies Record<LeadPreset, string>;
+const effortNames = { low: en.reasoning_low, medium: en.reasoning_medium, high: en.reasoning_high } as const satisfies Record<Effort, string>;
 
 const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
 // Text from a model is never rendered as Markdown, a link or a control.
@@ -58,13 +64,47 @@ function DecisionLog({ log }: { log: LeadDecision[] }) {
   </details>;
 }
 
-function Tasks({ run }: { run: LeadRunView }) {
+const modelName = ({ model, effort }: LeadModel) => plain(model) + (effort ? ' (' + uiText(effortNames[effort]) + ')' : '');
+
+/** Which model does a task, and what it may cost. The choice stays open until the work is finished. */
+function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunView['tasks'][number]; act: Act; busy: boolean }) {
+  const use = run.models[task.model];
+  const cost = leadEstimate(use, run.turns);
+  const open = task.state === 'waiting' || task.state === 'running';
+  const active = run.phase === 'plan-review' || run.phase === 'running' || run.phase === 'interrupted';
+  const assign = (model: number | null) => void act(() => window.orbit.fleetLeadAssign(run.revision, task.number, model));
+  return <>
+    <span className="fleet-lead-model">{uiText(roles[task.role])} · {active && open && run.models.length > 1
+      ? <select aria-label={uiText(en.fleet_lead_task_model, task.number)} disabled={busy} value={task.switching ?? task.model} onChange={event => assign(Number(event.target.value))}>
+        {run.models.map((item, index) => <option key={index} value={index}>{presets[item.provider].label + ' · ' + modelName(item)}</option>)}
+      </select> : <bdi>{modelName(use)}</bdi>} · {!cost ? uiText(en.fleet_lead_cost_unknown) : !cost[1] ? uiText(en.fleet_lead_cost_free) : uiText(en.fleet_lead_cost_range, usd(cost[0]), usd(cost[1]))}</span>
+    {task.why && <span className="fleet-note"><bdi>{plain(task.why)}</bdi></span>}
+    {task.switching !== undefined && <span className="fleet-note"><span role="status">{uiText(en.fleet_lead_switching, modelName(run.models[task.switching]))}</span></span>}
+    {active && task.raise !== undefined && <div className="fleet-warning">
+      <p>{uiText(en.fleet_lead_raise, modelName(run.models[task.raise]))}</p>
+      <div className="fleet-row-actions">
+        <button className="secondary" disabled={busy} onClick={() => assign(null)}>{uiText(en.fleet_lead_raise_leave)}</button>
+        <button className="primary" disabled={busy} onClick={() => assign(task.raise!)}>{uiText(en.fleet_lead_raise_use, modelName(run.models[task.raise]))}</button>
+      </div>
+    </div>}
+  </>;
+}
+
+function PlanCost({ run }: { run: LeadRunView }) {
+  if (!leadPaid(run)) return null;
+  const costs = run.tasks.map(task => leadEstimate(run.models[task.model], run.turns));
+  const total = (index: 0 | 1) => usd(costs.reduce((sum, cost) => sum + (cost?.[index] ?? 0), 0));
+  return <p className="fleet-note">{costs.every(Boolean) ? uiText(en.fleet_lead_cost_total, total(0), total(1), usd(run.capMicros)) : uiText(en.fleet_lead_cost_partial, usd(run.capMicros))}</p>;
+}
+
+function Tasks({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
   const planned = run.phase === 'plan-review';
   return <ol className="fleet-lead-tasks" aria-label={uiText(en.tasks)}>
     {run.tasks.map(task => <li className="fleet-task" key={task.number}>
       <div className="fleet-task-title">
         <strong>{task.number}. <bdi>{plain(task.name)}</bdi></strong>
         <span><code>{task.scope}</code>{task.after.length > 0 && ' · ' + uiText(en.fleet_lead_after, task.after.join(', '))}</span>
+        <TaskModel run={run} task={task} act={act} busy={busy}/>
         {!planned && <span>{uiText(taskStates[task.state])}{task.attempt > 1 ? ' · ' + uiText(en.fleet_lead_attempt, task.attempt) : ''}</span>}
         {task.note && <span className="fleet-note"><bdi>{plain(task.note)}</bdi></span>}
       </div>
@@ -78,11 +118,14 @@ function PlanDecision({ run, act, busy }: { run: LeadRunView; act: Act; busy: bo
   const [note, setNote] = useState('');
   const revision = run.revision;
   if (!revision) return null;
+  // Any listed model can still be given a task or a check later, so every provider on the list counts.
+  const readers = [...new Set([run.provider, ...run.models.map(item => item.provider)])];
   return <>
-    <p className="fleet-note">{uiText(isLocalProvider(run.provider) ? en.fleet_lead_shared_local : en.fleet_lead_shared, presets[run.provider].label)}</p>
+    <PlanCost run={run}/>
+    {readers.map(kind => <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_shared_local : en.fleet_lead_shared, presets[kind].label)}</p>)}
     <p className="fleet-note">{uiText(en.fleet_lead_edits)}</p>
     <div className="fleet-form"><label className="fleet-wide">{uiText(en.fleet_lead_changes_label)}
-      <textarea rows={2} maxLength={500} value={note} onChange={event => setNote(event.target.value)}/></label></div>
+      <textarea rows={2} maxLength={500} value={note} placeholder={run.models.length > 1 ? uiText(en.fleet_lead_changes_hint) : undefined} onChange={event => setNote(event.target.value)}/></label></div>
     <div className="fleet-row-actions">
       <button className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.fleetLeadAct('decline', revision))}>{uiText(en.fleet_lead_decline)}</button>
       <button className="secondary" disabled={busy || !note.trim()} onClick={() => void act(() => window.orbit.fleetLeadAct('decline', revision, note))}>{uiText(en.fleet_lead_change_plan)}</button>
@@ -138,42 +181,92 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
   </section>;
 }
 
-function StartForm({ keys, act, busy, full }: { keys: FleetKey[]; act: Act; busy: boolean; full: boolean }) {
+function EffortSelect({ label, value, onChange }: { label: string; value?: Effort; onChange: (value?: Effort) => void }) {
+  return <select aria-label={label} value={value ?? ''} onChange={event => onChange((event.target.value || undefined) as Effort | undefined)}>
+    <option value="">{uiText(en.fleet_lead_effort_default)}</option>
+    {efforts.map(item => <option key={item} value={item}>{uiText(effortNames[item])}</option>)}
+  </select>;
+}
+
+function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Act; busy: boolean; full: boolean; picks?: Record<string, LeadPicks> }) {
   const [goal, setGoal] = useState('');
   const [folder, setFolder] = useState('');
   const [chosen, setChosen] = useState<ProviderKind>();
   const [model, setModel] = useState('');
   const [cap, setCap] = useState('');
+  const [effort, setEffort] = useState<Effort>();
+  const [models, setModels] = useState<LeadModel[]>([]);
+  const [preset, setPreset] = useState<LeadPreset>('balanced');
+  const [ceiling, setCeiling] = useState('');
   const hosted = keyedConnections.filter(kind => kind !== 'custom' && keys.some(key => key.provider === kind && key.state !== 'disabled'));
   const provider = chosen ?? hosted[0] ?? 'lmstudio';
-  const local = isLocalProvider(provider);
+  const kinds: ProviderKind[] = [...hosted, 'lmstudio', 'ollama'];
+  // Every model on this PC: nothing in the run can cost money.
+  const local = isLocalProvider(provider) && models.every(item => isLocalProvider(item.provider));
+  const change = (index: number, patch: Partial<LeadModel>) => setModels(models.map((item, place) => place === index ? { ...item, ...patch } : item));
+  /** Offer what this project used last time. A provider that no longer has a key is left out. */
+  function recall(path: string) {
+    const saved = picks?.[path];
+    setFolder(path);
+    if (!saved || !kinds.includes(saved.provider)) return;
+    setChosen(saved.provider);
+    setModel(saved.model);
+    setEffort(saved.effort);
+    setModels(saved.models.filter(item => kinds.includes(item.provider)));
+    setPreset(saved.preset);
+    setCeiling(saved.maxOutputUsd ? String(saved.maxOutputUsd) : '');
+  }
   // A model on this PC costs nothing, so its cap only has to be valid.
   const capUsd = local ? 1 : Number(cap);
   const capWrong = !local && Boolean(cap.trim()) && !(capUsd >= fleetLimits.minSpendCapUsd && capUsd <= fleetLimits.maxSpendCapUsd);
-  const ready = goal.trim() && folder && model.trim() && (local || cap.trim()) && !capWrong;
+  const ceilingWrong = Boolean(ceiling.trim()) && !(Number(ceiling) > 0);
+  const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && !ceilingWrong && (local || cap.trim()) && !capWrong;
   return <>
     <div className="fleet-form">
       <label className="fleet-wide">{uiText(en.goal)}<input maxLength={planLimits.goal} value={goal} placeholder={uiText(en.export_selected_receipts_as_a_csv)} onChange={event => setGoal(event.target.value)}/></label>
       <div className="fleet-folder-row fleet-wide">
         <button className="secondary" disabled={busy} onClick={() => void act(async () => {
           const reply = await window.orbit.fleetPickWorkspace('lead');
-          if (reply.ok && reply.value) setFolder(reply.value);
+          if (reply.ok && reply.value) recall(reply.value);
           return reply;
         })}>{uiText(folder ? en.change_folder : en.choose_folder)}</button>
         <span className="fleet-folder-path">{folder || uiText(en.local_git_project)}</span>
       </div>
       <label>{uiText(en.provider)}<select value={provider} onChange={event => setChosen(event.target.value as ProviderKind)}>
-        {[...hosted, 'lmstudio' as const, 'ollama' as const].map(kind => <option key={kind} value={kind}>{presets[kind].label}</option>)}
+        {kinds.map(kind => <option key={kind} value={kind}>{presets[kind].label}</option>)}
       </select></label>
       <label>{uiText(en.model)}<input maxLength={256} value={model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => setModel(event.target.value)}/></label>
+      <label>{uiText(en.reasoning_effort)}<EffortSelect label={uiText(en.reasoning_effort)} value={effort} onChange={setEffort}/></label>
       {!local && <label>{uiText(en.fleet_lead_cap)}<input type="number" min={fleetLimits.minSpendCapUsd} max={fleetLimits.maxSpendCapUsd} step="0.01" value={cap}
         aria-invalid={capWrong} onChange={event => setCap(event.target.value)}/></label>}
     </div>
     {capWrong && <p className="error" role="alert">{uiText(en.fleet_spend_cap_problem, fleetLimits.minSpendCapUsd, fleetLimits.maxSpendCapUsd)}</p>}
-    <p className="fleet-note">{uiText(local ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[provider].label)}</p>
+    <details className="fleet-options fleet-lead-workers" open={models.length > 0 || undefined}>
+      <summary>{uiText(en.fleet_lead_workers)}<span>{models.length || ''}</span></summary>
+      <p className="fleet-note">{uiText(en.fleet_lead_workers_help)}</p>
+      <ul>{models.map((item, index) => <li key={index}>
+        <select aria-label={uiText(en.fleet_lead_worker_provider, index + 1)} value={item.provider} onChange={event => change(index, { provider: event.target.value as ProviderKind })}>
+          {kinds.map(kind => <option key={kind} value={kind}>{presets[kind].label}</option>)}
+        </select>
+        <input aria-label={uiText(en.fleet_lead_worker_name, index + 1)} maxLength={256} value={item.model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => change(index, { model: event.target.value })}/>
+        <EffortSelect label={uiText(en.fleet_lead_worker_effort, index + 1)} value={item.effort} onChange={value => change(index, { effort: value })}/>
+        <button type="button" className="secondary" aria-label={uiText(en.fleet_lead_worker_remove, index + 1)} onClick={() => setModels(models.filter((_, place) => place !== index))}>{uiText(en.remove)}</button>
+      </li>)}</ul>
+      <div className="fleet-row-actions"><button type="button" className="secondary" disabled={models.length >= leadLimits.models}
+        onClick={() => setModels([...models, { provider, model: models.length ? '' : model }])}>{uiText(en.fleet_lead_worker_add)}</button></div>
+      {models.length > 0 && <div className="fleet-form">
+        <label>{uiText(en.fleet_lead_preset)}<select value={preset} onChange={event => setPreset(event.target.value as LeadPreset)}>
+          {leadPresets.map(item => <option key={item} value={item}>{uiText(presetNames[item])}</option>)}
+        </select></label>
+        <label>{uiText(en.fleet_lead_ceiling)}<input type="number" min="0" step="0.01" value={ceiling} aria-invalid={ceilingWrong} onChange={event => setCeiling(event.target.value)}/></label>
+      </div>}
+    </details>
+    {[...new Set([provider, ...models.map(item => item.provider)])].map(kind =>
+      <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[kind].label)}</p>)}
     {full && <p className="fleet-warning">{uiText(en.fleet_lead_start_full)}</p>}
     <div className="fleet-row-actions">
-      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, provider, model, capUsd }))}>{uiText(en.fleet_lead_start)}</button>
+      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, provider, model, capUsd, ...(effort ? { effort } : {}),
+        ...(models.length ? { models, preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
     </div>
   </>;
 }
@@ -203,17 +296,17 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
       <h2 id={title}>{uiText(en.fleet_lead_title)}</h2><p>{uiText(en.fleet_lead_help)}</p>
     </div></div>
     {problem && <p className="error" role="alert">{problem}</p>}
-    {!run ? <StartForm keys={keys} act={act} busy={blocked} full={Boolean(status?.full)}/> : <>
+    {!run ? <StartForm keys={keys} act={act} busy={blocked} full={Boolean(status?.full)} picks={status?.picks}/> : <>
       <div className="fleet-plan-summary">
         <strong><bdi>{run.goal}</bdi></strong>
         <span className="fleet-folder-path">{run.folder}</span>
         <p role="status">{uiText(phases[run.phase])}</p>
         {run.problem && <p className="error">{run.problem}</p>}
-        <p className="fleet-note">{presets[run.provider].label} · {run.model}{isLocalProvider(run.provider) ? ' · ' + uiText(en.fleet_lead_free)
+        <p className="fleet-note">{presets[run.provider].label} · {modelName(run)}{!leadPaid(run) ? ' · ' + uiText(en.fleet_lead_free)
           : uiText(en.fleet_spent_of_cap, usd(run.spentMicros), usd(run.capMicros))} · {uiText(en.fleet_lead_limits, run.parallel, run.turns, run.minutes)}</p>
         <p className="fleet-note">{uiText(en.fleet_lead_from)} <code>{run.commit.slice(0, 12)}</code></p>
       </div>
-      {run.tasks.length > 0 && <Tasks run={run}/>}
+      {run.tasks.length > 0 && <Tasks run={run} act={act} busy={blocked}/>}
       {run.phase === 'plan-review' && <PlanDecision key={run.revision} run={run} act={act} busy={blocked}/>}
       {run.phase === 'ready' && <Apply key={run.id} run={run} act={act} busy={blocked}/>}
       {run.phase === 'stopped' && run.branch && <p>{uiText(en.fleet_lead_partial)} <code>{run.branch}</code></p>}

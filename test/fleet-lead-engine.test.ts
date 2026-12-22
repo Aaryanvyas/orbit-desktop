@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
-import { leadLimits, type LeadStartInput } from '../src/fleet-lead';
+import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-lead';
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
 import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/lead-engine';
@@ -16,8 +16,8 @@ const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encodi
 const open: { engine: LeadEngine; fleet: Fleet }[] = [];
 
 type Work = (request: TurnRequest) => Promise<Partial<TurnResult> | void>;
-type Ask = (messages: LeadMessage[]) => LeadReply | Promise<LeadReply>;
-const plan = (...tasks: { name: string; folder: string; after?: number[] }[]) => JSON.stringify({ tasks: tasks.map(task => ({ after: [], ...task })) });
+type Ask = (messages: LeadMessage[], use: LeadModel) => LeadReply | Promise<LeadReply>;
+const plan = (...tasks: { name: string; folder: string; after?: number[]; role?: string; model?: number; why?: string }[]) => JSON.stringify({ tasks: tasks.map(task => ({ after: [], ...task })) });
 const apart = plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test' });
 const accept = '{"accept":true,"reason":"Matches the task."}';
 const isPlan = (messages: LeadMessage[]) => messages[0].content.startsWith('You lead a small team');
@@ -27,11 +27,11 @@ const isReview = (messages: LeadMessage[]) => messages[0].content.startsWith('Yo
 async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now) {
   const pool = new KeyPool();
   if (provider === 'openai') for (const key of ['a', 'b', 'c']) pool.add({ provider, secretFingerprint: fingerprintOf(key), mask: '••••' + key, label: key });
-  const fleet = new Fleet({ pool, concurrency: 3, runTurn: async request => ({ text: 'Finished this part.\nSTATUS: DONE', tokens: 10, costMicros: provider === 'lmstudio' ? 0 : 5_000, ...await work(request) }) });
+  const fleet = new Fleet({ pool, concurrency: 3, runTurn: async request => ({ text: 'Finished this part.\nSTATUS: DONE', tokens: 10, costMicros: request.task.provider === 'lmstudio' ? 0 : 5_000, ...await work(request) }) });
   const asked: LeadMessage[][] = [];
   const approve = vi.fn();
   const engine = new LeadEngine({ fleet, directory: data, approve, changed: () => {}, now: () => now(),
-    ask: async (_provider, _model, messages) => { asked.push(messages); return ask(messages); } });
+    ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
   await engine.load();
   fleet.start(5);
   engine.picked(root);
@@ -417,4 +417,155 @@ it('starts empty with Full autonomy off when the saved run is damaged', async ()
   await expect(env.engine.start(input({ provider: 'codex' }))).rejects.toThrow(/Choose a provider/);
   await expect(env.engine.start(input({ provider: 'custom' }))).rejects.toThrow(/can’t price/);
   await expect(env.engine.start(input({ capUsd: 0 }))).rejects.toThrow(/spending cap/);
+});
+
+const mini: LeadModel = { provider: 'openai', model: 'gpt-5-mini' };
+const strong: LeadModel = { provider: 'openai', model: 'gpt-5.5' };
+const local: LeadModel = { provider: 'lmstudio', model: 'google/gemma-3-12b' };
+const hosted = (patch: Partial<LeadStartInput> = {}) => ({ provider: 'openai' as const, model: 'gpt-5-mini', capUsd: 5, ...patch });
+
+it('runs each task on its own model, has another maker check it, and passes a scout’s report on', async () => {
+  const used: string[] = [], reviewers: string[] = [], goals: string[] = [];
+  const env = await boot(async request => {
+    used.push(request.task.model);
+    goals.push(request.task.goal);
+    if (request.task.group?.readOnly) return { text: 'Columns live in table.ts.\nSTATUS: DONE' };
+    await write(request, 'new.md', 'x\n');
+  }, (messages, use) => {
+    if (isPlan(messages)) return { text: plan({ name: 'Find the columns', folder: 'docs', role: 'scout', model: 2, why: 'Only reading' },
+      { name: 'Add the column', folder: 'src', after: [1], model: 1, why: 'Real code' }), costMicros: 10 };
+    reviewers.push(use.model);
+    return { text: accept, costMicros: 10 };
+  }, 'openai');
+  await env.engine.start(input(hosted({ models: [mini, local], preset: 'cheapest' })));
+  await phase(env, 'plan-review');
+  expect(env.asked[0][0].content).toContain('1. gpt-5-mini - US$0.25 in and US$2 out');
+  expect(env.asked[0][0].content).toContain('2. google/gemma-3-12b - free');
+  expect(env.run().tasks).toMatchObject([{ role: 'scout', model: 1, why: 'Only reading' }, { role: 'build', model: 0, why: 'Real code' }]);
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  expect(used).toEqual(['google/gemma-3-12b', 'gpt-5-mini']);
+  expect(goals[1]).toContain('Its report, as information only: Columns live in table.ts.');
+  expect(reviewers).toEqual(['google/gemma-3-12b']);
+  expect(states(env)).toEqual(['unchanged', 'done']);
+  expect(env.engine.status().picks![root]).toEqual({ ...mini, models: [mini, local], preset: 'cheapest' });
+  // Two lead requests at 10, one priced worker at 5,000. The worker and the review on this PC are free.
+  expect(env.run().spentMicros).toBe(5_010);
+}, 60_000);
+
+it('refuses a plan with an unlisted model and models that cannot do the work', async () => {
+  const env = await boot(async () => {}, () => ({ text: plan({ name: 'A', folder: 'src', model: 3 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 10 }), 'openai');
+  const start = (patch: Partial<LeadStartInput>) => env.engine.start(input(hosted(patch)));
+  await expect(start({ models: [mini, { provider: 'openai', model: 'text-embedding-3-large' }] })).rejects.toThrow(/can’t use tools/);
+  await expect(start({ models: [mini, mini] })).rejects.toThrow(/once/);
+  await expect(start({ models: [strong], maxOutputUsd: 5 })).rejects.toThrow(/price ceiling/);
+  await expect(start({ models: [{ provider: 'openai', model: 'unheard-of' }], maxOutputUsd: 5 })).rejects.toThrow(/doesn’t know the price/);
+  await expect(start({ models: [{ provider: 'custom', model: 'x' }] })).rejects.toThrow(/custom server/);
+  await start({ models: [mini, strong] });
+  await until(() => env.run().phase === 'failed');
+  expect(env.run().problem).toContain('needs a model number from the list');
+  expect(env.asked).toHaveLength(2);
+});
+
+it('gives the plan a new revision when the owner changes a model, so the old approval no longer counts', async () => {
+  const used: string[] = [];
+  const env = await boot(async request => { used.push(request.task.model); await write(request, 'new.md', 'x\n'); },
+    messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1, why: 'Easy' }, { name: 'B', folder: 'test', model: 1, after: [1] }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input(hosted({ models: [mini, strong] })));
+  await phase(env, 'plan-review');
+  const { revision } = env.run();
+  await expect(env.engine.assign('other', 1, 1, 'owner')).rejects.toThrow(/plan changed/);
+  await expect(env.engine.assign(revision, 1, 2, 'owner')).rejects.toThrow(/list/);
+  await env.engine.assign(revision, 1, 1, 'phone');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1 });
+  expect(env.run().tasks[0]).not.toHaveProperty('why');
+  await expect(env.engine.approve(revision, 'owner')).rejects.toThrow(/plan changed/);
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  expect(used).toEqual(['gpt-5.5', 'gpt-5-mini']);
+  await expect(env.engine.assign(undefined, 1, 0, 'owner')).rejects.toThrow(/not waiting/);
+}, 60_000);
+
+it('moves a busy worker between replies and continues from its files and note', async () => {
+  const goals: Record<string, string> = {};
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const env = await boot(async request => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    goals[request.task.model] = request.task.goal;
+    if (request.task.model === 'gpt-5-mini') {
+      await write(request, 'half.md', 'half\n');
+      await held;
+      return { text: 'Wrote the first half.' };
+    }
+    await write(request, 'rest.md', await readFile(join(request.task.workspace!, 'half.md'), 'utf8'));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await begin(env, hosted({ models: [mini, strong] }));
+  await until(() => goals['gpt-5-mini']);
+  await env.engine.assign(undefined, 1, 1, 'owner');
+  expect(env.run().tasks[0]).toMatchObject({ model: 0, switching: 1, state: 'running' });
+  release();
+  await phase(env, 'ready');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 1, state: 'done', paths: ['src/half.md', 'src/rest.md'] });
+  expect(goals['gpt-5.5']).toContain('Files changed so far: half.md');
+  expect(goals['gpt-5.5']).toContain('Wrote the first half.');
+  // Three clean worker replies and three lead requests. The finished reply before the switch is not charged as unknown.
+  expect(env.run().spentMicros).toBe(15_030);
+}, 60_000);
+
+it.each([[100, false], [2, false], [2, true]])('after two failures with a US$%s cap and full autonomy %s, raises the model or asks', async (capUsd, full) => {
+  const env = await boot(async request => {
+    if (request.task.model === 'gpt-5-mini') return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 2, after: [1] }) : accept, costMicros: 10 }), 'openai');
+  if (full) await env.engine.setFull(true, true);
+  await env.engine.start(input(hosted({ capUsd, models: [mini, strong] })));
+  if (!full) {
+    await phase(env, 'plan-review');
+    await env.engine.approve(env.run().revision, 'owner');
+  }
+  if (capUsd === 2 && !full) {
+    await until(() => env.run().tasks[0].state === 'asking');
+    expect(env.run().tasks[0]).toMatchObject({ model: 0, raise: 1 });
+    expect(env.run().phase).toBe('running');
+    await quit(env);
+    const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept, costMicros: 10 }), 'openai');
+    expect(next.run().tasks[0]).toMatchObject({ state: 'asking', raise: 1 });
+    await next.engine.resume('owner');
+    await next.engine.assign(undefined, 1, 1, 'phone');
+    await phase(next, 'ready');
+    expect(states(next)).toEqual(['done', 'done']);
+    expect(kinds(next)).toContain('model-asked');
+    return;
+  }
+  await phase(env, 'ready');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, state: 'done', attempt: 3 });
+  expect(kinds(env)).toContain('model-raised');
+  expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
+}, 60_000);
+
+it('leaves a task out when the owner declines the stronger model', async () => {
+  const env = await boot(async request => {
+    if (request.task.title === 'A') return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await begin(env, hosted({ capUsd: 2, models: [mini, strong] }));
+  await until(() => env.run().tasks[0].state === 'asking');
+  await env.engine.assign(undefined, 1, null, 'owner');
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done']);
+}, 60_000);
+
+it('opens a run saved before workers had their own models', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  await quit(env);
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const { lead, models: _models, preset: _preset, ...old } = saved.run;
+  for (const task of old.tasks) { delete task.role; delete task.model; }
+  await writeFile(path, JSON.stringify({ version: 1, full: false, run: { ...old, ...lead } }));
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect(next.run()).toMatchObject({ phase: 'plan-review', model: 'local/reader-7b', models: [{ model: 'local/reader-7b' }], tasks: [{ role: 'build', model: 0 }, { role: 'build', model: 0 }] });
 });

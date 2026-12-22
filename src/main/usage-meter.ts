@@ -40,6 +40,12 @@ function standardRate(connection?: Connection) {
   }
 }
 
+/** Standard US dollars per million tokens for a known model. Undefined means unknown, never free. */
+export function standardPrice(kind: Connection['kind'], model: string) {
+  const rate = standardRate({ id: '', name: '', url: '', kind, model });
+  return rate && { input: rate[0], output: rate[2] };
+}
+
 /** One meter per request. Streams repeat cumulative snapshots; never sum the packets. */
 export class UsageMeter {
   readonly #counts = new Map<string, number>();
