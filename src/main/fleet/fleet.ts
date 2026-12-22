@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { isKeylessProvider, presets, type KeylessProviderKind, type ProviderKind } from '../../shared';
 import { budgetFromHours, budgetUsedNote, fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
-import { assess, extractCheckpoint, interruptionNote, interruptionNudge, nudgeFor, nudges, parseStatus } from './monitor';
+import { assess, extractCheckpoint, interruptionNote, interruptionNudge, markStep, nudgeFor, nudges, parseStatus, stepWindow, stuckSteps, type StepMark } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
 import { pageReview } from '../page-scope';
 import { friendlyError } from '../../friendly-error';
@@ -113,6 +113,8 @@ export function turnLimitOf(task: Pick<FleetTask, 'maxTurns' | 'turnGrant'>): nu
 export interface TurnOutcome {
   /** Output of a tool the model used this turn, sent back with the next turn. */
   toolResult?: string;
+  /** The step behind that result, for spotting repeats. */
+  step?: StepMark;
   /** A change or command that waits for the owner before it runs. */
   approval?: FleetApproval;
   /** The model asked the owner something. The task stops until the owner resumes it. */
@@ -145,6 +147,8 @@ export class Fleet {
   readonly #listeners = new Set<() => void>();
   /** When each budgeted, active task was last charged. Kept in memory only. */
   readonly #budgetMarks = new Map<string, number>();
+  /** Each task's recent steps, and whether it was already told to stop repeating them. Kept in memory only. */
+  readonly #steps = new Map<string, { marks: StepMark[]; warned: number }>();
   #concurrency: number;
   #timer?: ReturnType<typeof setInterval>;
 
@@ -253,6 +257,7 @@ export class Fleet {
     if (task.turns.length >= fleetLimits.maxTurns) throw new Error('This task reached the maximum number of turns.');
     // A hard cap: Resume never grants more money. Start a new task to spend more.
     if (spendCapReached(task)) throw new Error('This task reached its spending cap. Start a new task to spend more.');
+    this.#steps.delete(id);
     // The owner asked to go on now, so a wait left from an earlier failure no longer applies.
     task.retryAt = undefined;
     task.status = 'queued';
@@ -321,6 +326,7 @@ export class Fleet {
     this.#controllers.get(id)?.abort(new StopError('removed'));
     await this.drainTask(id);
     this.#tasks.delete(task.id);
+    this.#steps.delete(task.id);
     await this.#forget(task.id).catch(this.#onError);
     this.#notify();
   }
@@ -598,8 +604,29 @@ export class Fleet {
       return;
     }
     if (outcome.toolResult !== undefined) {
-      task.pendingNudge = 'Result of your last tool call:\n' + outcome.toolResult.slice(0, 8000) + '\n\nContinue toward the goal.';
+      task.pendingNudge = 'Result of your last tool call:\n' + outcome.toolResult.slice(0, 8000) + '\n\n' + this.#watchStep(task, outcome.step);
     }
+  }
+
+  /** Compare a step with the recent ones and return what to tell the model next. The first repeat is a warning; the next one needs the owner or the lead. */
+  #watchStep(task: FleetTask, step?: StepMark) {
+    if (!step) return nudges.goOn;
+    const seen = this.#steps.get(task.id) ?? { marks: [], warned: 0 };
+    this.#steps.set(task.id, seen);
+    seen.marks = [...seen.marks, step].slice(-stepWindow);
+    // A task that has moved on since its warning starts fresh.
+    if (seen.warned && ++seen.warned > stepWindow) seen.warned = 0;
+    const note = stuckSteps(seen.marks);
+    if (!note || task.status !== 'queued') return nudges.goOn;
+    task.health = 'looping';
+    task.healthNote = note;
+    if (seen.warned) {
+      task.status = 'needs-attention';
+      task.error = note + ' It did so again after a warning. Add guidance or change the goal, then choose Resume.';
+      return nudges.stuck;
+    }
+    Object.assign(seen, { marks: [], warned: 1 });
+    return note + ' ' + nudges.stuck;
   }
 
   /** The change or command waiting for the owner, if any. */
@@ -644,7 +671,8 @@ export class Fleet {
   /** An approved step has no key lease. Stop, removal and shutdown still own its lifetime. */
   runApprovedStep(id: string, execute: (signal: AbortSignal) => Promise<string>) {
     const task = this.require(id);
-    if (!task.approval) throw new Error('Nothing is waiting for approval on this task.');
+    const { approval } = task;
+    if (!approval) throw new Error('Nothing is waiting for approval on this task.');
     if (this.#flights.has(id)) throw new Error('Wait for the active step to finish.');
     if (this.#controllers.size >= this.#concurrency) throw new Error('All Fleet slots are busy. Review this step again when a slot opens.');
     task.approval = undefined;
@@ -660,7 +688,7 @@ export class Fleet {
     }).then(result => {
       controller.signal.throwIfAborted();
       delete task.effectInFlight;
-      this.continueWith(id, result);
+      this.continueWith(id, result, task.readPage ? undefined : markStep(approval.kind, approval.params, result));
     }).catch(() => {
       // A failed operation might already have changed the folder or page.
       if (task.effectInFlight) this.#interruptEffect(task);
@@ -708,7 +736,7 @@ export class Fleet {
     this.continueWith(id, 'Question: ' + question + '\nOwner response: ' + value.trim().slice(0, 4000));
   }
 
-  continueWith(id: string, result: string) {
+  continueWith(id: string, result: string, step?: StepMark) {
     const task = this.require(id);
     if (task.status === 'done' || task.status === 'stopped') return;
     task.approval = undefined;
@@ -724,7 +752,7 @@ export class Fleet {
     task.health = 'healthy';
     task.healthNote = '';
     task.error = undefined;
-    task.pendingNudge = 'Result of your last step:\n' + result.slice(0, 8000) + '\n\nContinue toward the goal.';
+    task.pendingNudge = 'Result of your last step:\n' + result.slice(0, 8000) + '\n\n' + this.#watchStep(task, step);
     this.#save(task);
     this.#notify();
   }

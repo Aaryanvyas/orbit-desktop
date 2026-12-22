@@ -9,6 +9,7 @@ vi.mock('electron', () => ({ safeStorage: {} }));
 import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-lead';
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
+import { markStep } from '../src/main/fleet/monitor';
 import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/lead-engine';
 
 let directory: string, root: string, data: string;
@@ -664,3 +665,20 @@ it('opens a run saved before workers had their own models', async () => {
   const next = await boot(async () => {}, () => ({ text: accept }));
   expect(next.run()).toMatchObject({ phase: 'plan-review', model: 'local/reader-7b', models: [{ model: 'local/reader-7b' }], tasks: [{ role: 'build', model: 0 }, { role: 'build', model: 0 }] });
 });
+
+it('ends a worker that keeps repeating itself and moves the task to a stronger model', async () => {
+  let turns = 0;
+  const env = await boot(async request => {
+    if (request.task.model === 'gpt-5-mini' && request.task.title === 'A') {
+      turns++;
+      return { text: '', toolResult: 'same text', step: markStep('read_file', { path: 'notes.md' }, 'same text') };
+    }
+    await write(request, 'new.md', 'x\n');
+  }, pair, 'openai');
+  await begin(env, hosted({ capUsd: 100, models: [mini, strong] }));
+  await phase(env, 'ready');
+  // Two attempts, each with a warning after three equal steps and an end after three more.
+  expect(turns).toBe(12);
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 3, state: 'done' });
+  expect(env.run().log.find(entry => entry.kind === 'worker-failed')?.detail).toMatch(/three times with the same result/);
+}, 60_000);

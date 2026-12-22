@@ -11,6 +11,7 @@ import { parseTool } from '../tools';
 import { requiresReview, Workspace } from '../workspace';
 import { criticalEditReason } from './edit-review-policy';
 import type { TurnOutcome } from './fleet';
+import { markStep } from './monitor';
 
 /** Tools a fleet task may use. General shell commands always require separate review. */
 export const fleetTools: ToolName[] = ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'ask_user', 'finish'];
@@ -90,6 +91,14 @@ function changeDetail(change: WorkspaceChange) {
 
 /** Runs the single tool call in a turn's reply. Reads run now; changes and commands wait unless the task is automatic. */
 export async function runStep(context: StepContext): Promise<StepOutcome> {
+  let call: { name: string; params: object } | undefined;
+  const outcome = await takeStep(context, value => { call = value; });
+  // Waiting for a page is meant to be repeated.
+  if (!call || outcome.toolResult === undefined || (call.name === 'browser_action' && (call.params as { action?: unknown }).action === 'wait')) return outcome;
+  return { ...outcome, step: markStep(call.name, call.params, outcome.toolResult) };
+}
+
+async function takeStep(context: StepContext, taken: (call: { name: string; params: object }) => void): Promise<StepOutcome> {
   const { task, browser } = context;
   const allowed = fleetToolNames(task, Boolean(browser));
   if (!allowed.length) return {};
@@ -100,6 +109,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
     return { toolResult: 'Your tool call could not be used: ' + describeError(error) };
   }
   if (!call) return {};
+  taken(call);
   const params = call.params;
   try {
     if (call.name === 'ask_user') return { question: String(params.question) };
