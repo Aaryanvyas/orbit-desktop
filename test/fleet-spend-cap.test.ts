@@ -114,6 +114,37 @@ describe('Fleet spending cap', () => {
     expect(env.requests).toHaveLength(2);
   });
 
+  it('remembers replies whose cost never arrived, also after Resume and a restart', async () => {
+    const env = setup();
+    env.respondWith(async () => ({ text: reply(1), tokens: 50 }));
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'unlisted-model', spendCapUsd: 5 });
+    await settle(env.fleet);
+    env.respondWith(async () => { throw new Error('The connection was lost.'); });
+    env.fleet.resume(task.id);
+    await settle(env.fleet);
+    expect(task).toMatchObject({ spentMicros: 0, unknownReplies: 2 });
+    expect(sanitizeTask(structuredClone(task))?.unknownReplies).toBe(2);
+    // A request the provider refused never got a reply.
+    env.respondWith(async () => { throw Object.assign(new Error('Slow down.'), { status: 429 }); });
+    env.clock.now += 3_600_000;
+    await settle(env.fleet);
+    expect(task.unknownReplies).toBe(2);
+  });
+
+  it('takes a stopped reply off the unknown ones when its cost arrives after all', async () => {
+    const env = setup();
+    let request!: TurnRequest;
+    env.respondWith(value => { request = value; return new Promise(() => {}); });
+    const task = env.fleet.create({ goal, provider: 'openai', model: 'gpt-5-mini', spendCapUsd: 5 });
+    env.fleet.tick();
+    env.fleet.stop(task.id);
+    await env.fleet.drain();
+    expect(task).toMatchObject({ spentMicros: 0, unknownReplies: 1 });
+    request.onCost?.(250_000);
+    expect(task.spentMicros).toBe(250_000);
+    expect(task.unknownReplies).toBeUndefined();
+  });
+
   it('counts spend without a cap and keeps running', async () => {
     const env = setup();
     const task = env.fleet.create({ goal, provider: 'openai', model: 'gpt-5-mini' });

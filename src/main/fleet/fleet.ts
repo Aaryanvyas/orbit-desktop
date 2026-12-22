@@ -398,6 +398,9 @@ export class Fleet {
     this.#notify();
   }
 
+  /** Whether a reply is still under way, also just after a pause or stop. Its cost isn't known yet. */
+  inFlight(id: string) { return this.#flights.has(id); }
+
   /** A folder can close as soon as its own task has released it. */
   async drainTask(id: string) {
     await this.#flights.get(id);
@@ -516,10 +519,13 @@ export class Fleet {
     const keyLabel = typeof source === 'string' ? presets[source].label : source.key.label;
     const guidance = task.guidance ?? [];
     const sent = guidance.length ? guidanceNote(guidance) + '\n\n' + nudge : nudge;
-    let charged = false;
+    let charged = false, unknown = false;
     const charge = (cost: number | undefined) => {
       if (charged) return;
       charged = true;
+      const missing = task.spendCapMicros !== undefined && (cost === undefined || !Number.isFinite(cost));
+      // The cost of a stopped reply can still arrive later.
+      if (missing !== unknown) task.unknownReplies = Math.max(0, (task.unknownReplies ?? 0) + (missing ? 1 : -1)) || undefined;
       const changed = this.#chargeSpend(task, cost);
       // A stopped turn may already have saved. A removed task must not be written back.
       if (changed && this.#controllers.get(task.id) !== controller && this.#tasks.get(task.id) === task) {
@@ -565,6 +571,11 @@ export class Fleet {
       // The step this turn asked for still waits for review; only the next turn is held back.
       if (task.status !== 'done' && task.status !== 'stopped' && !task.approval && task.question === undefined) this.#pauseForSpend(task);
     } catch (error) {
+      // A refused request has a status and no reply. Anything else that broke off may still be billed.
+      if (!charged && task.spendCapMicros !== undefined && lease && typeof (error as { status?: unknown } | null)?.status !== 'number') {
+        unknown = true;
+        task.unknownReplies = (task.unknownReplies ?? 0) + 1;
+      }
       if (task.effectInFlight) {
         this.#pool.settle(lease, { kind: 'released' });
         this.#interruptEffect(task);

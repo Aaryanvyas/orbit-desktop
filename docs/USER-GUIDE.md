@@ -152,6 +152,8 @@ The cap covers the whole run, including the lead's own requests. You can also se
 
 In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
 
+**What this run cost** lists planning, workers, reviews, comparisons and answers by model. Reported costs and unknown ones stand in separate columns. A cost is unknown when a reply was cut off or came without usage: the provider may still bill it, so Orbit holds an amount for it and counts that toward the cap. That amount is Orbit's estimate, not a bill. The provider's own account page has the final figure.
+
 ### Reviews and fixes
 
 A second model reads each result before it joins the others, from a different maker when your list has one. It can't change files. If it finds problems, a worker fixes exactly those in the same copy, for up to two rounds. After that the task starts over, and the decision log shows every finding.
