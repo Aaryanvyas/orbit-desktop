@@ -18,6 +18,12 @@ export async function changes(task: Pick<CombineTask, 'root' | 'scope'>): Promis
   const git = projectGit(task.root!, true);
   const status = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).split('\0').filter(Boolean);
   if (status.length > listLimit) return 'Too many changed files to combine here. Check the copy yourself.';
+  // Status leaves out files this copy never had and files the project ignores, so a worker's work there would vanish unseen.
+  for (const row of (await git(['ls-files', '-v', '-z', '--', ':(literal)' + task.scope])).split('\0')) {
+    if (row.startsWith('S ') && await lstat(join(task.root!, row.slice(2))).catch(() => undefined)) return 'Wrote over a file its copy leaves out: ' + row.slice(2) + '. Use another name.';
+  }
+  const ignored = (await git(['ls-files', '-z', '--others', '--ignored', '--exclude-standard'])).split('\0')[0];
+  if (ignored) return 'Added a file this project ignores in Git: ' + ignored + '. Use another name.';
   const result: Change[] = [];
   for (const row of status) {
     const code = row.slice(0, 2);

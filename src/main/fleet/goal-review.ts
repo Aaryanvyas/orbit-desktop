@@ -23,7 +23,9 @@ export function projectGit(folder: string, linked = false, extra: Record<string,
   const flags = ['--no-lazy-fetch', '--no-replace-objects', '-C', folder,
     ...(linked ? [] : ['--git-dir=' + join(folder, '.git')]), '--work-tree=' + folder,
     '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
-    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false'];
+    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false',
+    // Worker copies sit deep in Orbit's data folder. Git for Windows needs this for paths over 260 characters.
+    '-c', 'core.longpaths=true'];
   return (args: string[]) => new Promise<string>((resolve, reject) => {
     execFile('git', [...flags, ...args], { env, windowsHide: true, timeout: 15_000,
       maxBuffer: 4 * 1024 * 1024, encoding: 'utf8' }, (error, stdout) => error ? reject(invalid()) : resolve(stdout));

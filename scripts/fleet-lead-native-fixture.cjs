@@ -38,7 +38,7 @@ function holdResolutionReceipt(execFile, folder, job, onPublished) {
   const fixed = ['--no-lazy-fetch', '--no-replace-objects', '-C', folder,
     '--git-dir=' + join(folder, '.git'), '--work-tree=' + folder,
     '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
-    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false',
+    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false', '-c', 'core.longpaths=true',
     'update-ref', '--no-deref', 'refs/orbit/resolutions/' + job];
   let seen = false;
   return function (file, args, options, callback) {
