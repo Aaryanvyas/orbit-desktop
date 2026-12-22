@@ -1762,6 +1762,33 @@ it('records a result recovered after a crash as it was reviewed, and drops damag
   expect(third.run().tasks[1].attempts!.at(-1)).toMatchObject({ outcome: 'no-changes' });
 }, 60_000);
 
+it('counts a failed attempt and an interrupted one exactly once each, and keeps a record of both', async () => {
+  let tries = 0;
+  const held: number[] = [];
+  const env: Env = await boot(async request => {
+    held.push(env.run().heldMicros!);
+    if (++tries === 1) return { text: '', tokens: 0 };
+    await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => tries === 2);
+  // The plan, and the failed attempt: at most what it held, whatever part of that it reported.
+  expect(env.run().spentMicros).toBe(1_000 + held[0]);
+  expect(env.run().spentMicros).toBe(counted(env));
+  expect(cost(env, 'work')).toMatchObject({ count: 1, unknown: 1 });
+  const { micros } = cost(env, 'work')!;
+  expect(ends(env)[0]).toEqual([['failed', 1]]);
+  await quit(env);
+  for (let restart = 0; restart < 2; restart++) {
+    const next = await boot(async () => {}, () => ({ text: accept }), 'openai');
+    expect(cost(next, 'work')).toMatchObject({ count: 2, micros, unknown: 2 });
+    expect(next.run().spentMicros).toBe(1_000 + held[0] + held[1]);
+    expect(next.run().spentMicros).toBe(counted(next));
+    expect(ends(next)[0]).toEqual([['failed', 1], ['interrupted', 2]]);
+    await quit(next);
+  }
+}, 60_000);
+
 it('records both versions of a race, and the model each worker used', async () => {
   const env = await boot(async request => write(request, 'new.md', 'by ' + request.task.model + '\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
   await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }, { provider: 'openai', model: 'gpt-5' }], capUsd: 5 }));
