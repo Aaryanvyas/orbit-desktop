@@ -47,6 +47,11 @@ export interface LeadEngineOptions {
   now?: () => number;
 }
 
+/** What a worker's replies cost. `sure` means that every one ended and reported its cost. */
+interface Bill { micros: number; ms: number; sure: boolean }
+const billOf = (worker: FleetTask): Bill => ({ micros: worker.spentMicros ?? 0, ms: Math.round(worker.budgetUsedMs ?? 0),
+  sure: !worker.spendUnpriced && !worker.unknownReplies && worker.turns.every(turn => turn.status === 'done') });
+
 interface LeadTask {
   name: string; scope: string; after: number[];
   state: LeadTaskState;
@@ -87,6 +92,8 @@ interface LeadTask {
   left?: string[];
   /** One entry for each worker that ended, oldest first. */
   attempts?: LeadAttempt[];
+  /** What a worker reported up to its last reply. Fleet doesn't save lead workers, so after a restart this is all that is left. */
+  bill?: Bill & { worker: string };
   /** The task this one built on that changed after this one was finished. */
   outdatedBy?: number;
 }
@@ -99,7 +106,7 @@ interface LeadRun {
   lead: LeadModel; models: PricedModel[]; preset: LeadPreset; capMicros: number; spent: number; asking: number;
   /** Paid requests under way, saved so a crash can count each one as unknown. Each holds its part of `asking`. */
   open?: LeadCost[];
-  /** Paid requests sent by a step that has not finished, whether or not a reply came. After a restart the owner decides if they are sent again. */
+  /** Paid requests of the lead or a worker whose result isn't saved yet, whether or not a reply came. After a restart the owner decides if they are sent again. */
   sent?: LeadUnfinished[];
   /** The same total as `spent`, by purpose and model, with unknown costs apart. */
   costs?: LeadCost[];
@@ -209,6 +216,7 @@ export class LeadEngine {
   readonly #scores = new LeadScores();
   #checkStop?: AbortController;
   #checking?: Promise<void>;
+  readonly #marks = new Set<Promise<void>>();
 
   constructor(options: LeadEngineOptions) {
     this.#options = options;
@@ -217,6 +225,46 @@ export class LeadEngine {
     this.#facts = options.facts ?? leadFacts();
     this.#path = join(options.directory, file);
     this.#fleet.subscribe(() => this.#pump());
+    this.#fleet.leadTurns = {
+      before: worker => {
+        const next = this.#sending(worker);
+        this.#marks.add(next);
+        return next.finally(() => this.#marks.delete(next));
+      },
+      after: worker => this.#replied(worker),
+    };
+  }
+
+  /** Save that a paid worker's request starts. After a restart nothing else could tell that it may have been billed. */
+  async #sending(worker: FleetTask) {
+    const run = this.#run, number = run ? run.tasks.findIndex(task => task.taskId === worker.id) + 1 : 0;
+    if (!run || !number || !this.#live(run)) throw new Error('This run is not waiting.');
+    const { provider, model, effort } = run.models[run.tasks[number - 1].model];
+    if (isLocalProvider(provider)) return;
+    const call: LeadUnfinished = { kind: 'work', provider, model, ...(effort ? { effort } : {}), task: number };
+    run.sent = [...run.sent?.filter(item => item.task !== number) ?? [], call];
+    try {
+      await this.#save();
+      if (!this.#live(run)) throw new Error('Orbit is closing.');
+    } catch (error) {
+      // It was never sent.
+      run.sent = run.sent?.filter(item => item !== call);
+      await this.#save().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** The reply is in, so its cost is saved with the run. A finished worker stays on the list until its work is saved as finished. */
+  #replied(worker: FleetTask) {
+    const run = this.#run, task = run?.tasks.find(item => item.taskId === worker.id);
+    if (!run?.sent || !task || this.#disposed) return;
+    const number = run.tasks.indexOf(task) + 1;
+    task.bill = { worker: worker.id, ...billOf(worker) };
+    if (worker.status === 'done') return;
+    const left = run.sent.filter(item => item.kind !== 'work' || item.task !== number);
+    if (left.length === run.sent.length) return;
+    run.sent = left;
+    void this.#save().catch(error => this.#options.onError?.(error));
   }
 
   status(): LeadStatus {
@@ -274,13 +322,18 @@ export class LeadEngine {
     } else if (run.phase === 'running') {
       run.phase = 'interrupted';
       this.#log(run, 'orbit', 'interrupted');
+      // This worker had finished and was paid for. Its files are still in its copy, so only the review runs again.
+      const finished = (task: LeadTask) => task.state === 'reviewing' && task.role !== 'scout' && Boolean(task.root && task.base);
       // A step can save its outcome before it ends. Only one that would really run again counts.
-      run.sent = run.sent?.filter(({ kind, task }) => kind === 'compare' || run.tasks[task! - 1]?.state === (kind === 'review' ? 'reviewing' : 'running'));
-      for (const task of run.tasks) {
-        // This worker had finished and was paid for. Its files are still in its copy, so only the review runs again.
-        if (task.state === 'reviewing' && task.role !== 'scout' && task.root && task.base) continue;
+      const busy = new Set(run.sent?.filter(item => item.kind === 'work').map(item => item.task));
+      run.sent = run.sent?.filter(({ kind, task: number }) => {
+        const task = run.tasks[number! - 1];
+        return kind === 'compare' || (kind === 'work' ? !finished(task) && (task.state === 'running' || task.state === 'reviewing') : task?.state === (kind === 'review' ? 'reviewing' : 'running'));
+      });
+      for (const [index, task] of run.tasks.entries()) {
+        if (finished(task)) continue;
         if (task.state !== 'running' && task.state !== 'reviewing' && !(task.state === 'capped' && task.taskId)) continue;
-        if (task.reserved) this.#settle(run, task, this.#worker(task), false);
+        if (task.reserved) this.#settle(run, task, undefined, !busy.has(index + 1));
         this.#record(task, 'interrupted');
         this.#reset(task);
       }
@@ -1112,6 +1165,7 @@ export class LeadEngine {
     this.#disposed = true;
     this.#controller.abort(new Error('Orbit is closing.'));
     await this.#settled();
+    await Promise.allSettled(this.#marks);
     await this.#writes;
   }
 
@@ -1186,7 +1240,7 @@ export class LeadEngine {
     }).then(async () => {
       if (run.phase === 'failed' || run.phase === 'ready') await this.#publish(run).catch(error => { if (run.phase === 'ready') run.problem ??= message(error); });
       // While Orbit closes, the step was cut short and its requests stay on the list.
-      if (!this.#disposed) run.sent = run.sent?.filter(item => item.task !== number);
+      if (!this.#disposed) run.sent = run.sent?.filter(item => item.task !== number || (item.kind === 'work' && this.#working(run, number)));
       await this.#save();
     }).catch(error => this.#options.onError?.(error)).finally(() => {
       this.#ops.delete(number);
@@ -1194,6 +1248,12 @@ export class LeadEngine {
       this.#pump();
     });
     this.#ops.set(number, op);
+  }
+
+  /** Whether this task's worker has a reply under way, or finished without that being saved yet. */
+  #working(run: LeadRun, number: number) {
+    const task = run.tasks[number - 1], worker = task?.state === 'running' ? this.#worker(task) : undefined;
+    return Boolean(worker && (worker.status === 'done' || this.#fleet.inFlight(worker.id)));
   }
 
   /** A step failed on this PC, not in the worker. Finished work is reviewed again, and a worker that never began starts again. Neither uses up an attempt. */
@@ -1400,17 +1460,18 @@ export class LeadEngine {
   /** A clean finish costs what the provider reported. After any failed or cut-off turn the bill is unknown, so the whole share counts. */
   #settle(run: LeadRun, task: LeadTask, worker?: FleetTask, finished = worker?.status === 'done') {
     if (!worker && !task.reserved) return;
-    const spent = worker?.spentMicros ?? 0;
+    const bill = worker ? billOf(worker) : task.bill?.worker === task.taskId ? task.bill : undefined;
+    const spent = bill?.micros ?? 0;
     // A reply without a price is unknown too, also when it was the last one of a finished worker.
-    const known = isLocalProvider(run.models[task.model].provider) || (finished && !worker?.spendUnpriced && !worker?.unknownReplies && Boolean(worker?.turns.every(turn => turn.status === 'done')));
+    const known = isLocalProvider(run.models[task.model].provider) || (finished && Boolean(bill?.sure));
     const unknown = known ? undefined : Math.max(0, task.reserved - spent);
     this.#count(run, 'work', run.models[task.model], spent, unknown, task.served);
     task.served = undefined;
     task.micros += spent + (unknown ?? 0);
     if (!known) task.unsure = true;
-    task.ms += Math.round(worker?.budgetUsedMs ?? 0);
+    task.ms += bill?.ms ?? 0;
     // The score takes the reported cost. The cautious one above is only for the cap.
-    this.#scores.add(run.models[task.model], task.role, { spentMicros: spent, ms: Math.round(worker?.budgetUsedMs ?? 0), ...(known ? {} : { unknown: 1 }) });
+    this.#scores.add(run.models[task.model], task.role, { spentMicros: spent, ms: bill?.ms ?? 0, ...(known ? {} : { unknown: 1 }) });
     task.reserved = 0;
   }
 
@@ -1868,6 +1929,9 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
   if (run.costs !== undefined) { run.costs = readCosts(run.costs); if (!run.costs) delete run.costs; }
   for (const task of run.tasks) {
     if (task.unsure !== true) delete task.unsure;
+    // Without it the whole share counts as unknown.
+    const { bill } = task;
+    if (bill && !(uuid.test(bill.worker) && whole(bill.micros) && whole(bill.ms) && typeof bill.sure === 'boolean')) delete task.bill;
     if (!readServed(task.served)) delete task.served;
     if (!lines(task.brief)) delete task.brief;
     if (!lines(task.left)) delete task.left;

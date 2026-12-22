@@ -59,7 +59,7 @@ export interface LeadCost { kind: LeadCostKind; provider: ProviderKind; model: s
   /** The models the replies named themselves, which can differ from the one asked for. An empty name is a reply that named none. */
   served?: string[] }
 
-/** One paid lead request that was sent. `task` is absent for the plan. */
+/** One paid request of the lead or a worker that was sent. `task` is absent for the plan. */
 export interface LeadUnfinished { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; task?: number }
 
 export const leadCheckStates = ['waiting', 'running', 'passed', 'failed', 'timed-out', 'stopped'] as const;
@@ -147,7 +147,7 @@ export interface LeadRunView {
   heldMicros?: number;
   /** Absent for a run that an older version of Orbit saved. */
   costs?: LeadCost[];
-  /** Paid lead requests that were not finished when Orbit closed. Sending one again may be billed a second time. */
+  /** Paid requests that were not finished when Orbit closed. Sending one again may be billed a second time. */
   unfinished?: LeadUnfinished[];
   parallel: number;
   turns: number;
