@@ -52,6 +52,13 @@ export function fleetToolNames(task: Pick<FleetTask, 'workspace' | 'group'>, bro
 }
 
 /** Tool rules for models that send tools as text. */
+/** Said to every worker that can run commands, however it calls its tools. */
+export function runtimeRules(task: Pick<FleetTask, 'workspace' | 'worktree' | 'group'>): string[] {
+  if (!task.workspace || task.group) return [];
+  return ['Other tasks may run at the same time. If a command starts a server, use the port in $env:PORT, which is yours alone.'
+    + (task.worktree ? ' You work in a fresh copy of the project: install its packages here before a command that needs them, and never use another copy\'s.' : '')];
+}
+
 export function fleetRules(task: Pick<FleetTask, 'workspace'>, browsing: boolean): string[] {
   if (task.workspace) return [fleetToolRules, ...(browsing ? [fleetBrowseRules] : [])];
   if (!browsing) return [];
@@ -172,7 +179,7 @@ async function takeStep(context: StepContext, taken: (call: { name: string; para
 
 /** Carries out a step the owner approved. The result goes back to the model. */
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal,
-  browser?: FleetBrowser, onChange?: (change: WorkspaceChange) => void): Promise<string> {
+  browser?: FleetBrowser, onChange?: (change: WorkspaceChange) => void, port?: () => Promise<number | undefined>): Promise<string> {
   if (task.group && !['write_file', 'edit_file'].includes(approval.kind)) throw new Error('That operation is not in this plan.');
   if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
     if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
@@ -188,7 +195,7 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
       const command = String(approval.params.command);
       const shell = reviewTaskCommand(command, workspace.directory);
       if (command !== approval.detail || shell.blocked || shell.risks?.length) throw new Error('This command needs a new review.');
-      const sandbox = await prepareSandbox(userData, workspace.directory, workspace.id);
+      const sandbox = { ...await prepareSandbox(userData, workspace.directory, workspace.id), copy: Boolean(task.worktree), port: await port?.() };
       const result = await runShellCommand(workspace.directory, command, signal, () => {}, undefined, undefined, sandbox);
       return 'Command ' + result.state + '.\n' + outputForModel(result.output);
     }

@@ -153,6 +153,8 @@ Open **Add guidance** on a task that is still working, write a short note such a
 
 When a folder task's folder is inside a Git repository, tick **Work in a separate copy**. Fleet makes a Git worktree on a new `orbit/` branch from the folder's last commit, so tasks running side by side never edit the same files. Uncommitted changes in your folder are not included. When the task is not running, **Keep as branch** commits what is left and removes the copy; **Discard copy** removes the copy and its branch. Removing the task keeps its work on the branch.
 
+Each running task gets a port of its own in `PORT`, so two tasks can start the same project's server at once. A separate copy installs its own packages, and downloads for npm, pnpm, Yarn, pip, uv, NuGet, Gradle, Go and Cargo go to a temporary folder that Orbit removes with the copy. The first install in a new copy therefore takes longer.
+
 ### Schedules
 
 Set **Repeat** on a new task (every hour, day, weekday or week) and choose **Save schedule**. Each run starts an ordinary fleet task with the same goal, model, folder and time budget, so the budget limits what one run can spend. A run is skipped while the previous one is unfinished. Schedules run while Orbit is open; a run missed in the last 24 hours starts when Orbit opens. The **Schedules** tab shows the next run and the history, with **Run now**, **Turn off** and **Remove**.
