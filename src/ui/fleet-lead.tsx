@@ -1,8 +1,8 @@
 import * as en from './locales/en';
 import { dateLocale, message as uiText } from './locale';
-import { useEffect, useId, useState } from 'react';
+import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
   type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
@@ -17,7 +17,7 @@ const phases = {
 } as const satisfies Record<LeadPhase, string>;
 
 const taskStates = {
-  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, done: en.fleet_lead_task_done,
+  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, entered: en.fleet_lead_task_entered, done: en.fleet_lead_task_done,
   unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
 } as const satisfies Record<LeadTaskState, string>;
 
@@ -37,6 +37,7 @@ const decisions = {
   'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
   'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
   'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
+  'race-set': en.fleet_lead_log_race_set, 'race-off': en.fleet_lead_log_race_off, 'race-entered': en.fleet_lead_log_race_entered, 'race-kept': en.fleet_lead_log_race_kept,
 } as const satisfies Record<LeadDecisionKind, string>;
 
 const checkStates = {
@@ -87,15 +88,16 @@ function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunVi
   const active = run.phase === 'plan-review' || run.phase === 'running' || run.phase === 'interrupted';
   const assign = (model: number | null) => void act(() => window.orbit.fleetLeadAssign(run.revision, task.number, model));
   return <>
-    <span className="fleet-lead-model">{uiText(roles[task.role])} · {active && open && run.models.length > 1
+    <span className="fleet-lead-model">{uiText(roles[task.role])} · {active && open && !task.race && run.models.length > 1
       ? <select aria-label={uiText(en.fleet_lead_task_model, task.number)} disabled={busy} value={task.switching ?? task.model} onChange={event => assign(Number(event.target.value))}>
         {run.models.map((item, index) => <option key={index} value={index}>{presets[item.provider].label + ' · ' + modelName(item)}</option>)}
       </select> : <bdi>{modelName(use)}</bdi>} · {!cost ? uiText(en.fleet_lead_cost_unknown) : !cost[1] ? uiText(en.fleet_lead_cost_free) : uiText(en.fleet_lead_cost_range, usd(cost[0]), usd(cost[1]))}</span>
-    {task.why && <span className="fleet-note"><bdi>{plain(task.why)}</bdi></span>}
+    {task.race !== undefined && <span className="fleet-note">{uiText(en.fleet_lead_race_of, task.race)}</span>}
+    {task.why && !task.race && <span className="fleet-note"><bdi>{plain(task.why)}</bdi></span>}
     {task.switching !== undefined && <span className="fleet-note"><span role="status">{uiText(en.fleet_lead_switching, modelName(run.models[task.switching]))}</span></span>}
     {active && task.capped && <div className="fleet-warning">
       <p>{task.capped.capMicros ? uiText(en.fleet_lead_capped, usd(task.capped.spentMicros), usd(task.capped.capMicros), usd(run.spentMicros), usd(run.capMicros))
-        : uiText(en.fleet_lead_capped_start, usd(run.spentMicros), usd(run.capMicros))}{run.models.length > 1 && ' ' + uiText(en.fleet_lead_capped_model)}</p>
+        : uiText(en.fleet_lead_capped_start, usd(run.spentMicros), usd(run.capMicros))}{run.models.length > 1 && !task.race && ' ' + uiText(en.fleet_lead_capped_model)}</p>
       {!more && <p>{uiText(en.fleet_lead_capped_most)}</p>}
       <div className="fleet-row-actions">
         <button className="secondary" disabled={busy} onClick={() => assign(null)}>{uiText(en.fleet_lead_raise_leave)}</button>
@@ -113,6 +115,57 @@ function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunVi
   </>;
 }
 
+/** On the plan only: which other models do this task too. */
+function RacePicker({ run, task, act, busy }: { run: LeadRunView; task: LeadRunView['tasks'][number]; act: Act; busy: boolean }) {
+  const racing = run.tasks.filter(item => item.race === task.number).map(item => item.model);
+  const models = racing.length ? racing : [task.model];
+  const set = (index: number, on: boolean) => void act(() => window.orbit.fleetLeadRace(run.revision!, task.number, on ? [...models, index] : models.filter(item => item !== index)));
+  return <details className="fleet-lead-race">
+    <summary>{uiText(en.fleet_lead_race)}</summary>
+    <p className="fleet-note">{uiText(en.fleet_lead_race_help)}</p>
+    {run.models.map((item, index) => index !== task.model && <label className="checkbox" key={index}>
+      <input type="checkbox" checked={models.includes(index)} disabled={busy || (!models.includes(index) && models.length >= leadLimits.racers)} onChange={event => set(index, event.target.checked)}/>
+      <span>{presets[item.provider].label} · <bdi>{modelName(item)}</bdi></span>
+    </label>)}
+    {models.length >= leadLimits.racers && <p className="fleet-note">{uiText(en.fleet_lead_race_full, leadLimits.racers)}</p>}
+  </details>;
+}
+
+const time = (ms: number) => ms < 60_000 ? uiText(en.fleet_lead_check_seconds, (ms / 1000).toFixed(0)) : uiText(en.fleet_lead_race_minutes, Math.floor(ms / 60_000), Math.floor(ms % 60_000 / 1000));
+
+/** The finished versions next to each other. Only one can be kept. */
+function RaceChoice({ run, first, act, busy }: { run: LeadRunView; first: number; act: Act; busy: boolean }) {
+  const [entries, setEntries] = useState<LeadRaceEntry[]>();
+  const versions = run.tasks.filter(task => task.race === first && task.entry);
+  const id = useId();
+  useEffect(() => {
+    let current = true;
+    window.orbit.fleetLeadRaceEntries(first).then(reply => { if (current && reply.ok) setEntries(reply.value); }).catch(() => undefined);
+    return () => { current = false; };
+  }, [first]);
+  const running = versions.some(task => task.entry!.check?.state === 'running');
+  return <section className="fleet-lead-choice" aria-labelledby={id}>
+    <h3 id={id}>{uiText(en.fleet_lead_race_choose, first)}</h3>
+    <p className="fleet-note">{uiText(en.fleet_lead_race_choose_help)}</p>
+    <ul>{versions.map(task => {
+      const entry = entries?.find(item => item.task === task.number);
+      const hidden = entry?.files.filter(file => !file.change) ?? [];
+      return <li key={task.number}>
+        <strong><bdi>{modelName(run.models[task.model])}</bdi></strong>
+        <span className="fleet-note">{uiText(en.fleet_lead_race_entry, usd(task.entry!.spentMicros), time(task.entry!.ms), task.entry!.files)}</span>
+        {task.entry!.check && <CheckReport check={task.entry!.check} failed={en.fleet_lead_race_check_failed}/>}
+        {entry && <details><summary>{uiText(en.fleet_lead_race_compare)}</summary>
+          <ChangePreview changes={entry.files.flatMap(file => file.change ?? [])}/>
+          {hidden.length > 0 && <div className="fleet-warning"><p>{uiText(en.fleet_lead_no_preview)}</p><ul>{hidden.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul></div>}
+        </details>}
+        <button className="primary" disabled={busy || !entry || running} aria-label={uiText(en.fleet_lead_race_keep) + ': ' + modelName(run.models[task.model])} onClick={() => void act(() => window.orbit.fleetLeadKeep(task.number))}>{uiText(en.fleet_lead_race_keep)}</button>
+      </li>;
+    })}</ul>
+    <CheckForm title={en.fleet_lead_race_checks} help={en.fleet_lead_race_checks_help} checks={run.checks} running={running} again={versions.some(task => task.entry!.check)} act={act} busy={busy}
+      start={list => void act(() => window.orbit.fleetLeadRaceCheck(first, list))}/>
+  </section>;
+}
+
 function PlanCost({ run }: { run: LeadRunView }) {
   if (!leadPaid(run)) return null;
   const costs = run.tasks.map(task => leadEstimate(run.models[task.model], run.turns));
@@ -122,14 +175,21 @@ function PlanCost({ run }: { run: LeadRunView }) {
 
 function Tasks({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
   const planned = run.phase === 'plan-review';
+  // Every version of a raced task stands next to the first one.
+  const order = [...run.tasks].sort((a, b) => (a.race ?? a.number) - (b.race ?? b.number) || a.number - b.number);
+  const own = (task: LeadRunView['tasks'][number]) => task.race === undefined || task.race === task.number;
+  const choice = (first: number) => run.phase === 'running' && run.tasks.filter(task => task.race === first && task.entry).length > 1
+    && run.tasks.every(task => task.race !== first || task.entry || task.state === 'failed' || task.state === 'skipped');
   return <ol className="fleet-lead-tasks" aria-label={uiText(en.tasks)}>
-    {run.tasks.map(task => <li className="fleet-task" key={task.number}>
+    {order.map(task => <li className="fleet-task" key={task.number}>
       <div className="fleet-task-title">
         <strong>{task.number}. <bdi>{plain(task.name)}</bdi></strong>
         <span><code>{task.scope}</code>{task.after.length > 0 && ' · ' + uiText(en.fleet_lead_after, task.after.join(', '))}</span>
         <TaskModel run={run} task={task} act={act} busy={busy}/>
         {!planned && <span>{uiText(taskStates[task.state])}{task.attempt > 1 ? ' · ' + uiText(en.fleet_lead_attempt, task.attempt) : ''}</span>}
         {task.note && <span className="fleet-note"><bdi>{plain(task.note)}</bdi></span>}
+        {planned && own(task) && task.role !== 'scout' && run.models.length > 1 && <RacePicker run={run} task={task} act={act} busy={busy}/>}
+        {task.race === task.number && choice(task.number) && <RaceChoice run={run} first={task.number} act={act} busy={busy}/>}
       </div>
     </li>)}
   </ol>;
@@ -157,37 +217,48 @@ function PlanDecision({ run, act, busy }: { run: LeadRunView; act: Act; busy: bo
   </>;
 }
 
-/** The owner's build and test commands, run on what applying would produce. Nothing runs until the owner presses the button. */
-function Checks({ run, act, busy, started }: { run: LeadRunView; act: Act; busy: boolean; started: () => void }) {
-  const { check, checks = { commands: [], saved: false } } = run;
+function CheckReport({ check, failed = en.fleet_lead_checks_failed }: { check: LeadCheckView; failed?: Parameters<typeof uiText>[0] }) {
+  return <>
+    <p role="status" className={check.state === 'failed' ? 'error' : undefined}>{uiText(check.state === 'failed' ? failed : checkResults[check.state])}</p>
+    {check.problem && <p className="error"><bdi>{plain(check.problem)}</bdi></p>}
+    <ol className="fleet-lead-steps">{check.steps.map((step, index) => <li key={index} data-state={step.state}>
+      <code>{plain(step.command)}</code>
+      <span>{uiText(checkStates[step.state])}{step.ms !== undefined && ' · ' + uiText(en.fleet_lead_check_seconds, (step.ms / 1000).toFixed(1))}
+        {step.exitCode ? ' · ' + uiText(en.fleet_lead_check_exit, step.exitCode) : ''}</span>
+      {step.output && <details open={step.state === 'failed' || step.state === 'timed-out' || undefined}><summary>{uiText(en.fleet_lead_checks_output)}</summary>
+        <pre dir="ltr" tabIndex={0} aria-label={uiText(en.fleet_lead_checks_output) + ': ' + plain(step.command)}>{step.output}</pre></details>}
+    </li>)}</ol>
+  </>;
+}
+
+/** The owner's build and test commands. Nothing runs until the owner presses the button. */
+function CheckForm({ title, help, checks = { commands: [], saved: false }, running, again, act, busy, start, children }: { title: Parameters<typeof uiText>[0]; help: Parameters<typeof uiText>[0];
+  checks?: LeadRunView['checks']; running: boolean; again: boolean; act: Act; busy: boolean; start: (commands: string[]) => void; children?: ReactNode }) {
   const [text, setText] = useState(checks.commands.join('\n'));
   const id = useId();
-  const running = check?.state === 'running';
   const commands = text.split('\n').map(line => line.trim()).filter(Boolean);
-  const start = (list: string[]) => { started(); void act(() => window.orbit.fleetLeadCheck(list)); };
   return <section className="fleet-lead-checks" aria-labelledby={id}>
-    <h3 id={id}>{uiText(en.fleet_lead_checks)}</h3>
-    <p className="fleet-note">{uiText(en.fleet_lead_checks_help)}</p>
+    <h3 id={id}>{uiText(title)}</h3>
+    <p className="fleet-note">{uiText(help)}</p>
     {!running && <div className="fleet-form"><label className="fleet-wide">{uiText(en.fleet_lead_checks_label)}
       <textarea rows={Math.min(6, Math.max(2, text.split('\n').length))} value={text} spellCheck={false} onChange={event => setText(event.target.value)}/></label></div>}
-    {check && <>
-      <p role="status" className={check.state === 'failed' ? 'error' : undefined}>{uiText(checkResults[check.state])}</p>
-      {check.problem && <p className="error"><bdi>{plain(check.problem)}</bdi></p>}
-      <p className="fleet-note">{uiText(en.fleet_lead_checks_from, check.branch)} <code>{check.commit.slice(0, 12)}</code></p>
-      <ol>{check.steps.map((step, index) => <li key={index} data-state={step.state}>
-        <code>{plain(step.command)}</code>
-        <span>{uiText(checkStates[step.state])}{step.ms !== undefined && ' · ' + uiText(en.fleet_lead_check_seconds, (step.ms / 1000).toFixed(1))}
-          {step.exitCode ? ' · ' + uiText(en.fleet_lead_check_exit, step.exitCode) : ''}</span>
-        {step.output && <details open={step.state === 'failed' || step.state === 'timed-out' || undefined}><summary>{uiText(en.fleet_lead_checks_output)}</summary><pre dir="ltr" tabIndex={0} aria-label={uiText(en.fleet_lead_checks_output) + ': ' + plain(step.command)}>{step.output}</pre></details>}
-      </li>)}</ol>
-    </>}
+    {children}
     <div className="fleet-row-actions">
       {running ? <button className="secondary" onClick={() => void act(() => window.orbit.fleetLeadCheckStop())}>{uiText(en.fleet_lead_checks_stop)}</button> : <>
         {checks.saved && <button className="secondary" disabled={busy} onClick={() => start([])}>{uiText(en.fleet_lead_checks_off)}</button>}
-        <button className="secondary" disabled={busy || !commands.length || commands.length > leadLimits.checks} onClick={() => start(commands)}>{uiText(check ? en.fleet_lead_checks_again : en.fleet_lead_checks_run)}</button>
+        <button className="secondary" disabled={busy || !commands.length || commands.length > leadLimits.checks} onClick={() => start(commands)}>{uiText(again ? en.fleet_lead_checks_again : en.fleet_lead_checks_run)}</button>
       </>}
     </div>
   </section>;
+}
+
+/** The same commands on what applying would produce. */
+function Checks({ run, act, busy, started }: { run: LeadRunView; act: Act; busy: boolean; started: () => void }) {
+  const { check } = run;
+  return <CheckForm title={en.fleet_lead_checks} help={en.fleet_lead_checks_help} checks={run.checks} running={check?.state === 'running'} again={Boolean(check)} act={act} busy={busy}
+    start={list => { started(); void act(() => window.orbit.fleetLeadCheck(list)); }}>
+    {check && <><CheckReport check={check}/><p className="fleet-note">{uiText(en.fleet_lead_checks_from, check.branch)} <code>{check.commit.slice(0, 12)}</code></p></>}
+  </CheckForm>;
 }
 
 /** The last review before the owner's branch changes. Opening it changes nothing. */

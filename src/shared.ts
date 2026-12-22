@@ -643,6 +643,14 @@ export interface Orbit {
   /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
   fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
   fleetLeadCheckStop(): Promise<Reply<void>>;
+  /** On a plan that waits for review: let 2 or 3 models do one task, by their places in the run's list. One model ends the race. */
+  fleetLeadRace(revision: string, task: number, models: number[]): Promise<Reply<void>>;
+  /** The finished versions of a raced task. */
+  fleetLeadRaceEntries(task: number): Promise<Reply<import('./fleet-lead').LeadRaceEntry[]>>;
+  /** Run these commands on each finished version. */
+  fleetLeadRaceCheck(task: number, commands: string[]): Promise<Reply<void>>;
+  /** Keep this version and leave the others out. */
+  fleetLeadKeep(task: number): Promise<Reply<void>>;
   /** Asks once more in a native prompt. False means the owner cancelled. */
   fleetLeadApply(id: string): Promise<Reply<boolean>>;
   fleetLeadFull(on: boolean, confirmed?: true): Promise<Reply<void>>;

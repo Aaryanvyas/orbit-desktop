@@ -1285,11 +1285,18 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-lead-checks :is(h3, p) { margin:0; }
 .fleet-lead-checks .fleet-form { margin:0; }
 .fleet-lead-checks textarea { font-family:var(--mono, ui-monospace, Consolas, monospace); }
-.fleet-lead-checks ol { list-style:none; margin:0; padding:0; display:grid; gap:var(--space-2); }
-.fleet-lead-checks li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:var(--space-1) var(--space-3); font-size:var(--type-note); }
-.fleet-lead-checks li code { overflow-wrap:anywhere; }
-.fleet-lead-checks li details { flex-basis:100%; min-width:0; }
-.fleet-lead-checks pre { max-height:260px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-2) 0 0; padding:var(--space-2) var(--space-3); background:var(--raised); border-radius:var(--radius-small); }
+.fleet-lead-steps { list-style:none; margin:0; padding:0; display:grid; gap:var(--space-2); }
+.fleet-lead-steps li { display:flex; flex-wrap:wrap; justify-content:space-between; gap:var(--space-1) var(--space-3); font-size:var(--type-note); }
+.fleet-lead-steps li code { overflow-wrap:anywhere; }
+.fleet-lead-steps li details { flex-basis:100%; min-width:0; }
+.fleet-lead-steps pre { max-height:260px; overflow:auto; white-space:pre-wrap; overflow-wrap:anywhere; margin:var(--space-2) 0 0; padding:var(--space-2) var(--space-3); background:var(--raised); border-radius:var(--radius-small); }
+.fleet-lead-race summary, .fleet-lead-choice summary { cursor:pointer; font-size:var(--type-note); }
+.fleet-lead-race p { margin:var(--space-1) 0; }
+.fleet-lead-choice { display:grid; gap:var(--space-2); margin-top:var(--space-2); }
+.fleet-lead-choice :is(h3, p) { margin:0; }
+.fleet-lead-choice > ul { list-style:none; margin:0; padding:0; display:grid; gap:var(--space-3); grid-template-columns:repeat(auto-fit, minmax(min(100%, 280px), 1fr)); align-items:start; }
+.fleet-lead-choice > ul > li { display:grid; gap:var(--space-2); min-width:0; padding:var(--space-3); border:1px solid var(--line); border-radius:var(--radius-small); }
+.fleet-lead-choice > ul > li > button { justify-self:start; }
 .fleet-lead-model { display:flex; flex-wrap:wrap; align-items:center; gap:var(--space-1) var(--space-2); }
 .fleet-lead-model select { font:inherit; color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:var(--radius-small); padding:4px 8px; max-width:100%; min-width:0; }
 .fleet-lead-workers { margin-block:var(--space-3); }

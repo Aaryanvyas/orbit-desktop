@@ -114,6 +114,28 @@ async function blobText(git: ReturnType<typeof projectGit>, commit: string, path
   return text.includes('\0') || text.includes('�') ? undefined : text;
 }
 
+/** Each path's text on both sides. A file that is too large or isn't text has no preview. */
+export async function fileChanges(folder: string, from: string, to: string, paths: string[]) {
+  const git = projectGit(folder);
+  const files: { path: string; change?: WorkspaceChange }[] = [];
+  for (const path of paths) {
+    const [before, after] = await Promise.all([blobText(git, from, path), blobText(git, to, path)]);
+    files.push({ path, ...(before !== undefined && after !== undefined ? { change: { path, before, after } } : {}) });
+  }
+  return files;
+}
+
+/** The changes between two commits in the same form a worker's copy gives. */
+export async function commitChanges(folder: string, from: string, to: string): Promise<Change[]> {
+  const raw = (await projectGit(folder)(['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-abbrev', from, to])).split('\0');
+  const list: Change[] = [];
+  for (let i = 0; i + 1 < raw.length; i += 2) {
+    const [, mode, , hash, state] = raw[i].split(' ');
+    list.push(state === 'D' ? { path: raw[i + 1] } : { path: raw[i + 1], hash, mode });
+  }
+  return list;
+}
+
 export interface PreparedApply { branch: string; from: string; to: string; tree: string; moved: boolean; files: { path: string; change?: WorkspaceChange }[] }
 
 const isAncestor = (git: ReturnType<typeof projectGit>, older: string, newer: string) =>
@@ -143,21 +165,15 @@ export async function prepareApply(pin: LeadPin, candidate: string): Promise<Pre
       + (shared.length > 5 ? ' and ' + (shared.length - 5) + ' more' : '') + '. Merge the candidate branch yourself, or start a new run.');
     to = await withIndex(pin.folder, async index => {
       await index(['read-tree', from]);
-      const raw = (await index(['diff-tree', '-r', '-z', '--no-renames', '--raw', '--no-abbrev', pin.commit, candidate])).split('\0');
-      for (let i = 0; i + 1 < raw.length; i += 2) {
-        const [, mode, , hash, state] = raw[i].split(' ');
-        if (state === 'D') await index(['update-index', '--force-remove', '--', raw[i + 1]]);
-        else await index(['update-index', '--add', '--cacheinfo', `${mode},${hash},${raw[i + 1]}`]);
+      for (const { path, hash, mode } of await commitChanges(pin.folder, pin.commit, candidate)) {
+        if (!hash) await index(['update-index', '--force-remove', '--', path]);
+        else await index(['update-index', '--add', '--cacheinfo', `${mode},${hash},${path}`]);
       }
       const tree = (await index(['write-tree'])).trim();
       return (await index(['commit-tree', tree, '-p', from, '-p', candidate, '-m', 'Apply reviewed Fleet work'])).trim();
     });
   }
-  const files: PreparedApply['files'] = [];
-  for (const path of ours) {
-    const [before, after] = await Promise.all([blobText(git, from, path), blobText(git, to, path)]);
-    files.push({ path, ...(before !== undefined && after !== undefined ? { change: { path, before, after } } : {}) });
-  }
+  const files = await fileChanges(pin.folder, from, to, ours);
   const tree = (await git(['rev-parse', '--verify', to + '^{tree}'])).trim();
   return { branch, from, to, tree, moved: from !== pin.commit, files };
 }
