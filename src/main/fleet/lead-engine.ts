@@ -1033,7 +1033,9 @@ export class LeadEngine {
           this.#log(run, 'orbit', 'task-skipped', number);
         } else if (needs.every(passed) && working < run.parallel) {
           working++;
-          this.#operate(run, number, () => this.#launch(run, task, number));
+          const { attempt } = task;
+          // An attempt counts once its worker exists.
+          this.#operate(run, number, () => this.#launch(run, task, number).catch(error => { task.attempt = attempt; throw error; }));
         }
       }
     }
@@ -1069,7 +1071,6 @@ export class LeadEngine {
     if (unstarted) {
       // Nothing was sent, so its share of the cap is free again.
       this.#reset(task);
-      task.attempt = Math.max(0, task.attempt - 1);
     }
     task.trips = (task.trips ?? 0) + 1;
     // A stronger model can't fix this PC.
@@ -1105,7 +1106,6 @@ export class LeadEngine {
     // The attempt and its share of the cap are on disk before anything can spend.
     await this.#save();
     if (!this.#live(run)) return;
-    task.trips = undefined;
     this.#hire(run, task, number, copy.workspace, [
       ...(task.fix ? ['This part was already finished and is in the files. The owner checked it and wants a change. Do only that and keep the rest as it is:\n' + task.fix] : []),
       ...(reason ? ['An earlier attempt was not accepted: ' + reason] : [])]);
@@ -1183,6 +1183,8 @@ export class LeadEngine {
       // Fleet runs no lead worker without a cap. A model on this PC never spends any of it.
       spendCapUsd: isLocalProvider(provider) ? fleetLimits.minSpendCapUsd : this.#workerCap(task.reserved) / 1_000_000,
     });
+    // Only a worker that exists ends the count. Clearing it any earlier would let a refused start repeat forever.
+    task.trips = undefined;
   }
 
   /** What a running worker needs next, or nothing while it is still working or waiting for the owner. */
@@ -1330,10 +1332,16 @@ export class LeadEngine {
     task.fixes = (task.fixes ?? 0) + 1;
     Object.assign(task, { state: 'running', reserved: share, taskId: randomUUID(), grant: undefined });
     this.#log(run, 'orbit', 'fix-started', number, 'Round ' + task.fixes + ' of ' + leadLimits.fixes);
-    await this.#save();
-    if (!this.#live(run)) return;
-    this.#hire(run, task, number, workspace, ['Another worker did this task in the same copy, and a reviewer found problems. Check the files, fix these points and keep the rest as it is:',
-      ...(findings?.length ? findings : [reason || 'The change does not finish the task.']).map(item => '- ' + item)]);
+    try {
+      await this.#save();
+      if (!this.#live(run)) return;
+      this.#hire(run, task, number, workspace, ['Another worker did this task in the same copy, and a reviewer found problems. Check the files, fix these points and keep the rest as it is:',
+        ...(findings?.length ? findings : [reason || 'The change does not finish the task.']).map(item => '- ' + item)]);
+    } catch (error) {
+      // No worker began, so the finished work goes back to its review.
+      if (this.#live(run)) Object.assign(task, { state: 'reviewing', reserved: 0, taskId: undefined });
+      throw error;
+    }
   }
 
   async #dropCopy(run: LeadRun, task: LeadTask) {

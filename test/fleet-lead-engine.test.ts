@@ -96,6 +96,7 @@ beforeEach(async () => {
 });
 afterEach(async () => {
   Object.assign(disk, { delay: 0, saves: 0, held: () => false });
+  vi.restoreAllMocks();
   for (const env of open.splice(0)) { await quit(env as Env).catch(() => undefined); }
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -191,6 +192,67 @@ it('does not blame a worker, charge its cap or pick a stronger model when this P
   expect(env.run().spentMicros).toBe(spent);
   expect(kinds(env)).not.toContain('model-raised');
   expect(kinds(env)).not.toContain('model-asked');
+}, 60_000);
+
+const twoModels: Partial<LeadStartInput> = { provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }, { provider: 'openai', model: 'gpt-5' }] };
+
+it.each(['create', 'save'])('ends the run when every worker start fails at %s', async point => {
+  const work = vi.fn(async () => {});
+  const env = await boot(work, () => ({ text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 1_000 }), 'openai');
+  await env.engine.start(input(twoModels));
+  await phase(env, 'plan-review');
+  const spent = env.run().spentMicros;
+  const create = vi.spyOn(env.fleet, 'create');
+  if (point === 'create') create.mockImplementation(() => { throw new Error('Fleet refused this worker.'); });
+  await env.engine.approve(env.run().revision, 'owner');
+  if (point === 'save') disk.held = () => true;
+  await until(() => env.run().phase === 'failed');
+  expect(states(env)).toEqual(['failed', 'failed']);
+  expect(env.run().tasks.map(task => task.attempt)).toEqual([0, 0]);
+  // One try and two more for each task.
+  expect(create).toHaveBeenCalledTimes(point === 'create' ? 6 : 0);
+  expect(work).not.toHaveBeenCalled();
+  expect(env.run().spentMicros).toBe(spent);
+  for (const kind of ['model-raised', 'model-asked']) expect(kinds(env)).not.toContain(kind);
+}, 60_000);
+
+it('ends when the copy of a finished worker can never be read', async () => {
+  let reviews = 0;
+  const env = await boot(async request => {
+    await write(request, 'new.md', 'text\n');
+    if (request.task.title === 'A') await rm(join(request.task.workspace!, '..', '.git'));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test' }) : (reviews++, accept) }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done']);
+  expect(env.run().tasks[0].attempt).toBe(1);
+  expect(reviews).toBe(1);
+}, 60_000);
+
+it('keeps finished work for another review when the worker for its fix cannot start', async () => {
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', request.task.goal.includes('fix these points') ? 'fixed\n' : 'first\n'));
+  let rejected = false;
+  const env = await boot(work, messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) };
+    return { text: messages[1].content.includes('+first') && messages[1].content.includes('Task: A') ? (rejected = true, '{"accept":false,"reason":"No title."}') : accept };
+  });
+  const create = env.fleet.create.bind(env.fleet);
+  let refused = 0;
+  vi.spyOn(env.fleet, 'create').mockImplementation(task => { if (rejected && !refused++) throw new Error('Fleet refused this worker.'); return create(task); });
+  await begin(env);
+  await phase(env, 'ready');
+  expect(refused).toBeGreaterThan(0);
+  expect(work.mock.calls.map(([request]) => [request.task.title, request.task.goal.includes('fix these points')])).toEqual([['A', false], ['A', true], ['B', false]]);
+  expect(git('show', env.run().branch + ':src/new.md')).toBe('fixed');
+}, 60_000);
+
+it('ends when no worker can ever start on a fix', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'first\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : '{"accept":false,"reason":"No title."}' }));
+  const create = env.fleet.create.bind(env.fleet);
+  vi.spyOn(env.fleet, 'create').mockImplementationOnce(create).mockImplementation(() => { throw new Error('Fleet refused this worker.'); });
+  await begin(env);
+  await until(() => env.run().phase === 'failed');
+  expect(states(env)).toEqual(['failed', 'skipped']);
 }, 60_000);
 
 it('reviews a finished worker after a restart instead of paying for its work again', async () => {
