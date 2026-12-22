@@ -403,7 +403,7 @@ export type PhoneHealth = { status: 'unreachable' | 'running' | 'paired'; versio
 export interface PhoneDevice { id: string; name: string; added: number; lastSeen?: number; connected: boolean; fingerprint: string }
 export interface PhoneStatus {
   available: boolean; error?: string;
-  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; hosts?: string[];
+  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; hosts?: string[];
   folders?: { id: string; name: string; path: string }[]; devices?: PhoneDevice[];
   offer?: { qr: string; expires: number; fingerprint?: string }; qr?: { size: number; path: string };
 }
@@ -644,6 +644,8 @@ export interface Orbit {
   fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
   /** Have a worker change one task of a finished run. `output` adds the end of the failed check's output to the note. */
   fleetLeadSendBack(task: number, note: string, output: boolean): Promise<Reply<void>>;
+  /** Send a changed file back to its task with a comment, on one line of the finished file or on the whole file. */
+  fleetLeadComment(file: string, line: number | undefined, note: string): Promise<Reply<void>>;
   fleetLeadCheckStop(): Promise<Reply<void>>;
   /** On a plan that waits for review: let 2 or 3 models do one task, by their places in the run's list. One model ends the race. */
   fleetLeadRace(revision: string, task: number, models: number[]): Promise<Reply<void>>;
@@ -668,7 +670,7 @@ export interface Orbit {
   mcpCancelSignIn(name: string): Promise<Reply<void>>;
   mcpSignOut(name: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
-  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
+  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;
   phoneCancelPair(): Promise<Reply<PhoneStatus>>;
   phoneRevoke(id: string): Promise<Reply<PhoneStatus>>;

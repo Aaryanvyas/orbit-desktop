@@ -349,6 +349,28 @@ it('sends a finished task back, moves the candidate branch and keeps the result 
   expect(git('rev-parse', 'main')).toBe(env.run().commit);
 }, 90_000);
 
+it('sends a comment on a line to the task that changed the file, and names the phone in the log', async () => {
+  const goals: string[] = [];
+  const env = await boot(async request => { goals.push(request.task.goal); await write(request, 'new.md', 'first\nround ' + goals.length + '\n'); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  await expect(env.engine.comment('docs/other.md', undefined, 'Why?', 'owner')).rejects.toThrow(/No task in this run/);
+  await expect(env.engine.comment('test/new.md', 9, 'Why?', 'owner')).rejects.toThrow(/Choose a line/);
+  await env.engine.comment('test/new.md', 1, 'Say hello first.', 'phone');
+  await phase(env, 'ready');
+  expect(goals.at(-1)).toContain('Cover the receipt column');
+  expect(goals.at(-1)).toContain('In test/new.md, line 1 (first): Say hello first.');
+  const shown = await env.engine.review();
+  if (shown === 'applied') throw new Error('Not applied yet.');
+  expect(await env.engine.apply(shown.id, async () => false, 'phone')).toBe(false);
+  await expect(env.engine.apply(shown.id, async () => true, 'phone')).rejects.toThrow(/Review the changes again/);
+  const again = await env.engine.review();
+  if (again === 'applied') throw new Error('Not applied yet.');
+  expect(await env.engine.apply(again.id, async () => true, 'phone')).toBe(true);
+  expect(git('rev-parse', 'main')).toBe(env.run().candidate);
+  expect(env.run().log.filter(entry => entry.by === 'phone').map(entry => entry.kind)).toEqual(['sent-back', 'applied']);
+}, 60_000);
+
 it('continues a change to a finished result after Orbit restarts', async () => {
   let hang = false;
   const work: Work = async request => {

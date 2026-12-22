@@ -1351,6 +1351,10 @@ async function startBridge() {
         raiseCap: (task, raise) => requireFleet().lead.raiseCap(task, raise, 'phone'),
         resume: () => requireFleet().lead.resume('phone'),
         stop: () => requireFleet().lead.stop('phone'),
+        review: () => requireFleet().lead.review(),
+        apply: (review, allowed) => requireFleet().lead.apply(review, async () => allowed(), 'phone'),
+        sendBack: (task, note, output) => requireFleet().lead.sendBack(task, note, output, 'phone'),
+        comment: (file, line, note) => requireFleet().lead.comment(file, line, note, 'phone'),
       },
     },
   });
@@ -2444,13 +2448,19 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     await persist();
     return { added: merged.added, title: chat.title, id: chat.id, data: state };
   });
+  const onPc = () => { if (!window?.isFocused()) throw new Error('Do this in Orbit on the PC.'); };
   channel('phoneStatus', () => phoneStatus());
   channel('phoneSettings', async value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phone settings.');
-    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; port?: unknown };
-    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number } = {};
+    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; approveResults?: unknown; port?: unknown };
+    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number } = {};
     if (input.enabled !== undefined) { if (typeof input.enabled !== 'boolean') throw new Error('Choose on or off.'); change.enabled = input.enabled; }
     if (input.fleetAccess !== undefined) { if (typeof input.fleetAccess !== 'boolean') throw new Error('Choose on or off.'); change.fleetAccess = input.fleetAccess; }
+    if (input.approveResults !== undefined) {
+      if (typeof input.approveResults !== 'boolean') throw new Error('Choose on or off.');
+      if (input.approveResults) onPc();
+      change.approveResults = input.approveResults;
+    }
     if (input.tailnet !== undefined) { if (typeof input.tailnet !== 'boolean') throw new Error('Choose on or off.'); change.tailnet = input.tailnet; }
     if (input.port !== undefined) { if (!Number.isInteger(input.port)) throw new Error('Choose a port from 1024 to 65535.'); change.port = input.port as number; }
     try { await requireBridge().update(change); }
@@ -2524,7 +2534,6 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     if (purpose === 'lead' && chosen) requireFleet().lead.picked(chosen);
     return chosen;
   });
-  const onPc = () => { if (!window?.isFocused()) throw new Error('Do this in Orbit on the PC.'); };
   channel('fleetLeadStart', input => { onPc(); return requireFleet().lead.start(input as Parameters<FleetService['lead']['start']>[0]); });
   channel('fleetLeadAct', (action, revision, note) => {
     const { lead } = requireFleet();
@@ -2546,7 +2555,8 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
   channel('fleetLeadKeep', task => { onPc(); return requireFleet().lead.keep(task, 'owner'); });
   channel('fleetLeadSendBack', (task, note, output) => { onPc(); return requireFleet().lead.sendBack(task, note, output, 'owner'); });
   channel('fleetLeadCheckStop', () => requireFleet().lead.stopCheck());
-  // Both the click and the native prompt happen here. The phone bridge has no route to either.
+  channel('fleetLeadComment', (file, line, note) => { onPc(); return requireFleet().lead.comment(file, line ?? undefined, note, 'owner'); });
+  // Both the click and the native prompt happen here. A phone has its own route, which the owner turns on in Phone settings.
   channel('fleetLeadApply', id => {
     onPc();
     return requireFleet().lead.apply(id, leadApplyDialog(() => window, (owner, options) => dialog.showMessageBox(owner, options)));

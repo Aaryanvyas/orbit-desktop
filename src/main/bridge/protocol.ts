@@ -95,7 +95,8 @@ export type Request =
   | { id: number; type: 'fleet.list' }
   | { id: number; type: 'fleet.lead.timeline' }
   | { id: number; type: 'fleet.lead.get'; picks?: true }
-  | { id: number; type: 'fleet.lead.act'; run: string; action: 'approve' | 'decline' | 'stop' | 'continue' | 'assign' | 'raise'; revision?: string; note?: string; picks?: true; task?: number; model?: number | null; raise?: { addMicros: number; runCapMicros?: number } }
+  | { id: number; type: 'fleet.lead.review'; run: string }
+  | { id: number; type: 'fleet.lead.act'; run: string; action: 'approve' | 'decline' | 'stop' | 'continue' | 'assign' | 'raise' | 'apply' | 'send-back'; review?: string; file?: string; line?: number; output?: true; revision?: string; note?: string; picks?: true; task?: number; model?: number | null; raise?: { addMicros: number; runCapMicros?: number } }
   | ({ id: number; type: 'fleet.start'; readPage?: string } & FleetText)
   | ({ id: number; type: 'fleet.startCappedText'; spendCapUsd: number } & FleetText)
   | ({ id: number; type: 'fleet.startShared'; folder: string; folderName: string } & SharedFleetStart)
@@ -167,8 +168,25 @@ export function parseRequest(raw: Buffer, fixtureLeadTimeline = false): Request 
       return { ...base, type: 'fleet.list' };
     case 'fleet.lead.get':
       return { ...base, type: 'fleet.lead.get', ...(input.picks === true ? { picks: true as const } : {}) };
+    case 'fleet.lead.review':
+      if (Object.keys(input).some(key => !['id', 'type', 'run'].includes(key))) throw new ProtocolError('bad-request', 'Check one request.');
+      return { ...base, type: 'fleet.lead.review', run: id(input.run, 'run') };
     case 'fleet.lead.act': {
       const { action } = input;
+      const only = (...names: string[]) => { if (Object.keys(input).some(key => !['id', 'type', 'run', 'action', ...names].includes(key))) throw new ProtocolError('bad-request', 'Choose one action for this run.'); };
+      if (action === 'apply') {
+        only('review');
+        return { ...base, type: 'fleet.lead.act', run: id(input.run, 'run'), action, review: id(input.review, 'review') };
+      }
+      if (action === 'send-back') {
+        const { task, line, output } = input;
+        const place = input.file === undefined;
+        if (place) only('task', 'note', 'output'); else only('file', 'line', 'note');
+        if (place ? !(Number.isInteger(task) && (task as number) >= 1 && (task as number) <= 12) || (output !== undefined && output !== true)
+          : line !== undefined && !(Number.isInteger(line) && (line as number) >= 1 && (line as number) <= 1_000_000)) throw new ProtocolError('bad-request', 'Choose a task or a line, and write a note.');
+        return { ...base, type: 'fleet.lead.act', run: id(input.run, 'run'), action, note: text(input.note, 500, 'note'),
+          ...(place ? { task: task as number, ...(output ? { output: true as const } : {}) } : { file: text(input.file, 300, 'file'), ...(line === undefined ? {} : { line: line as number }) }) };
+      }
       if (Object.keys(input).some(key => !['id', 'type', 'run', 'action', 'revision', 'note', 'picks', 'task', 'model', 'addMicros', 'runCapMicros'].includes(key))) throw new ProtocolError('bad-request', 'Choose one action for this run.');
       const count = (value: unknown, from: number, to = 12): value is number => typeof value === 'number' && Number.isInteger(value) && value >= from && value <= to;
       const { addMicros, runCapMicros } = input;

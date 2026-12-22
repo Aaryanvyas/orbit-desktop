@@ -152,6 +152,14 @@ A second model reads each result before it joins the others, from a different ma
 
 When the run is finished you can still open **Ask for a change**, pick a task and write what to do. If your build or tests failed, Orbit offers to include the end of that output. The worker starts from the finished result, its change is reviewed like any other, and the run's cap still counts. If it fails or you stop it, the finished result stays as it was. Run your checks again afterwards.
 
+You can also comment while you review the changes. Click a line number in the new file, or choose **Comment** under it. The task that changed the file gets your note.
+
+### Approve finished work from your phone
+
+This is off by default. On the PC, open **Phone**, then **Network and task access**, and turn on **Allow approving candidates from my paired phone**. It needs Fleet access and an Android version that supports it.
+
+A paired phone can then read every change in a finished run, send work back with a note, or approve it. Approving applies the result to your project's current branch on the PC without another prompt there. It works only if your checks pass, or the project has none, and only when the phone could show the whole change. Orbit never pushes, and the run's decision log shows what came from the phone.
+
 ### Test the result before you apply it
 
 When a run is ready, **Test the combined result** lists build and test commands. Orbit suggests them from the project's files. Edit the list, one command per line, and choose **Run checks**. Orbit combines the finished work with your branch as it is now, in a separate copy, and runs the commands there in order. It stops at the first failure and shows the end of that command's output.

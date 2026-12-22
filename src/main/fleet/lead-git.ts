@@ -119,6 +119,11 @@ async function blobText(git: ReturnType<typeof projectGit>, commit: string, path
   return text.includes('\0') || text.includes('�') ? undefined : text;
 }
 
+/** One line of a file in a commit, or nothing when it has no such line. */
+export async function fileLine(folder: string, commit: string, path: string, line: number) {
+  return (await blobText(projectGit(folder), commit, path))?.split(/\r?\n/)[line - 1];
+}
+
 /** Each path's text on both sides. A file that is too large or isn't text has no preview. */
 export async function fileChanges(folder: string, from: string, to: string, paths: string[]) {
   const git = projectGit(folder);
