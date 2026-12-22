@@ -43,6 +43,16 @@ it('offers the final review only for a finished candidate and says the branch is
   for (const phase of leadPhases.filter(item => item !== 'ready')) expect(render(run({ phase }))).not.toContain('Review changes');
 });
 
+it('names each paid request that Orbit may send twice, right before Continue', () => {
+  const unfinished = [{ kind: 'review' as const, provider: 'openai' as const, model: 'gpt-5-mini', task: 2 }];
+  const html = render(run({ phase: 'interrupted', unfinished }));
+  expect(html).toMatch(/you may be billed a second time\..*Reviews · Task 2 · OpenAI · <bdi>.*Continue<\/button>/s);
+  expect(render(run({ phase: 'interrupted' }))).not.toContain('billed a second time');
+  const plan = render(run({ phase: 'stopped', unfinished: [{ kind: 'plan', provider: 'openai', model: 'gpt-5-mini' }] }));
+  expect(plan).toContain('a new run sends another one');
+  expect(plan).toContain('Planning · OpenAI');
+});
+
 it('disables decisions while the view is stale but always leaves Stop available', () => {
   const html = render(run({ phase: 'interrupted' }), false, true);
   expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Continue/);

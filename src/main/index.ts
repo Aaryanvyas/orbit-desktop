@@ -2551,7 +2551,7 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     onPc();
     if (action === 'approve') return lead.approve(revision, 'owner');
     if (action === 'decline') return lead.decline(revision, 'owner', note);
-    if (action === 'continue') return lead.resume('owner');
+    if (action === 'continue') return lead.resume('owner', revision === 'may-bill-again');
     if (action === 'dismiss') return lead.dismiss(String(revision));
     throw new Error('Unknown plan action.');
   });
