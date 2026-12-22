@@ -27,6 +27,14 @@ it('shows the whole plan, its limits and what the provider will read before appr
   expect(html).not.toContain('Review changes');
 });
 
+it('names changed files the checks rely on only when a pass could be misread', () => {
+  const check = { state: 'passed' as const, at: 1, branch: 'main', commit: 'c'.repeat(40), steps: [{ command: 'npm.cmd test', state: 'passed' as const }], touched: ['test/a.test.ts'] };
+  const shown = (state: 'passed' | 'failed', touched?: string[]) => render(run({ phase: 'ready', branch: 'orbit/lead-1', check: { ...check, state, touched } }));
+  expect(shown('passed', check.touched)).toMatch(/decide what your checks do.*<code>test\/a\.test\.ts<\/code>/);
+  expect(shown('failed', check.touched)).not.toContain('decide what your checks do');
+  expect(shown('passed')).not.toContain('decide what your checks do');
+});
+
 it('offers the final review only for a finished candidate and says the branch is unchanged', () => {
   const html = render(run({ phase: 'ready', revision: undefined, branch: 'orbit/lead-12345678', candidate: 'b'.repeat(40) }));
   expect(html).toContain('orbit/lead-12345678');

@@ -181,6 +181,7 @@ When a run is ready, **Test the combined result** lists build and test commands.
 - Once you have run checks for a project, its results can only be applied after they pass. If your branch gets a new commit, run them again. **Turn off checks** removes the rule for that project.
 - The copy starts without installed packages, so begin with an install command if your project needs one. Each command can take up to 20 minutes.
 - Checks run code the workers wrote. Orbit's command sandbox limits what that code can change, but not what it can read or send over the network. Only you can start them, on this PC, also in Full autonomy.
+- If the run changed tests, build or package files, or a script your commands name, Orbit lists them with the result and in the final review. Read those changes before you rely on a pass. Orbit goes by file names, so it can miss one.
 - A check that passes doesn't apply anything. You still review the changes and confirm in a Windows prompt.
 
 ### Running tasks

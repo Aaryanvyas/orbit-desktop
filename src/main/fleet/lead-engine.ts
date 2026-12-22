@@ -16,7 +16,7 @@ import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pri
   type LeadFacts, type PricedModel } from './lead-models';
 import { checkoutSize, freeSpace, projectProblem, spaceProblem, spaceReserve } from './lead-ready';
 import { LeadScores } from './lead-scores';
-import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
+import { checkFiles, checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
 import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges, fileLine, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
   stackCommit, type PreparedApply } from './lead-git';
 
@@ -787,7 +787,10 @@ export class LeadEngine {
     if (prepared === 'applied') return prepared;
     this.#review = { id: randomUUID(), expires: this.#now() + leadLimits.reviewMs, prepared, run: run.id };
     const { branch, from, to, moved, files, tree } = prepared;
-    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree), open: this.#open(run) };
+    const commands = this.#checks[run.pin.folder];
+    const touched = prepared.touched = commands ? await checkFiles(run.pin.folder, to, commands, files.map(file => file.path)) : [];
+    if (this.#run !== run || run.phase !== 'ready' || this.#review?.prepared !== prepared) throw new Error('This run changed. Review it again.');
+    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree), touched, open: this.#open(run) };
   }
 
   /** Planned work that isn't in the result as planned. A worker that changed nothing may be right, but it isn't finished work. */
@@ -884,7 +887,9 @@ export class LeadEngine {
     if (!commands.length) { run.check = undefined; return this.#saved(); }
     await this.#startChecks(run, async () => {
       const prepared = await this.#prepared(run);
-      return prepared === 'applied' ? [] : [run.check = newCheck(commands, this.#now(), prepared.branch, prepared.to, prepared.tree)];
+      if (prepared === 'applied') return [];
+      const touched = await checkFiles(run.pin.folder, prepared.to, commands, prepared.files.map(file => file.path));
+      return [run.check = newCheck(commands, this.#now(), prepared.branch, prepared.to, prepared.tree, touched)];
     });
   }
 
@@ -899,7 +904,7 @@ export class LeadEngine {
     await this.#startChecks(run, async () => {
       const git = await openPinned(run.pin);
       return Promise.all(entries.map(async ({ task }) => task.check = newCheck(commands, this.#now(), leadModelName(run.models[task.model], run.models), task.entry!,
-        (await git(['rev-parse', '--verify', task.entry! + '^{tree}'])).trim())));
+        (await git(['rev-parse', '--verify', task.entry! + '^{tree}'])).trim(), await checkFiles(run.pin.folder, task.entry!, commands, await changedPaths(run.pin.folder, task.base!, task.entry!)))));
     });
   }
 
@@ -1595,11 +1600,11 @@ export class LeadEngine {
   }
 }
 
-const newCheck = (commands: string[], at: number, branch: string, commit: string, tree: string): SavedCheck =>
-  ({ state: 'running', at, branch, commit, tree, copy: randomUUID().slice(0, 8), steps: commands.map(command => ({ command, state: 'waiting' })) });
+const newCheck = (commands: string[], at: number, branch: string, commit: string, tree: string, touched: string[]): SavedCheck =>
+  ({ state: 'running', at, branch, commit, tree, ...(touched.length ? { touched } : {}), copy: randomUUID().slice(0, 8), steps: commands.map(command => ({ command, state: 'waiting' })) });
 
-const checkView = ({ state, at, branch, commit, steps, problem }: SavedCheck): LeadCheckView =>
-  ({ state, at, branch, commit, steps: steps.map(step => ({ ...step })), ...(problem ? { problem } : {}) });
+const checkView = ({ state, at, branch, commit, steps, problem, touched }: SavedCheck): LeadCheckView =>
+  ({ state, at, branch, commit, ...(touched ? { touched: [...touched] } : {}), steps: steps.map(step => ({ ...step })), ...(problem ? { problem } : {}) });
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -1616,7 +1621,7 @@ function readSavedChecks(value: unknown): Record<string, string[]> {
 
 function validCheck(check?: SavedCheck) {
   return check && typeof check === 'object' && ['running', 'passed', 'failed', 'stopped'].includes(check.state) && whole(check.at) && text(check.branch) && hash.test(check.commit) && hash.test(check.tree)
-    && optional(check.copy, item => /^[0-9a-f]{8}$/.test(String(item))) && optional(check.problem, text)
+    && optional(check.copy, item => /^[0-9a-f]{8}$/.test(String(item))) && optional(check.problem, text) && optional(check.touched, item => Array.isArray(item) && item.every(text))
     && Array.isArray(check.steps) && check.steps.length > 0 && commandList(check.steps.map(step => step?.command))
     && check.steps.every(step => leadCheckStates.includes(step.state) && optional(step.ms, whole) && optional(step.exitCode, Number.isInteger) && optional(step.output, text));
 }
