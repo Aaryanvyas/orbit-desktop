@@ -302,7 +302,8 @@ Declining with a note asks for a new plan; without one it ends the run.
 `fleet.lead.get` and with `approve` only if the app shows every task's model before approval. The run then
 has `models` (each with `provider`, `model`, `effort?` and `free?`), and each task has `role`, `model` (its
 place in that list, from 0), and optionally `why`, `estimateUsd` (a rough low and high), `switching` and
-`raise`. Without `picks`, a plan that uses any model other than the lead's has `reviewOnPc: true`.
+`raise`. Tasks that race for the same work share `race`, the number of the first one. A finished version
+is `entered` until the owner keeps one on the PC. Without `picks`, a plan that uses any model other than the lead's has `reviewOnPc: true`.
 
 To change a model, send `action: "assign"` with `task` (its number) and `model` (its place in the list).
 While the plan waits, `revision` is required, and the plan gets a new one. A working task moves when its

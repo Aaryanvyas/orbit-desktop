@@ -122,6 +122,12 @@ In the **Fleet lead** tab, open **Worker models** to list up to six models the w
 
 Costs are estimates from standard prices, and a model without a known price says so. If you list an OpenRouter model, Orbit reads OpenRouter's public model list for prices and abilities. That request contains no key or project data.
 
+### Race models on one task
+
+When a run may use two or more models, open **Race this task** on the plan and tick one or two more. You can also ask for it in words when you request a new plan. Each model does the task in its own copy, and every version counts toward the run's cap.
+
+When all of them finish, Orbit shows the versions side by side with their cost, time and changes. Run your build and test commands on each if you like, then choose **Keep this version**. The others are left out, and tasks that waited continue from the version you kept. If only one model finishes, Orbit keeps that one. In Full autonomy the lead chooses and logs the reason.
+
 ### Spending limits for a lead run
 
 The cap covers the whole run, including the lead's own requests. You can also set a cap for each worker. When a worker has used 85% of its cap, or the run 85% of its own, Orbit pauses that worker between replies and asks you on the PC and on a paired phone. Let it continue with the amount shown, choose a cheaper model, or leave the task out. If continuing needs a higher cap for the run, the button names that amount too. The last reply before a pause can end past the 85%, or slightly past the cap.

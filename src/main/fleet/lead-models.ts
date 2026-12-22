@@ -74,23 +74,29 @@ const presetRules: Record<LeadPreset, string> = {
 export function modelRules(models: PricedModel[], preset: LeadPreset) {
   return [
     'Give each task a role: "scout" only reads and reports to the tasks that wait for it, "build" changes files, "test" writes or fixes tests.',
-    ...(models.length > 1 ? ['Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model, use that one.', 'Models:',
+    ...(models.length > 1 ? ['Only when the owner asks to race or compare models on a task, add "race" with the numbers of the 1 or 2 other models, such as "race":[2].',
+      'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model, use that one.', 'Models:',
       ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
         : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown'))] : []),
   ];
 }
 
-export interface LeadPick { role: LeadRole; model: number; why?: string }
+/** `rivals`: other models that do the same task, because the owner asked to compare them. */
+export interface LeadPick { role: LeadRole; model: number; why?: string; rivals?: number[] }
 
 /** The plan's picks, in task order. A missing or unknown model is refused, never replaced with a guess. */
 export function readPicks(text: string, models: PricedModel[]): LeadPick[] {
   const { tasks } = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as { tasks: Record<string, unknown>[] };
-  return tasks.map(({ role = 'build', model, why }, index) => {
+  return tasks.map(({ role = 'build', model, why, race }, index) => {
     if (!leadRoles.includes(role as LeadRole)) throw new Error('The model’s plan didn’t fit: task ' + (index + 1) + ' has an unknown role.');
     if (models.length === 1) return { role: role as LeadRole, model: 0 };
     if (!Number.isInteger(model) || !models[(model as number) - 1]) throw new Error('The model’s plan didn’t fit: task ' + (index + 1) + ' needs a model number from the list.');
     const reason = typeof why === 'string' ? why.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, leadLimits.why) : '';
-    return { role: role as LeadRole, model: (model as number) - 1, ...(reason ? { why: reason } : {}) };
+    const rivals = Array.isArray(race) ? race.map(item => Number(item) - 1) : [];
+    if (rivals.length && (role === 'scout' || rivals.length >= leadLimits.racers || rivals.some((item, place) => !models[item] || item === (model as number) - 1 || rivals.indexOf(item) !== place))) {
+      throw new Error('The model’s plan didn’t fit: task ' + (index + 1) + ' can’t race those models.');
+    }
+    return { role: role as LeadRole, model: (model as number) - 1, ...(reason ? { why: reason } : {}), ...(rivals.length ? { rivals } : {}) };
   });
 }
 

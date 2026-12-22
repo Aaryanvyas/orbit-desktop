@@ -38,7 +38,7 @@ export interface LeadPhoneView {
   /** The models this run may use for workers. Present only for a phone that can show each task's choice. */
   models?: { provider: string; model: string; effort?: string; free?: true }[];
   tasks: { number: number; name: string; scope: string; after: number[]; state: LeadTaskState; attempt: number;
-    role?: string; model?: number; why?: string; switching?: number; raise?: number; capped?: LeadCapped;
+    role?: string; model?: number; why?: string; race?: number; switching?: number; raise?: number; capped?: LeadCapped;
     /** A rough range for this worker. Absent when the price is unknown. */
     estimateUsd?: [low: number, high: number] }[];
   /** Present only while this exact plan can be approved from the phone. */
@@ -77,7 +77,7 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false): 
     tasks: run.tasks.map(task => {
       const estimate = leadEstimate(run.models[task.model], run.turns);
       return { number: task.number, name: show(task.name, 200), scope: show(task.scope, 300), after: [...task.after], state: task.state, attempt: task.attempt,
-        ...(picks ? { role: task.role, model: task.model, ...(task.why ? { why: show(task.why, 160) } : {}), ...(task.switching === undefined ? {} : { switching: task.switching }),
+        ...(picks ? { role: task.role, model: task.model, ...(task.race ? { race: task.race, why: 'Several models do this task. One version is kept.' } : task.why ? { why: show(task.why, 160) } : {}), ...(task.switching === undefined ? {} : { switching: task.switching }),
           ...(task.raise === undefined ? {} : { raise: task.raise }), ...(task.capped ? { capped: task.capped } : {}), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
     }),
     log: [],

@@ -59,6 +59,26 @@ it('shows the badge whenever Full autonomy is on for new work or the current run
   expect(render(undefined, true)).toContain('approve its own plan and start at once');
 });
 
+it('offers a race on the plan and puts the finished versions side by side', async () => {
+  const models: LeadRunView['models'] = [{ provider: 'lmstudio', model: 'local/reader-7b' }, { provider: 'openai', model: 'gpt-5-mini', price: { input: .25, output: 2 } }];
+  const [a, b] = run().tasks;
+  const rows = [{ ...a, race: 1 }, b, { ...a, number: 3, model: 1, race: 1 }];
+  let html = render(run({ models, tasks: rows }));
+  // Two pickers: one for each of the plan's own tasks, none for the extra version, which stands next to the first.
+  expect(html.match(/Race this task/g)).toHaveLength(2);
+  expect(html.match(/Race for task 1/g)).toHaveLength(2);
+  expect(html.indexOf('3. <bdi>Add the column')).toBeLessThan(html.indexOf('2. <bdi>Cover the column'));
+  const entered = (value: typeof rows[number], spentMicros: number, ms: number) => ({ ...value, state: 'entered' as const, entry: { spentMicros, ms, files: 2 } });
+  const waiting = { phase: 'running' as const, models, tasks: [entered(rows[0], 0, 125_000), b, entered(rows[2], 40_000, 20_000)] };
+  html = render(run(waiting));
+  for (const text of ['Choose a version for task 1', 'US$0.00 · 2 min 5 s · files changed: 2', 'US$0.04 · 20 s · files changed: 2', 'Keep this version: gpt-5-mini', 'Test each version']) expect(html).toContain(text);
+  expect(html).not.toContain('Race this task');
+  // One model is still working, so there is nothing to choose yet.
+  expect(render(run({ ...waiting, tasks: [waiting.tasks[0], b, { ...rows[2], state: 'running' }] }))).not.toContain('Keep this version');
+  await language('zh-CN');
+  expect(render(run(waiting)).replace(/<[^>]*>/g, ' ')).not.toMatch(/Race|Keep|version|files/);
+});
+
 it('shows the checks as a clear report and offers Stop only while they run', async () => {
   const ready = (patch: Partial<LeadRunView>) => render(run({ phase: 'ready', branch: 'orbit/lead-1', checks: { commands: ['npm.cmd ci', 'npm.cmd run test'], saved: true }, ...patch }));
   let html = ready({});
