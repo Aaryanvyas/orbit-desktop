@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { mkdir } from 'node:fs/promises';
+import { mkdir, rm } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
 import { Workspace } from './workspace';
@@ -17,7 +17,17 @@ export function workspaceSid(id: string) {
   return 'S-1-5-21-' + [0, 4, 8].map(n => scope.readUInt32LE(n)).join('-') + '-3389';
 }
 
-export interface CommandSandbox { temp: string; sid: string }
+export interface CommandSandbox {
+  temp: string; sid: string;
+  /** A port of the worker's own, given to its commands as PORT. */
+  port?: number;
+  /** The folder is a worker's own copy, so package tools keep their downloads with it too. */
+  copy?: boolean;
+}
+
+/** Caches these tools would otherwise write in the user's profile, which the sandbox doesn't allow. */
+const copyCaches = { YARN_CACHE_FOLDER: 'yarn-cache', npm_config_store_dir: 'pnpm-store', UV_CACHE_DIR: 'uv-cache', NUGET_PACKAGES: 'nuget', GRADLE_USER_HOME: 'gradle',
+  GOCACHE: 'go-build', GOMODCACHE: 'go-mod', CARGO_HOME: 'cargo' };
 
 /** The launcher, compiled by PowerShell each time. It starts one process with the restricted token and returns its exit code. */
 export const launcherSource = String.raw`
@@ -136,7 +146,9 @@ export function programLauncherScript(scope: string) {
 
 function scratchEnvironment(base: Record<string, string>, sandbox: CommandSandbox) {
   return { ...base, TEMP: sandbox.temp, TMP: sandbox.temp, npm_config_cache: path.join(sandbox.temp, 'npm-cache'),
-    PIP_CACHE_DIR: path.join(sandbox.temp, 'pip-cache'), ORBIT_SANDBOX_SOURCE: launcherSource };
+    PIP_CACHE_DIR: path.join(sandbox.temp, 'pip-cache'),
+    ...(sandbox.copy ? Object.fromEntries(Object.entries(copyCaches).map(([name, folder]) => [name, path.join(sandbox.temp, folder)])) : {}),
+    ...(sandbox.port ? { PORT: String(sandbox.port) } : {}), ORBIT_SANDBOX_SOURCE: launcherSource };
 }
 
 /** Environment for a sandboxed command: temp files and the npm and pip caches go to Orbit's sandbox folder. */
@@ -225,4 +237,9 @@ export async function prepareSandbox(dataFolder: string, directory: string, expe
   await Workspace.open(dataFolder, data.id);
   await Workspace.open(temp, scratch.id);
   return { temp, sid };
+}
+
+/** Removes what commands left in the temporary folder of a copy that is gone. */
+export async function clearSandbox(dataFolder: string, id: string) {
+  await rm(path.join(dataFolder, 'sandbox', 'temp', workspaceSid(id)), { recursive: true, force: true, maxRetries: 3 });
 }

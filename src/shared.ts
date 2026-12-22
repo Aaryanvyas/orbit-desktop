@@ -403,7 +403,7 @@ export type PhoneHealth = { status: 'unreachable' | 'running' | 'paired'; versio
 export interface PhoneDevice { id: string; name: string; added: number; lastSeen?: number; connected: boolean; fingerprint: string }
 export interface PhoneStatus {
   available: boolean; error?: string;
-  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; hosts?: string[];
+  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; hosts?: string[];
   folders?: { id: string; name: string; path: string }[]; devices?: PhoneDevice[];
   offer?: { qr: string; expires: number; fingerprint?: string }; qr?: { size: number; path: string };
 }
@@ -631,7 +631,36 @@ export interface Orbit {
   fleetDeleteManualRecord(): Promise<Reply<void>>;
   fleetStopGoal(id: string): Promise<Reply<void>>;
   fleetGoalEdit(id: string): Promise<Reply<WorkspaceChange>>;
-  fleetPickWorkspace(purpose?: 'plan'): Promise<Reply<string | undefined>>;
+  /** Start a lead run. The folder must be the one last chosen with fleetPickWorkspace('lead'). */
+  fleetLeadStart(input: import('./fleet-lead').LeadStartInput): Promise<Reply<string>>;
+  fleetLeadAct(action: 'approve' | 'decline' | 'continue' | 'stop' | 'dismiss', revision?: string, note?: string): Promise<Reply<void>>;
+  /** Choose a task's model by its place in the run's list. Null leaves a task that asks for a stronger model as failed. */
+  fleetLeadAssign(revision: string | undefined, task: number, model: number | null): Promise<Reply<void>>;
+  /** Let a capped task continue with the amounts that were shown. */
+  fleetLeadRaise(task: number, raise: import('./fleet-lead').LeadRaise): Promise<Reply<void>>;
+  /** What applying the candidate would change. Nothing changes yet. */
+  fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
+  /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
+  fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
+  /** Have a worker change one task of a finished run. `output` adds the end of the failed check's output to the note. */
+  fleetLeadSendBack(task: number, note: string, output: boolean): Promise<Reply<void>>;
+  /** Send a changed file back to its task with a comment, on one line of the finished file or on the whole file. */
+  fleetLeadComment(file: string, line: number | undefined, note: string): Promise<Reply<void>>;
+  fleetLeadCheckStop(): Promise<Reply<void>>;
+  /** On a plan that waits for review: let 2 or 3 models do one task, by their places in the run's list. One model ends the race. */
+  fleetLeadRace(revision: string, task: number, models: number[]): Promise<Reply<void>>;
+  /** The finished versions of a raced task. */
+  fleetLeadRaceEntries(task: number): Promise<Reply<import('./fleet-lead').LeadRaceEntry[]>>;
+  /** Run these commands on each finished version. */
+  fleetLeadRaceCheck(task: number, commands: string[]): Promise<Reply<void>>;
+  /** Keep this version and leave the others out. */
+  fleetLeadKeep(task: number): Promise<Reply<void>>;
+  /** Asks once more in a native prompt. False means the owner cancelled. */
+  fleetLeadApply(id: string): Promise<Reply<boolean>>;
+  /** Clears how models did in earlier runs on this PC. */
+  fleetLeadForgetScores(): Promise<Reply<void>>;
+  fleetLeadFull(on: boolean, confirmed?: true): Promise<Reply<void>>;
+  fleetPickWorkspace(purpose?: 'plan' | 'lead'): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;
@@ -641,7 +670,7 @@ export interface Orbit {
   mcpCancelSignIn(name: string): Promise<Reply<void>>;
   mcpSignOut(name: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
-  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
+  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;
   phoneCancelPair(): Promise<Reply<PhoneStatus>>;
   phoneRevoke(id: string): Promise<Reply<PhoneStatus>>;

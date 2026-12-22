@@ -104,6 +104,7 @@ import { parseTodos, todoProgress } from '../todos';
 import type { Attachment, PhoneStatus } from '../shared';
 import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodePersona, encodePrompts, mergeChats, phoneHealth, validatePrompt } from './phone';
 import { FleetService } from './fleet/service';
+import { leadApplyDialog } from './fleet/lead-apply-dialog';
 import { fleetFixture } from './fleet/fixture';
 import { McpRegistry } from './mcp/registry';
 import { createMcpClient } from './mcp/http';
@@ -1304,10 +1305,15 @@ const phoneLogEvents: Record<string, DiagnosticEvent> = {
 let bridgeError: string | undefined;
 async function startBridge() {
   const directory = app.getPath('userData');
-  const config = await loadBridgeConfig(directory);
-  let identity;
-  try { identity = await loadIdentity(() => storage.key('phone-identity'), value => storage.storeKey('phone-identity', value)); }
-  catch { bridgeError = 'Windows could not protect the phone key, so phone access is unavailable.'; return; }
+  let config, identity;
+  try {
+    config = await loadBridgeConfig(directory);
+    identity = await loadIdentity(() => storage.key('phone-identity'), value => storage.storeKey('phone-identity', value), config.devices.length > 0);
+  } catch (error) {
+    bridgeError = error instanceof Error && error.message.startsWith('Orbit could not') ? error.message
+      : 'Windows could not protect the phone key, so phone access is unavailable.';
+    return;
+  }
   phoneHost = new PhoneHost({
     name: () => hostname().slice(0, 60) || 'Orbit PC',
     version: () => app.getVersion(),
@@ -1337,6 +1343,19 @@ async function startBridge() {
       control: (id, action) => requireFleet().control(id, action),
       steer: (id, text) => requireFleet().steer(id, text),
       answer: (id, text, revision) => requireFleet().answer(id, text, revision),
+      lead: {
+        status: () => requireFleet().lead.status(),
+        approve: revision => requireFleet().lead.approve(revision, 'phone'),
+        decline: (revision, note) => requireFleet().lead.decline(revision, 'phone', note),
+        assign: (revision, task, model) => requireFleet().lead.assign(revision, task, model, 'phone'),
+        raiseCap: (task, raise) => requireFleet().lead.raiseCap(task, raise, 'phone'),
+        resume: () => requireFleet().lead.resume('phone'),
+        stop: () => requireFleet().lead.stop('phone'),
+        review: () => requireFleet().lead.review(),
+        apply: (review, allowed) => requireFleet().lead.apply(review, async () => allowed(), 'phone'),
+        sendBack: (task, note, output) => requireFleet().lead.sendBack(task, note, output, 'phone'),
+        comment: (file, line, note) => requireFleet().lead.comment(file, line, note, 'phone'),
+      },
     },
   });
   bridge = new DeskBridge({
@@ -1671,7 +1690,7 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     await persist();
     await updates.restart(() => Boolean(!owner.isFocused() || streams.size || commands.size || sending.size
       || quickActive || retryWaits.size || uploadJobs.size || projectJobs.size || dictationSession !== undefined
-      || fleet?.snapshot().tasks.some(task => task.status === 'running' || task.status === 'queued')));
+      || fleet?.lead.busy || fleet?.snapshot().tasks.some(task => task.status === 'running' || task.status === 'queued')));
   });
   // The window sends only the resolved language enum, never any text.
   channel('interfaceLanguage', value => { setNativeLanguage(value); }, 'either');
@@ -2429,13 +2448,19 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     await persist();
     return { added: merged.added, title: chat.title, id: chat.id, data: state };
   });
+  const onPc = () => { if (!window?.isFocused()) throw new Error('Do this in Orbit on the PC.'); };
   channel('phoneStatus', () => phoneStatus());
   channel('phoneSettings', async value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phone settings.');
-    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; port?: unknown };
-    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number } = {};
+    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; approveResults?: unknown; port?: unknown };
+    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number } = {};
     if (input.enabled !== undefined) { if (typeof input.enabled !== 'boolean') throw new Error('Choose on or off.'); change.enabled = input.enabled; }
     if (input.fleetAccess !== undefined) { if (typeof input.fleetAccess !== 'boolean') throw new Error('Choose on or off.'); change.fleetAccess = input.fleetAccess; }
+    if (input.approveResults !== undefined) {
+      if (typeof input.approveResults !== 'boolean') throw new Error('Choose on or off.');
+      if (input.approveResults) onPc();
+      change.approveResults = input.approveResults;
+    }
     if (input.tailnet !== undefined) { if (typeof input.tailnet !== 'boolean') throw new Error('Choose on or off.'); change.tailnet = input.tailnet; }
     if (input.port !== undefined) { if (!Number.isInteger(input.port)) throw new Error('Choose a port from 1024 to 65535.'); change.port = input.port as number; }
     try { await requireBridge().update(change); }
@@ -2506,7 +2531,40 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     const selection = owner ? await dialog.showOpenDialog(owner, picked) : await dialog.showOpenDialog(picked);
     const chosen = selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
     if (purpose === 'plan' && chosen) requireFleet().goalReview.picked(chosen);
+    if (purpose === 'lead' && chosen) requireFleet().lead.picked(chosen);
     return chosen;
+  });
+  channel('fleetLeadStart', input => { onPc(); return requireFleet().lead.start(input as Parameters<FleetService['lead']['start']>[0]); });
+  channel('fleetLeadAct', (action, revision, note) => {
+    const { lead } = requireFleet();
+    if (action === 'stop') return lead.stop('owner');
+    onPc();
+    if (action === 'approve') return lead.approve(revision, 'owner');
+    if (action === 'decline') return lead.decline(revision, 'owner', note);
+    if (action === 'continue') return lead.resume('owner');
+    if (action === 'dismiss') return lead.dismiss();
+    throw new Error('Unknown plan action.');
+  });
+  channel('fleetLeadAssign', (revision, task, model) => { onPc(); return requireFleet().lead.assign(revision, task, model, 'owner'); });
+  channel('fleetLeadRaise', (task, raise) => { onPc(); return requireFleet().lead.raiseCap(task, raise, 'owner'); });
+  channel('fleetLeadReview', () => { onPc(); return requireFleet().lead.review(); });
+  channel('fleetLeadCheck', commands => { onPc(); return requireFleet().lead.check(commands); });
+  channel('fleetLeadRace', (revision, task, models) => { onPc(); return requireFleet().lead.race(revision, task, models, 'owner'); });
+  channel('fleetLeadRaceEntries', task => requireFleet().lead.raceEntries(task));
+  channel('fleetLeadRaceCheck', (task, commands) => { onPc(); return requireFleet().lead.checkRace(task, commands); });
+  channel('fleetLeadKeep', task => { onPc(); return requireFleet().lead.keep(task, 'owner'); });
+  channel('fleetLeadSendBack', (task, note, output) => { onPc(); return requireFleet().lead.sendBack(task, note, output, 'owner'); });
+  channel('fleetLeadCheckStop', () => requireFleet().lead.stopCheck());
+  channel('fleetLeadComment', (file, line, note) => { onPc(); return requireFleet().lead.comment(file, line ?? undefined, note, 'owner'); });
+  // Both the click and the native prompt happen here. A phone has its own route, which the owner turns on in Phone settings.
+  channel('fleetLeadApply', id => {
+    onPc();
+    return requireFleet().lead.apply(id, leadApplyDialog(() => window, (owner, options) => dialog.showMessageBox(owner, options)));
+  });
+  channel('fleetLeadForgetScores', () => { onPc(); return requireFleet().lead.forgetScores(); });
+  channel('fleetLeadFull', (on, confirmed) => {
+    if (on === true) onPc();
+    return requireFleet().lead.setFull(on, confirmed);
   });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetCreateSchedule', input => requireFleet().createSchedule((input ?? {}) as Parameters<FleetService['createSchedule']>[0]));
@@ -2604,7 +2662,7 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     if (!window || fixtureMode) return undefined;
     const result = await dialog.showSaveDialog(window, {
       title: nativeText('Choose an export destination'),
-      defaultPath: format === 'json' ? chatFileName(thread.title).replace(/\\.md$/, '.json') : chatFileName(thread.title),
+      defaultPath: chatFileName(thread.title, format),
       filters: format === 'json' ? [{ name: 'JSON', extensions: ['json'] }] : [{ name: 'Markdown', extensions: ['md'] }],
     });
     if (result.canceled || !result.filePath) return undefined;
@@ -2914,7 +2972,7 @@ function makeWindow() {
   const { target: result, refresh } = createShellWindow({
     ...savedBounds, useContentSize: true, minWidth: 800, minHeight: 600,
     show: false,
-    icon: join(__dirname, '..', 'ui', 'orbit.ico'),
+    icon: join(__dirname, '..', 'ui', process.platform === 'linux' ? 'orbit.png' : 'orbit.ico'),
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'index.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
@@ -3652,7 +3710,9 @@ if (headless) {
     event.preventDefault();
     canvasPreviews.clear();
     for (const stream of streams.values()) stream.abort(closingReply);
-    void Promise.allSettled([drafts?.flush(), openedHistory && persist(), ...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
+    // A snip that was never sent is not part of any chat, so its image must not stay behind.
+    snipping?.abort();
+    void Promise.allSettled([dropSnip(), drafts?.flush(), openedHistory && persist(), ...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
       .catch(() => undefined).finally(() => { readyToQuit = true; app.quit(); });
   });
   void app.whenReady().then(ready).catch(error => {

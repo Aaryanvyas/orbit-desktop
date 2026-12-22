@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { readFile } from 'node:fs/promises';
+import { lstat, readFile, readlink } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { isSecret } from './workspace';
 import type { GitChange, GitChanges, WorkspaceChange } from '../shared';
@@ -57,16 +57,19 @@ export function parseStatus(output: string, prefix: string): GitChange[] {
     if (entry.length < 4) continue;
     const x = entry[0], y = entry[1];
     const path = entry.slice(3);
-    const from = x === 'R' || x === 'C' ? parts[++i] : undefined;
+    // Git can report a rename in either column. After `git add -N` it is in the second one.
+    const from = [x, y].some(code => code === 'R' || code === 'C') ? parts[++i] : undefined;
     if (!path.startsWith(prefix)) continue;
     const local = path.slice(prefix.length);
+    const source = from?.startsWith(prefix) ? from.slice(prefix.length) : undefined;
     const conflicted = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D');
     const state: GitChange['state'] = conflicted ? 'conflicted' : x === '?' ? 'untracked'
       : states[y !== ' ' ? y : x] ?? states[x] ?? 'modified';
     changes.push({
       path: local, state,
-      ...(from !== undefined && from.startsWith(prefix) ? { from: from.slice(prefix.length) } : {}),
-      ...(local.split('/').some(isSecret) ? { secret: true } : {}),
+      ...(source !== undefined ? { from: source } : {}),
+      // A renamed secrets file still holds what it held, and its diff shows the old text.
+      ...([local, source ?? ''].some(name => name.split('/').some(isSecret)) ? { secret: true } : {}),
     });
   }
   return changes.sort((a, b) => a.path.localeCompare(b.path));
@@ -99,6 +102,21 @@ function text(bytes: Buffer, label: string) {
   return bytes.toString('utf8');
 }
 
+/**
+ * A changed file's current bytes. A link is read as Git stores it, as the path it points to, and a file
+ * reached through a linked folder is refused. Either could lead outside this folder.
+ */
+async function currentBytes(directory: string, path: string) {
+  const parts = path.split('/');
+  for (let count = 1; count <= parts.length; count++) {
+    const place = join(directory, ...parts.slice(0, count));
+    if (!(await lstat(place)).isSymbolicLink()) continue;
+    if (count < parts.length) throw new Error(basename(path) + ' is inside a linked folder, so Orbit does not read it.');
+    return Buffer.from(await readlink(place), 'utf8');
+  }
+  return readFile(join(directory, ...parts));
+}
+
 /** The committed and current text of one changed file, for the same diff view as a proposed edit. */
 export async function gitDiff(directory: string, path: string, git = gitIn(directory)): Promise<WorkspaceChange> {
   const changes = await gitChanges(directory, git);
@@ -116,7 +134,7 @@ export async function gitDiff(directory: string, path: string, git = gitIn(direc
     }
   }
   let after: string | null = null;
-  if (change.state !== 'deleted') after = text(await readFile(join(directory, ...path.split('/'))), label);
+  if (change.state !== 'deleted') after = text(await currentBytes(directory, path), label);
   return { path, before, after };
 }
 
@@ -132,7 +150,10 @@ export async function gitCommit(directory: string, message: unknown, paths: unkn
   if (chosen.some(file => file.state === 'conflicted')) throw new Error('Resolve the merge conflicts in the chosen files before committing.');
   // Literal pathspecs, so a file name is never read as a glob or an option.
   const specs = chosen.flatMap(file => [file.path, ...(file.from ? [file.from] : [])]).map(path => ':(literal)' + path);
-  await git(['add', '-A', '--', ...specs]);
+  // A staged removal or the old name of a staged rename is in neither the index nor the folder, so `git add`
+  // would refuse it. The commit below records removals by itself; only files that exist need staging.
+  const present = chosen.filter(file => file.state !== 'deleted').map(file => ':(literal)' + file.path);
+  if (present.length) await git(['add', '-A', '--', ...present]);
   await git(['commit', '--quiet', '-m', message.trim(), '--', ...specs], { timeout: 120_000 });
   const [hash, subject] = (await git(['log', '-1', '--format=%h%n%s'])).split(/\r?\n/);
   return { hash, subject };
@@ -172,7 +193,7 @@ export async function gitReviewDiff(directory: string, git = gitIn(directory)): 
   for (const file of created) {
     let content: string;
     try {
-      content = text(await readFile(join(directory, ...file.path.split('/'))), basename(file.path));
+      content = text(await currentBytes(directory, file.path), basename(file.path));
     } catch {
       skipped.push(file.path);
       continue;

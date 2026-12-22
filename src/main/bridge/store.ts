@@ -18,6 +18,7 @@ export function parseBridgeConfig(text: string): BridgeConfig {
   config.enabled = data.enabled === true;
   config.tailnet = data.tailnet === true;
   config.fleetAccess = data.fleetAccess === true;
+  config.approveResults = data.approveResults === true;
   if (Number.isInteger(data.port) && (data.port as number) >= 1024 && (data.port as number) <= 65535) config.port = data.port as number;
   for (const raw of Array.isArray(data.folders) ? data.folders.slice(0, 20) : []) {
     const item = raw as Record<string, unknown>;
@@ -40,8 +41,17 @@ export function parseBridgeConfig(text: string): BridgeConfig {
 }
 
 export async function loadBridgeConfig(directory: string) {
-  try { return parseBridgeConfig(await readFile(join(directory, fileName), 'utf8')); }
-  catch { return defaultBridgeConfig(); }
+  const path = join(directory, fileName);
+  let text: string;
+  try { text = await readFile(path, 'utf8'); }
+  catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return defaultBridgeConfig();
+    // Starting with empty settings would save over the paired phones and shared folders.
+    throw new Error('Orbit could not read the phone settings, so it left them alone. Restart Orbit to try again.', { cause: error });
+  }
+  try { JSON.parse(text); }
+  catch { await rename(path, `${path}.${randomUUID()}.damaged`); }
+  return parseBridgeConfig(text);
 }
 
 export async function saveBridgeConfig(directory: string, config: BridgeConfig) {
@@ -54,12 +64,21 @@ export async function saveBridgeConfig(directory: string, config: BridgeConfig) 
   } finally { await rm(temp, { force: true }); }
 }
 
-/** The PC's long-term key. The private half is kept with the same Windows protection as model keys. */
-export async function loadIdentity(read: () => Promise<string>, write: (value: string) => Promise<void>): Promise<KeyPair> {
-  try {
-    const privateKey = Buffer.from(await read(), 'base64url');
-    if (privateKey.length === 32) return { privateKey, publicKey: publicKeyFor(privateKey) };
-  } catch { /* Missing or unreadable: make a new one. Paired phones then need to pair again. */ }
+/**
+ * The PC's long-term key. The private half is kept with the same Windows protection as model keys.
+ * Paired phones trust only this key, so one that exists but can't be read now is not replaced while a phone is paired.
+ */
+export async function loadIdentity(read: () => Promise<string>, write: (value: string) => Promise<void>, paired = false): Promise<KeyPair> {
+  let saved = '';
+  try { saved = await read(); }
+  catch (error) {
+    const missing = error instanceof Error && (error.cause as NodeJS.ErrnoException | undefined)?.code === 'ENOENT';
+    if (paired && !missing) {
+      throw new Error('Orbit could not open the phone key, so it left your paired phones alone. Restart Orbit to try again. If this keeps happening, delete credential-phone-identity.bin from the Orbit data folder and pair again.', { cause: error });
+    }
+  }
+  const privateKey = Buffer.from(saved, 'base64url');
+  if (privateKey.length === 32) return { privateKey, publicKey: publicKeyFor(privateKey) };
   const pair = generateKeyPair();
   await write(pair.privateKey.toString('base64url'));
   return pair;

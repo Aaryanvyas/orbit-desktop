@@ -1,4 +1,5 @@
 import type { ProviderKind } from './shared';
+import type { LeadStatus } from './fleet-lead';
 
 export type FleetKeyState = 'ready' | 'busy' | 'cooling' | 'disabled';
 
@@ -102,17 +103,20 @@ export interface FleetGoalStatus {
 
 export interface FleetTask {
   /** Only created by the local plan scheduler. Never serialized as a restartable task. */
-  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string };
+  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string; lead?: true; readOnly?: true };
   id: string;
   title: string;
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  effort?: import('./preferences').Effort;
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
   workspaceId?: string;
   /** Set when the task works in a separate copy instead of the owner's folder. */
   worktree?: FleetWorktree;
+  /** The owner's folder that an ended separate copy came from, so the task stays as private as that folder. Empty when unknown. */
+  endedSource?: string;
   autonomy: FleetAutonomy;
   /** Whether the task may open public web pages, and whether opening, clicking and typing ask first. Absent means no web pages. */
   browse?: FleetBrowse;
@@ -136,6 +140,8 @@ export interface FleetTask {
   spendCapMicros?: number;
   /** Estimated spend so far in millionths of a US dollar, counted from each reply's reported usage. */
   spentMicros?: number;
+  /** A capped task's last cost could not be priced. No new turn starts until the owner resumes it. */
+  spendUnpriced?: true;
   status: FleetTaskStatus;
   health: FleetHealth;
   healthNote: string;
@@ -241,6 +247,7 @@ export function checkedPlanDisplayDeadline(sampledAt: number, validUntil: number
 export type FleetGoalCheckResult = Readonly<{ id: string; commit: string; displayRevision: string }>;
 
 export interface FleetSnapshot {
+  lead?: LeadStatus;
   goalRun?: FleetGoalStatus;
   checkedPlanPreview?: FleetCheckedPlanPreview;
   now: number;

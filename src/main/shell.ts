@@ -35,6 +35,8 @@ const riskRules: Rule[] = [
 
 function outsideWorkspace(source: string, workspace: string, api = path.win32) {
   if (/(?:^|[\s'"(=,])\.\.(?:[\\/]|['"\s)]|$)/.test(source)) return true;
+  // A worker's own port is the one variable its commands may read.
+  source = source.replace(/\$env:PORT\b(?!\s*=)/gi, '0');
   if (/\$env:|\$home\b|%[a-z_]+%|(?:^|[\s'"(])~(?:[\\/]|$)/i.test(source)) return true;
   if (/(?:^|[\s'"(=,])\\\\[^\s\\]/.test(source)) return true;
   const root = api.resolve(workspace);
@@ -161,6 +163,11 @@ export async function runShellCommand(
       if (forced || finished) return;
       forced = reason;
       stopCommandTree(child);
+      // A program the command left in the background keeps the output open after PowerShell exits. It is no
+      // longer in the process tree, so close our end rather than wait for it.
+      const release = () => { child.stdout.destroy(); child.stderr.destroy(); };
+      if (child.exitCode !== null || child.signalCode !== null) release();
+      else child.once('exit', release);
     };
     const abort = () => interrupt('stopped');
     const timeout = setTimeout(() => interrupt('timed-out'), timeoutMs);

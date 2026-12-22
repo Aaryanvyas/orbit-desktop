@@ -1,0 +1,171 @@
+import type { Effort } from './preferences';
+import { isLocalProvider, type ProviderKind, type WorkspaceChange } from './shared';
+
+/**
+ * planning: the lead is drafting. plan-review: waiting for one exact approval. interrupted: Orbit closed mid-run.
+ * ready: a candidate branch exists and nothing has touched the owner's branch. applied: the owner approved it on the PC.
+ */
+export const leadPhases = ['planning', 'plan-review', 'running', 'interrupted', 'ready', 'failed', 'stopped', 'applied'] as const;
+export type LeadPhase = (typeof leadPhases)[number];
+export const leadTaskStates = ['waiting', 'asking', 'capped', 'running', 'reviewing', 'entered', 'done', 'unchanged', 'failed', 'skipped'] as const;
+/** asking: two attempts failed, and the next stronger model may cost more than the task has left. The owner decides.
+ * capped: the task or the run is close to its cap. The owner raises it, picks another model or leaves the task out.
+ * entered: this model's version in a race is finished and waits to be compared. */
+export type LeadTaskState = (typeof leadTaskStates)[number];
+export const leadActors = ['owner', 'phone', 'lead', 'orbit'] as const;
+export type LeadActor = (typeof leadActors)[number];
+
+export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-approved', 'plan-declined', 'worker-started', 'worker-failed',
+  'worker-retry', 'result-accepted', 'result-rejected', 'result-unreviewed', 'conflict', 'edit-approved', 'question-answered',
+  'task-skipped', 'interrupted', 'continued', 'stopped', 'budget-stop', 'candidate-ready', 'run-failed', 'applied',
+  'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined', 'cap-asked', 'cap-raised', 'task-stopped', 'checks-started', 'checks-passed', 'checks-failed', 'checks-off',
+  'race-set', 'race-off', 'race-entered', 'race-kept', 'fix-started', 'sent-back'] as const;
+export type LeadDecisionKind = (typeof leadDecisions)[number];
+
+/** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
+export interface LeadDecision { seq: number; at: number; by: LeadActor; kind: LeadDecisionKind; task?: number; detail?: string }
+
+/** One model a run may use. Effort is the provider's own reasoning setting, where it has one. */
+export interface LeadModel { provider: ProviderKind; model: string; effort?: Effort;
+  /** The price the owner entered. Used only for a model whose price Orbit doesn't know. */
+  rate?: LeadPrice }
+/** US dollars per million tokens. */
+export interface LeadPrice { input: number; output: number }
+export const leadPresets = ['cheapest', 'balanced', 'best'] as const;
+export type LeadPreset = (typeof leadPresets)[number];
+/** The models chosen for a project, offered again the next time. */
+export interface LeadPicks extends LeadModel { models: LeadModel[]; preset: LeadPreset; maxOutputUsd?: number; localFirst?: true }
+export const leadRoles = ['scout', 'build', 'test'] as const;
+/** scout: reads and reports, with no tool that can change a file. */
+export type LeadRole = (typeof leadRoles)[number];
+
+/** Amounts in millionths of a dollar. `runCapMicros` is present when continuing also raises the cap for the whole run. */
+export interface LeadRaise { addMicros: number; runCapMicros?: number }
+/** `raise` is absent when continuing would pass the most Orbit allows for one run. */
+export interface LeadCapped { spentMicros: number; capMicros: number; raise?: LeadRaise }
+
+export const leadCheckStates = ['waiting', 'running', 'passed', 'failed', 'timed-out', 'stopped'] as const;
+/** One command. The output is its end only, and stays on this PC. */
+export interface LeadCheckStep { command: string; state: (typeof leadCheckStates)[number]; ms?: number; exitCode?: number; output?: string }
+/** The owner's build and test commands, run on the exact result that applying would produce. */
+export interface LeadCheckView { state: 'running' | 'passed' | 'failed' | 'stopped'; at: number; branch: string; commit: string; steps: LeadCheckStep[]; problem?: string }
+
+export interface LeadTaskView {
+  number: number;
+  name: string;
+  scope: string;
+  after: number[];
+  state: LeadTaskState;
+  attempt: number;
+  note?: string;
+  paths?: string[];
+  role: LeadRole;
+  /** Position in the run's models, from 0. */
+  model: number;
+  /** Why the lead chose this model. Absent when the owner chose it. */
+  why?: string;
+  /** The model this worker moves to when its current reply ends. */
+  switching?: number;
+  /** The stronger model the lead asks to use. Present only while asking. */
+  raise?: number;
+  /** What the task has used, and what continuing would add. Present only while capped. */
+  capped?: LeadCapped;
+  /** In a race, the number of the first task that does this same work. The others use different models, and one version is kept. */
+  race?: number;
+  /** What this model's version took. Present while a race waits for a choice. */
+  entry?: { spentMicros: number; ms: number; files: number; check?: LeadCheckView };
+  /** The finished result is being changed because the owner asked. If that fails, the result stays as it was. */
+  again?: true;
+  /** The Fleet task doing this work now, if any. */
+  taskId?: string;
+}
+
+export interface LeadRunView {
+  id: string;
+  phase: LeadPhase;
+  goal: string;
+  folder: string;
+  /** The exact commit the plan was reviewed against. Every result starts here. */
+  commit: string;
+  /** The lead's own model. Workers use `models`. */
+  provider: ProviderKind;
+  model: string;
+  effort?: Effort;
+  models: (LeadModel & { price?: LeadPrice })[];
+  preset: LeadPreset;
+  capMicros: number;
+  /** The owner's own limit for each worker, inside the run's cap. */
+  workerCapMicros?: number;
+  spentMicros: number;
+  parallel: number;
+  turns: number;
+  minutes: number;
+  tasks: LeadTaskView[];
+  /** Identifies one exact plan. An approval for any other revision is refused. */
+  revision?: string;
+  /** This run was started in Full autonomy and it is still on. */
+  full: boolean;
+  branch?: string;
+  candidate?: string;
+  /** Commands to test the combined result with. `saved` means the owner chose them, so applying needs them to pass. */
+  checks?: { commands: string[]; saved: boolean };
+  check?: LeadCheckView;
+  problem?: string;
+  log: LeadDecision[];
+  createdAt: number;
+}
+
+/** Totals for one model at one kind of task on this PC. `wins` counts the races where its version was kept. */
+export interface LeadScore extends LeadModel { role: LeadRole; accepted: number; failed: number; wins: number; races: number; spentMicros: number; ms: number }
+
+export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks>; scores?: LeadScore[] }
+
+export interface LeadStartInput extends LeadModel { goal: string; folder: string; capUsd: number;
+  /** The most one worker may use before Orbit asks. Without it, workers share the run's cap. */
+  workerCapUsd?: number;
+  /** Models the workers may use. Empty means the lead's own model. */
+  models?: LeadModel[]; preset?: LeadPreset;
+  /** Prefer the listed models on this PC for scouting, tests and documentation. */
+  localFirst?: boolean;
+  /** The most a worker's model may cost per million output tokens. */
+  maxOutputUsd?: number }
+
+/** One model's version of a raced task, with everything it changed. */
+export interface LeadRaceEntry { task: number; files: { path: string; change?: WorkspaceChange }[] }
+
+/** What the owner sees before the final apply. The id works once and expires. */
+export interface LeadApplyReview {
+  id: string;
+  branch: string;
+  from: string;
+  to: string;
+  /** The owner's branch gained commits after the plan was reviewed. */
+  moved: boolean;
+  files: { path: string; change?: WorkspaceChange }[];
+  /** needed: this project has checks, and they have not passed on this exact result. off: it has none. */
+  tested: 'passed' | 'needed' | 'off';
+  expires: number;
+}
+
+/** The most a price may be, in US dollars per million tokens. */
+export const maxLeadRate = 10_000;
+export const validRate = (rate?: LeadPrice) => Boolean(rate && [rate.input, rate.output].every(item => Number.isFinite(item) && item >= 0 && item <= maxLeadRate));
+
+export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
+  tasks: 12, racers: 3, fixes: 2, findings: 5, sendBack: 1000, comment: 500, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
+
+export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
+
+/** Whether anything in this run can cost money. */
+export const leadPaid = (run: Pick<LeadRunView, 'provider' | 'models'>) => !isLocalProvider(run.provider) || run.models.some(item => !isLocalProvider(item.provider));
+
+/**
+ * A rough cost range for one worker in millionths of a dollar: from a few short replies to every allowed turn with a full context.
+ * Undefined when the price is unknown. It is a guide. The spending cap is what holds.
+ */
+export function leadEstimate({ provider, price }: LeadModel & { price?: LeadPrice }, turns: number): [low: number, high: number] | undefined {
+  if (isLocalProvider(provider)) return [0, 0];
+  if (!price) return;
+  const cost = (replies: number, input: number, output: number) => Math.ceil(replies * (input * price.input + output * price.output));
+  return [cost(Math.min(3, turns), 6_000, 800), cost(turns, 24_000, 2_000)];
+}

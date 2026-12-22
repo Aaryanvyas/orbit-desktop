@@ -1,0 +1,258 @@
+import { mkdir, mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { DeskClient } from '../src/main/bridge/client';
+import type { LeadBridge, LeadPhoneReview, LeadPhoneView } from '../src/main/bridge/fleet-lead';
+import { PhoneHost, type HostDeps } from '../src/main/bridge/host';
+import { generateKeyPair } from '../src/main/bridge/noise';
+import { decodeQr, parseRequest, ProtocolError } from '../src/main/bridge/protocol';
+import { defaultBridgeConfig, DeskBridge } from '../src/main/bridge/server';
+import { Workspace } from '../src/main/workspace';
+import type { LeadApplyReview, LeadRunView } from '../src/fleet-lead';
+
+vi.mock('electron', () => ({ safeStorage: {} }));
+
+const parse = (input: object) => parseRequest(Buffer.from(JSON.stringify({ id: 1, type: 'fleet.lead.act', ...input })));
+
+it('needs the exact plan for a decision and takes nothing extra', () => {
+  expect(parse({ run: 'r', action: 'approve', revision: 'p' })).toEqual({ id: 1, type: 'fleet.lead.act', run: 'r', action: 'approve', revision: 'p' });
+  expect(parse({ run: 'r', action: 'decline', revision: 'p', note: 'Smaller' })).toMatchObject({ note: 'Smaller' });
+  expect(parse({ run: 'r', action: 'stop' })).toMatchObject({ action: 'stop' });
+  for (const input of [{}, { run: 'r' }, { action: 'stop' }, { run: 'r', action: 'approve' }, { run: 'r', action: 'decline' },
+    { run: 'r', action: 'stop', revision: 'p' }, { run: 'r', action: 'continue', note: 'x' }, { run: 'r', action: 'approve', revision: 'p', note: 'x' },
+    { run: 'r', action: 'decline', revision: 'p', note: 'x'.repeat(501) }, { run: 'r', action: 'apply' }, { run: 'r', action: 'dismiss' },
+    { run: 'r', action: 'start' }, { run: 'r', action: 'approve', revision: 'p', full: true }]) {
+    expect(() => parse(input), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+});
+
+let data: string, folder: string, shared: string, workspace: Workspace, bridge: DeskBridge, phone: DeskClient, run: LeadRunView | undefined;
+let calls: unknown[][];
+let lead: LeadBridge | undefined;
+let review: LeadApplyReview, beforeApply: () => void;
+
+beforeEach(async () => {
+  data = await mkdtemp(join(tmpdir(), 'orbit-bridge-lead-'));
+  await mkdir(join(data, 'Receipts', 'inner'), { recursive: true });
+  workspace = await Workspace.open(join(data, 'Receipts'));
+  folder = workspace.directory;
+  calls = [];
+  run = { id: 'run-1', phase: 'plan-review', goal: 'Add a receipt column', folder, commit: 'a'.repeat(40), provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }], preset: 'balanced',
+    capMicros: 2_000_000, spentMicros: 10_000, parallel: 2, turns: 20, minutes: 30, revision: 'plan-1', full: false, createdAt: 1,
+    tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, role: 'build', model: 0, note: 'private note', paths: ['src/a.md'], taskId: 'task-9' }],
+    log: [{ seq: 1, at: 1, by: 'owner', kind: 'goal-set' }] };
+  const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
+  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), raiseCap: record('raiseCap'), resume: record('resume'), stop: record('stop'),
+    review: async () => review, apply: async (id, allowed) => { beforeApply(); if (!allowed()) return false; calls.push(['apply', id]); return true; }, sendBack: record('sendBack'), comment: record('comment') };
+  review = { id: 'review-1', branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, tested: 'passed', expires: 5, files: [{ path: 'src/a.md', change: { path: 'src/a.md', before: 'one\n', after: 'one\ntwo\n' } }] };
+  beforeApply = () => undefined;
+  const host = new PhoneHost({ name: () => 'Desktop', version: () => '1', allows: (path: string) => bridge.allows(path),
+    fleet: { tasks: () => [], get lead() { return lead; } } } as unknown as HostDeps);
+  bridge = new DeskBridge({ identity: generateKeyPair(), host, bind: '127.0.0.1', addresses: () => ['192.168.1.20'],
+    config: { ...defaultBridgeConfig(), enabled: true, fleetAccess: true, port: 0 }, save: async () => undefined });
+  await bridge.start();
+  shared = (await bridge.addFolder(folder, 'Receipts', workspace.id)).id;
+  const offer = decodeQr(bridge.createOffer().qr);
+  phone = new DeskClient({ host: '127.0.0.1', port: bridge.port!, deskKey: offer.key, identity: generateKeyPair(), pair: { id: offer.pairing, code: offer.code } });
+  await phone.connect();
+});
+afterEach(async () => {
+  phone?.close();
+  await bridge?.close();
+  await rm(data, { recursive: true, force: true, maxRetries: 3 });
+});
+const hello = () => phone.request<Record<string, unknown>>('hello', { protocol: 1 });
+const get = async () => (await phone.request<{ run?: LeadPhoneView }>('fleet.lead.get')).run;
+const act = (input: object) => phone.request('fleet.lead.act', { run: 'run-1', ...input });
+
+it('shows the plan without the path, worker notes or task ids, and approves exactly that plan', async () => {
+  expect(await hello()).toMatchObject({ fleetLead: true });
+  const view = (await get())!;
+  expect(view).toMatchObject({ run: 'run-1', folder: 'Receipts', revision: 'plan-1', capUsd: 2, spentUsd: 0.01, tasks: [{ number: 1, name: 'Add the column', scope: 'src' }] });
+  for (const hidden of [data, JSON.stringify(folder).slice(1, -1), 'private note', 'task-9', 'src/a.md']) expect(JSON.stringify(view)).not.toContain(hidden);
+  await act({ action: 'approve', revision: 'plan-1' });
+  expect(calls).toEqual([['approve', 'plan-1']]);
+});
+
+it('takes one exact shape for approving a result and sending work back', () => {
+  expect(parse({ run: 'r', action: 'apply', review: 'v' })).toEqual({ id: 1, type: 'fleet.lead.act', run: 'r', action: 'apply', review: 'v' });
+  expect(parse({ run: 'r', action: 'send-back', task: 2, note: 'Add a total', output: true })).toMatchObject({ task: 2, note: 'Add a total', output: true });
+  expect(parse({ run: 'r', action: 'send-back', file: 'src/a.md', line: 3, note: 'Why?' })).toMatchObject({ file: 'src/a.md', line: 3 });
+  for (const input of [{ action: 'apply', review: 'v', note: 'x' }, { action: 'apply', review: 'v', confirmed: true }, { action: 'send-back', note: 'x' }, { action: 'send-back', task: 1 },
+    { action: 'send-back', task: 1, file: 'a', note: 'x' }, { action: 'send-back', file: 'a', line: 0, note: 'x' }, { action: 'send-back', file: 'a', output: true, note: 'x' },
+    { action: 'send-back', task: 1, output: false, note: 'x' }, { action: 'send-back', task: 1, note: 'x'.repeat(501) }]) {
+    expect(() => parse({ run: 'r', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+});
+
+const read = () => phone.request<LeadPhoneReview>('fleet.lead.review', { run: 'run-1' });
+const finished = () => { run = { ...run!, phase: 'ready', revision: undefined, branch: 'orbit/lead-1' }; };
+
+it('shows and approves finished work only while the owner allows it', async () => {
+  finished();
+  await hello();
+  expect(bridge.status().approveResults).toBe(false);
+  expect(await get()).not.toHaveProperty('canReview');
+  await expect(read()).rejects.toMatchObject({ code: 'denied' });
+  for (const input of [{ action: 'apply', review: 'review-1' }, { action: 'send-back', task: 1, note: 'x' }, { action: 'send-back', file: 'src/a.md', note: 'x' }]) {
+    await expect(act(input), JSON.stringify(input)).rejects.toMatchObject({ code: 'denied' });
+  }
+  expect(calls).toEqual([]);
+
+  await bridge.update({ approveResults: true });
+  expect(await get()).toMatchObject({ canReview: true });
+  expect(await read()).toEqual({ run: 'run-1', review: 'review-1', expires: 5, branch: 'main', from: 'a'.repeat(12), to: 'b'.repeat(12), moved: false, tested: 'passed',
+    files: [{ path: 'src/a.md', patch: expect.stringContaining('+two') }] });
+  await act({ action: 'send-back', file: 'src/a.md', line: 2, note: 'Say three.' });
+  await act({ action: 'send-back', task: 1, note: 'Again', output: true });
+  // Turned off while the PC prepares to change the branch.
+  beforeApply = () => { void bridge.update({ approveResults: false }); };
+  await expect(act({ action: 'apply', review: 'review-1' })).rejects.toMatchObject({ code: 'denied' });
+  beforeApply = () => undefined;
+  await bridge.update({ approveResults: true });
+  await act({ action: 'apply', review: 'review-1' });
+  expect(calls).toEqual([['comment', 'src/a.md', 2, 'Say three.'], ['sendBack', 1, 'Again', true], ['apply', 'review-1']]);
+
+  // Without the shared folder there is no run to review.
+  await bridge.removeFolder(shared);
+  await expect(read()).rejects.toMatchObject({ code: 'not-found' });
+  await expect(act({ action: 'apply', review: 'review-1' })).rejects.toMatchObject({ code: 'not-found' });
+});
+
+it('leaves a result for the PC when the phone can’t show all of it or the checks haven’t passed', async () => {
+  finished();
+  await hello();
+  await bridge.update({ approveResults: true });
+  const file = review.files[0];
+  const text = (after: string) => ({ path: 'src/b.md', change: { path: 'src/b.md', before: null, after } });
+  for (const other of [{ path: 'logo.png' }, text('password = hunter2secret\n'), text('safe \u202e txt\n'), text('x'.repeat(70_000) + '\n'), text('')]) {
+    review = { ...review, files: [file, other] };
+    const shown = await read();
+    expect(shown).toMatchObject({ applyOnPc: true, files: [{ patch: expect.any(String) }, { path: other.path }] });
+    expect(shown.files[1]).not.toHaveProperty('patch');
+    expect(shown).not.toHaveProperty('review');
+  }
+  review = { ...review, files: [file], tested: 'needed' };
+  const untested = await read();
+  expect(untested).toMatchObject({ tested: 'needed', files: [{ patch: expect.any(String) }] });
+  expect(untested).not.toHaveProperty('review');
+  expect(untested).not.toHaveProperty('applyOnPc');
+});
+
+it('refuses a stale plan or an earlier run', async () => {
+  await hello();
+  await expect(act({ action: 'approve', revision: 'plan-0' })).rejects.toMatchObject({ code: 'denied' });
+  await expect(act({ run: 'run-0', action: 'stop' })).rejects.toMatchObject({ code: 'not-found' });
+  run = { ...run!, phase: 'running', revision: undefined };
+  await expect(act({ action: 'approve', revision: 'plan-1' })).rejects.toMatchObject({ code: 'denied' });
+  expect(calls).toEqual([]);
+});
+
+it.each([
+  ['a hidden credential', { goal: 'Use password=hunter2222 to sign in' }],
+  ['a shortened goal', { goal: 'g'.repeat(1001) }],
+  ['a control character', { goal: 'Add a ‮column' }],
+])('leaves approval to the PC when the phone cannot show all of it: %s', async (_name, change) => {
+  await hello();
+  run = { ...run!, ...change };
+  const view = (await get())!;
+  expect(view.reviewOnPc).toBe(true);
+  expect(view.revision).toBeUndefined();
+  expect(JSON.stringify(view)).not.toContain('hunter2222');
+  for (const action of ['approve', 'decline']) await expect(act({ action, revision: 'plan-1' })).rejects.toMatchObject({ code: 'denied' });
+  await act({ action: 'stop' });
+  expect(calls).toEqual([['stop']]);
+});
+
+it('keeps local paths out of problems, decisions and refusals', async () => {
+  await hello();
+  run = { ...run!, phase: 'interrupted', revision: undefined, problem: `fatal: cannot change to '${folder}'`,
+    log: [{ seq: 1, at: 1, by: 'orbit', kind: 'interrupted', detail: `Lost ${folder}` }, { seq: 2, at: 2, by: 'lead', kind: 'result-accepted', detail: 'src/new.md and/or test' }] };
+  const view = (await get())!;
+  expect(JSON.stringify(view)).not.toContain(JSON.stringify(folder).slice(1, -1));
+  expect(view.log[1].detail).toBe('src/new.md and/or test');
+  lead!.resume = async () => { throw new Error(`Cannot read ${folder}`); };
+  await expect(act({ action: 'continue' })).rejects.toMatchObject({ code: 'denied', message: 'See the PC for details.' });
+  lead!.resume = async () => { throw new Error('Your branch moved.'); };
+  await expect(act({ action: 'continue' })).rejects.toMatchObject({ message: 'Your branch moved.' });
+});
+
+it('hides a run outside the exact shared folder, and stops at once when sharing ends', async () => {
+  await hello();
+  run = { ...run!, folder: join(folder, 'inner') };
+  expect(await get()).toBeUndefined();
+  await expect(act({ action: 'approve', revision: 'plan-1' })).rejects.toMatchObject({ code: 'not-found' });
+  run = { ...run, folder };
+  expect(await get()).toBeDefined();
+  await bridge.removeFolder(shared);
+  expect(await get()).toBeUndefined();
+  await expect(act({ action: 'stop' })).rejects.toMatchObject({ code: 'not-found' });
+  expect(calls).toEqual([]);
+});
+
+it('follows the Fleet access switch and reports a PC without the lead', async () => {
+  await hello();
+  await bridge.update({ fleetAccess: false });
+  await expect(get()).rejects.toMatchObject({ code: 'fleet-disabled' });
+  await expect(act({ action: 'approve', revision: 'plan-1' })).rejects.toMatchObject({ code: 'fleet-disabled' });
+  await bridge.update({ fleetAccess: true });
+  lead = undefined;
+  expect(await hello()).not.toHaveProperty('fleetLead');
+  await expect(get()).rejects.toMatchObject({ code: 'unsupported' });
+  expect(calls).toEqual([]);
+});
+
+it('has no phone route to start a run, apply a result or switch on Full autonomy', async () => {
+  await hello();
+  for (const type of ['fleet.lead.start', 'fleet.lead.apply', 'fleet.lead.review', 'fleet.lead.full']) {
+    await expect(phone.request(type, {})).rejects.toMatchObject({ code: expect.stringMatching(/unsupported|bad-request/) });
+  }
+});
+
+const mixed = () => {
+  run = { ...run!, models: [{ provider: 'openai', model: 'gpt-5-mini', price: { input: .25, output: 2 } }, { provider: 'anthropic', model: 'claude-sonnet-5-5' }],
+    tasks: [{ ...run!.tasks[0], model: 1, why: 'Hard part' }] };
+};
+
+it('lets only a phone that shows each model approve a plan with mixed models', async () => {
+  expect(await hello()).toMatchObject({ fleetLeadPicks: true });
+  mixed();
+  expect(await get()).toMatchObject({ reviewOnPc: true });
+  expect(await get()).not.toHaveProperty('models');
+  await expect(act({ action: 'approve', revision: 'plan-1' })).rejects.toMatchObject({ code: 'denied' });
+  const { run: view } = await phone.request<{ run?: LeadPhoneView }>('fleet.lead.get', { picks: true });
+  expect(view).toMatchObject({ revision: 'plan-1', models: [{ provider: 'OpenAI', model: 'gpt-5-mini' }, { model: 'claude-sonnet-5-5' }],
+    tasks: [{ role: 'build', model: 1, why: 'Hard part' }] });
+  expect(view!.tasks[0]).not.toHaveProperty('estimateUsd');
+  await act({ action: 'approve', revision: 'plan-1', picks: true });
+  expect(calls).toEqual([['approve', 'plan-1']]);
+});
+
+it('changes a model from the phone on the plan it showed, and later without one', async () => {
+  await hello();
+  mixed();
+  await expect(act({ action: 'assign', task: 1, model: 0 })).rejects.toMatchObject({ code: 'denied' });
+  await act({ action: 'assign', revision: 'plan-1', task: 1, model: 0 });
+  run = { ...run!, phase: 'running', revision: undefined };
+  await act({ action: 'assign', task: 1, model: null });
+  expect(calls).toEqual([['assign', 'plan-1', 1, 0], ['assign', undefined, 1, null]]);
+  for (const input of [{ task: 0, model: 0 }, { task: 1 }, { task: 1, model: 1.5 }, { task: 1, model: 0, note: 'x' }]) {
+    expect(() => parse({ run: 'r', action: 'assign', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+  expect(() => parse({ run: 'r', action: 'stop', task: 1 })).toThrow(ProtocolError);
+});
+
+it('raises a capped task only by the amounts the phone names', async () => {
+  await hello();
+  run = { ...run!, phase: 'running', revision: undefined,
+    tasks: [{ ...run!.tasks[0], state: 'capped', capped: { spentMicros: 90_000, capMicros: 100_000, raise: { addMicros: 100_000, runCapMicros: 2_500_000 } } }] };
+  const { run: view } = await phone.request<{ run?: LeadPhoneView }>('fleet.lead.get', { picks: true });
+  expect(view!.tasks[0].capped).toEqual(run.tasks[0].capped);
+  await act({ action: 'raise', task: 1, addMicros: 100_000, runCapMicros: 2_500_000 });
+  expect(calls).toEqual([['raiseCap', 1, { addMicros: 100_000, runCapMicros: 2_500_000 }]]);
+  for (const input of [{ task: 1 }, { addMicros: 1 }, { task: 1, addMicros: 1.5 }, { task: 1, addMicros: -1 }, { task: 1, addMicros: 1, runCapMicros: 2_000_000_000 }, { task: 1, addMicros: 1, model: 0 }]) {
+    expect(() => parse({ run: 'r', action: 'raise', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+  expect(() => parse({ run: 'r', action: 'continue', addMicros: 1 })).toThrow(ProtocolError);
+});

@@ -16,7 +16,7 @@ If a provider omits usage, that reply is marked unreported, not free.
 ## Pricing
 
 [Gateway credits](https://openrouter.ai/docs/cookbook/administration/usage-accounting) come
-directly from a reply, including a reported zero. [The rate table](../src/main/usage-meter.ts)
+directly from a reply, including a reported zero. [The rate table](../src/model-prices.ts)
 uses standard paid token rates for exact direct model IDs. Sources checked December 16, 2026:
 [Chat Completions](https://developers.openai.com/api/docs/pricing/),
 [Messages](https://platform.claude.com/docs/en/about-claude/pricing) and
