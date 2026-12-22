@@ -9,7 +9,7 @@ import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult
 import { classifyStatus, KeyPool, fingerprintOf, parseKeyLines, type Lease, type PoolRecord } from './keys';
 import type { LeadModel } from '../../fleet-lead';
 import { sandboxedChecks } from './lead-check';
-import { LeadEngine, type LeadMessage, type LeadReply } from './lead-engine';
+import { LeadEngine, type LeadAskError, type LeadMessage, type LeadReply } from './lead-engine';
 import { FleetStore } from './store';
 import { WorkerPorts } from './runtime';
 import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, runtimeRules, type FleetBrowser } from './steps';
@@ -662,10 +662,10 @@ export class FleetService {
       if (!this.#pool.hasUsableKey(kind)) throw new Error(`No enabled key for ${presets[kind].label}. Add a key for this provider in Keys.`);
       await wait(500, undefined, { signal });
     }
+    let usage: ReplyUsage | undefined;
     try {
       const { connection, secret } = await this.#connect(kind, model, lease?.key, effort);
       signal.throwIfAborted();
-      let usage: ReplyUsage | undefined;
       const result = await streamChat(connection, secret, messages.filter(item => item.role === 'user').map((item, index) => ({ id: 'lead-' + index, role: 'user', text: item.content })),
         signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
         { change: () => {}, usage: value => { usage = value; } });
@@ -675,6 +675,9 @@ export class FleetService {
       const { status, retryAfter } = (error ?? {}) as { status?: unknown; retryAfter?: unknown };
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'
         ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#now()) : { kind: 'failed' });
+      // The provider may have reported the cost before the request failed or was stopped.
+      const costMicros = usage && turnCostMicros(kind, usage, rate);
+      if (costMicros !== undefined && error instanceof Error) (error as LeadAskError).costMicros = costMicros;
       throw error;
     }
   }
