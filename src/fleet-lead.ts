@@ -19,7 +19,7 @@ export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-
   'worker-retry', 'result-accepted', 'result-rejected', 'result-unreviewed', 'conflict', 'edit-approved', 'question-answered',
   'task-skipped', 'interrupted', 'continued', 'stopped', 'budget-stop', 'candidate-ready', 'run-failed', 'applied',
   'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined', 'cap-asked', 'cap-raised', 'task-stopped', 'checks-started', 'checks-passed', 'checks-failed', 'checks-off',
-  'race-set', 'race-off', 'race-entered', 'race-kept', 'fix-started', 'sent-back'] as const;
+  'race-set', 'race-off', 'race-entered', 'race-kept', 'fix-started', 'sent-back', 'no-changes'] as const;
 export type LeadDecisionKind = (typeof leadDecisions)[number];
 
 /** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
@@ -133,6 +133,9 @@ export interface LeadStartInput extends LeadModel { goal: string; folder: string
 /** One model's version of a raced task, with everything it changed. */
 export interface LeadRaceEntry { task: number; files: { path: string; change?: WorkspaceChange }[] }
 
+/** A task the owner should look at before applying: it has no finished work in the result, or a task it built on changed later. */
+export interface LeadOpenTask { task: number; name: string; state: LeadTaskState; outdatedBy?: number }
+
 /** What the owner sees before the final apply. The id works once and expires. */
 export interface LeadApplyReview {
   id: string;
@@ -144,6 +147,8 @@ export interface LeadApplyReview {
   files: { path: string; change?: WorkspaceChange }[];
   /** needed: this project has checks, and they have not passed on this exact result. off: it has none. */
   tested: 'passed' | 'needed' | 'off';
+  /** Empty when every task of the plan is in this result. */
+  open: LeadOpenTask[];
   expires: number;
 }
 

@@ -45,7 +45,7 @@ beforeEach(async () => {
   const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
   lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), raiseCap: record('raiseCap'), resume: record('resume'), stop: record('stop'),
     review: async () => review, apply: async (id, allowed) => { beforeApply(); if (!allowed()) return false; calls.push(['apply', id]); return true; }, sendBack: record('sendBack'), comment: record('comment') };
-  review = { id: 'review-1', branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, tested: 'passed', expires: 5, files: [{ path: 'src/a.md', change: { path: 'src/a.md', before: 'one\n', after: 'one\ntwo\n' } }] };
+  review = { id: 'review-1', branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, tested: 'passed', expires: 5, open: [], files: [{ path: 'src/a.md', change: { path: 'src/a.md', before: 'one\n', after: 'one\ntwo\n' } }] };
   beforeApply = () => undefined;
   const host = new PhoneHost({ name: () => 'Desktop', version: () => '1', allows: (path: string) => bridge.allows(path),
     fleet: { tasks: () => [], get lead() { return lead; } } } as unknown as HostDeps);
@@ -138,6 +138,10 @@ it('leaves a result for the PC when the phone can’t show all of it or the chec
   expect(untested).toMatchObject({ tested: 'needed', files: [{ patch: expect.any(String) }] });
   expect(untested).not.toHaveProperty('review');
   expect(untested).not.toHaveProperty('applyOnPc');
+  review = { ...review, tested: 'passed', open: [{ task: 2, name: 'Reader', state: 'done', outdatedBy: 1 }] };
+  const outdated = await read();
+  expect(outdated).toMatchObject({ applyOnPc: true });
+  expect(outdated).not.toHaveProperty('review');
 });
 
 it('refuses a stale plan or an earlier run', async () => {

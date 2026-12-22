@@ -160,6 +160,12 @@ When the run is finished you can still open **Ask for a change**, pick a task an
 
 You can also comment while you review the changes. Click a line number in the new file, or choose **Comment** under it. The task that changed the file gets your note.
 
+### Unfinished work in a result
+
+A run can finish even when a task failed, was left out or changed nothing. **Review changes** and the Windows prompt name those tasks, so you can ask for a change or apply the rest. They also name a task that was finished before another task it builds on changed.
+
+Workers that share a folder take turns, so neither misses the other's change.
+
 ### Approve finished work from your phone
 
 This is off by default. On the PC, open **Phone**, then **Network and task access**, and turn on **Allow approving candidates from my paired phone**. It needs Fleet access and an Android version that supports it.
