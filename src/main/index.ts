@@ -2542,11 +2542,12 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     if (action === 'approve') return lead.approve(revision, 'owner');
     if (action === 'decline') return lead.decline(revision, 'owner', note);
     if (action === 'continue') return lead.resume('owner');
-    if (action === 'dismiss') return lead.dismiss();
+    if (action === 'dismiss') return lead.dismiss(String(revision));
     throw new Error('Unknown plan action.');
   });
   channel('fleetLeadAssign', (revision, task, model) => { onPc(); return requireFleet().lead.assign(revision, task, model, 'owner'); });
   channel('fleetLeadRaise', (task, raise) => { onPc(); return requireFleet().lead.raiseCap(task, raise, 'owner'); });
+  channel('fleetLeadClosing', () => requireFleet().lead.closing());
   channel('fleetLeadReview', () => { onPc(); return requireFleet().lead.review(); });
   channel('fleetLeadCheck', commands => { onPc(); return requireFleet().lead.check(commands); });
   channel('fleetLeadRace', (revision, task, models) => { onPc(); return requireFleet().lead.race(revision, task, models, 'owner'); });

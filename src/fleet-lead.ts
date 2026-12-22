@@ -135,6 +135,15 @@ export interface LeadStartInput extends LeadModel { goal: string; folder: string
 /** One model's version of a raced task, with everything it changed. */
 export interface LeadRaceEntry { task: number; files: { path: string; change?: WorkspaceChange }[] }
 
+/** What clearing a finished run deletes and keeps. Only copies that hold changed files are listed. */
+export interface LeadClosing {
+  run: string;
+  /** `files` is absent when the copy couldn't be read. */
+  copies: { task: number; name: string; state: LeadTaskState; root: string; files?: string[]; more?: number }[];
+  /** The branch with the accepted work. It stays. */
+  branch?: string;
+}
+
 /** A task the owner should look at before applying: it has no finished work in the result, or a task it built on changed later. */
 export interface LeadOpenTask { task: number; name: string; state: LeadTaskState; outdatedBy?: number }
 

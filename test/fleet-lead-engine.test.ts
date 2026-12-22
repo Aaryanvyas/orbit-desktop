@@ -826,6 +826,43 @@ it('ends a paid run whose model reports no price', async () => {
   expect(env.fleet.snapshot().tasks).toHaveLength(0);
 }, 60_000);
 
+it('lists rejected and stopped work before clearing a run, and removes only this run’s own copies', async () => {
+  const mine = join(directory, 'mine');
+  git('worktree', 'add', '--quiet', '-b', 'mine', mine);
+  const env = await boot(async request => {
+    await write(request, 'new.md', 'text\n');
+    if (request.task.title === 'Stopped') await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('stopped'))));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Kept', folder: 'src' }, { name: 'Rejected', folder: 'test', after: [1] }, { name: 'Stopped', folder: 'docs', after: [1] })
+    : messages[1].content.includes('Task: Rejected') ? '{"accept":false,"reason":"No."}' : accept }));
+  await begin(env);
+  await expect(env.engine.closing()).rejects.toThrow(/Stop the run/);
+  await until(() => states(env)[1] === 'failed' && existsSync(join(env.fleet.task(env.run().tasks[2].taskId!)?.workspace ?? '-', 'new.md')));
+  await env.engine.stop('owner');
+  const closing = await env.engine.closing();
+  expect(closing).toEqual({ run: env.run().id, branch: env.run().branch, copies: [
+    { task: 2, name: 'Rejected', state: 'failed', files: ['test/new.md'], root: expect.stringContaining('fleet-lead-' + env.run().id) },
+    { task: 3, name: 'Stopped', state: 'skipped', files: ['docs/new.md'], root: expect.stringContaining('fleet-lead-' + env.run().id) }] });
+  expect(await readFile(join(closing.copies[0].root, 'new.md'), 'utf8')).toBe('text\n');
+  await expect(env.engine.dismiss('another-run')).rejects.toThrow(/run changed/);
+  expect(existsSync(closing.copies[0].root)).toBe(true);
+
+  // A saved run that points somewhere else must not make Orbit delete it.
+  const branch = env.run().branch!;
+  await quit(env);
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  saved.run.tasks[2].root = mine;
+  await writeFile(join(mine, 'draft.md'), 'mine\n');
+  await writeFile(path, JSON.stringify(saved));
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect((await next.engine.closing()).copies.map(copy => copy.task)).toEqual([2]);
+  await next.engine.dismiss(next.run().id);
+  expect(next.engine.status().run).toBeUndefined();
+  expect(existsSync(closing.copies[0].root)).toBe(false);
+  expect(await readFile(join(mine, 'draft.md'), 'utf8')).toBe('mine\n');
+  expect(git('show', branch + ':src/new.md')).toBe('text');
+}, 60_000);
+
 it('stops at once, keeps accepted work on its branch and leaves the owner’s branch alone', async () => {
   const base = git('rev-parse', 'HEAD');
   const env = await boot(async request => {
