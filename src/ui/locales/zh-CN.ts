@@ -1865,6 +1865,8 @@ const catalog = {
   "How the lead chooses": "负责人的选择方式",
   "Cheapest that works": "能完成即可，选最便宜的",
   "Best results": "效果最好",
+  "Use local models where possible": "尽可能使用本地模型",
+  "The lead gives scouting, tests and documentation to your Ollama or LM Studio models, which are free. Each must support tools and have a context of at least 32,000 tokens. Needs a local and a hosted model on the list.": "负责人会把调研、测试和文档任务交给你的 Ollama 或 LM Studio 模型，这些模型免费。每个模型必须支持工具，且上下文至少为 32,000 个 token。列表中需要同时有本地模型和托管模型。",
   "Price ceiling (US$ per million output tokens, optional)": "价格上限（每百万输出 token 的美元价格，可选）",
   "Scout, reads only": "侦察，只读",
   "Builder": "构建",

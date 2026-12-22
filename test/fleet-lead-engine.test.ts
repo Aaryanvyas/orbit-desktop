@@ -20,6 +20,7 @@ import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/flee
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
 import { markStep } from '../src/main/fleet/monitor';
 import type { CheckRunner } from '../src/main/fleet/lead-check';
+import { leadFacts, type LeadFacts } from '../src/main/fleet/lead-models';
 import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/lead-engine';
 
 let directory: string, root: string, data: string;
@@ -35,13 +36,15 @@ const isPlan = (messages: LeadMessage[]) => messages[0].content.startsWith('You 
 const isReview = (messages: LeadMessage[]) => messages[0].content.startsWith('You review');
 
 /** One Orbit process: its own Fleet and lead, sharing only the data folder with the next one. */
-async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now, checks?: (directory: string) => Promise<CheckRunner>) {
+async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now, checks?: (directory: string) => Promise<CheckRunner>, facts?: (use: LeadModel) => LeadFacts) {
   const pool = new KeyPool();
   if (provider === 'openai') for (const key of ['a', 'b', 'c']) pool.add({ provider, secretFingerprint: fingerprintOf(key), mask: '••••' + key, label: key });
   const fleet = new Fleet({ pool, concurrency: 3, runTurn: async request => ({ text: 'Finished this part.\nSTATUS: DONE', tokens: 10, costMicros: request.task.provider === 'lmstudio' ? 0 : 5_000, ...await work(request) }) });
   const asked: LeadMessage[][] = [];
   const approve = vi.fn();
-  const engine = new LeadEngine({ fleet, directory: data, approve, ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
+  // Nothing here asks a program that happens to run on this PC.
+  const known = leadFacts(async () => { throw new Error('offline'); });
+  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
     ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
   await engine.load();
   fleet.start(5);
@@ -784,6 +787,26 @@ it('runs each task on its own model, has another maker check it, and passes a sc
   expect(env.engine.status().picks![root]).toEqual({ ...mini, models: [mini, local], preset: 'cheapest' });
   // Two lead requests at 10, one priced worker at 5,000. The worker and the review on this PC are free.
   expect(env.run().spentMicros).toBe(5_010);
+}, 60_000);
+
+it('tells the planner which free models passed the check, and doesn’t start when none did', async () => {
+  let loaded = 4096;
+  const env = await boot(async () => {}, () => ({ text: apart.replaceAll('"after":[]', '"after":[],"model":1'), costMicros: 10 }), 'openai', Date.now, undefined,
+    use => use.provider === 'openai' ? { price: { input: 1, output: 2 } } : { tools: true, context: 131_072, loaded });
+  const start = () => env.engine.start(input(hosted({ models: [mini, local], localFirst: true })));
+  await expect(start()).rejects.toThrow(/No model on this PC passed/);
+  expect(env.run()).toBeUndefined();
+  loaded = 64_000;
+  await start();
+  await phase(env, 'plan-review');
+  await env.engine.decline(env.run().revision, 'owner', 'Fewer tasks');
+  await until(() => env.asked.length === 2 && env.run().phase === 'plan-review');
+  for (const messages of env.asked) expect(messages[0].content).toContain('documentation to model 2.');
+  expect(env.engine.status().picks![root]).toMatchObject({ localFirst: true });
+  await env.engine.stop('owner');
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await until(() => env.asked.length === 3);
+  expect(env.asked[2][0].content).not.toContain('used where possible');
 }, 60_000);
 
 /** Task A raced by both models, with B waiting for the version that is kept. */

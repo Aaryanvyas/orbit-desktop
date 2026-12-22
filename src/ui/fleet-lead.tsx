@@ -383,6 +383,7 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   const [rate, setRate] = useState<LeadPrice>();
   const [models, setModels] = useState<LeadModel[]>([]);
   const [preset, setPreset] = useState<LeadPreset>('balanced');
+  const [localFirst, setLocalFirst] = useState(false);
   const [ceiling, setCeiling] = useState('');
   const hosted = keyedConnections.filter(kind => kind !== 'custom' && keys.some(key => key.provider === kind && key.state !== 'disabled'));
   const provider = chosen ?? hosted[0] ?? 'lmstudio';
@@ -401,8 +402,10 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
     setRate(saved.rate);
     setModels(saved.models.filter(item => kinds.includes(item.provider)));
     setPreset(saved.preset);
+    setLocalFirst(Boolean(saved.localFirst));
     setCeiling(saved.maxOutputUsd ? String(saved.maxOutputUsd) : '');
   }
+  const localHelp = useId();
   const lead: LeadModel = { provider, model, effort, rate };
   /** A price belongs to the model, so one entry covers every place it is used. */
   function setPrice(use: LeadModel, value: LeadPrice) {
@@ -417,6 +420,8 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   const capWrong = !local && Boolean(cap.trim()) && !(capUsd >= fleetLimits.minSpendCapUsd && capUsd <= fleetLimits.maxSpendCapUsd);
   const workerCapWrong = !local && Boolean(workerCap.trim()) && !(Number(workerCap) >= fleetLimits.minSpendCapUsd && Number(workerCap) <= capUsd);
   const ceilingWrong = Boolean(ceiling.trim()) && !(Number(ceiling) > 0);
+  // With only one kind of model on the list there is nothing to prefer.
+  const mixed = models.some(item => isLocalProvider(item.provider)) && models.some(item => !isLocalProvider(item.provider));
   const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && [lead, ...models].every(item => !unpriced(item) || validRate(item.rate)) && !ceilingWrong && (local || cap.trim()) && !capWrong && !workerCapWrong;
   return <>
     <div className="fleet-form">
@@ -462,13 +467,15 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
         </select></label>
         <label>{uiText(en.fleet_lead_ceiling)}<input type="number" min="0" step="0.01" value={ceiling} aria-invalid={ceilingWrong} onChange={event => setCeiling(event.target.value)}/></label>
       </div>}
+      {models.length > 0 && <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={mixed && localFirst} disabled={!mixed} aria-describedby={localHelp} onChange={event => setLocalFirst(event.target.checked)}/>{uiText(en.fleet_lead_local)}</label>
+        <p className="fleet-note" id={localHelp}>{uiText(en.fleet_lead_local_help)}</p></div>}
     </details>
     {[...new Set([provider, ...models.map(item => item.provider)])].map(kind =>
       <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[kind].label)}</p>)}
     {full && <p className="fleet-warning">{uiText(en.fleet_lead_start_full)}</p>}
     <div className="fleet-row-actions">
       <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, ...sent(lead), capUsd, ...(!local && workerCap.trim() ? { workerCapUsd: Number(workerCap) } : {}),
-        ...(models.length ? { models: models.map(sent), preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
+        ...(models.length ? { models: models.map(sent), preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}), ...(mixed && localFirst ? { localFirst } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
     </div>
   </>;
 }
