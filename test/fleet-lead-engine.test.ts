@@ -654,8 +654,8 @@ it('runs each task on its own model, has another maker check it, and passes a sc
   }, 'openai');
   await env.engine.start(input(hosted({ models: [mini, local], preset: 'cheapest' })));
   await phase(env, 'plan-review');
-  expect(env.asked[0][0].content).toContain('1. gpt-5-mini - US$0.25 in and US$2 out');
-  expect(env.asked[0][0].content).toContain('2. google/gemma-3-12b - free');
+  expect(env.asked[0][0].content).toContain('1. gpt-5-mini - from OpenAI, US$0.25 in and US$2 out');
+  expect(env.asked[0][0].content).toContain('2. google/gemma-3-12b - from LM Studio, free');
   expect(env.run().tasks).toMatchObject([{ role: 'scout', model: 1, why: 'Only reading' }, { role: 'build', model: 0, why: 'Real code' }]);
   await env.engine.approve(env.run().revision, 'owner');
   await phase(env, 'ready');

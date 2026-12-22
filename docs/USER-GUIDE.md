@@ -128,6 +128,10 @@ When a run may use two or more models, open **Race this task** on the plan and t
 
 When all of them finish, Orbit shows the versions side by side with their cost, time and changes. Run your build and test commands on each if you like, then choose **Keep this version**. The others are left out, and tasks that waited continue from the version you kept. If only one model finishes, Orbit keeps that one. In Full autonomy the lead chooses and logs the reason.
 
+### Mix providers in one run
+
+Each model on the list has its own provider, so one run can use, for example, an Anthropic lead, OpenAI and OpenRouter workers, and a free model on your PC. Add a key for each provider in **Keys** first. You can name a model or a provider in the goal, such as "use OpenRouter for the tests".
+
 ### See which models work for you
 
 After a lead run, the **Fleet lead** tab shows **How models did on this PC**: how many results were accepted, races won, and the average cost and time, for each model and role. Only names and totals are saved, never a goal or a file.

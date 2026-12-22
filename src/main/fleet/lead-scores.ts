@@ -40,5 +40,5 @@ export class LeadScores {
   }
 
   /** The models whose earlier results the planner was shown. */
-  used(models: LeadModel[]) { return models.filter(item => this.note(item)).map(leadModelName); }
+  used(models: LeadModel[]) { return models.filter(item => this.note(item)).map(item => leadModelName(item, models)); }
 }

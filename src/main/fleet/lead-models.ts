@@ -1,6 +1,6 @@
 import { efforts } from '../../preferences';
 import { leadPresets, leadRoles, leadLimits, type LeadModel, type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole } from '../../fleet-lead';
-import { isLocalProvider, keyedConnections, requiresWebSearch } from '../../shared';
+import { isLocalProvider, keyedConnections, presets, requiresWebSearch } from '../../shared';
 import { standardPrice } from '../usage-meter';
 
 /** What is known about a model. An absent value means unknown, never a yes or a no. */
@@ -12,7 +12,9 @@ const minContext = 32_000;
 const noTools = /embed|whisper|tts|transcri|dall-e|gpt-image|imagen|(?:^|\/)veo|sora|moderation|rerank|realtime/i;
 
 export const sameModel = (a: LeadModel, b: LeadModel) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
-export const leadModelName = ({ model, effort }: LeadModel) => model + (effort ? ' (' + effort + ')' : '');
+/** With the run's list, a model that two providers serve also says which one is meant. */
+export const leadModelName = ({ provider, model, effort }: LeadModel, list: LeadModel[] = []) => model + (effort ? ' (' + effort + ')' : '')
+  + (list.some(item => item.model === model && item.provider !== provider) ? ' on ' + presets[provider].label : '');
 
 /** Reads one model choice strictly. Only the named fields are kept. */
 export function readLeadModel(value: unknown): LeadModel {
@@ -75,8 +77,8 @@ export function modelRules(models: PricedModel[], preset: LeadPreset, note: (use
   return [
     'Give each task a role: "scout" only reads and reports to the tasks that wait for it, "build" changes files, "test" writes or fixes tests.',
     ...(models.length > 1 ? ['Only when the owner asks to race or compare models on a task, add "race" with the numbers of the 1 or 2 other models, such as "race":[2].',
-      'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model, use that one.', 'Models:',
-      ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
+      'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model or a provider, use that one.', 'Models:',
+      ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - from ' + presets[item.provider].label + ', ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
         : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown')
         + (note(item) ? '. Earlier results here: ' + note(item) : '')),
       ...(models.some(note) ? ['Earlier results are a hint about which model suits a task, not a rule.'] : [])] : []),

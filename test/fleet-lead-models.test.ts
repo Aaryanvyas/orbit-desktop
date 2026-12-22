@@ -1,12 +1,18 @@
 import { expect, it, vi } from 'vitest';
 import type { FleetTask } from '../src/fleet-types';
-import { leadFacts, leadModelProblem, modelFamily, readSavedPicks, reviewerFor, strongerModel } from '../src/main/fleet/lead-models';
+import { leadModelName, leadFacts, leadModelProblem, modelFamily, readSavedPicks, reviewerFor, strongerModel } from '../src/main/fleet/lead-models';
 import { fleetToolNames } from '../src/main/fleet/steps';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
 
 const openai = (model: string, output?: number) => ({ provider: 'openai' as const, model, ...(output === undefined ? {} : { price: { input: 1, output } }) });
 const router = (model: string) => ({ provider: 'openrouter' as const, model });
+
+it('says which provider is meant when two serve the same model', () => {
+  const list = [openai('gpt-5-mini'), { ...router('gpt-5-mini'), effort: 'low' as const }, router('other')];
+  expect(list.map(item => leadModelName(item, list))).toEqual(['gpt-5-mini on OpenAI', 'gpt-5-mini (low) on OpenRouter', 'other']);
+  expect(leadModelName(list[0])).toBe('gpt-5-mini');
+});
 
 it('knows a model’s maker whichever provider serves it', () => {
   for (const [model, family] of [['anthropic/claude-sonnet-5-5', 'anthropic'], ['google/gemma-3-12b', 'google'], ['openai/o3-mini', 'openai'], ['openai/gpt-oss-20b', 'openai'],
