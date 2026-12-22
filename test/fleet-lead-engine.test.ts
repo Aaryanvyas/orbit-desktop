@@ -241,28 +241,72 @@ it('keeps an interrupted run whose project cannot be read at startup, and contin
   expect(states(second)).toEqual(['done', 'done']);
 }, 60_000);
 
-it('redoes the later of two workers that edit the same file, on top of the first', async () => {
+it('runs two workers that share a folder one after the other, so neither is paid for twice', async () => {
   const seen: string[] = [];
-  let both = 0;
-  let meet = () => {};
-  const met = new Promise<void>(resolve => { meet = resolve; });
   const env = await boot(async request => {
     const path = join(request.task.workspace!, 'notes.md');
     const text = await readFile(path, 'utf8');
     seen.push(text);
-    if (++both === 2) meet();
-    await met;
     await writeFile(path, text + request.task.title + '\n');
   }, messages => ({ text: isPlan(messages) ? plan({ name: 'First edit', folder: 'src' }, { name: 'Second edit', folder: 'src' }) : accept }));
   await begin(env);
   await phase(env, 'ready');
-  expect(kinds(env).filter(kind => kind === 'conflict')).toHaveLength(1);
+  expect(kinds(env)).not.toContain('conflict');
   expect(states(env)).toEqual(['done', 'done']);
-  expect(seen).toHaveLength(3);
-  expect(seen.slice(0, 2)).toEqual(['first line\n', 'first line\n']);
-  const lines = git('show', env.run().branch + ':src/notes.md').split('\n');
-  expect(lines[0]).toBe('first line');
-  expect(lines.slice(1).sort()).toEqual(['First edit', 'Second edit']);
+  expect(seen).toEqual(['first line\n', 'first line\nFirst edit\n']);
+  expect(git('show', env.run().branch + ':src/notes.md')).toBe('first line\nFirst edit\nSecond edit');
+}, 60_000);
+
+it('does not count a worker that changed nothing as finished work', async () => {
+  const env = await boot(async request => { if (request.task.title.startsWith('Add')) await write(request, 'new.md', 'column\n'); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['done', 'unchanged']);
+  expect(env.run().log.find(entry => entry.task === 2 && entry.kind === 'result-accepted')).toBeUndefined();
+  expect(kinds(env)).toContain('no-changes');
+  expect(env.run().log.at(-1)).toMatchObject({ kind: 'candidate-ready', detail: expect.stringMatching(/^1\/2 /) });
+  const review = await env.engine.review() as { id: string; open: unknown[] };
+  const open = [{ task: 2, name: 'Cover the receipt column', state: 'unchanged' }];
+  expect(review.open).toEqual(open);
+  const confirm = vi.fn(async () => false);
+  await env.engine.apply(review.id, confirm);
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'off', open);
+}, 60_000);
+
+it('says which finished tasks were built on a version that changed later', async () => {
+  let schema = 0;
+  const env = await boot(async request => write(request, 'new.md', request.task.title.startsWith('Schema') ? 'schema ' + ++schema + '\n' : 'text\n'), messages => ({ text: isPlan(messages)
+    ? plan({ name: 'Schema', folder: 'src' }, { name: 'Reader', folder: 'test', after: [1] }, { name: 'Guide', folder: 'docs', after: [2] }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(await env.engine.review()).toMatchObject({ open: [] });
+  await env.engine.sendBack(1, 'Add a currency.', false, 'owner');
+  await phase(env, 'ready');
+  expect(await env.engine.review()).toMatchObject({ open: [{ task: 2, state: 'done', outdatedBy: 1 }, { task: 3, state: 'done', outdatedBy: 1 }] });
+  await quit(env);
+  const next = await boot(async request => write(request, 'new.md', 'checked\n'), () => ({ text: accept }));
+  await next.engine.sendBack(2, 'Read the currency too.', false, 'owner');
+  await phase(next, 'ready');
+  expect(await next.engine.review()).toMatchObject({ open: [{ task: 3, outdatedBy: 2 }] });
+}, 60_000);
+
+it('has nothing to apply when the work cancels itself out, and sees work the owner merged by hand', async () => {
+  const env = await boot(async request => write(request, 'notes.md', request.task.title === 'Change it' ? 'other\n' : 'first line\n'), messages => ({ text: isPlan(messages)
+    ? plan({ name: 'Change it', folder: 'src' }, { name: 'Put it back', folder: 'src', after: [1] }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  await expect(env.engine.review()).rejects.toThrow(/nothing to apply/);
+  await env.engine.dismiss();
+
+  await begin(env);
+  await phase(env, 'ready');
+  await env.engine.dismiss();
+  const again = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(again);
+  await phase(again, 'ready');
+  git('merge', '--squash', '--quiet', again.run().branch!);
+  git('commit', '--quiet', '-m', 'Squashed by hand');
+  expect(await again.engine.review()).toBe('applied');
 }, 60_000);
 
 it('sends a rejected result back with the reason and marks a missing review instead of calling it accepted', async () => {
@@ -645,7 +689,7 @@ it('tests the exact combined result and blocks applying it until the checks pass
   const ready = await env.engine.review() as { id: string; tested: string };
   expect(ready.tested).toBe('passed');
   expect(await env.engine.apply(ready.id, confirm)).toBe(true);
-  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed');
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed', []);
   expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
 }, 120_000);
 

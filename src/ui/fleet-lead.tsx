@@ -39,7 +39,7 @@ const decisions = {
   'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
   'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
   'race-set': en.fleet_lead_log_race_set, 'race-off': en.fleet_lead_log_race_off, 'race-entered': en.fleet_lead_log_race_entered, 'race-kept': en.fleet_lead_log_race_kept,
-  'fix-started': en.fleet_lead_log_fix_started, 'sent-back': en.fleet_lead_log_sent_back,
+  'fix-started': en.fleet_lead_log_fix_started, 'sent-back': en.fleet_lead_log_sent_back, 'no-changes': en.fleet_lead_log_no_changes,
 } as const satisfies Record<LeadDecisionKind, string>;
 
 const checkStates = {
@@ -353,6 +353,8 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
     </div> : <>
       <p>{uiText(en.fleet_lead_review_into, review.files.length, review.branch)} <code>{review.from.slice(0, 12)}</code> → <code>{review.to.slice(0, 12)}</code></p>
       {review.moved && <p className="fleet-note">{uiText(en.fleet_lead_moved)}</p>}
+      {review.open.length > 0 && <div className="fleet-warning"><p>{uiText(en.fleet_lead_open)}</p><ul>{review.open.map(item => <li key={item.task}>
+        {item.task}. <bdi>{plain(item.name)}</bdi>: {item.outdatedBy === undefined ? uiText(taskStates[item.state]) : uiText(en.fleet_lead_outdated, item.outdatedBy)}</li>)}</ul></div>}
       <ChangePreview changes={review.files.flatMap(file => file.change ?? [])} mark={(path, line) => <LineNumber line={line} pick={() => setComment({ path, line })}/>}
         footer={path => <LineComment key={comment?.path === path ? comment.line ?? 'file' : 'closed'} path={path} at={comment?.line} act={act} busy={busy}
           open={() => setComment({ path })} close={comment?.path === path ? () => setComment(undefined) : undefined}/>}/>
