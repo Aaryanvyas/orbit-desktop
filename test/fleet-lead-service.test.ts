@@ -13,7 +13,7 @@ vi.mock('electron', () => ({ safeStorage: {} }));
 let directory: string, root: string, data: string, service: FleetService;
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8' }).trim();
 type Body = { model: string; messages: { role: string; content: string }[]; tools?: { function: { name: string } }[] };
-const requests: { url: string; authorization: string | null; body: Body }[] = [];
+const requests: { url: string; authorization: string | null; key: string | null; body: Body }[] = [];
 
 function stream(delta: object) {
   const packet = { choices: [{ delta }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } };
@@ -26,7 +26,7 @@ function model(files: Record<string, string>, extra?: (body: Body) => Response |
   const written = new Set<string>();
   vi.stubGlobal('fetch', async (url: string, init: RequestInit) => {
     const body = JSON.parse(String(init.body)) as Body;
-    requests.push({ url, authorization: new Headers(init.headers).get('authorization'), body });
+    requests.push({ url, authorization: new Headers(init.headers).get('authorization'), key: new Headers(init.headers).get('x-api-key'), body });
     const text = JSON.stringify(body.messages);
     if (text.includes('You lead a small team')) {
       return stream({ content: JSON.stringify({ tasks: [{ name: 'Add the receipt column', folder: 'src', after: [] }, { name: 'Cover the receipt column', folder: 'test', after: [] }] }) });
@@ -91,6 +91,42 @@ it('runs a hosted model end to end with the pooled key and prices every request'
   expect(run().spentMicros).toBeGreaterThan(0);
   expect(run().spentMicros).toBeLessThan(run().capMicros);
   expect(JSON.stringify(service.snapshot())).not.toContain('sk-test-');
+}, 60_000);
+
+it('mixes providers in one run, with each key sent only to its own provider', async () => {
+  await service.addKeys({ provider: 'openai', text: 'sk-test-openai-000000000000000001' });
+  await service.addKeys({ provider: 'openrouter', text: 'sk-or-test-router-00000000000000001' });
+  model({ src: 'new.md', test: 'new.md' });
+  const answer = globalThis.fetch;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (!init?.body) return Response.json({ data: [{ id: 'openai/gpt-5-mini', context_length: 400_000, supported_parameters: ['tools'], pricing: { prompt: '0.00000025', completion: '0.000002' } }] });
+    if (url.includes('openrouter.ai')) {
+      // OpenRouter reports what each reply cost, and Orbit counts that.
+      const text = await (await answer(url, init)).text();
+      return new Response(text.replaceAll('"total_tokens":120', '"total_tokens":120,"cost":0.002'), { headers: { 'Content-Type': 'text/event-stream' } });
+    }
+    if (!String(init.body).includes('You lead a small team')) return answer(url, init);
+    await answer(url, init);
+    return stream({ content: JSON.stringify({ tasks: [{ name: 'Add the receipt column', folder: 'src', after: [], role: 'build', model: 1 }, { name: 'Cover the receipt column', folder: 'test', after: [], role: 'test', model: 2 }] }) });
+  });
+  const models = [{ provider: 'openrouter' as const, model: 'openai/gpt-5-mini' }, { provider: 'lmstudio' as const, model: 'local/reader-7b' }];
+  await service.lead.start({ goal: 'Add a receipt column. Use OpenRouter for the code.', folder: root, provider: 'openai', model: 'gpt-5-mini', capUsd: 2, models });
+  await phase('plan-review');
+  // The planner can match a provider the owner names.
+  const rules = JSON.stringify(requests[0].body.messages);
+  expect(rules).toContain('1. openai/gpt-5-mini - from OpenRouter, US$0.25 in');
+  expect(rules).toContain('2. local/reader-7b - from LM Studio, free, runs on this PC');
+  await service.lead.approve(run().revision, 'owner');
+  await phase('ready');
+  expect(git('diff', '--name-only', 'main', run().branch!).split('\n')).toEqual(['src/new.md', 'test/new.md']);
+  expect(run().spentMicros).toBeGreaterThan(4000);
+  const workers = requests.filter(item => item.body.tools).map(({ url, body }) => new URL(url).host + ' ' + body.model);
+  expect(new Set(workers)).toEqual(new Set(['openrouter.ai openai/gpt-5-mini', '127.0.0.1:1234 local/reader-7b']));
+  for (const { url, authorization, key } of requests) {
+    const own = url.includes('openrouter.ai') ? 'router' : url.includes('api.openai.com') ? 'openai' : undefined;
+    const sent = (authorization ?? '') + (key ?? '');
+    if (own) expect(sent).toContain('test-' + own); else expect(sent).not.toContain('test-');
+  }
 }, 60_000);
 
 it('holds a sensitive edit for the owner, and approves it itself only in Full autonomy', async () => {

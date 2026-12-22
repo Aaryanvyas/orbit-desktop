@@ -425,7 +425,7 @@ export class LeadEngine {
         if (task.state === 'asking' || task.state === 'capped') task.state = 'waiting';
         if (run.phase === 'plan-review') run.revision = randomUUID();
       }
-      this.#log(run, by, 'model-changed', number as number, leadModelName(from) + ' → ' + leadModelName(next));
+      this.#log(run, by, 'model-changed', number as number, leadModelName(from, run.models) + ' → ' + leadModelName(next, run.models));
     }
     await this.#save();
     this.#options.changed();
@@ -447,7 +447,7 @@ export class LeadEngine {
     if (models.length > 1 && task.role === 'scout') throw new Error('Only a task that changes files can be a race.');
     this.#race(run, number as number, models);
     run.revision = randomUUID();
-    this.#log(run, by, models.length > 1 ? 'race-set' : 'race-off', number as number, models.map(item => leadModelName(run.models[item])).join(', '));
+    this.#log(run, by, models.length > 1 ? 'race-set' : 'race-off', number as number, models.map(item => leadModelName(run.models[item], run.models)).join(', '));
     await this.#saved();
   }
 
@@ -515,7 +515,7 @@ export class LeadEngine {
     // The versions differ only in their work, so the kept one takes the plan's own place.
     [run.tasks[first - 1], run.tasks[winner - 1]] = [run.tasks[winner - 1], run.tasks[first - 1]];
     const task = run.tasks[first - 1];
-    this.#log(run, by, 'race-kept', first, [leadModelName(run.models[task.model]), reason].filter(Boolean).join('. '));
+    this.#log(run, by, 'race-kept', first, [leadModelName(run.models[task.model], run.models), reason].filter(Boolean).join('. '));
     await this.#join(run, task, first, await commitChanges(run.pin.folder, task.base!, task.entry!), task.entry!);
     if (this.#live(run)) this.#endRace(run, first);
   }
@@ -783,7 +783,7 @@ export class LeadEngine {
     if (!commands.length) { for (const { task } of entries) task.check = undefined; return this.#saved(); }
     await this.#startChecks(run, async () => {
       const git = await openPinned(run.pin);
-      return Promise.all(entries.map(async ({ task }) => task.check = newCheck(commands, this.#now(), leadModelName(run.models[task.model]), task.entry!,
+      return Promise.all(entries.map(async ({ task }) => task.check = newCheck(commands, this.#now(), leadModelName(run.models[task.model], run.models), task.entry!,
         (await git(['rev-parse', '--verify', task.entry! + '^{tree}'])).trim())));
     });
   }
@@ -995,7 +995,7 @@ export class LeadEngine {
       parallel: run.parallel, turns: run.turns, minutes: run.minutes };
     const copy = await materializePinnedScope({ plan, pin: { ...run.pin, commit: base }, model: run.models[task.model].model, waves: [] }, number, copies, this.#controller.signal);
     task.root = copy.root;
-    this.#log(run, 'lead', task.attempt > 1 ? 'worker-retry' : 'worker-started', number, [run.models.length > 1 && leadModelName(run.models[task.model]), reason].filter(Boolean).join('. '));
+    this.#log(run, 'lead', task.attempt > 1 ? 'worker-retry' : 'worker-started', number, [run.models.length > 1 && leadModelName(run.models[task.model], run.models), reason].filter(Boolean).join('. '));
     // The attempt and its share of the cap are on disk before anything can spend.
     await this.#save();
     if (!this.#live(run)) return;
@@ -1148,7 +1148,7 @@ export class LeadEngine {
   #raise(run: LeadRun, task: LeadTask, number: number) {
     const next = strongerModel(run.models, task.model);
     if (next === undefined) { task.state = 'failed'; return; }
-    const names = leadModelName(run.models[task.model]) + ' → ' + leadModelName(run.models[next]);
+    const names = leadModelName(run.models[task.model], run.models) + ' → ' + leadModelName(run.models[next], run.models);
     const cost = leadEstimate(run.models[next], run.turns);
     if (!run.full && (!cost || cost[1] > this.#share(run, task, next))) {
       task.state = 'asking';
@@ -1195,7 +1195,7 @@ export class LeadEngine {
       // The version is a commit now, so its copy can go. It joins the candidate only if it is kept.
       task.entry = own;
       task.state = 'entered';
-      this.#log(run, 'orbit', 'race-entered', number, [leadModelName(run.models[task.model]), verdict?.reason].filter(Boolean).join('. '));
+      this.#log(run, 'orbit', 'race-entered', number, [leadModelName(run.models[task.model], run.models), verdict?.reason].filter(Boolean).join('. '));
       return this.#dropCopy(run, task);
     }
     await this.#join(run, task, number, list, own, verdict);
@@ -1258,7 +1258,7 @@ export class LeadEngine {
         ].join('\n') },
         { role: 'user', content: 'Goal: ' + run.goal + '\nTask: ' + task.name + '\nFolder: ' + task.scope + '\n\nDiff:\n' + patch },
       ], other));
-      return verdict && run.models.length > 1 ? { ...verdict, reason: (other ? 'Checked by ' + leadModelName(other) : 'Checked by the same model family') + '. ' + verdict.reason } : verdict;
+      return verdict && run.models.length > 1 ? { ...verdict, reason: (other ? 'Checked by ' + leadModelName(other, run.models) : 'Checked by the same model family') + '. ' + verdict.reason } : verdict;
     } catch { return; }
   }
 
