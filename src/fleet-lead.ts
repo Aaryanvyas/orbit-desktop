@@ -19,7 +19,7 @@ export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-
   'worker-retry', 'result-accepted', 'result-rejected', 'result-unreviewed', 'conflict', 'edit-approved', 'question-answered',
   'task-skipped', 'interrupted', 'continued', 'stopped', 'budget-stop', 'candidate-ready', 'run-failed', 'applied',
   'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined', 'cap-asked', 'cap-raised', 'task-stopped', 'checks-started', 'checks-passed', 'checks-failed', 'checks-off',
-  'race-set', 'race-off', 'race-entered', 'race-kept'] as const;
+  'race-set', 'race-off', 'race-entered', 'race-kept', 'fix-started', 'sent-back'] as const;
 export type LeadDecisionKind = (typeof leadDecisions)[number];
 
 /** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
@@ -74,6 +74,8 @@ export interface LeadTaskView {
   race?: number;
   /** What this model's version took. Present while a race waits for a choice. */
   entry?: { spentMicros: number; ms: number; files: number; check?: LeadCheckView };
+  /** The finished result is being changed because the owner asked. If that fails, the result stays as it was. */
+  again?: true;
   /** The Fleet task doing this work now, if any. */
   taskId?: string;
 }
@@ -148,7 +150,7 @@ export const maxLeadRate = 10_000;
 export const validRate = (rate?: LeadPrice) => Boolean(rate && [rate.input, rate.output].every(item => Number.isFinite(item) && item >= 0 && item <= maxLeadRate));
 
 export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
-  tasks: 12, racers: 3, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
+  tasks: 12, racers: 3, fixes: 2, findings: 5, sendBack: 1000, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
 

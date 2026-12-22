@@ -236,6 +236,7 @@ const orbit: Orbit = {
   fleetLeadRaceEntries: task => ipcRenderer.invoke('orbit:fleetLeadRaceEntries', task),
   fleetLeadRaceCheck: (task, commands) => ipcRenderer.invoke('orbit:fleetLeadRaceCheck', task, commands),
   fleetLeadKeep: task => ipcRenderer.invoke('orbit:fleetLeadKeep', task),
+  fleetLeadSendBack: (task, note, output) => ipcRenderer.invoke('orbit:fleetLeadSendBack', task, note, output),
   fleetLeadCheckStop: () => ipcRenderer.invoke('orbit:fleetLeadCheckStop'),
   fleetLeadApply: id => ipcRenderer.invoke('orbit:fleetLeadApply', id),
   fleetLeadForgetScores: () => ipcRenderer.invoke('orbit:fleetLeadForgetScores'),

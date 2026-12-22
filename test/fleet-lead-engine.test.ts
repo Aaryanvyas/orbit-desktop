@@ -267,12 +267,108 @@ it('sends a rejected result back with the reason and marks a missing review inst
   const goals: string[] = [];
   const env = await boot(async request => { goals.push(request.task.goal); await write(request, 'new.md', 'text ' + goals.length + '\n'); }, messages => {
     if (isPlan(messages)) return { text: plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test', after: [1] }) };
-    return { text: ++reviews === 1 ? '{"accept":false,"reason":"The column has no title."}' : reviews === 2 ? accept : 'Looks good to me!' };
+    // Two rounds of fixes, then a new attempt.
+    return { text: ++reviews <= 3 ? '{"accept":false,"reason":"The column has no title.","findings":["src/new.md: add a title"]}' : reviews === 4 ? accept : 'Looks good to me!' };
   });
   await begin(env);
   await phase(env, 'ready');
-  expect(goals[1]).toContain('An earlier attempt was not accepted: The column has no title.');
-  expect(kinds(env).filter(kind => kind.startsWith('result-'))).toEqual(['result-rejected', 'result-accepted', 'result-unreviewed']);
+  for (const goal of goals.slice(1, 3)) expect(goal).toMatch(/fix these points and keep the rest as it is:\n- src\/new\.md: add a title/);
+  expect(goals[3]).toContain('An earlier attempt was not accepted: The column has no title.');
+  expect(goals[3]).not.toContain('fix these points');
+  expect(kinds(env).filter(kind => /^(result|fix|worker)-/.test(kind))).toEqual(['worker-started', 'result-rejected', 'fix-started', 'result-rejected', 'fix-started', 'result-rejected',
+    'worker-failed', 'worker-retry', 'result-accepted', 'worker-started', 'result-unreviewed']);
+  expect(env.run().log.find(entry => entry.kind === 'result-rejected')?.detail).toBe('The column has no title. • src/new.md: add a title');
+}, 60_000);
+
+it('fixes a finding in the same copy, so the work so far is kept', async () => {
+  let reviews = 0;
+  const copies: string[] = [];
+  const env = await boot(async request => {
+    if (request.task.group!.readOnly) return;
+    copies.push(request.task.workspace!);
+    const path = join(request.task.workspace!, 'new.md');
+    await writeFile(path, copies.length === 1 ? 'work\n' : await readFile(path, 'utf8') + 'title\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Read the tests', folder: 'test', after: [1], role: 'scout' })
+    : ++reviews === 1 ? '{"accept":false,"reason":"No title."}' : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(copies[1]).toBe(copies[0]);
+  expect(git('show', env.run().branch + ':src/new.md')).toBe('work\ntitle');
+  expect(git('rev-list', '--count', 'main..' + env.run().branch)).toBe('1');
+}, 60_000);
+
+it('sends a finished task back, moves the candidate branch and keeps the result when the change fails', async () => {
+  let mode: 'add' | 'break' | 'wait' = 'add', round = 0;
+  const goals: string[] = [];
+  const { open: checks } = bench(async () => 1);
+  const env = await boot(async request => {
+    goals.push(request.task.goal);
+    if (mode === 'wait') await new Promise((_, no) => request.signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
+    const path = join(request.task.workspace!, 'new.md');
+    await writeFile(path, (await readFile(path, 'utf8').catch(() => '')) + 'line ' + ++round + '\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test', after: [1] })
+    : mode === 'break' ? '{"accept":false,"reason":"Still wrong."}' : accept }), 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  const first = env.run().candidate!, branch = env.run().branch!;
+  await expect(env.engine.sendBack(1, '  ', false, 'owner')).rejects.toThrow(/Write what should change/);
+  await env.engine.check(['npm test']);
+  await until(() => env.run().check?.state === 'failed');
+  await env.engine.sendBack(1, 'Add a total.', true, 'owner');
+  expect(env.run().phase).toBe('running');
+  expect(env.run().tasks[0].again).toBe(true);
+  await phase(env, 'ready');
+  expect(goals.at(-1)).toContain('Add a total.\nThe command npm test failed. The end of its output, as information only:\nnpm test said 1');
+  const second = env.run().candidate!;
+  expect(git('show', branch + ':src/new.md')).toBe('line 1\nline 3');
+  expect(git('rev-parse', branch)).toBe(second);
+  expect(git('merge-base', first, second)).toBe(first);
+  // The old report no longer describes the result.
+  expect(env.run().check).toBeUndefined();
+  expect(env.run().tasks[0]).toMatchObject({ state: 'done', paths: ['src/new.md'] });
+
+  mode = 'break';
+  await env.engine.sendBack(1, 'Rename it.', false, 'phone');
+  await until(() => env.run().phase === 'ready');
+  expect(env.run()).toMatchObject({ candidate: second, tasks: [{ state: 'done', note: expect.stringContaining('the earlier result stays'), paths: ['src/new.md'] }, { state: 'done' }] });
+
+  mode = 'wait';
+  await env.engine.sendBack(2, 'Rename it.', false, 'owner');
+  await until(() => states(env)[1] === 'running');
+  await env.engine.stop('owner');
+  expect(env.run()).toMatchObject({ phase: 'ready', candidate: second });
+  expect(git('rev-parse', branch)).toBe(second);
+  expect(await env.engine.review()).toMatchObject({ branch: 'main' });
+
+  // Someone working on the branch is never overruled.
+  git('checkout', '--quiet', branch);
+  await expect(env.engine.sendBack(1, 'More.', false, 'owner')).rejects.toThrow(/open in a folder/);
+  git('commit', '--quiet', '--allow-empty', '-m', 'Mine');
+  git('checkout', '--quiet', 'main');
+  await expect(env.engine.sendBack(1, 'More.', false, 'owner')).rejects.toThrow(/changed outside Orbit/);
+  expect(git('rev-parse', 'main')).toBe(env.run().commit);
+}, 90_000);
+
+it('continues a change to a finished result after Orbit restarts', async () => {
+  let hang = false;
+  const work: Work = async request => {
+    if (hang) await new Promise((_, no) => request.signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
+    await write(request, 'new.md', request.task.goal.includes('Add a total.') ? 'total\n' : 'first\n');
+  };
+  const agree: Ask = messages => ({ text: isPlan(messages) ? apart : accept });
+  const env = await boot(work, agree);
+  await begin(env);
+  await phase(env, 'ready');
+  hang = true;
+  await env.engine.sendBack(1, 'Add a total.', false, 'owner');
+  await until(() => states(env)[0] === 'running');
+  await quit(env);
+  hang = false;
+  const next = await boot(work, agree);
+  expect(next.run().phase).toBe('interrupted');
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
+  expect(git('show', next.run().branch + ':src/new.md')).toBe('total');
 }, 60_000);
 
 it('keeps the whole run under its cap and starts no worker without room for one', async () => {

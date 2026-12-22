@@ -1295,6 +1295,8 @@ button.context-ring { padding:0; width:24px; height:24px; }
 .fleet-lead-rate label { display:grid; gap:var(--space-1); align-content:end; font-size:var(--type-note); overflow-wrap:anywhere; }
 .fleet-form + .fleet-lead-rate input { font:inherit; color:var(--text); background:var(--raised); border:1px solid var(--line); border-radius:var(--radius-small); padding:8px 12px; min-width:0; }
 @media (max-width: 760px) { .fleet-lead-rate { grid-template-columns:1fr; } }
+.fleet-lead-send-back { margin-block:var(--space-3); }
+.fleet-plan .fleet-lead-send-back > :is(p, .fleet-form, .checkbox, .fleet-row-actions) { margin:var(--space-3) var(--space-4); }
 .fleet-lead-scores { margin-block:var(--space-3); }
 .fleet-lead-scores > :is(p, .table-wrap, .fleet-row-actions) { margin:var(--space-3) var(--space-4); }
 .fleet-lead-scores table { width:100%; font-size:var(--type-note); border-collapse:collapse; }

@@ -642,6 +642,8 @@ export interface Orbit {
   fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
   /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
   fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
+  /** Have a worker change one task of a finished run. `output` adds the end of the failed check's output to the note. */
+  fleetLeadSendBack(task: number, note: string, output: boolean): Promise<Reply<void>>;
   fleetLeadCheckStop(): Promise<Reply<void>>;
   /** On a plan that waits for review: let 2 or 3 models do one task, by their places in the run's list. One model ends the race. */
   fleetLeadRace(revision: string, task: number, models: number[]): Promise<Reply<void>>;

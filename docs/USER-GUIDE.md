@@ -146,6 +146,12 @@ The cap covers the whole run, including the lead's own requests. You can also se
 
 In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
 
+### Reviews and fixes
+
+A second model reads each result before it joins the others, from a different maker when your list has one. It can't change files. If it finds problems, a worker fixes exactly those in the same copy, for up to two rounds. After that the task starts over, and the decision log shows every finding.
+
+When the run is finished you can still open **Ask for a change**, pick a task and write what to do. If your build or tests failed, Orbit offers to include the end of that output. The worker starts from the finished result, its change is reviewed like any other, and the run's cap still counts. If it fails or you stop it, the finished result stays as it was. Run your checks again afterwards.
+
 ### Test the result before you apply it
 
 When a run is ready, **Test the combined result** lists build and test commands. Orbit suggests them from the project's files. Edit the list, one command per line, and choose **Run checks**. Orbit combines the finished work with your branch as it is now, in a separate copy, and runs the commands there in order. It stops at the first failure and shows the end of that command's output.
