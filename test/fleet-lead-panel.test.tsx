@@ -59,6 +59,22 @@ it('shows the badge whenever Full autonomy is on for new work or the current run
   expect(render(undefined, true)).toContain('approve its own plan and start at once');
 });
 
+it('shows the checks as a clear report and offers Stop only while they run', async () => {
+  const ready = (patch: Partial<LeadRunView>) => render(run({ phase: 'ready', branch: 'orbit/lead-1', checks: { commands: ['npm.cmd ci', 'npm.cmd run test'], saved: true }, ...patch }));
+  let html = ready({});
+  for (const text of ['Test the combined result', 'npm.cmd run test</textarea>', 'Run checks', 'Turn off checks', 'code the workers wrote']) expect(html).toContain(text);
+  const check: NonNullable<LeadRunView['check']> = { state: 'failed', at: 1, branch: 'main', commit: 'c'.repeat(40),
+    steps: [{ command: 'npm.cmd ci', state: 'passed', ms: 1500 }, { command: 'npm.cmd run test', state: 'failed', ms: 300, exitCode: 1, output: '<b>1 failed</b>' }] };
+  html = ready({ check });
+  for (const text of ['can’t be applied', 'Passed · 1.5 s', 'exit code 1', '&lt;b&gt;1 failed&lt;/b&gt;', 'Run checks again']) expect(html).toContain(text);
+  html = ready({ check: { ...check, state: 'running', steps: [{ command: 'npm.cmd ci', state: 'running' }] } });
+  expect(html).toContain('Stop checks');
+  expect(html).not.toContain('Run checks');
+  expect(html).toMatch(/<button[^>]*disabled=""[^>]*>Review changes/);
+  await language('zh-CN');
+  expect(ready({ check }).replace(/<[^>]*>/g, ' ')).not.toMatch(/Test|Passed|Failed|Commands|checks/);
+});
+
 it('starts with the setting off and no dialog open', () => {
   const html = renderToStaticMarkup(<FullAutonomySetting/>);
   expect(html).toContain('Off by default');

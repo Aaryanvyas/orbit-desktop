@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
 import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
-import { leadActive, leadActors, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadDecision,
+import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadDecision,
   type LeadDecisionKind, type LeadModel, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
 import type { Workspace } from '../workspace';
@@ -14,6 +14,7 @@ import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
 import { leadFacts, leadModelName, leadModelProblem, modelRules, readLeadModel, readPicks, readSavedPicks, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
+import { openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
 import { clashes, dropRef, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
   stackCommit, type PreparedApply } from './lead-git';
 
@@ -30,6 +31,8 @@ export interface LeadEngineOptions {
   facts?: (use: LeadModel) => Promise<LeadFacts>;
   /** Approve a worker's waiting edit through Fleet's own checks. Used only in Full autonomy. */
   approve: (taskId: string, approvalId: string) => void;
+  /** Opens a folder for the owner's own build and test commands. */
+  checks?: (directory: string) => Promise<CheckRunner>;
   changed: () => void;
   onError?: (error: unknown) => void;
   now?: () => number;
@@ -64,6 +67,9 @@ interface LeadRun {
   /** Written before the ref moves, so a crash in between is told apart from someone else moving it. */
   next?: { commit: string; task: number };
   branch?: string; problem?: string; log: LeadDecision[]; createdAt: number;
+  suggested?: string[];
+  /** `tree` is what was tested, whatever commit holds it. `copy` names a checkout that still has to be removed. */
+  check?: LeadCheckView & { tree: string; copy?: string };
 }
 
 const version = 1;
@@ -136,6 +142,10 @@ export class LeadEngine {
   #picked?: string;
   #review?: { id: string; expires: number; prepared: PreparedApply; run: string };
   #applying = false;
+  /** The owner's build and test commands by project folder, newest last. */
+  #checks: Record<string, string[]> = {};
+  #checkStop?: AbortController;
+  #checking?: Promise<void>;
 
   constructor(options: LeadEngineOptions) {
     this.#options = options;
@@ -154,7 +164,7 @@ export class LeadEngine {
   get active() { return Boolean(this.#run && leadActive(this.#run.phase)); }
 
   /** Work is happening now, so an update should wait. A plan or saved run that waits for the owner survives a restart. */
-  get busy() { return this.#applying || this.#starting || this.#run?.phase === 'planning' || this.#run?.phase === 'running'; }
+  get busy() { return this.#applying || this.#starting || Boolean(this.#checkStop) || this.#run?.phase === 'planning' || this.#run?.phase === 'running'; }
 
   /** Only a folder chosen in the PC's own picker can start a run. */
   picked(folder?: string) { this.#picked = folder; }
@@ -166,6 +176,7 @@ export class LeadEngine {
     if (!saved) return;
     this.#full = saved.full;
     this.#picks = saved.picks;
+    this.#checks = saved.checks;
     const run = this.#run = saved.run;
     if (!run) return;
     // A request that was in flight may have been billed. Count everything it held.
@@ -184,6 +195,11 @@ export class LeadEngine {
         this.#reset(task);
       }
     }
+    if (run.check?.state === 'running') {
+      run.check.state = 'stopped';
+      for (const step of run.check.steps) if (step.state === 'running') step.state = 'stopped';
+    }
+    if (run.check?.copy) await this.#closeCheck(run, run.check).catch(error => this.#options.onError?.(error));
     if (run.phase === 'interrupted') {
       // A project that can't be read right now, such as on a drive that isn't ready, keeps its run. Continue checks again.
       try { if (!await this.#recoverTip(run)) this.#end(run, 'failed', tipChanged); } catch (error) { this.#options.onError?.(error); }
@@ -533,6 +549,7 @@ export class LeadEngine {
     await this.#settled();
     for (const { id, group } of this.#fleet.snapshot().tasks) if (group?.id === run.id) await this.#fleet.remove(id).catch(() => undefined);
     for (const task of run.tasks) if (task.root) await removeCopy(run.pin.folder, task.root).catch(error => this.#options.onError?.(error));
+    if (run.check) await this.#closeCheck(run, run.check).catch(error => this.#options.onError?.(error));
     // Without a branch the hidden ref is the only thing keeping accepted work, so leave it.
     if (run.tip && run.branch) await dropRef(run.pin.folder, leadRef(run.id), run.tip).catch(() => undefined);
     await rm(this.#copies(run), { recursive: true, force: true, maxRetries: 3 }).catch(() => undefined);
@@ -542,6 +559,14 @@ export class LeadEngine {
   async review(): Promise<LeadApplyReview | 'applied'> {
     const run = this.#at('ready');
     this.#review = undefined;
+    const prepared = await this.#prepared(run);
+    if (prepared === 'applied') return prepared;
+    this.#review = { id: randomUUID(), expires: this.#now() + leadLimits.reviewMs, prepared, run: run.id };
+    const { branch, from, to, moved, files, tree } = prepared;
+    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree) };
+  }
+
+  async #prepared(run: LeadRun) {
     if (!run.tip || !run.branch) throw new Error('There is nothing to apply.');
     if (await readRef(run.pin.folder, 'refs/heads/' + run.branch) !== run.tip) throw new Error('The candidate branch changed outside Orbit. Review and merge it yourself.');
     const prepared = await prepareApply(run.pin, run.tip);
@@ -550,26 +575,116 @@ export class LeadEngine {
       run.phase = 'applied';
       await this.#save();
       this.#options.changed();
-      return 'applied';
     }
-    this.#review = { id: randomUUID(), expires: this.#now() + leadLimits.reviewMs, prepared, run: run.id };
-    return { id: this.#review.id, expires: this.#review.expires, ...prepared };
+    return prepared;
+  }
+
+  /** Whether the owner's commands passed on exactly these files. A new commit on the owner's branch makes a different result. */
+  #tested(run: LeadRun, tree: string): LeadApplyReview['tested'] {
+    const commands = this.#checks[run.pin.folder];
+    if (!commands) return 'off';
+    const { check } = run;
+    return check?.state === 'passed' && check.tree === tree && check.steps.length === commands.length
+      && check.steps.every((step, index) => step.command === commands[index]) ? 'passed' : 'needed';
+  }
+
+  /**
+   * Run the owner's commands on the exact result that applying would produce, in a full checkout outside the project.
+   * They run code the workers wrote, so only the owner starts them, in every mode. Returns once they have started.
+   */
+  async check(value: unknown) {
+    // The last copy may still be on its way out.
+    if (this.#at('ready').check?.state !== 'running') await this.#checking;
+    const run = this.#at('ready');
+    if (this.#checkStop || this.#applying) throw new Error('Wait for the current checks, or stop them first.');
+    const { folder } = run.pin;
+    const commands = readChecks(value, folder);
+    const open = this.#options.checks;
+    if (commands.length && !open) throw new Error('Orbit can’t run checks here.');
+    this.#review = undefined;
+    const saved = { ...this.#checks };
+    delete saved[folder];
+    this.#checks = Object.fromEntries([...Object.entries(saved), ...(commands.length ? [[folder, commands] as const] : [])].slice(-leadLimits.picks));
+    if (!commands.length || !open) {
+      run.check = undefined;
+      this.#log(run, 'owner', 'checks-off');
+      await this.#save();
+      this.#options.changed();
+      return;
+    }
+    const stop = this.#checkStop = new AbortController();
+    try {
+      const prepared = await this.#prepared(run);
+      if (prepared === 'applied') { this.#checkStop = undefined; return; }
+      stop.signal.throwIfAborted();
+      const check = run.check = { state: 'running' as const, at: this.#now(), branch: prepared.branch, commit: prepared.to, tree: prepared.tree, copy: randomUUID().slice(0, 8),
+        steps: commands.map(command => ({ command, state: 'waiting' as const })) };
+      this.#log(run, 'owner', 'checks-started');
+      // Saved before the checkout exists, so a copy left by a crash is found and removed.
+      await this.#save();
+      this.#checking = this.#runCheck(run, check, open, stop.signal).catch(error => this.#options.onError?.(error)).finally(() => {
+        this.#checkStop = undefined;
+        this.#options.changed();
+      });
+    } catch (error) {
+      this.#checkStop = undefined;
+      throw error;
+    }
+    this.#options.changed();
+  }
+
+  stopCheck() { this.#checkStop?.abort(new Error('The checks were stopped.')); }
+
+  async #runCheck(run: LeadRun, check: NonNullable<LeadRun['check']>, open: NonNullable<LeadEngineOptions['checks']>, signal: AbortSignal) {
+    const root = this.#checkCopy(check);
+    let runner: CheckRunner | undefined;
+    let passed = false;
+    try {
+      signal.throwIfAborted();
+      await openCheckCopy(run.pin.folder, check.commit, root);
+      signal.throwIfAborted();
+      runner = await open(root);
+      passed = await runChecks(runner, check.steps, signal, this.#options.changed, this.#now);
+    } catch (error) {
+      if (!signal.aborted) check.problem = message(error);
+    }
+    check.state = passed ? 'passed' : signal.aborted ? 'stopped' : 'failed';
+    for (const step of check.steps) if (step.state === 'running') step.state = signal.aborted ? 'stopped' : 'failed';
+    const failed = check.steps.find(step => step.state === 'failed' || step.state === 'timed-out');
+    if (check.state !== 'stopped') this.#log(run, 'orbit', passed ? 'checks-passed' : 'checks-failed', undefined, failed?.command ?? check.problem ?? check.steps.map(step => step.command).join(', '));
+    await this.#save();
+    this.#options.changed();
+    await runner?.close();
+    await this.#closeCheck(run, check);
+    await this.#save();
+  }
+
+  // A short path outside the run's folder: installed packages can nest deeply.
+  #checkCopy(check: { copy?: string }) { return join(this.#options.directory, 'fleet-check-' + check.copy); }
+
+  async #closeCheck(run: LeadRun, check: NonNullable<LeadRun['check']>) {
+    if (!check.copy) return;
+    await removeCheckCopy(run.pin.folder, this.#checkCopy(check));
+    check.copy = undefined;
   }
 
   /**
    * Change the owner's branch. `confirm` is a native prompt on this PC, asked fresh every time. No mode, phone request or
    * lead decision can stand in for it.
    */
-  async apply(id: unknown, confirm: (review: PreparedApply) => Promise<boolean>) {
+  async apply(id: unknown, confirm: (review: PreparedApply, tested: 'passed' | 'off') => Promise<boolean>) {
     const run = this.#at('ready');
     if (this.#applying) throw new Error('Already applying.');
     const review = this.#review;
     this.#review = undefined;
     const current = () => review && review.id === id && review.run === run.id && this.#run === run && run.phase === 'ready' && this.#now() < review.expires;
     if (!review || !current()) throw new Error('Review the changes again before applying them.');
+    if (run.check?.state === 'running') throw new Error('Wait for the checks to finish, or stop them first.');
+    const tested = this.#tested(run, review.prepared.tree);
+    if (tested === 'needed') throw new Error('Your checks haven’t passed on this exact result. Run them, or turn them off for this project.');
     this.#applying = true;
     try {
-      if (!await confirm(review.prepared)) return false;
+      if (!await confirm(review.prepared, tested)) return false;
       if (!current()) throw new Error('Review the changes again before applying them.');
       await fastForward(run.pin, review.prepared);
       run.phase = 'applied';
@@ -590,6 +705,8 @@ export class LeadEngine {
   }
 
   async #settled() {
+    this.stopCheck();
+    await this.#checking;
     await this.#planning;
     await Promise.allSettled(this.#ops.values());
     await Promise.all(this.#ending);
@@ -957,6 +1074,8 @@ export class LeadEngine {
     if (!run.tip) return this.#end(run, 'failed', run.tasks.some(task => task.state === 'unchanged') ? 'The workers made no changes.' : 'No task finished.');
     await this.#publish(run);
     if (!this.#live(run)) return;
+    run.suggested = await suggestChecks(run.pin.folder, run.pin.commit).catch(() => []);
+    if (!this.#live(run)) return;
     run.phase = 'ready';
     const done = run.tasks.filter(task => passed(task.state)).length;
     this.#log(run, 'orbit', 'candidate-ready', undefined, done + '/' + run.tasks.length + ' ' + run.branch);
@@ -980,7 +1099,7 @@ export class LeadEngine {
   }
 
   #save() {
-    const text = JSON.stringify({ version, full: this.#full, picks: this.#picks, run: this.#run });
+    const text = JSON.stringify({ version, full: this.#full, picks: this.#picks, checks: this.#checks, run: this.#run });
     const next = this.#writes.then(async () => {
       await mkdir(this.#options.directory, { recursive: true });
       const temp = this.#path + '.' + randomUUID() + '.tmp';
@@ -1009,10 +1128,15 @@ export class LeadEngine {
         ...(task.note ? { note: task.note } : {}), ...(task.paths ? { paths: [...task.paths] } : {}), ...(task.state === 'running' && task.taskId ? { taskId: task.taskId } : {}) })),
       ...(run.phase === 'plan-review' && run.revision ? { revision: run.revision } : {}),
       ...(run.branch ? { branch: run.branch } : {}), ...(run.tip ? { candidate: run.tip } : {}), ...(run.problem ? { problem: run.problem } : {}),
+      ...(run.phase === 'ready' ? { checks: { commands: [...this.#checks[run.pin.folder] ?? run.suggested ?? []], saved: run.pin.folder in this.#checks } } : {}),
+      ...(run.check ? { check: checkView(run.check) } : {}),
       log: run.log.map(entry => ({ ...entry })),
     };
   }
 }
+
+const checkView = ({ state, at, branch, commit, steps, problem }: NonNullable<LeadRun['check']>): LeadCheckView =>
+  ({ state, at, branch, commit, steps: steps.map(step => ({ ...step })), ...(problem ? { problem } : {}) });
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -1020,14 +1144,29 @@ const whole = (value: unknown): value is number => typeof value === 'number' && 
 const optional = (value: unknown, check: (value: unknown) => boolean) => value === undefined || check(value);
 const text = (value: unknown) => typeof value === 'string' && value.length <= 4096;
 
+const commandList = (value: unknown): value is string[] => Array.isArray(value) && value.length <= leadLimits.checks && value.every(item => typeof item === 'string' && item.length > 0 && item.length <= 800);
+
+function readSavedChecks(value: unknown): Record<string, string[]> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).filter(([folder, list]) => folder && folder.length <= 4096 && commandList(list) && list.length).slice(-leadLimits.picks));
+}
+
+function validCheck(check: LeadRun['check']) {
+  return check && typeof check === 'object' && ['running', 'passed', 'failed', 'stopped'].includes(check.state) && whole(check.at) && text(check.branch) && hash.test(check.commit) && hash.test(check.tree)
+    && optional(check.copy, item => /^[0-9a-f]{8}$/.test(String(item))) && optional(check.problem, text)
+    && Array.isArray(check.steps) && check.steps.length > 0 && commandList(check.steps.map(step => step?.command))
+    && check.steps.every(step => leadCheckStates.includes(step.state) && optional(step.ms, whole) && optional(step.exitCode, Number.isInteger) && optional(step.output, text));
+}
+
 /** A saved run is used only if every field is one this version writes. Anything else starts empty with Full autonomy off. */
-export function parseSaved(value: unknown): { full: boolean; picks: Record<string, LeadPicks>; run?: LeadRun } | undefined {
-  const saved = value as { version?: unknown; full?: unknown; picks?: unknown; run?: LeadRun & Partial<LeadModel> };
+export function parseSaved(value: unknown): { full: boolean; picks: Record<string, LeadPicks>; checks: Record<string, string[]>; run?: LeadRun } | undefined {
+  const saved = value as { version?: unknown; full?: unknown; picks?: unknown; checks?: unknown; run?: LeadRun & Partial<LeadModel> };
   if (!saved || typeof saved !== 'object' || saved.version !== version) return;
   const full = saved.full === true;
   const picks = readSavedPicks(saved.picks);
+  const checks = readSavedChecks(saved.checks);
   const run = saved.run;
-  if (run === undefined) return { full, picks };
+  if (run === undefined) return { full, picks, checks };
   // A run saved before workers could use their own models used one model for everything.
   if (run && typeof run === 'object' && run.lead === undefined && run.models === undefined && Array.isArray(run.tasks)) {
     run.lead = { provider: run.provider!, model: run.model! };
@@ -1057,5 +1196,9 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && optional(run.next, () => hash.test(run.next!.commit) && whole(run.next!.task) && run.next!.task >= 1 && run.next!.task <= run.tasks.length)
     && Array.isArray(run.log) && run.log.length <= leadLimits.log && run.log.every(entry => entry && whole(entry.seq) && whole(entry.at)
       && leadActors.includes(entry.by) && leadDecisions.includes(entry.kind) && optional(entry.task, whole) && optional(entry.detail, text));
-  return valid ? { full, picks, run } : { full: false, picks };
+  if (!valid) return { full: false, picks, checks };
+  // A damaged report only means the checks run again.
+  if (!validCheck(run.check)) delete run.check;
+  if (!commandList(run.suggested)) delete run.suggested;
+  return { full, picks, checks, run };
 }

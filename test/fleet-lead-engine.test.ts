@@ -19,6 +19,7 @@ import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-le
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
 import { markStep } from '../src/main/fleet/monitor';
+import type { CheckRunner } from '../src/main/fleet/lead-check';
 import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/lead-engine';
 
 let directory: string, root: string, data: string;
@@ -34,13 +35,13 @@ const isPlan = (messages: LeadMessage[]) => messages[0].content.startsWith('You 
 const isReview = (messages: LeadMessage[]) => messages[0].content.startsWith('You review');
 
 /** One Orbit process: its own Fleet and lead, sharing only the data folder with the next one. */
-async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now) {
+async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now, checks?: (directory: string) => Promise<CheckRunner>) {
   const pool = new KeyPool();
   if (provider === 'openai') for (const key of ['a', 'b', 'c']) pool.add({ provider, secretFingerprint: fingerprintOf(key), mask: '••••' + key, label: key });
   const fleet = new Fleet({ pool, concurrency: 3, runTurn: async request => ({ text: 'Finished this part.\nSTATUS: DONE', tokens: 10, costMicros: request.task.provider === 'lmstudio' ? 0 : 5_000, ...await work(request) }) });
   const asked: LeadMessage[][] = [];
   const approve = vi.fn();
-  const engine = new LeadEngine({ fleet, directory: data, approve, changed: () => {}, now: () => now(),
+  const engine = new LeadEngine({ fleet, directory: data, approve, ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
     ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
   await engine.load();
   fleet.start(5);
@@ -466,6 +467,104 @@ it('does not apply a review after the branch moved or the review expired', async
   expect(confirm).not.toHaveBeenCalled();
   expect(git('rev-parse', 'HEAD')).toBe(head);
 }, 60_000);
+
+/** A runner that records what it saw and answers from the test. */
+const bench = (answer: (command: string, directory: string, signal: AbortSignal) => Promise<number>) => {
+  const seen: string[] = [];
+  return { seen, open: async (directory: string): Promise<CheckRunner> => ({ close: async () => {}, run: async (command, signal) => {
+    seen.push(command);
+    const exitCode = await answer(command, directory, signal);
+    return { state: signal.aborted ? 'stopped' : exitCode ? 'failed' : 'completed', output: '\u001b[31m' + command + '\u001b[0m said ' + exitCode + '\r\n', truncated: false, exitCode };
+  } }) };
+};
+const finishedCheck = (env: Env) => until(() => env.run().check && env.run().check!.state !== 'running' && git('worktree', 'list').split('\n').length === 1);
+const twoFiles: Work = async request => write(request, 'new.md', request.task.title + '\n');
+const agree: Ask = messages => ({ text: isPlan(messages) ? apart : accept });
+
+it('tests the exact combined result and blocks applying it until the checks pass', async () => {
+  let broken = true;
+  const folders: string[] = [];
+  const { seen, open: checks } = bench(async (command, folder) => {
+    folders.push(folder);
+    expect([existsSync(join(folder, 'src', 'new.md')), existsSync(join(folder, 'test', 'new.md'))]).toEqual([true, true]);
+    return command === 'run-tests' && broken ? 2 : 0;
+  });
+  const env = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  expect(env.run().checks).toEqual({ commands: [], saved: false });
+  expect(await env.engine.review()).toMatchObject({ tested: 'off' });
+  await expect(env.engine.check(['git push origin main'])).rejects.toThrow(/Publishes to a remote service/);
+
+  await env.engine.check(['run-build', 'run-tests', 'run-lint']);
+  await expect(env.engine.check(['run-build'])).rejects.toThrow(/Wait for the current checks/);
+  await finishedCheck(env);
+  expect(env.run().check).toMatchObject({ state: 'failed', branch: 'main', steps: [{ state: 'passed' }, { state: 'failed', exitCode: 2, output: 'run-tests said 2' }, { state: 'waiting' }] });
+  expect(seen).toEqual(['run-build', 'run-tests']);
+  expect(folders.every(folder => !folder.startsWith(root) && !existsSync(folder))).toBe(true);
+  expect(env.run().log.at(-1)).toMatchObject({ kind: 'checks-failed', detail: 'run-tests' });
+  const blocked = await env.engine.review() as { id: string; tested: string };
+  expect(blocked.tested).toBe('needed');
+  const confirm = vi.fn(async () => true);
+  await expect(env.engine.apply(blocked.id, confirm)).rejects.toThrow(/haven’t passed on this exact result/);
+  expect(confirm).not.toHaveBeenCalled();
+
+  broken = false;
+  await env.engine.check(['run-build', 'run-tests']);
+  await finishedCheck(env);
+  expect(await env.engine.review()).toMatchObject({ tested: 'passed' });
+  // New work on the owner's branch makes a different result, so the old pass no longer counts.
+  await writeFile(join(root, 'docs', 'more.md'), 'x\n');
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Owner work');
+  expect(await env.engine.review()).toMatchObject({ tested: 'needed', moved: true });
+  await env.engine.check(['run-build', 'run-tests']);
+  await finishedCheck(env);
+  expect(existsSync(join(folders.at(-1)!, 'docs'))).toBe(false);
+  const ready = await env.engine.review() as { id: string; tested: string };
+  expect(ready.tested).toBe('passed');
+  expect(await env.engine.apply(ready.id, confirm)).toBe(true);
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed');
+  expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
+}, 120_000);
+
+it('remembers a project’s checks, turns them off on request, and cleans up after a stop or a restart', async () => {
+  await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc', deploy: 'ship' } }));
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Scripts');
+  const { open: checks } = bench((_, __, signal) => new Promise(done => signal.addEventListener('abort', () => done(1))));
+  const env = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  // Only a suggestion from the reviewed commit: nothing runs, and nothing is required yet.
+  expect(env.run().checks).toEqual({ commands: ['npm.cmd install', 'npm.cmd run build', 'npm.cmd run test'], saved: false });
+  expect(env.run().check).toBeUndefined();
+  await env.engine.check(['run-tests']);
+  await until(() => env.run().check?.steps[0].state === 'running');
+  expect(env.engine.busy).toBe(true);
+  await expect(env.engine.apply('any', async () => true)).rejects.toThrow();
+  env.engine.stopCheck();
+  await finishedCheck(env);
+  expect(env.run().check).toMatchObject({ state: 'stopped', steps: [{ state: 'stopped' }] });
+
+  // Orbit closes while a check runs: the saved copy is found and removed at the next start.
+  await env.engine.check(['run-tests']);
+  await until(() => env.run().check?.steps[0].state === 'running');
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  await quit(env);
+  const { copy } = JSON.parse(saved).run.check;
+  const left = join(data, 'fleet-check-' + copy);
+  git('worktree', 'add', '--quiet', '--detach', left, 'main');
+  await writeFile(join(data, 'fleet-lead.json'), saved);
+  const next = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  expect(next.run()).toMatchObject({ phase: 'ready', check: { state: 'stopped' }, checks: { commands: ['run-tests'], saved: true } });
+  expect([existsSync(left), git('worktree', 'list').split('\n').length]).toEqual([false, 1]);
+  expect(await next.engine.review()).toMatchObject({ tested: 'needed' });
+  await next.engine.check([]);
+  expect(next.run().check).toBeUndefined();
+  expect(next.run().checks!.saved).toBe(false);
+  expect(await next.engine.review()).toMatchObject({ tested: 'off' });
+}, 120_000);
 
 it('asks for a new plan with the owner’s note, and declining without one ends the run', async () => {
   const env = await boot(async () => {}, () => ({ text: apart }));

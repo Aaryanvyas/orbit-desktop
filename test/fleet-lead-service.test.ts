@@ -143,20 +143,49 @@ it('keeps a worker inside its own copy', async () => {
   expect(git('status', '--porcelain')).toBe('');
 }, 60_000);
 
+it.runIf(process.platform === 'win32')('tests the combined result in the command sandbox, outside the project', async () => {
+  await writeFile(join(root, 'outside.txt'), 'owner\n');
+  model({ src: 'receipt.md', test: 'receipt.md' });
+  await service.lead.start({ goal: 'Add a receipt column', folder: root, provider: 'lmstudio', model: 'local/reader-7b', capUsd: 1 });
+  await phase('plan-review');
+  await service.lead.approve(run().revision, 'owner');
+  await phase('ready');
+  const finished = () => vi.waitFor(() => { if (!run().check || run().check!.state === 'running') throw new Error('Still checking.'); }, { timeout: 60_000, interval: 50 });
+  const check = async (command: string) => {
+    await service.lead.check([command]);
+    await finished();
+    return run().check!.steps[0];
+  };
+  // Both workers' files are there, and the copy can be written.
+  expect(await check('Get-Content src/receipt.md, test/receipt.md | Tee-Object built.txt')).toMatchObject({ state: 'passed', output: expect.stringMatching(/src\s+test/) });
+  // The project is out of reach, and PowerShell's own errors count as failures.
+  const target = "(Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) 'made.txt')";
+  expect(await check('[IO.File]::WriteAllText(' + target + ", 'x')")).toMatchObject({ state: 'failed', output: expect.stringMatching(/denied/i) });
+  expect(await check('no-such-program --version')).toMatchObject({ state: 'failed' });
+  expect(await check('Get-Content missing.txt')).toMatchObject({ state: 'failed' });
+  expect(await check('cmd /c "echo only a warning 1>&2"')).toMatchObject({ state: 'passed', output: 'only a warning' });
+  expect(await check('cmd /c "exit 3"')).toMatchObject({ state: 'failed', exitCode: 3 });
+  await expect(check('npm.cmd run build; npm.cmd test')).rejects.toThrow(/own line/);
+  expect(git('status', '--porcelain')).toBe('?? outside.txt');
+  await vi.waitFor(() => expect(git('worktree', 'list').split('\n')).toHaveLength(1), { timeout: 20_000 });
+}, 120_000);
+
 it('asks for the final apply in a native prompt that defaults to Cancel', async () => {
   const state = { focused: true, minimized: false };
   const owner = { isDestroyed: () => false, isVisible: () => true, isFocused: () => state.focused, isMinimized: () => state.minimized };
-  const review = { branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, files: [{ path: 'src/new.md' }] };
+  const review = { branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), tree: 'c'.repeat(40), moved: false, files: [{ path: 'src/new.md' }] };
   const show = vi.fn(async () => ({ response: 1 }));
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(true);
+  expect(await leadApplyDialog(() => owner, show)(review, 'passed')).toBe(true);
+  expect(show).toHaveBeenCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('Your checks passed on this exact result.') }));
   expect(show).toHaveBeenCalledWith(owner, expect.objectContaining({ defaultId: 0, cancelId: 0, buttons: ['Cancel', 'Apply to my branch'],
     message: 'Change your branch main?', detail: expect.stringContaining('src/new.md') }));
   show.mockResolvedValueOnce({ response: 0 });
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(false);
+  expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);
+  expect(show).toHaveBeenLastCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('has not been tested') }));
   state.focused = false;
   show.mockClear();
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(false);
-  expect(await leadApplyDialog(() => undefined, show)(review)).toBe(false);
+  expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);
+  expect(await leadApplyDialog(() => undefined, show)(review, 'off')).toBe(false);
   expect(show).not.toHaveBeenCalled();
 });
 
