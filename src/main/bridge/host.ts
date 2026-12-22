@@ -6,6 +6,7 @@ import { currentPlan, planRevision, type StreamEvent, type Thread, type ToolStep
 import { fleetQuestionLimit, ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 import type { SharedFleetStart } from './protocol';
+import { actOnLead, leadPhoneReview, leadPhoneView, reviewOff, type LeadBridge, type LeadPhoneReview, type LeadPhoneView } from './fleet-lead';
 import type { FleetFolderGrant } from '../fleet/service';
 
 /** The parts of the app the phone host needs. index.ts supplies them; tests supply fakes. */
@@ -19,6 +20,15 @@ export interface FleetBridge {
   steer(id: string, text: string): void;
   /** Answers the question the task is waiting on, then lets it continue. Throws a plain message when it can't. */
   answer(id: string, text: string, revision: string): void;
+  /** The Fleet lead's current run, if this PC has one. */
+  lead?: LeadBridge;
+}
+
+/** Only these ordinary fields reach the queue. Folder starts have their own grant and adapter. */
+export function startPhoneFleet(input: FleetStartInput, pages: boolean, create: FleetBridge['start']) {
+  if (input.readPage && !pages) throw new ProtocolError('denied', 'Turn on web pages in Settings on the PC first.');
+  return create({ goal: input.goal, title: input.title, model: input.model, provider: input.provider,
+    ...(input.spendCapUsd !== undefined ? { spendCapUsd: input.spendCapUsd } : input.readPage ? { readPage: input.readPage } : {}) });
 }
 
 export interface HostDeps {
@@ -236,7 +246,13 @@ export class PhoneHost implements DeskHost {
 
   stop(id: string) { this.deps.stop(this.visible(id)); }
 
-  private sharedFleetTasks() { return this.fleet().tasks().filter(task => !task.workspace || this.deps.allows(task.group?.source ?? task.worktree?.source ?? task.workspace)); }
+  /** Tasks without a folder, and those whose own folder is shared. Ending a separate copy does not make its task public. */
+  private sharedFleetTasks() {
+    return this.fleet().tasks().filter(task => {
+      const folder = task.group?.source ?? task.worktree?.source ?? task.workspace ?? task.endedSource;
+      return folder === undefined || this.deps.allows(folder);
+    });
+  }
 
   fleetTasks(): FleetTaskView[] { return this.sharedFleetTasks().slice(0, 50).map(fleetView); }
 
@@ -251,6 +267,42 @@ export class PhoneHost implements DeskHost {
     } catch {
       throw new ProtocolError('denied', 'Check the folder and task settings on the PC before starting again.');
     }
+  }
+
+  hasLead() { return Boolean(this.deps.fleet?.lead); }
+
+  /** The lead's run, only when its project is a folder this phone may use with Fleet. Otherwise it looks the same as no run. */
+  leadRun(label: (path: string) => string | undefined, picks?: boolean, review?: boolean): { run?: LeadPhoneView } {
+    const run = this.lead().status().run;
+    const folder = run && label(run.folder);
+    return run && folder !== undefined ? { run: leadPhoneView(run, folder, picks, review) } : {};
+  }
+
+  /** The finished work with every change, for a phone the owner lets approve it. */
+  async reviewLead(id: string, label: (path: string) => string | undefined, allowed: () => boolean): Promise<LeadPhoneReview | { applied: true }> {
+    const lead = this.lead();
+    const { run } = lead.status();
+    if (!run || run.id !== id || label(run.folder) === undefined) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
+    if (!allowed()) throw new ProtocolError('denied', reviewOff);
+    let review: Awaited<ReturnType<LeadBridge['review']>>;
+    // The lead's reasons can name files or Git errors. They are on the PC's own screen.
+    try { review = await lead.review(); } catch { throw new ProtocolError('denied', 'Orbit can’t prepare this review right now. Open it on the PC.'); }
+    if (!allowed()) throw new ProtocolError('denied', reviewOff);
+    return review === 'applied' ? { applied: true } : leadPhoneReview(run.id, review, phonePatch);
+  }
+
+  async actOnLead(input: Parameters<typeof actOnLead>[2], label: (path: string) => string | undefined, allowed?: () => boolean) {
+    const lead = this.lead();
+    const run = lead.status().run;
+    const folder = run && label(run.folder);
+    if (folder === undefined) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
+    await actOnLead(lead, folder, input, allowed && (() => allowed() && label(run!.folder) !== undefined));
+  }
+
+  private lead() {
+    const { lead } = this.fleet();
+    if (!lead) throw new ProtocolError('unsupported', 'Update Orbit on the PC to use the Fleet lead.');
+    return lead;
   }
 
   controlFleet(id: string, action: FleetAction) {

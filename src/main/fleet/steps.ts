@@ -1,15 +1,17 @@
 import { createHash, randomUUID } from 'node:crypto';
 import type { ToolName, WorkspaceChange } from '../../shared';
-import type { FleetApproval, FleetAutonomy, FleetTask } from '../../fleet-types';
+import type { FleetApproval, FleetApprovalFlag, FleetAutonomy, FleetTask } from '../../fleet-types';
 import { actionProblem, checkBrowseUrl, controlActions, controlKey, controlLine, pageForModel, quietBrowserActions, siteOf,
   type BrowserAction, type PageControl, type PageRead } from '../browse';
 import { reviewCommand, runApprovedCommand } from '../command';
 import { applyChanges, previewWrite } from '../journal';
-import { reviewTaskCommand, runShellCommand, outputForModel } from '../shell';
+import { reviewTaskCommand, runShellCommand, outputForModel, usesNetwork } from '../shell';
 import { prepareSandbox } from '../sandbox';
 import { parseTool } from '../tools';
 import { requiresReview, Workspace } from '../workspace';
+import { criticalEditReason } from './edit-review-policy';
 import type { TurnOutcome } from './fleet';
+import { markStep } from './monitor';
 
 /** Tools a fleet task may use. General shell commands always require separate review. */
 export const fleetTools: ToolName[] = ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'run_command', 'ask_user', 'finish'];
@@ -42,6 +44,7 @@ const browseNames: ToolName[] = ['ask_user', 'finish'];
 
 /** The tools a task may use: workspace tools with a folder, and the browser when the owner let it open web pages. */
 export function fleetToolNames(task: Pick<FleetTask, 'workspace' | 'group'>, browsing: boolean): string[] {
+  if (task.group?.readOnly) return task.workspace && !browsing ? ['list_files', 'read_file', 'search_files', 'ask_user', 'finish'] : [];
   if (task.group) return task.workspace && !browsing
     ? ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'ask_user', 'finish'] : [];
   const names: string[] = task.workspace ? [...fleetTools] : browsing ? [...browseNames] : [];
@@ -49,6 +52,13 @@ export function fleetToolNames(task: Pick<FleetTask, 'workspace' | 'group'>, bro
 }
 
 /** Tool rules for models that send tools as text. */
+/** Said to every worker that can run commands, however it calls its tools. */
+export function runtimeRules(task: Pick<FleetTask, 'workspace' | 'worktree' | 'group'>): string[] {
+  if (!task.workspace || task.group) return [];
+  return ['Other tasks may run at the same time. If a command starts a server, use the port in $env:PORT, which is yours alone.'
+    + (task.worktree ? ' You work in a fresh copy of the project: install its packages here before a command that needs them, and never use another copy\'s.' : '')];
+}
+
 export function fleetRules(task: Pick<FleetTask, 'workspace'>, browsing: boolean): string[] {
   if (task.workspace) return [fleetToolRules, ...(browsing ? [fleetBrowseRules] : [])];
   if (!browsing) return [];
@@ -88,6 +98,14 @@ function changeDetail(change: WorkspaceChange) {
 
 /** Runs the single tool call in a turn's reply. Reads run now; changes and commands wait unless the task is automatic. */
 export async function runStep(context: StepContext): Promise<StepOutcome> {
+  let call: { name: string; params: object } | undefined;
+  const outcome = await takeStep(context, value => { call = value; });
+  // Waiting for a page is meant to be repeated.
+  if (!call || outcome.toolResult === undefined || (call.name === 'browser_action' && (call.params as { action?: unknown }).action === 'wait')) return outcome;
+  return { ...outcome, step: markStep(call.name, call.params, outcome.toolResult) };
+}
+
+async function takeStep(context: StepContext, taken: (call: { name: string; params: object }) => void): Promise<StepOutcome> {
   const { task, browser } = context;
   const allowed = fleetToolNames(task, Boolean(browser));
   if (!allowed.length) return {};
@@ -98,6 +116,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
     return { toolResult: 'Your tool call could not be used: ' + describeError(error) };
   }
   if (!call) return {};
+  taken(call);
   const params = call.params;
   try {
     if (call.name === 'ask_user') return { question: String(params.question) };
@@ -123,13 +142,18 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
       case 'edit_file': {
         const change = await preview(workspace, call.name, params);
         const summary = (call.name === 'write_file' ? 'Write ' : 'Edit ') + String(params.path);
-        if (!task.group && task.autonomy === 'auto' && !requiresReview(change.path)) {
+        // change.path is the workspace-checked relative path, never the model's spelling of it.
+        // A plan task's workspace is one folder of the project, so judge the path from the project root.
+        const projectPath = task.group ? task.group.scope + '/' + change.path : change.path;
+        const critical = criticalEditReason(projectPath);
+        // A lead worker edits its own copy. Nothing there reaches the owner's branch without a separate review.
+        if ((!task.group || task.group.lead) && task.autonomy === 'auto' && !requiresReview(projectPath) && !critical) {
           await context.beforeEffect?.();
           context.signal.throwIfAborted();
           await apply(workspace, context.userData, task.id, [change]);
           return { toolResult: 'Updated ' + String(params.path) + '.' };
         }
-        return { approval: approvalFor(call.name, summary, change, params), toolResult: undefined };
+        return { approval: approvalFor(call.name, summary, change, params, critical ? [critical] : []), toolResult: undefined };
       }
       case 'run_command': {
         const command = String(params.command);
@@ -138,7 +162,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
           const shell = reviewTaskCommand(command, workspace.directory);
           if (shell.blocked || shell.risks?.length) return { toolResult: 'Fleet cannot run that command. ' + (shell.blocked || shell.risks?.join('. ')) };
           return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Review a PowerShell command',
-            detail: command, params: { command }, requestedAt: Date.now() } };
+            detail: command, params: { command }, requestedAt: Date.now(), ...flagged(usesNetwork(command) ? ['network'] : []) } };
         }
         return { approval: { id: randomUUID(), kind: 'run_command', summary: 'Run a workspace inspection',
           detail: command, params, requestedAt: Date.now() } };
@@ -155,7 +179,7 @@ export async function runStep(context: StepContext): Promise<StepOutcome> {
 
 /** Carries out a step the owner approved. The result goes back to the model. */
 export async function executeApproval(task: FleetTask, approval: FleetApproval, userData: string, signal: AbortSignal,
-  browser?: FleetBrowser, onChange?: (change: WorkspaceChange) => void): Promise<string> {
+  browser?: FleetBrowser, onChange?: (change: WorkspaceChange) => void, port?: () => Promise<number | undefined>): Promise<string> {
   if (task.group && !['write_file', 'edit_file'].includes(approval.kind)) throw new Error('That operation is not in this plan.');
   if (approval.kind === 'browse_page' || approval.kind === 'browser_action') {
     if (!browser) throw new Error('Web pages are turned off for this task or in Settings.');
@@ -171,7 +195,7 @@ export async function executeApproval(task: FleetTask, approval: FleetApproval, 
       const command = String(approval.params.command);
       const shell = reviewTaskCommand(command, workspace.directory);
       if (command !== approval.detail || shell.blocked || shell.risks?.length) throw new Error('This command needs a new review.');
-      const sandbox = await prepareSandbox(userData, workspace.directory, workspace.id);
+      const sandbox = { ...await prepareSandbox(userData, workspace.directory, workspace.id), copy: Boolean(task.worktree), port: await port?.() };
       const result = await runShellCommand(workspace.directory, command, signal, () => {}, undefined, undefined, sandbox);
       return 'Command ' + result.state + '.\n' + outputForModel(result.output);
     }
@@ -252,8 +276,13 @@ function changeDigest(change: WorkspaceChange) {
   return createHash('sha256').update(JSON.stringify([change.path, change.before, change.after])).digest('hex');
 }
 
-function approvalFor(kind: 'write_file' | 'edit_file', summary: string, change: WorkspaceChange, params: Record<string, string | number>): FleetApproval {
-  return { id: randomUUID(), kind, summary, detail: changeDetail(change), digest: changeDigest(change), params, requestedAt: Date.now() };
+function flagged(flags: FleetApprovalFlag[]) {
+  return flags.length ? { flags } : {};
+}
+
+function approvalFor(kind: 'write_file' | 'edit_file', summary: string, change: WorkspaceChange, params: Record<string, string | number>,
+  flags: FleetApprovalFlag[] = []): FleetApproval {
+  return { id: randomUUID(), kind, summary, detail: changeDetail(change), digest: changeDigest(change), params, requestedAt: Date.now(), ...flagged(flags) };
 }
 
 /** Autonomy values are checked here so a malformed stored value never enables automatic changes. */

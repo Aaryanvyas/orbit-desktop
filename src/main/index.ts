@@ -21,8 +21,14 @@ import { createShellWindow } from './window-material';
 import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measureLargeChat, namedButtons, waitFor } from './polish-fixture';
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
-import { defaultContinuity, maxDraftPhotos, maxQueued, recommendedOllamaModel } from '../shared';
+import { answerLink } from '../answer-links';
+import { defaultContinuity, keyPages, maxDraftPhotos, maxQueued, recommendedOllamaModel } from '../shared';
+import { ollamaDownloadUrl } from '../ollama-download';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
+import { LeadDrafts } from './fleet/lead-drafts';
+import { ManualFleetHistory, ManualFleetHistoryFile } from './fleet/manual-goal-history';
+import { fleetLeadNativeProof } from '../fleet-lead-native-proof';
+import { openLeadNativeProof, type LeadNativeProof } from './fleet/lead-native-host';
 import { parseMcpArguments, qualifyMcpTools, type QualifiedMcpTool } from './mcp/names';
 import { browseTool, pageActions, delegateTool, driveTool } from './tools';
 import { acceptsFrame, describeBrowserFrame } from './browser-vision';
@@ -68,6 +74,10 @@ import { AttachmentStore, attachmentImageUrl, cleanTemporaryUploads, uploadImage
 import { checkUploadBudget, confirmUploads, mentionedPhotos, photoReply, uploadsForReply } from './attachment-turns';
 import { checkSearch, searchQuestion } from './search-question';
 import { HistoryReview, historyWorker } from './history-review';
+import { HistoryImportProblem, historyImportFailure } from './history-import-problem';
+import { chatExportFailure, chatExportRequest } from './chat-export-problem';
+import { appendImportedPersona, libraryImportFailure } from './library-import-problem';
+import { LibraryFileImportProblem, libraryFileImportFailure } from './library-file-import-problem';
 import { importLimits, parseAgentSession } from './agent-import';
 import { readPublicPage } from './read-page';
 import { parseHeadlessArgs, runHeadless } from './headless';
@@ -94,14 +104,14 @@ import { parseTodos, todoProgress } from '../todos';
 import type { Attachment, PhoneStatus } from '../shared';
 import { decodeChatBackup, encodeChatCode, decodePersona, decodePrompts, encodePersona, encodePrompts, mergeChats, phoneHealth, validatePrompt } from './phone';
 import { FleetService } from './fleet/service';
+import { leadApplyDialog } from './fleet/lead-apply-dialog';
 import { fleetFixture } from './fleet/fixture';
 import { McpRegistry } from './mcp/registry';
 import { createMcpClient } from './mcp/http';
 import { McpOAuth, safeEndpoint } from './mcp/oauth';
 import { DeskBridge, type BridgeStatus } from './bridge/server';
 import { fileReviewDialog } from './bridge/file-review-dialog';
-import { PhoneHost } from './bridge/host';
-import { ProtocolError } from './bridge/protocol';
+import { PhoneHost, startPhoneFleet } from './bridge/host';
 import { loadBridgeConfig, loadIdentity, qrPath, saveBridgeConfig } from './bridge/store';
 import { homedir, hostname } from 'node:os';
 import { accentNames, presets, requiresProviderKey, readingFontNames, projectColors, themeNames, zoomLevels, type Project, type ProjectColor, type Accent, type ReadingFont, type AppData, type ChatTree, type Connection, type Message, type ProviderKind, type Reply, type Theme, type Thread, type ToolName, type ToolStep, type Zoom } from '../shared';
@@ -126,6 +136,15 @@ const requestedProfile = app.commandLine.getSwitchValue('user-data-dir');
 // A relative folder is resolved against where Orbit was started, so it is never ignored without a word.
 const overrideProfile = requestedProfile ? resolve(requestedProfile) : '';
 const isolatedProfile = Boolean(overrideProfile);
+const nativeLeadProof = fleetLeadNativeProof ? openLeadNativeProof({
+  packaged: app.isPackaged, stage: app.commandLine.getSwitchValue('stage'), entry: process.argv[1],
+  root: process.cwd(), profile: overrideProfile,
+}) : undefined;
+if (fleetLeadNativeProof && !nativeLeadProof) {
+  // A rejected proof build never falls through to app profile initialization.
+  process.stderr.write('Lead proof refused before profile startup.\n');
+  process.exit(73);
+}
 if (requestedProfile && !isAbsolute(requestedProfile)) process.stderr.write('Using the profile folder ' + overrideProfile + '.\n');
 const captureScale = fixtureMode && process.argv.includes('--orbit-capture-hires') ? 2 : 1;
 const historyFixture = fixtureMode && process.argv.includes('--orbit-history-fixture');
@@ -1286,10 +1305,15 @@ const phoneLogEvents: Record<string, DiagnosticEvent> = {
 let bridgeError: string | undefined;
 async function startBridge() {
   const directory = app.getPath('userData');
-  const config = await loadBridgeConfig(directory);
-  let identity;
-  try { identity = await loadIdentity(() => storage.key('phone-identity'), value => storage.storeKey('phone-identity', value)); }
-  catch { bridgeError = 'Windows could not protect the phone key, so phone access is unavailable.'; return; }
+  let config, identity;
+  try {
+    config = await loadBridgeConfig(directory);
+    identity = await loadIdentity(() => storage.key('phone-identity'), value => storage.storeKey('phone-identity', value), config.devices.length > 0);
+  } catch (error) {
+    bridgeError = error instanceof Error && error.message.startsWith('Orbit could not') ? error.message
+      : 'Windows could not protect the phone key, so phone access is unavailable.';
+    return;
+  }
   phoneHost = new PhoneHost({
     name: () => hostname().slice(0, 60) || 'Orbit PC',
     version: () => app.getVersion(),
@@ -1314,15 +1338,24 @@ async function startBridge() {
     publish: (task, event) => bridge?.publish(task, event),
     fleet: {
       tasks: () => requireFleet().snapshot().tasks,
-      start: input => {
-        if (input.readPage && !state.browsePages) throw new ProtocolError('denied', 'Turn on web pages in Settings on the PC first.');
-        return requireFleet().createTask({ goal: input.goal, title: input.title, model: input.model, provider: input.provider,
-          ...(input.readPage ? { readPage: input.readPage } : {}) });
-      },
+      start: input => startPhoneFleet(input, Boolean(state.browsePages), task => requireFleet().createTask(task)),
       startShared: (input, grant) => requireFleet().createSharedTask(input, grant),
       control: (id, action) => requireFleet().control(id, action),
       steer: (id, text) => requireFleet().steer(id, text),
       answer: (id, text, revision) => requireFleet().answer(id, text, revision),
+      lead: {
+        status: () => requireFleet().lead.status(),
+        approve: revision => requireFleet().lead.approve(revision, 'phone'),
+        decline: (revision, note) => requireFleet().lead.decline(revision, 'phone', note),
+        assign: (revision, task, model) => requireFleet().lead.assign(revision, task, model, 'phone'),
+        raiseCap: (task, raise) => requireFleet().lead.raiseCap(task, raise, 'phone'),
+        resume: () => requireFleet().lead.resume('phone'),
+        stop: () => requireFleet().lead.stop('phone'),
+        review: () => requireFleet().lead.review(),
+        apply: (review, allowed) => requireFleet().lead.apply(review, async () => allowed(), 'phone'),
+        sendBack: (task, note, output) => requireFleet().lead.sendBack(task, note, output, 'phone'),
+        comment: (file, line, note) => requireFleet().lead.comment(file, line, note, 'phone'),
+      },
     },
   });
   bridge = new DeskBridge({
@@ -1368,13 +1401,88 @@ function channel(channelName: string, handle: (...args: unknown[]) => unknown, u
     }
     try { return { ok: true, value: await handle(...args) }; }
     catch (error) {
+      const keyedFailure = historyImportFailure(channelName, error) ?? chatExportFailure(channelName, error)
+        ?? libraryImportFailure(channelName, error) ?? libraryFileImportFailure(channelName, error);
+      if (keyedFailure) return keyedFailure;
       if (error instanceof Error && !('code' in error)) return { ok: false, error: error.message };
       return { ok: false, error: reachErrorMessage(error) ?? fileErrorMessage(error) ?? 'Orbit could not complete this operation. Try again.' };
     }
   });
 }
 
-function handleIpc() {
+function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, leadProof?: LeadNativeProof) {
+  if (fleetLeadNativeProof && leadProof) {
+    channel('leadNativeProofCheck', (plan, model, policy) => {
+      if (!window?.isFocused()) throw new Error('lead native proof unavailable');
+      const owner = requireFleet();
+      return leadProof.check(owner.goalReview, () => {
+        const { concurrency, totals } = owner.snapshot();
+        return Math.max(0, concurrency - totals.running - totals.queued);
+      }, () => probeLocalModels('lmstudio'), plan, model, policy);
+    });
+    channel('leadNativeProofStart', async id => {
+      if (!window?.isFocused()) throw new Error('lead native proof unavailable');
+      const checked = await leadProof.take(id);
+      if (!window?.isFocused()) throw new Error('lead native proof unavailable');
+      return leadProof.start(checked);
+    });
+    channel('leadNativeProofStatus', () => {
+      if (!window?.isFocused()) throw new Error('lead native proof unavailable');
+      return leadProof.status();
+    });
+    channel('leadNativeProofApproveCandidate', id => leadProof.approveCandidate(id, () => Boolean(window?.isFocused())));
+    channel('leadNativeProofCheckConflict', () => leadProof.checkConflict(() => Boolean(window?.isFocused())));
+    channel('leadNativeProofApproveResolution', id => leadProof.approveResolution(id, () => Boolean(window?.isFocused())));
+    if (app.commandLine.getSwitchValue('stage') === 'fleet-lead-candidate') {
+      type ReviewOwner = Readonly<{ active: () => boolean }>;
+      let reviewDocument: Readonly<{ sameDocument: () => boolean; captureOwner: () => ReviewOwner }> | undefined;
+      let checkingReview = false;
+      let pendingReview: Readonly<{ id: string; owner: ReviewOwner }> | undefined;
+      const unavailable = () => new Error('lead native proof unavailable');
+      const currentReviewDocument = () => {
+        if (reviewDocument) return reviewDocument;
+        const owner = window;
+        if (!owner || owner.isDestroyed()) throw unavailable();
+        const contents = owner.webContents;
+        if (contents.isDestroyed() || contents.isLoadingMainFrame()) throw unavailable();
+        const frame = contents.mainFrame, url = frame.url;
+        if (!url.startsWith(origin + '/')) throw unavailable();
+        // The shared IPC gate already checked this exact main sender synchronously. Never rebind after navigation.
+        let current = true, focusEpoch = Symbol();
+        const invalidate = () => { current = false; };
+        owner.on('blur', () => { focusEpoch = Symbol(); });
+        contents.on('did-start-navigation', event => { if (event.isMainFrame) invalidate(); });
+        contents.once('render-process-gone', invalidate);
+        contents.once('destroyed', invalidate);
+        owner.once('closed', invalidate);
+        const sameDocument = () => current && window === owner && !owner.isDestroyed() && !contents.isDestroyed() &&
+          !contents.isLoadingMainFrame() && contents.mainFrame === frame && frame.url === url;
+        return reviewDocument = Object.freeze({ sameDocument, captureOwner: () => {
+          const reviewedEpoch = focusEpoch;
+          return Object.freeze({ active: () => sameDocument() && focusEpoch === reviewedEpoch && owner.isFocused() });
+        } });
+      };
+      channel('leadNativeProofCheckFinalReview', async (...args) => {
+        if (args.length || checkingReview || pendingReview) throw unavailable();
+        const document = currentReviewDocument();
+        const owner = document.captureOwner();
+        checkingReview = true;
+        try {
+          const checked = await leadProof.checkFinalReview(owner);
+          pendingReview = { id: checked.id, owner };
+          if (!document.sameDocument()) throw unavailable();
+          return checked;
+        } finally { checkingReview = false; }
+      });
+      channel('leadNativeProofConfirmFinalReview', (...args) => {
+        const pending = pendingReview;
+        if (args.length !== 1 || !pending || args[0] !== pending.id || !reviewDocument?.sameDocument()) throw unavailable();
+        pendingReview = undefined;
+        // The same document submits the stale owner object so the host consumes and rejects after a blur.
+        return leadProof.confirmFinalReview(pending.id, pending.owner);
+      });
+    }
+  }
   channel('driveDemo', driveDemo);
   channel('driveEnable', value => {
     if (value !== false && (value !== true || fixtureMode || process.platform !== 'win32' || !window?.isFocused()))
@@ -1582,7 +1690,7 @@ function handleIpc() {
     await persist();
     await updates.restart(() => Boolean(!owner.isFocused() || streams.size || commands.size || sending.size
       || quickActive || retryWaits.size || uploadJobs.size || projectJobs.size || dictationSession !== undefined
-      || fleet?.snapshot().tasks.some(task => task.status === 'running' || task.status === 'queued')));
+      || fleet?.lead.busy || fleet?.snapshot().tasks.some(task => task.status === 'running' || task.status === 'queued')));
   });
   // The window sends only the resolved language enum, never any text.
   channel('interfaceLanguage', value => { setNativeLanguage(value); }, 'either');
@@ -1821,7 +1929,24 @@ function handleIpc() {
   });
   channel('ollamaCancel', cancelOllamaPull);
   channel('ollamaDownload', () => {
-    if (!fixtureMode && window?.isFocused()) return shell.openExternal('https://ollama.com/download/windows');
+    if (!fixtureMode && window?.isFocused()) return shell.openExternal(ollamaDownloadUrl(process.platform));
+  });
+  channel('openLink', async value => {
+    const address = answerLink(value);
+    // The quick panel shows answers too, so the dialog belongs to whichever of the two windows asked.
+    const owner = BrowserWindow.getFocusedWindow();
+    if (!address) throw new Error('Only https links can be opened.');
+    if (fixtureMode || !owner || (owner !== window && !quickWindow.controlled(owner.webContents))) return;
+    const result = await dialog.showMessageBox(owner, {
+      type: 'question', title: nativeText('Open link'), message: nativeText('Open this address in your browser?'),
+      detail: new URL(address).hostname + '\n\n' + address, buttons: [nativeText('Cancel'), nativeText('Open')], defaultId: 0, cancelId: 0, noLink: true,
+    });
+    if (result.response === 1) await shell.openExternal(address);
+  }, 'either');
+  channel('openKeyPage', kind => {
+    const page = typeof kind === 'string' && Object.hasOwn(keyPages, kind) ? keyPages[kind as ProviderKind] : undefined;
+    if (!page) throw new Error('This provider has no key page.');
+    if (!fixtureMode && window?.isFocused()) return shell.openExternal(page);
   });
   channel('probeLocal', kind => {
     if (kind !== 'lmstudio' && kind !== 'ollama') throw new Error('Choose LM Studio or Ollama.');
@@ -2258,9 +2383,7 @@ function handleIpc() {
       state.prompts = [...merged, ...state.prompts].slice(0, 20);
     } else if (type === 'persona') {
       const persona = decodePersona(code);
-      if (state.personas.some(item => item.name.toLowerCase() === persona.name.toLowerCase())) throw new Error('A persona with this name is already in your library.');
-      if (state.personas.length >= 20) throw new Error('The persona library is full.');
-      state.personas = [...state.personas, persona];
+      state.personas = appendImportedPersona(state.personas, persona);
     } else throw new Error('Unknown share code type.');
     await persist();
     return state;
@@ -2284,7 +2407,7 @@ function handleIpc() {
   });
   channel('chooseHistory', request => {
     const owner = window;
-    if (!owner || fixtureMode || storage.sessionOnly) throw new Error('Open a window with saved history to import chats.');
+    if (!owner || fixtureMode || storage.sessionOnly) throw new HistoryImportProblem('historyImport.windowUnavailable');
     return historyReview.choose(expectText(request, 64), state, async (ids, signal) => {
       const selected = await dialog.showOpenDialog(owner, { title: nativeText('Choose conversations.json'),
         properties: ['openFile', 'dontAddToRecent'], filters: [{ name: nativeText('Conversation file'), extensions: ['json'] }] });
@@ -2299,9 +2422,9 @@ function handleIpc() {
       filters: [{ name: nativeText('Orbit chat backup'), extensions: ['json'] }] });
     if (selected.canceled || !selected.filePaths[0]) return undefined;
     const source = selected.filePaths[0];
-    if (isSecret(basename(source))) throw new Error('Orbit skips secret files.');
+    if (isSecret(basename(source))) throw new LibraryFileImportProblem('libraryFileImport.sensitiveFile');
     const info = await lstat(source);
-    if (!info.isFile() || info.size > 80_000_000) throw new Error('Choose a regular Orbit chat backup under 80 MB.');
+    if (!info.isFile() || info.size > 80_000_000) throw new LibraryFileImportProblem('libraryFileImport.backupFile');
     const imported = decodeChatBackup(await readFile(source, 'utf8'));
     if (historyReview.saving) throw new Error('Finish saving the current import first.');
     const merged = mergeChats(state.threads, imported);
@@ -2315,9 +2438,9 @@ function handleIpc() {
       filters: [{ name: nativeText('Agent session'), extensions: ['jsonl'] }] });
     if (selected.canceled || !selected.filePaths[0]) return undefined;
     const source = selected.filePaths[0];
-    if (isSecret(basename(source))) throw new Error('Orbit skips secret files.');
+    if (isSecret(basename(source))) throw new LibraryFileImportProblem('libraryFileImport.sensitiveFile');
     const info = await lstat(source);
-    if (!info.isFile() || info.size > importLimits.bytes) throw new Error('Choose a regular session file under 80 MB.');
+    if (!info.isFile() || info.size > importLimits.bytes) throw new LibraryFileImportProblem('libraryFileImport.sessionFile');
     const chat = parseAgentSession(await readFile(source, 'utf8'));
     if (historyReview.saving) throw new Error('Finish saving the current import first.');
     const merged = mergeChats(state.threads, [chat]);
@@ -2325,13 +2448,19 @@ function handleIpc() {
     await persist();
     return { added: merged.added, title: chat.title, id: chat.id, data: state };
   });
+  const onPc = () => { if (!window?.isFocused()) throw new Error('Do this in Orbit on the PC.'); };
   channel('phoneStatus', () => phoneStatus());
   channel('phoneSettings', async value => {
     if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid phone settings.');
-    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; port?: unknown };
-    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number } = {};
+    const input = value as { enabled?: unknown; tailnet?: unknown; fleetAccess?: unknown; approveResults?: unknown; port?: unknown };
+    const change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number } = {};
     if (input.enabled !== undefined) { if (typeof input.enabled !== 'boolean') throw new Error('Choose on or off.'); change.enabled = input.enabled; }
     if (input.fleetAccess !== undefined) { if (typeof input.fleetAccess !== 'boolean') throw new Error('Choose on or off.'); change.fleetAccess = input.fleetAccess; }
+    if (input.approveResults !== undefined) {
+      if (typeof input.approveResults !== 'boolean') throw new Error('Choose on or off.');
+      if (input.approveResults) onPc();
+      change.approveResults = input.approveResults;
+    }
     if (input.tailnet !== undefined) { if (typeof input.tailnet !== 'boolean') throw new Error('Choose on or off.'); change.tailnet = input.tailnet; }
     if (input.port !== undefined) { if (!Number.isInteger(input.port)) throw new Error('Choose a port from 1024 to 65535.'); change.port = input.port as number; }
     try { await requireBridge().update(change); }
@@ -2369,12 +2498,28 @@ function handleIpc() {
     return requireFleet().goalReview.check(plan, model);
   });
   channel('fleetForgetGoal', () => requireFleet().goalReview.cancel());
+  channel('fleetLeadDraft', (action, revision) => {
+    requireFleet();
+    return leadDrafts.handle(action, revision);
+  });
   channel('fleetDraftGoal', (goal, folder, model) => requireFleet().draftGoal(goal, folder, model));
   channel('fleetCombineGoal', id => {
     if (!window?.isFocused()) throw new Error('Combine this plan on the PC.');
     return requireFleet().combineGoal(id);
   });
-  channel('fleetStartGoal', id => requireFleet().startGoal(id, () => Boolean(window?.isFocused())));
+  channel('fleetStartGoal', (id, keepManualRecord) => {
+    const owner = requireFleet();
+    return manualHistory.start(() => owner.startGoal(id, () => Boolean(window?.isFocused())), keepManualRecord,
+      () => owner.snapshot());
+  });
+  channel('fleetManualRecord', () => {
+    if (!window?.isFocused()) throw new Error('manual-fleet-record-unavailable');
+    return manualHistory.latest();
+  });
+  channel('fleetDeleteManualRecord', () => {
+    if (!window?.isFocused()) throw new Error('manual-fleet-record-unavailable');
+    return manualHistory.remove();
+  });
   channel('fleetStopGoal', id => requireFleet().stopGoal(id));
   channel('fleetGoalEdit', id => {
     if (!window?.isFocused()) throw new Error('Review this edit on the PC.');
@@ -2386,7 +2531,40 @@ function handleIpc() {
     const selection = owner ? await dialog.showOpenDialog(owner, picked) : await dialog.showOpenDialog(picked);
     const chosen = selection.canceled || !selection.filePaths[0] ? undefined : selection.filePaths[0];
     if (purpose === 'plan' && chosen) requireFleet().goalReview.picked(chosen);
+    if (purpose === 'lead' && chosen) requireFleet().lead.picked(chosen);
     return chosen;
+  });
+  channel('fleetLeadStart', input => { onPc(); return requireFleet().lead.start(input as Parameters<FleetService['lead']['start']>[0]); });
+  channel('fleetLeadAct', (action, revision, note) => {
+    const { lead } = requireFleet();
+    if (action === 'stop') return lead.stop('owner');
+    onPc();
+    if (action === 'approve') return lead.approve(revision, 'owner');
+    if (action === 'decline') return lead.decline(revision, 'owner', note);
+    if (action === 'continue') return lead.resume('owner');
+    if (action === 'dismiss') return lead.dismiss();
+    throw new Error('Unknown plan action.');
+  });
+  channel('fleetLeadAssign', (revision, task, model) => { onPc(); return requireFleet().lead.assign(revision, task, model, 'owner'); });
+  channel('fleetLeadRaise', (task, raise) => { onPc(); return requireFleet().lead.raiseCap(task, raise, 'owner'); });
+  channel('fleetLeadReview', () => { onPc(); return requireFleet().lead.review(); });
+  channel('fleetLeadCheck', commands => { onPc(); return requireFleet().lead.check(commands); });
+  channel('fleetLeadRace', (revision, task, models) => { onPc(); return requireFleet().lead.race(revision, task, models, 'owner'); });
+  channel('fleetLeadRaceEntries', task => requireFleet().lead.raceEntries(task));
+  channel('fleetLeadRaceCheck', (task, commands) => { onPc(); return requireFleet().lead.checkRace(task, commands); });
+  channel('fleetLeadKeep', task => { onPc(); return requireFleet().lead.keep(task, 'owner'); });
+  channel('fleetLeadSendBack', (task, note, output) => { onPc(); return requireFleet().lead.sendBack(task, note, output, 'owner'); });
+  channel('fleetLeadCheckStop', () => requireFleet().lead.stopCheck());
+  channel('fleetLeadComment', (file, line, note) => { onPc(); return requireFleet().lead.comment(file, line ?? undefined, note, 'owner'); });
+  // Both the click and the native prompt happen here. A phone has its own route, which the owner turns on in Phone settings.
+  channel('fleetLeadApply', id => {
+    onPc();
+    return requireFleet().lead.apply(id, leadApplyDialog(() => window, (owner, options) => dialog.showMessageBox(owner, options)));
+  });
+  channel('fleetLeadForgetScores', () => { onPc(); return requireFleet().lead.forgetScores(); });
+  channel('fleetLeadFull', (on, confirmed) => {
+    if (on === true) onPc();
+    return requireFleet().lead.setFull(on, confirmed);
   });
   channel('fleetControl', (id, action) => requireFleet().control(id, action));
   channel('fleetCreateSchedule', input => requireFleet().createSchedule((input ?? {}) as Parameters<FleetService['createSchedule']>[0]));
@@ -2479,14 +2657,12 @@ function handleIpc() {
     threadId !== undefined && Boolean(findThread(threadId).temporary))));
   channel('removeUpload', id => uploads.remove(expectText(id, 32), true));
   channel('attachmentText', id => uploads.text(expectText(id, 32)));
-  channel('proposeChatExport', async (id, format = 'markdown') => {
-    if (format !== 'markdown' && format !== 'json') throw new Error('Choose Markdown or JSON.');
-    const thread = findThread(id);
-    if (thread.temporary) throw new Error('This temporary chat will not be saved.');
+  channel('proposeChatExport', async (id, requestedFormat = 'markdown') => {
+    const { format, thread } = chatExportRequest(requestedFormat, () => findThread(id));
     if (!window || fixtureMode) return undefined;
     const result = await dialog.showSaveDialog(window, {
       title: nativeText('Choose an export destination'),
-      defaultPath: format === 'json' ? chatFileName(thread.title).replace(/\\.md$/, '.json') : chatFileName(thread.title),
+      defaultPath: chatFileName(thread.title, format),
       filters: format === 'json' ? [{ name: 'JSON', extensions: ['json'] }] : [{ name: 'Markdown', extensions: ['md'] }],
     });
     if (result.canceled || !result.filePath) return undefined;
@@ -2796,7 +2972,7 @@ function makeWindow() {
   const { target: result, refresh } = createShellWindow({
     ...savedBounds, useContentSize: true, minWidth: 800, minHeight: 600,
     show: false,
-    icon: join(__dirname, '..', 'ui', 'orbit.ico'),
+    icon: join(__dirname, '..', 'ui', process.platform === 'linux' ? 'orbit.png' : 'orbit.ico'),
     webPreferences: {
       preload: join(__dirname, '..', 'preload', 'index.cjs'),
       sandbox: true, contextIsolation: true, nodeIntegration: false, webSecurity: true,
@@ -3384,9 +3560,11 @@ async function ready() {
     } catch { /* Use default size for a new window. */ }
   }
   nativeTheme.themeSource = state.theme === 'midnight' ? 'dark' : state.theme;
-  handleIpc();
+  const manualHistory = new ManualFleetHistory(new ManualFleetHistoryFile(dataPath));
+  handleIpc(new LeadDrafts(dataPath, () => Boolean(window?.isFocused()), () => requireFleet().goalReview), manualHistory, nativeLeadProof);
   fleet = new FleetService({
     onFinished: () => notify('A fleet task finished.'),
+    onChange: () => manualHistory.observe(() => requireFleet().snapshot()),
     directory: app.getPath('userData'),
     userData: app.getPath('userData'),
     // Fleet tasks share the chat browser and its guards, and only while web pages are on in Settings.
@@ -3410,7 +3588,7 @@ async function ready() {
   }));
   if (fixtureMode) fleet.useFixture(fleetFixture(Date.now()));
   if (!fixtureMode) await fleet.start().catch(() => diagnostics?.record('fleet-failed'));
-  if (!fixtureMode) await startBridge().catch(() => undefined);
+  if (!fixtureMode && !fleetLeadNativeProof) await startBridge().catch(() => undefined);
   if (fixtureMode) await screenshots();
   else {
     window = makeWindow();
@@ -3532,7 +3710,9 @@ if (headless) {
     event.preventDefault();
     canvasPreviews.clear();
     for (const stream of streams.values()) stream.abort(closingReply);
-    void Promise.allSettled([drafts?.flush(), openedHistory && persist(), ...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
+    // A snip that was never sent is not part of any chat, so its image must not stay behind.
+    snipping?.abort();
+    void Promise.allSettled([dropSnip(), drafts?.flush(), openedHistory && persist(), ...uploadJobs, temporaryClosing, fleet?.dispose() ?? Promise.resolve()]).then(() => uploads.close())
       .catch(() => undefined).finally(() => { readyToQuit = true; app.quit(); });
   });
   void app.whenReady().then(ready).catch(error => {

@@ -8,13 +8,13 @@ import { projectGit } from './goal-review';
 export interface CombineTask { number: number; name: string; scope: string; after: number[]; root?: string; done: boolean }
 export interface CombineInput { id: string; folder: string; commit: string; tasks: CombineTask[] }
 
-type Change = { path: string; hash?: string; mode?: string };
+export type Change = { path: string; hash?: string; mode?: string };
 
 const fileLimit = 4 * 1024 * 1024;
 const listLimit = 512;
 
 /** Read a copy's changes against its own index. Skipped files stay out of status, so only real edits appear. */
-async function changes(task: CombineTask): Promise<Change[] | string> {
+export async function changes(task: Pick<CombineTask, 'root' | 'scope'>): Promise<Change[] | string> {
   const git = projectGit(task.root!, true);
   const status = (await git(['status', '--porcelain=v1', '-z', '--untracked-files=all', '--no-renames'])).split('\0').filter(Boolean);
   if (status.length > listLimit) return 'Too many changed files to combine here. Check the copy yourself.';
@@ -36,7 +36,7 @@ async function changes(task: CombineTask): Promise<Change[] | string> {
 }
 
 /** Local identity if the project sets one; global settings stay unread, like every other plan step. */
-async function identity(git: ReturnType<typeof projectGit>) {
+export async function identity(git: ReturnType<typeof projectGit>) {
   const read = async (key: string) => (await git(['config', '--get', key]).catch(() => '')).trim();
   const [name, email] = await Promise.all([read('user.name'), read('user.email')]);
   const safe = (value: string, fallback: string) => value && value.length <= 200 && !/[\p{Cc}<>]/u.test(value) ? value : fallback;
@@ -47,14 +47,20 @@ async function identity(git: ReturnType<typeof projectGit>) {
 
 export const goalBranch = (id: string) => 'orbit/goal-' + id.replace(/[^a-f0-9]/gi, '').slice(0, 8).toLowerCase();
 
+type PreparedGoal = Readonly<{ branch: string; commit?: string; parts: FleetGoalPart[] }>;
+
+/** Inspect and build the existing combined objects without creating any reachable ref. Not authority to publish. */
+export function prepareGoal(input: CombineInput): Promise<PreparedGoal> {
+  return prepare(input, projectGit(input.folder));
+}
+
 /**
- * Check each task, then commit the passing ones in plan order onto a new branch from the plan's commit.
+ * Check each task, then prepare the passing commits in plan order from the plan's commit.
  * Only Git plumbing runs: no checkout, merge driver, hook or push, and the owner's working folder is untouched.
  * A task that touches a path another task already changed is a conflict and is left out whole.
  */
-export async function combineGoal(input: CombineInput, now = Date.now): Promise<FleetGoalCombine> {
+async function prepare(input: CombineInput, git: ReturnType<typeof projectGit>): Promise<PreparedGoal> {
   const branch = goalBranch(input.id);
-  const git = projectGit(input.folder);
   if ((await git(['rev-parse', '--verify', '--quiet', 'refs/heads/' + branch]).catch(() => '')).trim()) {
     throw new Error(`A branch named ${branch} already exists. Rename or delete it, then try again.`);
   }
@@ -82,7 +88,7 @@ export async function combineGoal(input: CombineInput, now = Date.now): Promise<
     ready.push({ task, list });
     parts.push({ ...row, state: 'combined', paths: list.map(change => change.path).slice(0, 20) });
   }
-  if (!ready.length) return { parts, at: now() };
+  if (!ready.length) return { branch, parts };
 
   // A private index file keeps the project's own index and working folder exactly as they were.
   const scratch = await mkdtemp(join(tmpdir(), 'orbit-goal-'));
@@ -102,10 +108,18 @@ export async function combineGoal(input: CombineInput, now = Date.now): Promise<
       const title = ('Task ' + task.number + ': ' + task.name).replace(/[\p{Cc}]/gu, ' ').slice(0, 200);
       parent = (await staged(['commit-tree', tree, '-p', parent, '-m', title])).trim();
     }
-    // An empty old value means the branch must not exist yet, so a racing branch is never overwritten.
-    await git(['update-ref', 'refs/heads/' + branch, parent, '']);
-    return { branch, commit: parent, parts, at: now() };
+    return { branch, commit: parent, parts };
   } finally {
     await rm(scratch, { recursive: true, force: true }).catch(() => {});
   }
+}
+
+/** Ordinary PC Combine keeps its original consent, pinned commit, accepted subset, and create-only ref behavior. */
+export async function combineGoal(input: CombineInput, now = Date.now): Promise<FleetGoalCombine> {
+  const git = projectGit(input.folder);
+  const { branch, commit, parts } = await prepare(input, git);
+  if (!commit) return { parts, at: now() };
+  // An empty old value means the branch must not exist yet, so a racing branch is never overwritten.
+  await git(['update-ref', 'refs/heads/' + branch, commit, '']);
+  return { branch, commit, parts, at: now() };
 }

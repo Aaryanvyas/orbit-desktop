@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
 import { existsSync } from 'node:fs';
-import { mkdir, mkdtemp, rm, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, rename, rm, unlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { rmdir, symlink } from 'node:fs/promises';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { gitChanges, gitCommit, gitDiff, gitBranchReviewDiff, gitMessage, gitReviewDiff, branchReviewInstructions, reviewInstructions, parseStatus, reviewLimit, reviewPrompt } from '../src/main/git';
 import { changesSummary, defaultChoice } from '../src/ui/changes-panel';
@@ -42,6 +43,29 @@ describe('parseStatus', () => {
 });
 
 describe('a task folder inside a repository', () => {
+  it('does not follow links out of the folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'orbit-private-'));
+    try {
+      await writeFile(join(outside, 'private.txt'), 'do-not-send\n');
+      // Windows allows folder links without extra rights. Git lists what is inside them as new files.
+      await symlink(outside, join(folder, 'linked'), 'junction');
+      let fileLink = true;
+      try { await symlink(join(outside, 'private.txt'), join(folder, 'notes.txt'), 'file'); } catch { fileLink = false; }
+      const { files } = await gitChanges(folder);
+      expect(files.some(file => file.path.startsWith('linked'))).toBe(true);
+      const diff = await gitReviewDiff(folder);
+      expect(diff.text).not.toContain('do-not-send');
+      for (const file of files) {
+        const shown = await gitDiff(folder, file.path).then(change => change.after, () => null);
+        expect(shown ?? '').not.toContain('do-not-send');
+      }
+      if (fileLink) expect((await gitDiff(folder, 'notes.txt')).after).toContain('private.txt');
+    } finally {
+      await unlink(join(folder, 'linked')).catch(() => rmdir(join(folder, 'linked')));
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
   it('lists only changes in the folder, with the branch', async () => {
     await writeFile(join(folder, 'src', 'kept.ts'), 'export const kept = 2;\n');
     await writeFile(join(folder, 'added.ts'), 'export {};\n');
@@ -96,6 +120,19 @@ describe('a task folder inside a repository', () => {
     expect(git('show', '--name-status', '--format=', 'HEAD').trim()).toBe('D\tapp/old.txt');
   });
 
+  it('commits removals and renames that were already staged', async () => {
+    git('rm', '--quiet', 'app/old.txt');
+    git('mv', 'app/src/kept.ts', 'app/src/moved.ts');
+    await writeFile(join(folder, 'src', 'moved.ts'), 'export const kept = 1;\nexport const moved = true;\n');
+    await gitCommit(folder, 'Remove old', ['old.txt']);
+    expect(git('show', '--no-renames', '--name-status', '--format=', 'HEAD').trim()).toBe('D\tapp/old.txt');
+    await gitCommit(folder, 'Move kept', ['src/moved.ts']);
+    expect(git('show', '--no-renames', '--name-status', '--format=', 'HEAD').trim().split('\n').sort())
+      .toEqual(['A\tapp/src/moved.ts', 'D\tapp/src/kept.ts']);
+    expect(git('show', 'HEAD:app/src/moved.ts')).toContain('moved = true');
+    expect((await gitChanges(folder)).files).toEqual([]);
+  });
+
   it('does not run a configured fsmonitor command while reading changes', async () => {
     const marker = join(root, 'fsmonitor-ran');
     await writeFile(join(root, '.git', 'monitor.sh'), '#!/bin/sh\necho ran > "' + marker.replaceAll('\\', '/') + '"\n');
@@ -139,6 +176,40 @@ describe('reviewing uncommitted changes', () => {
     const prompt = reviewPrompt(diff, 'error handling');
     expect(prompt).toMatch(/^Focus on: error handling\n/);
     expect(prompt).toContain('Left out (secrets, binary or conflicted): .env, logo.bin');
+  });
+
+  it('keeps a renamed secrets file out of the review and the diff view', async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => 'KEY_' + index + '=do-not-send-' + index);
+    await writeFile(join(folder, '.env'), lines.join('\n') + '\n');
+    git('add', '--force', '-A');
+    git('commit', '--quiet', '-m', 'Add settings');
+    git('mv', 'app/.env', 'app/settings.txt');
+    await writeFile(join(folder, 'settings.txt'), lines.join('\n').replace('KEY_3=do-not-send-3', 'KEY_3=') + '\n');
+    expect((await gitChanges(folder)).files).toEqual([{ path: 'settings.txt', state: 'modified', from: '.env', secret: true }]);
+    const diff = await gitReviewDiff(folder);
+    expect(diff.text).not.toContain('do-not-send');
+    expect(diff.skipped).toEqual(['settings.txt']);
+    await expect(gitDiff(folder, 'settings.txt')).rejects.toThrow('may hold secrets');
+  });
+
+  it('reads a move that Git reports after an intent to add', async () => {
+    const lines = Array.from({ length: 20 }, (_, index) => 'KEY_' + index + '=do-not-send-' + index);
+    await writeFile(join(folder, '.env'), lines.join('\n') + '\n');
+    await writeFile(join(folder, 'long.txt'), lines.join('\n').replaceAll('KEY', 'LINE').replaceAll('do-not-send', 'plain') + '\n');
+    git('add', '--force', '-A');
+    git('commit', '--quiet', '-m', 'Add settings');
+    await rename(join(folder, '.env'), join(folder, 'settings.txt'));
+    await rename(join(folder, 'long.txt'), join(folder, 'moved.txt'));
+    git('add', '-N', 'app/settings.txt', 'app/moved.txt');
+    expect((await gitChanges(folder)).files).toEqual([
+      { path: 'moved.txt', state: 'renamed', from: 'long.txt' },
+      { path: 'settings.txt', state: 'renamed', from: '.env', secret: true },
+    ]);
+    const diff = await gitReviewDiff(folder);
+    expect(diff.text).toContain('rename from');
+    expect(diff.text).not.toContain('do-not-send');
+    expect(diff.skipped).toEqual(['settings.txt']);
+    await expect(gitDiff(folder, 'settings.txt')).rejects.toThrow('may hold secrets');
   });
 
   it('cuts very long diffs and keeps code fences from closing early', async () => {

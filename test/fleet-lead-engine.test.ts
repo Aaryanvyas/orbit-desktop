@@ -1,0 +1,1101 @@
+import { execFileSync } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+
+vi.mock('electron', () => ({ safeStorage: {} }));
+/** Makes saving the run take this long, like a busy disk. */
+const disk = vi.hoisted(() => ({ delay: 0 }));
+vi.mock('node:fs/promises', async original => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, rename: async (from: string, to: string) => {
+    if (disk.delay && String(to).endsWith('fleet-lead.json')) await new Promise(done => setTimeout(done, disk.delay));
+    return real.rename(from, to);
+  } };
+});
+import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-lead';
+import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
+import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
+import { markStep } from '../src/main/fleet/monitor';
+import type { CheckRunner } from '../src/main/fleet/lead-check';
+import { leadFacts, type LeadFacts } from '../src/main/fleet/lead-models';
+import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/lead-engine';
+
+let directory: string, root: string, data: string;
+const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+const open: { engine: LeadEngine; fleet: Fleet }[] = [];
+
+type Work = (request: TurnRequest) => Promise<Partial<TurnResult> | void>;
+type Ask = (messages: LeadMessage[], use: LeadModel) => LeadReply | Promise<LeadReply>;
+const plan = (...tasks: { name: string; folder: string; after?: number[]; role?: string; model?: number; why?: string }[]) => JSON.stringify({ tasks: tasks.map(task => ({ after: [], ...task })) });
+const apart = plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test' });
+const accept = '{"accept":true,"reason":"Matches the task."}';
+const isPlan = (messages: LeadMessage[]) => messages[0].content.startsWith('You lead a small team');
+const isReview = (messages: LeadMessage[]) => messages[0].content.startsWith('You review');
+
+/** One Orbit process: its own Fleet and lead, sharing only the data folder with the next one. */
+async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lmstudio', now = Date.now, checks?: (directory: string) => Promise<CheckRunner>, facts?: (use: LeadModel) => LeadFacts) {
+  const pool = new KeyPool();
+  if (provider === 'openai') for (const key of ['a', 'b', 'c']) pool.add({ provider, secretFingerprint: fingerprintOf(key), mask: '••••' + key, label: key });
+  const fleet = new Fleet({ pool, concurrency: 3, runTurn: async request => ({ text: 'Finished this part.\nSTATUS: DONE', tokens: 10, costMicros: request.task.provider === 'lmstudio' ? 0 : 5_000, ...await work(request) }) });
+  const asked: LeadMessage[][] = [];
+  const approve = vi.fn();
+  // Nothing here asks a program that happens to run on this PC.
+  const known = leadFacts(async () => { throw new Error('offline'); });
+  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
+    ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
+  await engine.load();
+  fleet.start(5);
+  engine.picked(root);
+  const env = { engine, fleet, asked, approve, run: () => engine.status().run! };
+  open.push(env);
+  return env;
+}
+type Env = Awaited<ReturnType<typeof boot>>;
+
+const until = (check: () => unknown) => vi.waitFor(async () => { if (!await check()) throw new Error('Still waiting.'); }, { timeout: 30_000, interval: 10 });
+const phase = async (env: Env, value: string) => {
+  await until(() => env.run()?.phase === value || (['failed', 'stopped'].includes(env.run()?.phase) && env.run().phase));
+  expect(env.run().phase, env.run().problem).toBe(value);
+};
+const input = (patch: Partial<LeadStartInput> = {}): LeadStartInput => ({ goal: 'Add a receipt column', folder: root, provider: 'lmstudio', model: 'local/reader-7b', capUsd: 1, ...patch });
+async function begin(env: Env, patch?: Partial<LeadStartInput>) {
+  await env.engine.start(input(patch));
+  await phase(env, 'plan-review');
+  await env.engine.approve(env.run().revision, 'owner');
+}
+/** Stand-in for closing the PC mid-turn: nothing gets a chance to finish or tidy up. */
+async function quit(env: Env) {
+  const closing = env.engine.dispose();
+  env.fleet.dispose();
+  await closing;
+}
+const write = (request: TurnRequest, name: string, text: string) => writeFile(join(request.task.workspace!, name), text);
+const kinds = (env: Env) => env.run().log.map(entry => entry.kind);
+const states = (env: Env) => env.run().tasks.map(task => task.state);
+
+beforeEach(async () => {
+  directory = await realpath(await mkdtemp(join(tmpdir(), 'orbit-lead-engine-')));
+  root = join(directory, 'Receipts');
+  data = join(directory, 'data');
+  await mkdir(root);
+  await mkdir(data);
+  git('init', '--quiet', '--initial-branch=main');
+  git('config', 'user.name', 'Orcaonmars');
+  git('config', 'user.email', '338427511+orcaonmars@users.noreply.github.com');
+  git('config', 'core.autocrlf', 'false');
+  for (const scope of ['src', 'test', 'docs']) {
+    await mkdir(join(root, scope));
+    await writeFile(join(root, scope, 'notes.md'), 'first line\n');
+  }
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'First column');
+});
+afterEach(async () => {
+  disk.delay = 0;
+  for (const env of open.splice(0)) { await quit(env as Env).catch(() => undefined); }
+  await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+});
+
+it('goes from a goal to a candidate branch and changes the owner’s branch only after a fresh PC review', async () => {
+  const base = git('rev-parse', 'HEAD');
+  await writeFile(join(root, 'docs', 'notes.md'), 'owner draft\n');
+  const env = await boot(async request => write(request, 'new.md', request.task.title + '\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  expect(env.run()).toMatchObject({ commit: base, tasks: [{ scope: 'src', state: 'waiting' }, { scope: 'test', state: 'waiting' }] });
+  expect(env.fleet.snapshot().tasks).toHaveLength(0);
+  await expect(env.engine.approve('another-plan', 'owner')).rejects.toThrow(/plan changed/);
+  await expect(env.engine.approve(env.run().revision, 'lead')).rejects.toThrow(/Review this plan/);
+
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  const { branch, candidate } = env.run();
+  expect(states(env)).toEqual(['done', 'done']);
+  expect(git('rev-parse', branch!)).toBe(candidate);
+  expect(git('merge-base', branch!, 'main')).toBe(base);
+  expect(git('show', branch + ':src/new.md')).toBe('Add the receipt column');
+  expect(git('show', branch + ':test/new.md')).toBe('Cover the receipt column');
+  expect([git('rev-parse', 'main'), git('branch', '--show-current')]).toEqual([base, 'main']);
+  expect(existsSync(join(root, 'src', 'new.md'))).toBe(false);
+
+  const review = await env.engine.review();
+  if (review === 'applied') throw new Error('Nothing was applied yet.');
+  expect(review).toMatchObject({ branch: 'main', from: base, to: candidate, moved: false });
+  expect(review.files.map(item => item.path)).toEqual(['src/new.md', 'test/new.md']);
+  expect(git('rev-parse', 'main')).toBe(base);
+  expect(await env.engine.apply(review.id, async () => false)).toBe(false);
+  expect(git('rev-parse', 'main')).toBe(base);
+  await expect(env.engine.apply(review.id, async () => true)).rejects.toThrow(/Review the changes again/);
+
+  const fresh = await env.engine.review();
+  expect(await env.engine.apply((fresh as { id: string }).id, async () => true)).toBe(true);
+  expect(git('rev-parse', 'main')).toBe(candidate);
+  expect(await readFile(join(root, 'src', 'new.md'), 'utf8')).toBe('Add the receipt column\n');
+  expect(await readFile(join(root, 'docs', 'notes.md'), 'utf8')).toBe('owner draft\n');
+  expect(env.run().phase).toBe('applied');
+  await env.engine.dismiss();
+  expect(env.engine.status().run).toBeUndefined();
+  expect(git('worktree', 'list').split('\n')).toHaveLength(1);
+  expect(git('for-each-ref', 'refs/orbit')).toBe('');
+  expect(env.fleet.snapshot().tasks).toHaveLength(0);
+}, 60_000);
+
+it('retries a worker that fails halfway and never keeps its half-finished files', async () => {
+  let attempts = 0;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Cover')) return write(request, 'new.md', 'test\n');
+    if (++attempts === 1) {
+      await write(request, 'half.md', 'half done\n');
+      return { text: '', tokens: 0 };
+    }
+    await write(request, 'new.md', 'whole\n');
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(env.run().tasks[0]).toMatchObject({ state: 'done', attempt: 2 });
+  expect(kinds(env)).toEqual(expect.arrayContaining(['worker-failed', 'worker-retry']));
+  expect(git('ls-tree', '-r', '--name-only', env.run().branch!).split('\n')).toEqual(['docs/notes.md', 'src/new.md', 'src/notes.md', 'test/new.md', 'test/notes.md']);
+}, 60_000);
+
+it('keeps the finished work when a worker keeps failing, and skips what waited for it', async () => {
+  const env = await boot(async request => request.task.title.startsWith('Cover') ? write(request, 'new.md', 'test\n') : { text: '', tokens: 0 },
+    messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test' },
+      { name: 'Explain the receipt column', folder: 'docs', after: [1] }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done', 'skipped']);
+  expect(git('diff', '--name-only', 'main', env.run().branch!)).toBe('test/new.md');
+}, 60_000);
+
+it('waits for the owner after a restart mid-run, then continues from the accepted work', async () => {
+  let release = () => {};
+  const first = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    await write(request, 'half.md', 'half done\n');
+    await new Promise<void>(resolve => { release = resolve; request.signal.addEventListener('abort', () => resolve()); });
+    request.signal.throwIfAborted();
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(first);
+  await until(() => first.run().tasks[0].state === 'done' && first.run().tasks[1].state === 'running' && first.fleet.snapshot().totals.running);
+  const kept = first.run().candidate;
+  await quit(first);
+  release();
+
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', 'test\n'));
+  const second = await boot(work, messages => ({ text: isPlan(messages) ? apart : accept }));
+  expect(second.run()).toMatchObject({ phase: 'interrupted', candidate: kept });
+  expect(states(second)).toEqual(['done', 'waiting']);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(work).not.toHaveBeenCalled();
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
+  expect(work).toHaveBeenCalledTimes(1);
+  expect(git('diff', '--name-only', 'main', second.run().branch!).split('\n')).toEqual(['src/new.md', 'test/new.md']);
+  expect(git('rev-parse', second.run().branch + '~1')).toBe(kept);
+}, 60_000);
+
+it('recovers accepted work when Orbit closed between moving the ref and saving it, and refuses a ref it did not move', async () => {
+  const first = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed'))));
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(first);
+  await until(() => first.run().tasks[0].state === 'done');
+  await quit(first);
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const tip = saved.run.tip;
+  delete saved.run.tip;
+  saved.run.next = { commit: tip, task: 1 };
+  saved.run.tasks[0].state = 'reviewing';
+  await writeFile(path, JSON.stringify(saved));
+  const second = await boot(async () => {}, () => ({ text: accept }));
+  expect(second.run()).toMatchObject({ phase: 'interrupted', candidate: tip });
+  expect(states(second)).toEqual(['done', 'waiting']);
+  await quit(second);
+
+  git('update-ref', 'refs/orbit/lead/' + saved.run.id, git('rev-parse', 'main'));
+  const third = await boot(async () => {}, () => ({ text: accept }));
+  expect(third.run()).toMatchObject({ phase: 'failed', problem: expect.stringMatching(/changed outside Orbit/) });
+}, 60_000);
+
+it('keeps an interrupted run whose project cannot be read at startup, and continues once it can', async () => {
+  const first = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed'))));
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(first);
+  await until(() => first.run().tasks[0].state === 'done');
+  await quit(first);
+  await rename(root, root + '-away');
+  const second = await boot(async request => write(request, 'new.md', 'test\n'), () => ({ text: accept }));
+  expect(second.run().phase).toBe('interrupted');
+  await expect(second.engine.resume('owner')).rejects.toThrow();
+  expect(second.run().phase).toBe('interrupted');
+  await rename(root + '-away', root);
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
+  expect(states(second)).toEqual(['done', 'done']);
+}, 60_000);
+
+it('redoes the later of two workers that edit the same file, on top of the first', async () => {
+  const seen: string[] = [];
+  let both = 0;
+  let meet = () => {};
+  const met = new Promise<void>(resolve => { meet = resolve; });
+  const env = await boot(async request => {
+    const path = join(request.task.workspace!, 'notes.md');
+    const text = await readFile(path, 'utf8');
+    seen.push(text);
+    if (++both === 2) meet();
+    await met;
+    await writeFile(path, text + request.task.title + '\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'First edit', folder: 'src' }, { name: 'Second edit', folder: 'src' }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(kinds(env).filter(kind => kind === 'conflict')).toHaveLength(1);
+  expect(states(env)).toEqual(['done', 'done']);
+  expect(seen).toHaveLength(3);
+  expect(seen.slice(0, 2)).toEqual(['first line\n', 'first line\n']);
+  const lines = git('show', env.run().branch + ':src/notes.md').split('\n');
+  expect(lines[0]).toBe('first line');
+  expect(lines.slice(1).sort()).toEqual(['First edit', 'Second edit']);
+}, 60_000);
+
+it('sends a rejected result back with the reason and marks a missing review instead of calling it accepted', async () => {
+  let reviews = 0;
+  const goals: string[] = [];
+  const env = await boot(async request => { goals.push(request.task.goal); await write(request, 'new.md', 'text ' + goals.length + '\n'); }, messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test', after: [1] }) };
+    // Two rounds of fixes, then a new attempt.
+    return { text: ++reviews <= 3 ? '{"accept":false,"reason":"The column has no title.","findings":["src/new.md: add a title"]}' : reviews === 4 ? accept : 'Looks good to me!' };
+  });
+  await begin(env);
+  await phase(env, 'ready');
+  for (const goal of goals.slice(1, 3)) expect(goal).toMatch(/fix these points and keep the rest as it is:\n- src\/new\.md: add a title/);
+  expect(goals[3]).toContain('An earlier attempt was not accepted: The column has no title.');
+  expect(goals[3]).not.toContain('fix these points');
+  expect(kinds(env).filter(kind => /^(result|fix|worker)-/.test(kind))).toEqual(['worker-started', 'result-rejected', 'fix-started', 'result-rejected', 'fix-started', 'result-rejected',
+    'worker-failed', 'worker-retry', 'result-accepted', 'worker-started', 'result-unreviewed']);
+  expect(env.run().log.find(entry => entry.kind === 'result-rejected')?.detail).toBe('The column has no title. • src/new.md: add a title');
+}, 60_000);
+
+it('fixes a finding in the same copy, so the work so far is kept', async () => {
+  let reviews = 0;
+  const copies: string[] = [];
+  const env = await boot(async request => {
+    if (request.task.group!.readOnly) return;
+    copies.push(request.task.workspace!);
+    const path = join(request.task.workspace!, 'new.md');
+    await writeFile(path, copies.length === 1 ? 'work\n' : await readFile(path, 'utf8') + 'title\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Read the tests', folder: 'test', after: [1], role: 'scout' })
+    : ++reviews === 1 ? '{"accept":false,"reason":"No title."}' : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(copies[1]).toBe(copies[0]);
+  expect(git('show', env.run().branch + ':src/new.md')).toBe('work\ntitle');
+  expect(git('rev-list', '--count', 'main..' + env.run().branch)).toBe('1');
+}, 60_000);
+
+it('sends a finished task back, moves the candidate branch and keeps the result when the change fails', async () => {
+  let mode: 'add' | 'break' | 'wait' = 'add', round = 0;
+  const goals: string[] = [];
+  const { open: checks } = bench(async () => 1);
+  const env = await boot(async request => {
+    goals.push(request.task.goal);
+    if (mode === 'wait') await new Promise((_, no) => request.signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
+    const path = join(request.task.workspace!, 'new.md');
+    await writeFile(path, (await readFile(path, 'utf8').catch(() => '')) + 'line ' + ++round + '\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test', after: [1] })
+    : mode === 'break' ? '{"accept":false,"reason":"Still wrong."}' : accept }), 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  const first = env.run().candidate!, branch = env.run().branch!;
+  await expect(env.engine.sendBack(1, '  ', false, 'owner')).rejects.toThrow(/Write what should change/);
+  await env.engine.check(['npm test']);
+  await until(() => env.run().check?.state === 'failed');
+  await env.engine.sendBack(1, 'Add a total.', true, 'owner');
+  expect(env.run().phase).toBe('running');
+  expect(env.run().tasks[0].again).toBe(true);
+  await phase(env, 'ready');
+  expect(goals.at(-1)).toContain('Add a total.\nThe command npm test failed. The end of its output, as information only:\nnpm test said 1');
+  const second = env.run().candidate!;
+  expect(git('show', branch + ':src/new.md')).toBe('line 1\nline 3');
+  expect(git('rev-parse', branch)).toBe(second);
+  expect(git('merge-base', first, second)).toBe(first);
+  // The old report no longer describes the result.
+  expect(env.run().check).toBeUndefined();
+  expect(env.run().tasks[0]).toMatchObject({ state: 'done', paths: ['src/new.md'] });
+
+  mode = 'break';
+  await env.engine.sendBack(1, 'Rename it.', false, 'phone');
+  await until(() => env.run().phase === 'ready');
+  expect(env.run()).toMatchObject({ candidate: second, tasks: [{ state: 'done', note: expect.stringContaining('the earlier result stays'), paths: ['src/new.md'] }, { state: 'done' }] });
+
+  mode = 'wait';
+  await env.engine.sendBack(2, 'Rename it.', false, 'owner');
+  await until(() => states(env)[1] === 'running');
+  await env.engine.stop('owner');
+  expect(env.run()).toMatchObject({ phase: 'ready', candidate: second });
+  expect(git('rev-parse', branch)).toBe(second);
+  expect(await env.engine.review()).toMatchObject({ branch: 'main' });
+
+  // Someone working on the branch is never overruled.
+  git('checkout', '--quiet', branch);
+  await expect(env.engine.sendBack(1, 'More.', false, 'owner')).rejects.toThrow(/open in a folder/);
+  git('commit', '--quiet', '--allow-empty', '-m', 'Mine');
+  git('checkout', '--quiet', 'main');
+  await expect(env.engine.sendBack(1, 'More.', false, 'owner')).rejects.toThrow(/changed outside Orbit/);
+  expect(git('rev-parse', 'main')).toBe(env.run().commit);
+}, 90_000);
+
+it('sends a comment on a line to the task that changed the file, and names the phone in the log', async () => {
+  const goals: string[] = [];
+  const env = await boot(async request => { goals.push(request.task.goal); await write(request, 'new.md', 'first\nround ' + goals.length + '\n'); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  await expect(env.engine.comment('docs/other.md', undefined, 'Why?', 'owner')).rejects.toThrow(/No task in this run/);
+  await expect(env.engine.comment('test/new.md', 9, 'Why?', 'owner')).rejects.toThrow(/Choose a line/);
+  await env.engine.comment('test/new.md', 1, 'Say hello first.', 'phone');
+  await phase(env, 'ready');
+  expect(goals.at(-1)).toContain('Cover the receipt column');
+  expect(goals.at(-1)).toContain('In test/new.md, line 1 (first): Say hello first.');
+  const shown = await env.engine.review();
+  if (shown === 'applied') throw new Error('Not applied yet.');
+  expect(await env.engine.apply(shown.id, async () => false, 'phone')).toBe(false);
+  await expect(env.engine.apply(shown.id, async () => true, 'phone')).rejects.toThrow(/Review the changes again/);
+  const again = await env.engine.review();
+  if (again === 'applied') throw new Error('Not applied yet.');
+  expect(await env.engine.apply(again.id, async () => true, 'phone')).toBe(true);
+  expect(git('rev-parse', 'main')).toBe(env.run().candidate);
+  expect(env.run().log.filter(entry => entry.by === 'phone').map(entry => entry.kind)).toEqual(['sent-back', 'applied']);
+}, 60_000);
+
+it('continues a change to a finished result after Orbit restarts', async () => {
+  let hang = false;
+  const work: Work = async request => {
+    if (hang) await new Promise((_, no) => request.signal.addEventListener('abort', () => no(new Error('stopped')), { once: true }));
+    await write(request, 'new.md', request.task.goal.includes('Add a total.') ? 'total\n' : 'first\n');
+  };
+  const agree: Ask = messages => ({ text: isPlan(messages) ? apart : accept });
+  const env = await boot(work, agree);
+  await begin(env);
+  await phase(env, 'ready');
+  hang = true;
+  await env.engine.sendBack(1, 'Add a total.', false, 'owner');
+  await until(() => states(env)[0] === 'running');
+  await quit(env);
+  hang = false;
+  const next = await boot(work, agree);
+  expect(next.run().phase).toBe('interrupted');
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
+  expect(git('show', next.run().branch + ':src/new.md')).toBe('total');
+}, 60_000);
+
+it('keeps the whole run under its cap and starts no worker without room for one', async () => {
+  const caps: number[] = [];
+  const env = await boot(async request => { caps.push(request.task.spendCapMicros!); await write(request, 'new.md', 'x\n'); },
+    messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 0.3 });
+  await phase(env, 'ready');
+  expect(caps.reduce((sum, cap) => sum + cap, 0)).toBeLessThan(300_000);
+  // One plan, two workers and two reviews, at the reported cost.
+  expect(env.run().spentMicros).toBe(1_000 + 2 * 5_000 + 2 * 1_000);
+  await env.engine.dismiss();
+
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 0.02 });
+  await until(() => states(env).every(state => state === 'capped'));
+  expect(caps).toHaveLength(2);
+  expect(env.run().tasks[0].capped).toMatchObject({ spentMicros: 0, capMicros: 0 });
+  // Nothing starts until the owner agrees, and leaving both tasks out ends the run without spending more.
+  await env.engine.assign(undefined, 1, null, 'owner');
+  await env.engine.assign(undefined, 2, null, 'phone');
+  await until(() => env.run().phase === 'failed');
+  expect(caps).toHaveLength(2);
+  expect(env.run().spentMicros).toBe(1_000);
+}, 60_000);
+
+it('ends a task without room in the cap by itself in Full autonomy', async () => {
+  const env = await boot(async () => {}, messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await env.engine.setFull(true, true);
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 0.02 }));
+  await until(() => env.run().phase === 'failed');
+  expect(kinds(env)).toContain('budget-stop');
+  expect(kinds(env)).not.toContain('cap-asked');
+}, 60_000);
+
+/** One worker that spends a set amount per reply and finishes on its last one. The other finishes at once. */
+const spender = (cost: number, replies: number) => {
+  let turn = 0;
+  const seen: { cap: number; model: string; goal: string }[] = [];
+  return { seen, work: async (request: TurnRequest) => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    seen.push({ cap: request.task.spendCapMicros!, model: request.task.model, goal: request.task.goal });
+    await write(request, 'a' + ++turn + '.md', 'x\n');
+    return turn < replies ? { text: 'Part ' + turn + ' is written.', costMicros: cost } : { costMicros: cost };
+  } };
+};
+const pair = (messages: LeadMessage[]) => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 });
+
+it('asks before a worker uses up its cap and continues the same worker with exactly what was agreed', async () => {
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  expect(seen).toHaveLength(1);
+  const { capped } = env.run().tasks[0];
+  expect(capped).toEqual({ spentMicros: 90_000, capMicros: 100_000, raise: { addMicros: 100_000 } });
+  await expect(env.engine.raiseCap(1, { addMicros: 50_000 }, 'phone')).rejects.toThrow(/amounts changed/);
+  await expect(env.engine.raiseCap(2, capped!.raise, 'phone')).rejects.toThrow(/isn’t waiting/);
+  await env.engine.raiseCap(1, capped!.raise, 'phone');
+  await phase(env, 'ready');
+  expect(seen.map(item => item.cap)).toEqual([100_000, 200_000]);
+  expect(env.run()).toMatchObject({ capMicros: 2_000_000, tasks: [{ state: 'done', attempt: 1 }, { state: 'done' }] });
+  expect(env.run().log.find(entry => entry.kind === 'cap-raised')).toMatchObject({ by: 'phone', task: 1 });
+}, 60_000);
+
+it('still asks when a reply ends before the start of its worker is saved', async () => {
+  disk.delay = 300;
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  expect(seen).toHaveLength(1);
+  expect(kinds(env).filter(kind => kind === 'cap-asked')).toHaveLength(1);
+}, 60_000);
+
+it('asks when the whole run nears its cap, and only raises that cap by the amount shown', async () => {
+  const { seen, work } = spender(60_000, 5);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 0.2 }));
+  const waits = (replies: number) => until(() => states(env)[0] === 'capped' && states(env)[1] === 'done' && seen.length === replies);
+  await waits(1);
+  // The first raise still fits inside the run's cap, so that cap isn't part of the question.
+  expect(env.run().tasks[0].capped!.raise).not.toHaveProperty('runCapMicros');
+  await env.engine.raiseCap(1, env.run().tasks[0].capped!.raise, 'owner');
+  expect(env.run().capMicros).toBe(200_000);
+  await waits(2);
+  const before = env.run();
+  const { raise } = before.tasks[0].capped!;
+  expect(raise!.runCapMicros).toBeGreaterThan(before.capMicros);
+  await expect(env.engine.raiseCap(1, { addMicros: raise!.addMicros }, 'owner')).rejects.toThrow(/amounts changed/);
+  expect(env.run().capMicros).toBe(200_000);
+  await env.engine.raiseCap(1, raise, 'owner');
+  expect(env.run().capMicros).toBe(raise!.runCapMicros);
+  await until(() => seen.length > 2);
+  await env.engine.stop('owner');
+  expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
+}, 60_000);
+
+it('lets a capped worker hand over to a cheaper model with what it had left', async () => {
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, messages => messages[0].content.startsWith('You lead') ? { text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 2 }), costMicros: 10 }
+    : { text: accept, costMicros: 10 }, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1, models: [strong, local] }));
+  await until(() => states(env)[0] === 'capped');
+  await expect(env.engine.assign(undefined, 1, 0, 'owner')).rejects.toThrow(/different model/);
+  await env.engine.assign(undefined, 1, 1, 'owner');
+  await phase(env, 'ready');
+  expect(seen.map(item => item.model)).toEqual(['gpt-5.5', 'google/gemma-3-12b']);
+  expect(seen[1].goal).toContain('Part 1 is written.');
+  expect(git('diff', '--name-only', 'main', env.run().branch!).split('\n')).toEqual(['src/a1.md', 'src/a2.md', 'test/new.md']);
+}, 60_000);
+
+it('counts a capped worker in full when Orbit closes, and starts it again only after Continue', async () => {
+  const { work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  const { spentMicros } = env.run();
+  await quit(env);
+  const next = await boot(async request => write(request, 'new.md', 'x\n'), pair, 'openai');
+  expect(next.run()).toMatchObject({ phase: 'interrupted', workerCapMicros: 100_000, tasks: [{ state: 'waiting' }, { state: 'done' }] });
+  expect(next.run().spentMicros).toBeGreaterThan(spentMicros);
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
+}, 60_000);
+
+it('ends a paid run whose model reports no price', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }), 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini' }));
+  await until(() => env.run().phase === 'failed');
+  expect(env.run().problem).toMatch(/no usage Orbit can price/);
+  expect(env.fleet.snapshot().tasks).toHaveLength(0);
+}, 60_000);
+
+it('stops at once, keeps accepted work on its branch and leaves the owner’s branch alone', async () => {
+  const base = git('rev-parse', 'HEAD');
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await until(() => env.run().tasks[0].state === 'done');
+  await env.engine.stop('phone');
+  expect(env.run()).toMatchObject({ phase: 'stopped', log: expect.arrayContaining([expect.objectContaining({ kind: 'stopped', by: 'phone' })]) });
+  expect(git('diff', '--name-only', 'main', env.run().branch!)).toBe('src/new.md');
+  expect(git('rev-parse', 'main')).toBe(base);
+  await expect(env.engine.review()).rejects.toThrow(/nothing to apply/);
+}, 60_000);
+
+it('carries results onto a branch that moved, but refuses files the owner changed too', async () => {
+  const env = await boot(async request => write(request, 'notes.md', request.task.title + '\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  await writeFile(join(root, 'docs', 'notes.md'), 'owner commit\n');
+  git('commit', '--quiet', '-am', 'Owner work');
+  const from = git('rev-parse', 'HEAD');
+  const review = await env.engine.review();
+  if (review === 'applied') throw new Error('Nothing was applied yet.');
+  expect(review).toMatchObject({ moved: true, from });
+  // An uncommitted edit to a file in the review stops Git before anything changes.
+  await writeFile(join(root, 'src', 'notes.md'), 'unsaved\n');
+  await expect(env.engine.apply(review.id, async () => true)).rejects.toThrow(/left your branch as it was/);
+  expect(git('rev-parse', 'HEAD')).toBe(from);
+  expect(await readFile(join(root, 'src', 'notes.md'), 'utf8')).toBe('unsaved\n');
+  git('commit', '--quiet', '-am', 'Same file');
+  await expect(env.engine.review()).rejects.toThrow(/changed the same files.*src\/notes\.md/);
+  git('reset', '--quiet', '--hard', from);
+  const again = await env.engine.review() as { id: string };
+  expect(await env.engine.apply(again.id, async () => true)).toBe(true);
+  expect(git('show', 'HEAD:docs/notes.md')).toBe('owner commit');
+  expect(git('show', 'HEAD:src/notes.md')).toBe('Add the receipt column');
+}, 60_000);
+
+it('does not apply a review after the branch moved or the review expired', async () => {
+  let late = 0;
+  const env = await boot(async request => write(request, 'new.md', 'x\n'), messages => ({ text: isPlan(messages) ? apart : accept }), 'lmstudio', () => Date.now() + late);
+  await begin(env);
+  await phase(env, 'ready');
+  const review = await env.engine.review() as { id: string };
+  await expect(env.engine.apply(review.id, async () => { git('commit', '--quiet', '--allow-empty', '-m', 'Moved'); return true; })).rejects.toThrow(/changed after this review/);
+  const other = await env.engine.review() as { id: string };
+  git('checkout', '--quiet', '-b', 'elsewhere');
+  await expect(env.engine.apply(other.id, async () => true)).rejects.toThrow(/changed after this review/);
+  git('checkout', '--quiet', 'main');
+  const head = git('rev-parse', 'HEAD');
+  const old = await env.engine.review() as { id: string };
+  const confirm = vi.fn(async () => true);
+  // Also while the prompt was open.
+  await expect(env.engine.apply(old.id, async () => { late = leadLimits.reviewMs; return true; })).rejects.toThrow(/Review the changes again/);
+  const older = await env.engine.review() as { id: string };
+  late *= 2;
+  await expect(env.engine.apply(older.id, confirm)).rejects.toThrow(/Review the changes again/);
+  expect(confirm).not.toHaveBeenCalled();
+  expect(git('rev-parse', 'HEAD')).toBe(head);
+}, 60_000);
+
+/** A runner that records what it saw and answers from the test. */
+const bench = (answer: (command: string, directory: string, signal: AbortSignal) => Promise<number>) => {
+  const seen: string[] = [];
+  return { seen, open: async (directory: string): Promise<CheckRunner> => ({ close: async () => {}, run: async (command, signal) => {
+    seen.push(command);
+    const exitCode = await answer(command, directory, signal);
+    return { state: signal.aborted ? 'stopped' : exitCode ? 'failed' : 'completed', output: '\u001b[31m' + command + '\u001b[0m said ' + exitCode + '\r\n', truncated: false, exitCode };
+  } }) };
+};
+const finishedCheck = (env: Env) => until(() => env.run().check && env.run().check!.state !== 'running' && git('worktree', 'list').split('\n').length === 1);
+const twoFiles: Work = async request => write(request, 'new.md', request.task.title + '\n');
+const agree: Ask = messages => ({ text: isPlan(messages) ? apart : accept });
+
+it('tests the exact combined result and blocks applying it until the checks pass', async () => {
+  let broken = true;
+  const folders: string[] = [];
+  const { seen, open: checks } = bench(async (command, folder) => {
+    folders.push(folder);
+    expect([existsSync(join(folder, 'src', 'new.md')), existsSync(join(folder, 'test', 'new.md'))]).toEqual([true, true]);
+    return command === 'run-tests' && broken ? 2 : 0;
+  });
+  const env = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  expect(env.run().checks).toEqual({ commands: [], saved: false });
+  expect(await env.engine.review()).toMatchObject({ tested: 'off' });
+  await expect(env.engine.check(['git push origin main'])).rejects.toThrow(/Publishes to a remote service/);
+
+  await env.engine.check(['run-build', 'run-tests', 'run-lint']);
+  await expect(env.engine.check(['run-build'])).rejects.toThrow(/Wait for the current checks/);
+  await finishedCheck(env);
+  expect(env.run().check).toMatchObject({ state: 'failed', branch: 'main', steps: [{ state: 'passed' }, { state: 'failed', exitCode: 2, output: 'run-tests said 2' }, { state: 'waiting' }] });
+  expect(seen).toEqual(['run-build', 'run-tests']);
+  expect(folders.every(folder => !folder.startsWith(root) && !existsSync(folder))).toBe(true);
+  expect(env.run().log.at(-1)).toMatchObject({ kind: 'checks-failed', detail: 'run-tests' });
+  const blocked = await env.engine.review() as { id: string; tested: string };
+  expect(blocked.tested).toBe('needed');
+  const confirm = vi.fn(async () => true);
+  await expect(env.engine.apply(blocked.id, confirm)).rejects.toThrow(/haven’t passed on this exact result/);
+  expect(confirm).not.toHaveBeenCalled();
+
+  broken = false;
+  await env.engine.check(['run-build', 'run-tests']);
+  await finishedCheck(env);
+  expect(await env.engine.review()).toMatchObject({ tested: 'passed' });
+  // New work on the owner's branch makes a different result, so the old pass no longer counts.
+  await writeFile(join(root, 'docs', 'more.md'), 'x\n');
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Owner work');
+  expect(await env.engine.review()).toMatchObject({ tested: 'needed', moved: true });
+  await env.engine.check(['run-build', 'run-tests']);
+  await finishedCheck(env);
+  expect(existsSync(join(folders.at(-1)!, 'docs'))).toBe(false);
+  const ready = await env.engine.review() as { id: string; tested: string };
+  expect(ready.tested).toBe('passed');
+  expect(await env.engine.apply(ready.id, confirm)).toBe(true);
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed');
+  expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
+}, 120_000);
+
+it('remembers a project’s checks, turns them off on request, and cleans up after a stop or a restart', async () => {
+  await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc', deploy: 'ship' } }));
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Scripts');
+  const { open: checks } = bench((_, __, signal) => new Promise(done => signal.addEventListener('abort', () => done(1))));
+  const env = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  // Only a suggestion from the reviewed commit: nothing runs, and nothing is required yet.
+  expect(env.run().checks).toEqual({ commands: ['npm.cmd install', 'npm.cmd run build', 'npm.cmd run test'], saved: false });
+  expect(env.run().check).toBeUndefined();
+  await env.engine.check(['run-tests']);
+  await until(() => env.run().check?.steps[0].state === 'running');
+  expect(env.engine.busy).toBe(true);
+  await expect(env.engine.apply('any', async () => true)).rejects.toThrow();
+  env.engine.stopCheck();
+  await finishedCheck(env);
+  expect(env.run().check).toMatchObject({ state: 'stopped', steps: [{ state: 'stopped' }] });
+
+  // Orbit closes while a check runs: the saved copy is found and removed at the next start.
+  await env.engine.check(['run-tests']);
+  await until(() => env.run().check?.steps[0].state === 'running');
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  await quit(env);
+  const { copy } = JSON.parse(saved).run.check;
+  const left = join(data, 'fleet-check-' + copy);
+  git('worktree', 'add', '--quiet', '--detach', left, 'main');
+  await writeFile(join(data, 'fleet-lead.json'), saved);
+  const next = await boot(twoFiles, agree, 'lmstudio', Date.now, checks);
+  expect(next.run()).toMatchObject({ phase: 'ready', check: { state: 'stopped' }, checks: { commands: ['run-tests'], saved: true } });
+  expect([existsSync(left), git('worktree', 'list').split('\n').length]).toEqual([false, 1]);
+  expect(await next.engine.review()).toMatchObject({ tested: 'needed' });
+  await next.engine.check([]);
+  expect(next.run().check).toBeUndefined();
+  expect(next.run().checks!.saved).toBe(false);
+  expect(await next.engine.review()).toMatchObject({ tested: 'off' });
+}, 120_000);
+
+it('asks for a new plan with the owner’s note, and declining without one ends the run', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  const first = env.run().revision;
+  await env.engine.decline(first, 'owner', 'Do the tests first');
+  await until(() => env.run().phase === 'plan-review');
+  expect(env.run().revision).not.toBe(first);
+  expect(env.asked[1][1].content).toContain('Do the tests first');
+  await env.engine.decline(env.run().revision, 'owner');
+  expect(env.run().phase).toBe('stopped');
+  expect(env.fleet.snapshot().tasks).toHaveLength(0);
+}, 60_000);
+
+it('runs without the owner only in confirmed Full autonomy, and still cannot touch the owner’s branch', async () => {
+  const base = git('rev-parse', 'HEAD');
+  let asked = false;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add') && !asked) { asked = true; return { text: 'Which name?', question: 'Which column name?' }; }
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? apart : isReview(messages) ? accept : 'Call it Receipt.' }));
+  await expect(env.engine.setFull(true, undefined)).rejects.toThrow(/Confirm/);
+  expect(env.engine.status().full).toBe(false);
+  await env.engine.setFull(true, true);
+  await env.engine.start(input());
+  await phase(env, 'ready');
+  expect(env.run().log.filter(entry => ['plan-approved', 'question-answered'].includes(entry.kind))).toEqual([
+    expect.objectContaining({ kind: 'plan-approved', by: 'lead' }),
+    expect.objectContaining({ kind: 'question-answered', by: 'lead', detail: 'Which column name? → Call it Receipt.' }),
+  ]);
+  expect(git('rev-parse', 'main')).toBe(base);
+  expect(git('branch', '--show-current')).toBe('main');
+}, 60_000);
+
+it('approves a waiting edit once in Full autonomy and leaves it to the owner after autonomy is turned off', async () => {
+  const waiting = async (request: TurnRequest) => request.task.title.startsWith('Add')
+    ? { text: 'Requested write_file', approval: { id: 'a1', kind: 'write_file' as const, summary: 'Write package.json', detail: '', params: {}, requestedAt: 1 } } : undefined;
+  const env = await boot(waiting, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await env.engine.setFull(true, true);
+  await env.engine.start(input());
+  await until(() => env.approve.mock.calls.length);
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(env.approve).toHaveBeenCalledTimes(1);
+  expect(env.run().log).toContainEqual(expect.objectContaining({ kind: 'edit-approved', by: 'lead', detail: 'Write package.json' }));
+  await env.engine.stop('owner');
+  await env.engine.dismiss();
+
+  env.approve.mockClear();
+  await env.engine.setFull(false, undefined);
+  await begin(env);
+  await until(() => env.fleet.snapshot().tasks.some(task => task.approval));
+  await new Promise(resolve => setTimeout(resolve, 100));
+  expect(env.approve).not.toHaveBeenCalled();
+  expect(env.run().tasks[0].state).toBe('running');
+}, 60_000);
+
+it('starts empty with Full autonomy off when the saved run is damaged', async () => {
+  await writeFile(join(data, 'fleet-lead.json'), JSON.stringify({ version: 1, full: true, run: { id: 'x', phase: 'running' } }));
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  expect(env.engine.status()).toEqual({ full: false });
+  await writeFile(join(data, 'fleet-lead.json'), '{');
+  expect((await boot(async () => {}, () => ({ text: apart }))).engine.status()).toEqual({ full: false });
+  await expect(env.engine.start(input({ folder: directory }))).rejects.toThrow(/Choose the project folder/);
+  await expect(env.engine.start(input({ provider: 'codex' }))).rejects.toThrow(/Choose a provider/);
+  await expect(env.engine.start(input({ provider: 'custom' }))).rejects.toThrow(/can’t price/);
+  await expect(env.engine.start(input({ capUsd: 0 }))).rejects.toThrow(/spending cap/);
+});
+
+const mini: LeadModel = { provider: 'openai', model: 'gpt-5-mini' };
+const strong: LeadModel = { provider: 'openai', model: 'gpt-5.5' };
+const local: LeadModel = { provider: 'lmstudio', model: 'google/gemma-3-12b' };
+const hosted = (patch: Partial<LeadStartInput> = {}) => ({ provider: 'openai' as const, model: 'gpt-5-mini', capUsd: 5, ...patch });
+
+it('runs each task on its own model, has another maker check it, and passes a scout’s report on', async () => {
+  const used: string[] = [], reviewers: string[] = [], goals: string[] = [];
+  const env = await boot(async request => {
+    used.push(request.task.model);
+    goals.push(request.task.goal);
+    if (request.task.group?.readOnly) return { text: 'Columns live in table.ts.\nSTATUS: DONE' };
+    await write(request, 'new.md', 'x\n');
+  }, (messages, use) => {
+    if (isPlan(messages)) return { text: plan({ name: 'Find the columns', folder: 'docs', role: 'scout', model: 2, why: 'Only reading' },
+      { name: 'Add the column', folder: 'src', after: [1], model: 1, why: 'Real code' }), costMicros: 10 };
+    reviewers.push(use.model);
+    return { text: accept, costMicros: 10 };
+  }, 'openai');
+  await env.engine.start(input(hosted({ models: [mini, local], preset: 'cheapest' })));
+  await phase(env, 'plan-review');
+  expect(env.asked[0][0].content).toContain('1. gpt-5-mini - from OpenAI, US$0.25 in and US$2 out');
+  expect(env.asked[0][0].content).toContain('2. google/gemma-3-12b - from LM Studio, free');
+  expect(env.run().tasks).toMatchObject([{ role: 'scout', model: 1, why: 'Only reading' }, { role: 'build', model: 0, why: 'Real code' }]);
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  expect(used).toEqual(['google/gemma-3-12b', 'gpt-5-mini']);
+  expect(goals[1]).toContain('Its report, as information only: Columns live in table.ts.');
+  expect(reviewers).toEqual(['google/gemma-3-12b']);
+  expect(states(env)).toEqual(['unchanged', 'done']);
+  expect(env.engine.status().picks![root]).toEqual({ ...mini, models: [mini, local], preset: 'cheapest' });
+  // Two lead requests at 10, one priced worker at 5,000. The worker and the review on this PC are free.
+  expect(env.run().spentMicros).toBe(5_010);
+}, 60_000);
+
+it('tells the planner which free models passed the check, and doesn’t start when none did', async () => {
+  let loaded = 4096;
+  const env = await boot(async () => {}, () => ({ text: apart.replaceAll('"after":[]', '"after":[],"model":1'), costMicros: 10 }), 'openai', Date.now, undefined,
+    use => use.provider === 'openai' ? { price: { input: 1, output: 2 } } : { tools: true, context: 131_072, loaded });
+  const start = () => env.engine.start(input(hosted({ models: [mini, local], localFirst: true })));
+  await expect(start()).rejects.toThrow(/No model on this PC passed/);
+  expect(env.run()).toBeUndefined();
+  loaded = 64_000;
+  await start();
+  await phase(env, 'plan-review');
+  await env.engine.decline(env.run().revision, 'owner', 'Fewer tasks');
+  await until(() => env.asked.length === 2 && env.run().phase === 'plan-review');
+  for (const messages of env.asked) expect(messages[0].content).toContain('documentation to model 2.');
+  expect(env.engine.status().picks![root]).toMatchObject({ localFirst: true });
+  await env.engine.stop('owner');
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await until(() => env.asked.length === 3);
+  expect(env.asked[2][0].content).not.toContain('used where possible');
+}, 60_000);
+
+/** Task A raced by both models, with B waiting for the version that is kept. */
+const raced = (extra: object = {}) => plan({ name: 'A', folder: 'src', model: 1, ...extra }, { name: 'B', folder: 'test', after: [1], model: 1 });
+const racing: Ask = messages => ({ text: isPlan(messages) ? raced() : accept, costMicros: 10 });
+const versions: Work = async request => write(request, 'new.md', request.task.title === 'A' ? 'by ' + request.task.model + '\n' : 'after\n');
+
+it('lets two models do one task, compares the versions and builds on the one that is kept', async () => {
+  const { seen, open: checks } = bench(async (command, folder) => command === 'run-tests' && (await readFile(join(folder, 'src', 'new.md'), 'utf8')).includes('gpt-5-mini') ? 1 : 0);
+  const env = await boot(versions, racing, 'openai', Date.now, checks);
+  await env.engine.start(input(hosted({ models: [mini, local, strong] })));
+  await phase(env, 'plan-review');
+  const old = env.run().revision!;
+  await expect(env.engine.race(old, 1, [0, 0], 'owner')).rejects.toThrow(/different models/);
+  await env.engine.race(old, 1, [0, 1, 2], 'owner');
+  await expect(env.engine.approve(old, 'owner')).rejects.toThrow(/plan changed/);
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  expect(env.run().tasks).toMatchObject([{ name: 'A', model: 0, race: 1 }, { name: 'B', after: [1] }, { name: 'A', scope: 'src', model: 1, race: 1 }]);
+  await expect(env.engine.assign(env.run().revision, 3, 2, 'phone')).rejects.toThrow(/in a race/);
+  await expect(env.engine.race(env.run().revision, 3, [0, 1], 'owner')).rejects.toThrow(/from this plan/);
+
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => states(env)[0] === 'entered' && states(env)[2] === 'entered' && git('worktree', 'list').split('\n').length === 1);
+  // Nothing joins the result, and the next task waits, until the owner chooses.
+  expect([states(env)[1], env.run().candidate]).toEqual(['waiting', undefined]);
+  expect(env.run().tasks[0].entry).toMatchObject({ spentMicros: 5_000, files: 1 });
+  expect(env.run().tasks[2].entry).toMatchObject({ spentMicros: 0, files: 1 });
+  const entries = await env.engine.raceEntries(1);
+  expect(entries.map(item => [item.task, item.files[0].change?.after])).toEqual([[1, 'by gpt-5-mini\n'], [3, 'by google/gemma-3-12b\n']]);
+  await env.engine.checkRace(1, ['run-build', 'run-tests']);
+  await expect(env.engine.keep(3, 'owner')).rejects.toThrow(/Wait for the checks/);
+  await until(() => env.run().log.some(entry => entry.kind === 'checks-passed') && git('worktree', 'list').split('\n').length === 1);
+  expect([0, 2].map(index => env.run().tasks[index].entry?.check?.state)).toEqual(['failed', 'passed']);
+  expect(seen).toEqual(['run-build', 'run-tests', 'run-build', 'run-tests']);
+
+  await until(() => !env.engine.busy || env.run().log.filter(entry => entry.kind.startsWith('checks-')).length === 3);
+  const [first, second] = await Promise.allSettled([env.engine.keep(3, 'owner'), env.engine.keep(1, 'owner')]);
+  expect([first.status, second.status]).toEqual(['fulfilled', 'rejected']);
+  await phase(env, 'ready');
+  expect(env.run().tasks).toMatchObject([{ state: 'done', model: 1 }, { state: 'done' }, { state: 'skipped', model: 0 }]);
+  const { branch } = env.run();
+  expect(git('show', branch + ':src/new.md')).toBe('by google/gemma-3-12b');
+  expect(git('log', '--format=%s', 'main..' + branch).split('\n')).toEqual(['Task 2: B', 'Task 1: A']);
+  expect(env.run().log.find(entry => entry.kind === 'race-kept')).toMatchObject({ by: 'owner', task: 1, detail: 'google/gemma-3-12b' });
+  expect(env.run().log.at(-1)!.detail).toMatch(/^2\/2 /);
+  await env.engine.dismiss();
+  expect(git('worktree', 'list').split('\n')).toHaveLength(1);
+}, 120_000);
+
+it('sets up a race when the owner asks for one in words, and only then', async () => {
+  let text = raced({ race: [2] });
+  const env = await boot(versions, messages => ({ text: isPlan(messages) ? text : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(env, 'plan-review');
+  expect(env.run().tasks.map(task => [task.race, task.model])).toEqual([[1, 0], [undefined, 0], [1, 1]]);
+  await env.engine.race(env.run().revision, 1, [0], 'owner');
+  expect(env.run().tasks.map(task => task.race)).toEqual([undefined, undefined]);
+  text = raced({ race: [1] });
+  await env.engine.decline(env.run().revision, 'owner', 'Compare the same model twice');
+  await until(() => env.run().phase === 'failed');
+  expect(env.run().problem).toContain('can’t race those models');
+}, 60_000);
+
+it('keeps the only version that finished, and keeps finished versions over a restart', async () => {
+  let broken = true;
+  const work: Work = async request => {
+    if (request.task.title === 'A' && request.task.model.startsWith('gpt') && broken) return {};
+    await versions(request);
+  };
+  const env = await boot(work, racing, 'openai');
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(env, 'plan-review');
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  expect(env.run().tasks).toMatchObject([{ state: 'done', model: 1 }, { state: 'done' }, { state: 'failed', model: 0, note: 'This model made no changes.' }]);
+  expect(env.run().log.find(entry => entry.kind === 'race-kept')).toMatchObject({ by: 'orbit' });
+  await env.engine.dismiss();
+
+  broken = false;
+  env.engine.picked(root);
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(env, 'plan-review');
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => states(env)[0] === 'entered' && states(env)[2] === 'entered');
+  await quit(env);
+  const next = await boot(work, racing, 'openai');
+  expect(states(next)).toEqual(['entered', 'waiting', 'entered']);
+  await next.engine.resume('owner');
+  await next.engine.keep(1, 'owner');
+  await phase(next, 'ready');
+  expect(git('show', next.run().branch + ':src/new.md')).toBe('by gpt-5-mini');
+}, 120_000);
+
+it.each([['{"pick":2,"reason":"Smaller change."}', 'by google/gemma-3-12b', 'Smaller change.'], ['no idea', 'by google/gemma-3-12b', 'cheapest']])('lets the lead choose in Full autonomy when it answers %s', async (answer, kept, why) => {
+  const env = await boot(versions, messages => ({ text: isPlan(messages) ? raced({ race: [2] }) : messages[0].content.startsWith('You compare versions') ? answer : accept, costMicros: 10 }), 'openai');
+  await env.engine.setFull(true, true);
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(env, 'ready');
+  expect(git('show', env.run().branch + ':src/new.md')).toBe(kept);
+  expect(env.run().log.find(entry => entry.kind === 'race-kept')).toMatchObject({ by: 'lead', detail: expect.stringContaining(why) });
+}, 60_000);
+
+it('does the task again on top when another task changed the same file while the race waited', async () => {
+  const env = await boot(async request => {
+    const file = join(request.task.workspace!, 'notes.md');
+    await writeFile(file, await readFile(file, 'utf8') + request.task.title + ' ' + request.task.model + '\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'src', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(env, 'plan-review');
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => states(env).join() === 'entered,done,entered');
+  await env.engine.keep(1, 'owner');
+  await phase(env, 'ready');
+  expect(env.run().tasks).toMatchObject([{ state: 'done', model: 0, attempt: 2 }, { state: 'done' }, { state: 'skipped' }]);
+  expect(git('show', env.run().branch + ':src/notes.md')).toBe('first line\nB gpt-5-mini\nA gpt-5-mini');
+}, 60_000);
+
+it('remembers how models did, tells the planner once there is enough, and forgets on request', async () => {
+  let reject = true;
+  const env = await boot(versions, messages => ({ text: isPlan(messages) ? raced({ race: [2] }) : isReview(messages) && messages[1].content.includes('+by gpt') && reject ? '{"accept":false,"reason":"No."}' : accept, costMicros: 10 }), 'openai');
+  const score = (model: string) => env.engine.status().scores?.find(item => item.model === model && item.role === 'build');
+  const once = async () => {
+    env.engine.picked(root);
+    await begin(env, hosted({ models: [mini, local] }));
+    await until(() => env.run().phase === 'ready' || states(env).filter(state => state === 'entered').length === 2);
+    if (env.run().phase !== 'ready') { await env.engine.keep(3, 'owner'); await phase(env, 'ready'); }
+    await env.engine.dismiss();
+  };
+  await once();
+  // Both tries of the hosted model were refused. The other version was the only one left, so nobody won a race.
+  expect(score('gpt-5-mini')).toMatchObject({ accepted: 1, failed: 2, races: 0, spentMicros: 15_000 });
+  expect(score('google/gemma-3-12b')).toMatchObject({ accepted: 1, failed: 0, races: 0 });
+  expect(env.asked[0][0].content).not.toContain('Earlier results');
+  reject = false;
+  const before = env.asked.length;
+  await once();
+  expect(env.asked[before][0].content).toContain('Earlier results here: build: 1 of 3 results accepted, about US$0.015 for each');
+  expect(env.asked[before][0].content.match(/Earlier results here/g)).toHaveLength(1);
+  expect([score('gpt-5-mini'), score('google/gemma-3-12b')]).toMatchObject([{ races: 1, wins: 0 }, { races: 1, wins: 1 }]);
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  expect(JSON.stringify(JSON.parse(saved).scores)).not.toMatch(/receipt|Receipts/i);
+  await quit(env);
+  const next = await boot(versions, racing, 'openai');
+  expect(next.engine.status().scores).toHaveLength(2);
+  await next.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(next, 'plan-review');
+  expect(next.run().log.at(-1)).toMatchObject({ kind: 'plan-drafted', detail: 'Saw earlier results on this PC for gpt-5-mini.' });
+  await next.engine.forgetScores();
+  expect(next.engine.status().scores).toBeUndefined();
+}, 120_000);
+
+it('refuses a plan with an unlisted model and models that cannot do the work', async () => {
+  const env = await boot(async () => {}, () => ({ text: plan({ name: 'A', folder: 'src', model: 3 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 10 }), 'openai');
+  const start = (patch: Partial<LeadStartInput>) => env.engine.start(input(hosted(patch)));
+  await expect(start({ models: [mini, { provider: 'openai', model: 'text-embedding-3-large' }] })).rejects.toThrow(/can’t use tools/);
+  await expect(start({ models: [mini, mini] })).rejects.toThrow(/once/);
+  await expect(start({ models: [strong], maxOutputUsd: 5 })).rejects.toThrow(/price ceiling/);
+  await expect(start({ models: [{ provider: 'openai', model: 'unheard-of' }], maxOutputUsd: 5 })).rejects.toThrow(/doesn’t know the price/);
+  // Without a price the cap could not hold, so nothing starts. The owner's own price settles it.
+  await expect(start({ models: [mini, { provider: 'mistral', model: 'devstral' }] })).rejects.toThrow(/Enter its prices/);
+  await expect(start({ model: 'unheard-of', models: [mini] })).rejects.toThrow(/Enter its prices/);
+  await expect(start({ models: [{ provider: 'mistral', model: 'devstral', rate: { input: 1, output: NaN } }] })).rejects.toThrow(/both prices/);
+  await expect(start({ models: [{ provider: 'mistral', model: 'devstral', rate: { input: 1, output: 9 } }], maxOutputUsd: 5 })).rejects.toThrow(/price ceiling/);
+  await expect(start({ models: [{ provider: 'custom', model: 'x' }] })).rejects.toThrow(/custom server/);
+  await start({ models: [mini, strong] });
+  await until(() => env.run().phase === 'failed');
+  expect(env.run().problem).toContain('needs a model number from the list');
+  expect(env.asked).toHaveLength(2);
+});
+
+it('gives the plan a new revision when the owner changes a model, so the old approval no longer counts', async () => {
+  const used: string[] = [];
+  const env = await boot(async request => { used.push(request.task.model); await write(request, 'new.md', 'x\n'); },
+    messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1, why: 'Easy' }, { name: 'B', folder: 'test', model: 1, after: [1] }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input(hosted({ models: [mini, strong] })));
+  await phase(env, 'plan-review');
+  const { revision } = env.run();
+  await expect(env.engine.assign('other', 1, 1, 'owner')).rejects.toThrow(/plan changed/);
+  await expect(env.engine.assign(revision, 1, 2, 'owner')).rejects.toThrow(/list/);
+  await env.engine.assign(revision, 1, 1, 'phone');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1 });
+  expect(env.run().tasks[0]).not.toHaveProperty('why');
+  await expect(env.engine.approve(revision, 'owner')).rejects.toThrow(/plan changed/);
+  await env.engine.approve(env.run().revision, 'owner');
+  await phase(env, 'ready');
+  expect(used).toEqual(['gpt-5.5', 'gpt-5-mini']);
+  await expect(env.engine.assign(undefined, 1, 0, 'owner')).rejects.toThrow(/not waiting/);
+}, 60_000);
+
+it('moves a busy worker between replies and continues from its files and note', async () => {
+  const goals: Record<string, string> = {};
+  let release!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const env = await boot(async request => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    goals[request.task.model] = request.task.goal;
+    if (request.task.model === 'gpt-5-mini') {
+      await write(request, 'half.md', 'half\n');
+      await held;
+      return { text: 'Wrote the first half.' };
+    }
+    await write(request, 'rest.md', await readFile(join(request.task.workspace!, 'half.md'), 'utf8'));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await begin(env, hosted({ models: [mini, strong] }));
+  await until(() => goals['gpt-5-mini']);
+  await env.engine.assign(undefined, 1, 1, 'owner');
+  expect(env.run().tasks[0]).toMatchObject({ model: 0, switching: 1, state: 'running' });
+  release();
+  await phase(env, 'ready');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 1, state: 'done', paths: ['src/half.md', 'src/rest.md'] });
+  expect(goals['gpt-5.5']).toContain('Files changed so far: half.md');
+  expect(goals['gpt-5.5']).toContain('Wrote the first half.');
+  // Three clean worker replies and three lead requests. The finished reply before the switch is not charged as unknown.
+  expect(env.run().spentMicros).toBe(15_030);
+}, 60_000);
+
+it.each([[100, false], [2, false], [2, true]])('after two failures with a US$%s cap and full autonomy %s, raises the model or asks', async (capUsd, full) => {
+  const env = await boot(async request => {
+    if (request.task.model === 'gpt-5-mini') return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 2, after: [1] }) : accept, costMicros: 10 }), 'openai');
+  if (full) await env.engine.setFull(true, true);
+  await env.engine.start(input(hosted({ capUsd, models: [mini, strong] })));
+  if (!full) {
+    await phase(env, 'plan-review');
+    await env.engine.approve(env.run().revision, 'owner');
+  }
+  if (capUsd === 2 && !full) {
+    await until(() => env.run().tasks[0].state === 'asking');
+    expect(env.run().tasks[0]).toMatchObject({ model: 0, raise: 1 });
+    expect(env.run().phase).toBe('running');
+    await quit(env);
+    const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept, costMicros: 10 }), 'openai');
+    expect(next.run().tasks[0]).toMatchObject({ state: 'asking', raise: 1 });
+    await next.engine.resume('owner');
+    await next.engine.assign(undefined, 1, 1, 'phone');
+    await phase(next, 'ready');
+    expect(states(next)).toEqual(['done', 'done']);
+    expect(kinds(next)).toContain('model-asked');
+    return;
+  }
+  await phase(env, 'ready');
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, state: 'done', attempt: 3 });
+  expect(kinds(env)).toContain('model-raised');
+  expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
+}, 60_000);
+
+it('leaves a task out when the owner declines the stronger model', async () => {
+  const env = await boot(async request => {
+    if (request.task.title === 'A') return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await begin(env, hosted({ capUsd: 2, models: [mini, strong] }));
+  await until(() => env.run().tasks[0].state === 'asking');
+  await env.engine.assign(undefined, 1, null, 'owner');
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done']);
+}, 60_000);
+
+it('opens a run saved before workers had their own models', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  await quit(env);
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const { lead, models: _models, preset: _preset, ...old } = saved.run;
+  for (const task of old.tasks) { delete task.role; delete task.model; }
+  await writeFile(path, JSON.stringify({ version: 1, full: false, run: { ...old, ...lead } }));
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect(next.run()).toMatchObject({ phase: 'plan-review', model: 'local/reader-7b', models: [{ model: 'local/reader-7b' }], tasks: [{ role: 'build', model: 0 }, { role: 'build', model: 0 }] });
+});
+
+it('ends a worker that keeps repeating itself and moves the task to a stronger model', async () => {
+  let turns = 0;
+  const env = await boot(async request => {
+    if (request.task.model === 'gpt-5-mini' && request.task.title === 'A') {
+      turns++;
+      return { text: '', toolResult: 'same text', step: markStep('read_file', { path: 'notes.md' }, 'same text') };
+    }
+    await write(request, 'new.md', 'x\n');
+  }, pair, 'openai');
+  await begin(env, hosted({ capUsd: 100, models: [mini, strong] }));
+  await phase(env, 'ready');
+  // Two attempts, each with a warning after three equal steps and an end after three more.
+  expect(turns).toBe(12);
+  expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 3, state: 'done' });
+  expect(env.run().log.find(entry => entry.kind === 'worker-failed')?.detail).toMatch(/three times with the same result/);
+}, 60_000);

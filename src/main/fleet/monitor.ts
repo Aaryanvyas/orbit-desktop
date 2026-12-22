@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import type { FleetHealth } from '../../fleet-types';
 
 /**
@@ -128,8 +129,35 @@ export function assess(input: AssessmentInput): Assessment {
   return { health: 'healthy', note: '' };
 }
 
+/** One tool step, kept only as digests so nothing a task read stays in memory. */
+export interface StepMark { call: string; result: string; failed: boolean }
+
+const digest = (value: string) => createHash('sha256').update(value).digest('base64');
+const sorted = (_key: string, value: unknown) => value && typeof value === 'object' && !Array.isArray(value)
+  ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : 1)) : value;
+/** Clock times and durations change on every run of the same failing test. Counts stay, because fewer failures is progress. */
+const timeless = (value: string) => value.replace(/\d+(?:[.,]\d+)?\s?(?:ms|s|secs?|seconds?|mins?|minutes?)\b/gi, '').replace(/\d{1,2}:\d{2}(?::\d{2}(?:[.,]\d+)?)?/g, '');
+
+export function markStep(name: string, params: object, result: string): StepMark {
+  return { call: digest(name + JSON.stringify(params, sorted)), result: digest(timeless(result)), failed: name === 'run_command' && !result.startsWith('Command completed.') };
+}
+
+/** How many past steps the checks below look at. */
+export const stepWindow = 12;
+
+/** Why recent steps look stuck, or nothing. A repeated call only counts when its result is the same too. */
+export function stuckSteps(steps: StepMark[]): string | undefined {
+  const same = (a?: StepMark, b?: StepMark) => Boolean(a && b && a.call === b.call && a.result === b.result);
+  const [a, b, c, d] = steps.slice(-4).reverse();
+  if (same(a, b) && same(b, c)) return 'The same step ran three times with the same result.';
+  if (same(a, c) && same(b, d) && !same(a, b)) return 'Two steps keep alternating with the same results.';
+  if (a?.failed && steps.slice(0, -1).some(step => same(step, a))) return 'The same command failed twice in the same way.';
+}
+
 export const nudges = {
+  stuck: 'Do not repeat it. Say what you learned from it, then take a different step. If you cannot continue, ask the owner or finish with what is missing.',
   start: 'Begin with the first concrete step toward the goal.',
+  goOn: 'Continue toward the goal.',
   next: 'Continue with the next concrete step toward the goal.',
   looping: 'You repeated the same output. Do not restate it. Choose a different next step toward the goal, take it, and say what changed.',
   drifting: 'Your last replies drifted away from the goal. Return to it and give only the next step that moves the goal forward.',

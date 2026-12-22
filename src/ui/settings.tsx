@@ -15,6 +15,8 @@ import { quickConflict, quickDefault, quickKeys, snipKeys, type QuickOptions } f
 import { connectionTestMessage, connectionTestSuccess, shortcutMessage } from '../friendly-error';
 import { voiceHint } from './voice-input';
 import { DriveSettings } from './drive-settings';
+import { FullAutonomySetting } from './fleet-lead';
+import { checkDraft } from './connection-check';
 import { codeFonts, codeSizes, fontNameLimit, interfaceFonts, sanitizeFontName, type FontPrefs } from '../preferences';
 
 const otherFont = '\u0000other';
@@ -105,6 +107,8 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
   const quickNotice = data.quickAskNotice === quickConflict ? shortcutMessage('taken', quick.key) : data.quickAskNotice;
   const [edit, setEdit] = useState(() => data.connections.find(item => item.id === data.activeConnection) ?? draftConnection());
   const [key, setKey] = useState('');
+  // A test that finishes after the form changed describes a connection that is no longer on screen.
+  const shown = useRef({ edit, key: '' });
   const [signedIn, setSignedIn] = useState(false);
   const [models, setModels] = useState<string[]>([]);
   const disabled = edit.kind === 'codex' ? !signedIn : edit.kind === 'ollama' && !models.includes(edit.model);
@@ -118,25 +122,21 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
     setBusy(false); setBad(true);
     setNotice(uiText(en.settings_connection_confirm_failed));
   };
+  shown.current = { edit, key };
   async function connect() {
     if (busy || disabled) return;
     setBusy(true); setBad(false); setNotice('');
     const provider = edit.kind === 'custom' ? edit.name.trim() || en.setup_your_server : presets[edit.kind].label;
     const displayProvider = edit.kind === 'custom' && !edit.name.trim() ? uiText(en.setup_your_server) : provider;
     const model = edit.model.trim();
-    const fail = (error: string) => { setBusy(false); setBad(true); setNotice(edit.kind === 'codex' ? error : localizedConnectionFailure(connectionTestMessage(error, provider, model), provider, model, displayProvider)); };
-    const result = edit.kind === 'ollama' ? await window.orbit.probeLocal('ollama') : await window.orbit.models(edit, key);
+    const fail = (error: string) => { setBusy(false); setBad(true); setNotice(edit.kind === 'codex' ? error : localizedConnectionFailure(connectionTestMessage(error, provider, model, edit.kind !== 'ollama'), provider, model, displayProvider)); };
+    const result = await checkDraft({ edit, key }, () => shown.current, window.orbit);
+    if (result === 'changed') return setBusy(false);
+    if (result.models) setModels(result.models);
     if (!result.ok) return fail(result.error);
-    setModels(result.value);
-    if (edit.kind === 'ollama' && !result.value.length) return fail('model not found');
-    if (model && result.value.length && !result.value.includes(model)) return fail('model not found');
-    if (model) {
-      const reply = await window.orbit.testConnection(edit, key);
-      if (!reply.ok) return fail(reply.error);
-    }
     setBusy(false);
-    setNotice(interfaceLanguage() === 'en' ? connectionTestSuccess(provider, model || undefined, result.value.length)
-      : uiText(model ? en.settings_connection_answered : result.value.length ? en.settings_connection_listed_models : en.settings_connection_no_list, displayProvider, model));
+    setNotice(interfaceLanguage() === 'en' ? connectionTestSuccess(provider, model || undefined, result.models.length)
+      : uiText(model ? en.settings_connection_answered : result.models.length ? en.settings_connection_listed_models : en.settings_connection_no_list, displayProvider, model));
   }
   async function save(event: FormEvent) {
     event.preventDefault();
@@ -270,7 +270,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
             </> : <>
             <label>{uiText(en.model)}<input value={edit.model} aria-describedby={failed ? 'connection-notice' : undefined} list="available-models" placeholder={uiText(en.enter_a_model_id)} maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
             {edit.kind === 'codex' ? <p className="muted">{uiText(en.use_default_to_let_the_cli_choose_or_enter)}</p> : <label>{uiText(en.api_key)}<span className="muted">{requiresProviderKey(edit.kind) ? uiText(en.required) : uiText(en.optional)}</span><input type="password" name="provider-pass" autoComplete="off"
-              aria-required={requiresProviderKey(edit.kind) && !edit.keyMask} aria-describedby={failed ? 'connection-notice' : undefined} maxLength={4096} value={key} placeholder={edit.keyMask ? 'Saved ' + edit.keyMask : uiText(en.enter_an_api_key)} onChange={event => setKey(event.target.value)}/></label>}
+              aria-required={requiresProviderKey(edit.kind) && !edit.keyMask} aria-describedby={failed ? 'connection-notice' : undefined} maxLength={4096} value={key} placeholder={edit.keyMask ? uiText(en.saved_key_mask, edit.keyMask) : uiText(en.enter_an_api_key)} onChange={event => setKey(event.target.value)}/></label>}
             </>}
             <details className="wide settings-options" onInvalid={event => { event.currentTarget.open = true; }}>
               <summary>{uiText(en.advanced_connection_settings)}</summary>
@@ -311,6 +311,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
         <p id="browse-pages-note" className="muted">{uiText(en.pages_open_in_a_private_hidden_window_with_no)}</p>
         <p id="sandbox-note" className="muted">{uiText(en.approved_powershell_commands_run_in_a_separate_write_sandbox)}</p>
       </section>
+      <FullAutonomySetting/>
       <section className="setting-card continuity" role="group" aria-labelledby="settings-continuity">
         <div className="section-label"><span className="section-icon"><Icon name="bolt"/></span><div><h2 id="settings-continuity">{uiText(en.keep_work_going)}</h2><p>{uiText(en.retry_silent_replies_and_continue_interrupted_chats_when_orbit)}</p></div></div>
         <label className="checkbox"><input type="checkbox" checked={(data.continuity ?? defaultContinuity).autoContinue} onChange={event => {
@@ -402,6 +403,7 @@ export function localizedConnectionFailure(message: string, provider: string, mo
     en.settings_connection_certificate,
     en.settings_connection_model_missing,
     en.settings_connection_key_rejected,
+    en.settings_connection_access_refused_local,
     en.settings_connection_no_answer_local,
     en.settings_connection_no_answer,
     en.settings_connection_timeout_local,

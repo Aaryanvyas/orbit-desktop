@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const { readFile } = require('node:fs/promises');
 const { resolve, relative, extname, isAbsolute } = require('node:path');
 const { encodeChatCode, decodeChatBackup, mergeChats } = require('../../.cache/ui-flows/codec.cjs');
+const { longChat } = require('./long-chat.cjs');
 const demoPng = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAEElEQVR4AQEFAPr/AP/MAP8HZALLHq9xLwAAAABJRU5ErkJggg==', 'base64');
 const root = resolve(__dirname, '../../dist/ui');
 const fresh = () => ({firstRun:true, theme:'dark', connections:[], threads:[], prompts:[], personas:[], whatsNew:{available:false, show:false}});
@@ -12,6 +13,16 @@ const state = fresh();
 const phone = {available:true,enabled:true,listening:true,hosts:['127.0.0.1'],port:19881,devices:[],folders:[]};
 const stats = {calls:[], clipboard:'', network:[], languages:[], phoneCode:'', quickQuestions:[]};
 const flow = process.argv.find(value => value.startsWith('--flow='))?.slice('--flow='.length);
+if (flow === 'long-chat') {
+  state.firstRun = false;
+  state.threads = [longChat()];
+}
+if (flow === 'summary-locale') {
+  const text='The museum visit starts in the courtyard.';
+  state.firstRun=false;
+  state.threads=[{id:'museum-summary',title:'Museum notes',updated:1,mode:'chat',steps:[],
+    summary:{text,replaced:1},messages:[{id:'summary',role:'assistant',notice:'summary',text}]}];
+}
 if (flow === 'backup-import') {
   state.firstRun = false;
   state.activeConnection = 'museum';
@@ -70,6 +81,8 @@ handle('updateReady',()=>false);
 handle('phoneStatus',()=>phone);
 handle('ollamaStatus',()=>({state:'running',models:['Museum fixture']}));
 handle('probeLocal',()=>['Museum fixture']);
+// Closing Settings resets the preview. This offline fixture never enables Drive.
+handle('driveEnable',enabled=>{assert.equal(enabled,false);});
 handle('testConnection',(connection,key)=>{ assert.equal(connection.model,'Museum fixture'); assert.ok(!key); return 'The in-process model is ready.'; });
 handle('saveConnection',(connection,key)=>{ assert.ok(!key); assert.ok(['lmstudio','ollama'].includes(connection.kind)); const next={...connection,id:'museum'}; state.connections=[next]; state.activeConnection=next.id; state.firstRun=false; return next; });
 handle('create',mode=>{assert.equal(mode,'chat'); const thread={id:'tour',title:'Museum tour',updated:1,mode,messages:[],steps:[],connectionId:'museum',model:'Museum fixture'}; state.threads=[thread]; return thread;});

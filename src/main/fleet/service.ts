@@ -1,18 +1,25 @@
 import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
-import { isKeylessProvider, keyedConnections, presets, type Connection, type Message, type ProviderKind } from '../../shared';
-import { budgetFromHours, fleetLimits, type FleetHistoryWarning, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
+import { setTimeout as wait } from 'node:timers/promises';
+import { isKeylessProvider, isLocalProvider, keyedConnections, presets, type Connection, type Message, type ProviderKind, type ReplyUsage } from '../../shared';
+import { budgetFromHours, fleetLimits, spendCapFromUsd, type FleetHistoryWarning, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
-import { KeyPool, fingerprintOf, parseKeyLines, type PoolRecord } from './keys';
+import { classifyStatus, KeyPool, fingerprintOf, parseKeyLines, type Lease, type PoolRecord } from './keys';
+import type { LeadModel } from '../../fleet-lead';
+import { sandboxedChecks } from './lead-check';
+import { LeadEngine, type LeadMessage, type LeadReply } from './lead-engine';
 import { FleetStore } from './store';
-import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
+import { WorkerPorts } from './runtime';
+import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, runtimeRules, type FleetBrowser } from './steps';
 import { browseNote } from '../browse';
 import { FleetBrowsers } from './browser-lifetime';
 import { matchesPageReview, pageProposal } from '../page-scope';
 import type { PageReader } from '../read-page';
+import { clearSandbox } from '../sandbox';
 import { Workspace } from '../workspace';
+import { costField, turnCostMicros } from './spend';
 import { GoalReview } from './goal-review';
 import { draftGoalPlan } from './goal-planner';
 import { availableForGoal, GoalRun } from './goal-run';
@@ -60,6 +67,8 @@ export interface SavedKeys {
 }
 
 const secretName = (keyId: string) => 'fleet-' + keyId;
+/** The longest one lead request may take, including the wait for a free key. */
+const leadRequestMs = 5 * 60_000;
 
 function taskProvider(value: unknown): ProviderKind | 'any' {
   if (value === 'any' || isPooled(value) || isKeylessProvider(value)) return value;
@@ -87,6 +96,8 @@ export class FleetService {
   readonly #fleet: Fleet;
   readonly #goalRun: GoalRun;
   readonly goalReview: GoalReview;
+  /** Plans one goal, runs its workers and builds a candidate branch. */
+  readonly lead: LeadEngine;
   readonly #onChange: () => void;
   readonly #onError: (error: unknown) => void;
   #writes: Promise<unknown> = Promise.resolve();
@@ -96,6 +107,7 @@ export class FleetService {
   #checking?: Promise<void>;
   readonly #starting = new Map<string, Promise<void>>();
   readonly #closing = new Set<string>();
+  readonly #ports = new WorkerPorts();
   readonly #now: () => number;
 
   constructor(options: FleetServiceOptions) {
@@ -111,13 +123,16 @@ export class FleetService {
     this.#fleet = new Fleet({
       pool: this.#pool,
       runTurn: request => this.#runTurn(request),
-      persist: task => this.#enqueue(() => this.#store.saveTask(task).then(() => this.#savePool())).then(() => undefined),
+      persist: task => this.#enqueue(() => this.#store.saveTask(task).then(() => this.#updatePool())).then(() => undefined),
       forget: id => this.#enqueue(() => this.#store.deleteTask(id)).then(() => undefined),
       onError: this.#onError,
       onFinished: options.onFinished,
     });
     this.goalReview = new GoalReview(() => availableForGoal(this.#fleet), () => probeLocalModels('lmstudio'), this.#now);
     this.#goalRun = new GoalRun(this.#fleet, this.#userData, id => this.#store.markGoal(id), this.#onChange);
+    this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now, checks: sandboxedChecks(this.#userData, () => this.#port('lead-check')),
+      approve: (id, approvalId) => this.approve(id, approvalId, true),
+      ask: (use, messages, signal) => this.#askLead(use, messages, signal) });
     this.#fleet.subscribe(() => {
       this.#browsers.releaseEnded(id => this.#fleet.task(id));
       for (const id of this.#pages.keys()) {
@@ -141,8 +156,12 @@ export class FleetService {
     this.#historyWarning = history.warning;
     this.#fleet.load(history.tasks);
     this.#schedules = await this.#store.loadSchedules();
+    for (const name of ['pool.json', 'schedules.json'] as const) {
+      try { this.#store.checkReadable(name); } catch (error) { this.#onError(error); }
+    }
     await this.#recoverRuns();
     this.#fleet.start(1000);
+    await this.lead.load().catch(this.#onError);
     await this.checkSchedules();
     this.#scheduleTimer = setInterval(() => { void this.checkSchedules(); }, 15_000);
   }
@@ -152,6 +171,7 @@ export class FleetService {
     clearInterval(this.#scheduleTimer);
     this.goalReview.picked();
     await this.#goalRun.dispose();
+    await this.lead.dispose();
     await this.#checking?.catch(() => undefined);
     await Promise.allSettled(this.#starting.values());
     this.#fleet.dispose();
@@ -159,7 +179,7 @@ export class FleetService {
     this.#pages.clear();
     await this.#fleet.drain().catch(() => undefined);
     await this.#writes.catch(() => undefined);
-    await this.#savePool().catch(this.#onError);
+    await this.#updatePool().catch(this.#onError);
   }
 
   snapshot(): FleetSnapshot {
@@ -167,8 +187,11 @@ export class FleetService {
     const linked = new Set(snapshot.keys.map(key => key.connectionId).filter(Boolean));
     const savedKeys = this.#savedKeyList().filter(item => !linked.has(item.connectionId))
       .map(({ connectionId, provider, name, mask }) => ({ connectionId, provider, name, mask }));
-    return { ...snapshot, ...(this.#historyWarning ? { historyWarning: this.#historyWarning } : {}),
-      ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}), schedules: structuredClone(this.#schedules), ...(savedKeys.length ? { savedKeys } : {}) };
+    const checkedPlanPreview = this.goalReview.checkedPlanPreview();
+    const lead = this.lead.status();
+    return { ...snapshot, ...(this.#historyWarning ? { historyWarning: this.#historyWarning } : {}), ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}),
+      ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run || lead.picks || lead.scores ? { lead } : {}), schedules: structuredClone(this.#schedules),
+      ...(savedKeys.length ? { savedKeys } : {}) };
   }
 
   async startGoal(id: unknown, focused: () => boolean) {
@@ -200,6 +223,8 @@ export class FleetService {
     const provider = taskProvider(input.provider);
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
     const budgetHours = budgetFromHours(input.budgetHours) ? input.budgetHours as number : undefined;
+    const spendCapUsd = spendCapFromUsd(input.spendCapUsd === '' || input.spendCapUsd === null ? undefined : input.spendCapUsd)
+      ? input.spendCapUsd as number : undefined;
     let workspace: Workspace | undefined;
     if (typeof input.workspace === 'string' && input.workspace.trim()) {
       workspace = await Workspace.open(input.workspace.trim());
@@ -212,11 +237,13 @@ export class FleetService {
       model: input.model.trim(),
       ...(typeof input.maxTurns === 'number' && Number.isFinite(input.maxTurns) ? { maxTurns: Math.floor(input.maxTurns) } : {}),
       ...(budgetHours ? { budgetHours } : {}),
+      ...(spendCapUsd ? { spendCapUsd } : {}),
       ...(readPage ? { readPage } : {}),
       ...(workspace ? { workspace: workspace.directory } : {}),
       ...(workspace && input.autonomy === 'auto' ? { autonomy: 'auto' as const, confirmedWorkspace: workspace.directory } : {}),
       ...(workspace && input.separate === true ? { separate: true } : {}),
     }, repeat, this.#now());
+    this.#store.checkReadable('schedules.json');
     this.#schedules.push(schedule);
     await this.#saveSchedules();
     this.#onChange();
@@ -339,6 +366,7 @@ export class FleetService {
     if (this.#pool.size + fresh.length > fleetLimits.maxKeys) {
       throw new Error(`The pool holds up to ${fleetLimits.maxKeys} keys. ${Math.max(0, fleetLimits.maxKeys - this.#pool.size)} more fit.`);
     }
+    this.#store.checkReadable('pool.json');
     const label = typeof input.label === 'string' ? input.label.trim().slice(0, 40) : '';
     let added = 0;
     for (const secret of fresh) {
@@ -372,6 +400,7 @@ export class FleetService {
     if (!saved) throw new Error('That saved key is no longer in Settings.');
     if (this.#pool.records().some(record => record.connectionId === saved.connectionId)) throw new Error('That saved key is already in the pool.');
     if (this.#pool.size >= fleetLimits.maxKeys) throw new Error(`The pool holds up to ${fleetLimits.maxKeys} keys.`);
+    this.#store.checkReadable('pool.json');
     this.#pool.add({
       provider: saved.provider,
       secretFingerprint: 'connection:' + saved.connectionId,
@@ -405,7 +434,7 @@ export class FleetService {
   }
 
   /** Start in an already shared folder; the phone can never grant edit or browser permission. */
-  async createSharedTask(input: { goal: string; provider: string; model: string; title?: string; maxTurns?: number; budgetHours?: number },
+  async createSharedTask(input: { goal: string; provider: string; model: string; title?: string; maxTurns?: number; budgetHours?: number; spendCapUsd?: number },
     grant: FleetFolderGrant): Promise<FleetTask> {
     if (!grant.workspaceId || !grant.current()) throw new Error('This folder is no longer shared.');
     const workspace = await Workspace.open(grant.path, grant.workspaceId);
@@ -414,11 +443,12 @@ export class FleetService {
     }
     // No await between the final grant check and the synchronous enqueue.
     return this.#fleet.create({ goal: input.goal, provider: taskProvider(input.provider), model: input.model, title: input.title,
-      maxTurns: input.maxTurns, budgetHours: input.budgetHours, autonomy: 'review', workspace: workspace.directory, workspaceId: workspace.id });
+      maxTurns: input.maxTurns, budgetHours: input.budgetHours, spendCapUsd: input.spendCapUsd, autonomy: 'review',
+      workspace: workspace.directory, workspaceId: workspace.id });
   }
 
   async createTask(input: { title?: unknown; goal?: unknown; provider?: unknown; model?: unknown; maxTurns?: unknown;
-    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; separate?: unknown; browse?: unknown; readPage?: unknown }): Promise<FleetTask> {
+    workspace?: unknown; autonomy?: unknown; confirmedWorkspace?: unknown; budgetHours?: unknown; spendCapUsd?: unknown; separate?: unknown; browse?: unknown; readPage?: unknown }): Promise<FleetTask> {
     return this.#createTask(input, randomUUID());
   }
 
@@ -428,6 +458,7 @@ export class FleetService {
     if (readPage && !this.#pageReader()) throw new Error('Turn on web pages in Settings first.');
     const provider = taskProvider(input.provider);
     if (typeof input.model !== 'string' || !input.model.trim() || input.model.length > 256) throw new Error('Enter the model name for this task.');
+    spendCapFromUsd(input.spendCapUsd === '' || input.spendCapUsd === null ? undefined : input.spendCapUsd);
     let workspace: Workspace | undefined;
     if (typeof input.workspace === 'string' && input.workspace.trim()) {
       workspace = await Workspace.open(input.workspace.trim());
@@ -458,6 +489,7 @@ export class FleetService {
       ...(typeof input.title === 'string' ? { title: input.title } : {}),
       ...(typeof input.maxTurns === 'number' ? { maxTurns: input.maxTurns } : {}),
       ...(typeof input.budgetHours === 'number' ? { budgetHours: input.budgetHours } : {}),
+      ...(input.spendCapUsd !== undefined && input.spendCapUsd !== null && input.spendCapUsd !== '' ? { spendCapUsd: input.spendCapUsd as number } : {}),
     };
     try {
       return this.#fleet.create(create);
@@ -480,6 +512,7 @@ export class FleetService {
     const copy = task.worktree;
     return this.#closeTask(id, async () => {
       const result = await finishWorktree(copy, task.title, mode);
+      this.#clearCopy(task);
       this.#fleet.closeWorktree(id, mode === 'keep'
         ? `Work kept on branch ${result.branch}${result.committed ? ', with the last changes committed' : ''}. The separate copy was removed.`
         : 'The separate copy and its branch were discarded.');
@@ -518,6 +551,7 @@ export class FleetService {
       if (action === 'stop' && task.status !== 'done') return this.#goalRun.stop(task.group.id);
       if (action === 'remove') throw new Error('Stop the plan before removing a task.');
     }
+    if (action === 'remove' && task.group?.lead && this.lead.active) throw new Error('Stop the plan before removing a task.');
     switch (action) {
       case 'pause': return this.#fleet.pause(id);
       case 'resume': return this.#fleet.resume(id);
@@ -532,7 +566,10 @@ export class FleetService {
     const task = this.#fleet.require(id);
     if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
     return this.#closeTask(id, async () => {
-      if (task.worktree) await finishWorktree(task.worktree, task.title, 'keep');
+      if (task.worktree) {
+        await finishWorktree(task.worktree, task.title, 'keep');
+        this.#clearCopy(task);
+      }
       if (task.group && task.group.id === this.#goalRun.status?.id) this.#goalRun.edits.forget(id);
       await this.#fleet.remove(id);
     });
@@ -557,21 +594,13 @@ export class FleetService {
 
   async #runTurn(request: TurnRequest): Promise<TurnResult> {
     const { key, task } = request;
-    if (task.group && (task.provider !== 'lmstudio' || key || !task.workspace || task.autonomy !== 'review' ||
-        task.browse || task.readPage || task.worktree)) throw new Error('Check this plan on the PC.');
+    const lead = task.group?.lead === true;
+    if (task.group && (!task.workspace || task.browse || task.readPage || task.worktree || (lead
+      ? task.autonomy !== 'auto' || task.spendCapMicros === undefined || (key ? key.provider !== task.provider : !isLocalProvider(task.provider))
+      : task.provider !== 'lmstudio' || key || task.autonomy !== 'review'))) throw new Error('Check this plan on the PC.');
     const kind = isKeylessProvider(task.provider) ? task.provider : key?.provider;
     if (!kind) throw new Error('Choose a provider for this task.');
-    const connection: Connection = {
-      id: 'fleet-' + (key?.id ?? kind),
-      kind,
-      name: presets[kind].label,
-      url: key?.baseUrl ?? presets[kind].url,
-      model: task.model,
-      toolProtocol: kind === 'custom' ? 'text' : 'native',
-    };
-    const secret = !key || isKeylessProvider(kind) ? undefined
-      : key.connectionId ? await this.#readSavedKey(key.connectionId)
-      : await this.#secrets.read(secretName(key.id), providerBinding(connection));
+    const { connection, secret } = await this.#connect(kind, task.model, key, task.effort);
     request.signal.throwIfAborted();
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     if (task.readPage) {
@@ -591,16 +620,66 @@ export class FleetService {
     const native = allowed.length > 0 && connection.toolProtocol === 'native';
     const tools = native ? toolDefinitions('act', 5, browser ? [browseTool, browserActionTool] : []).filter(tool => allowed.some(name => name === tool.function.name)) : undefined;
     const rules = native ? ['Call one tool per turn. Wait for the result before continuing.'] : fleetRules(task, Boolean(browser));
-    const system = [request.system, ...rules, ...(browser ? [browseNote] : [])].join('\n\n');
+    const system = [request.system, ...rules, ...runtimeRules(task), ...(browser ? [browseNote] : [])].join('\n\n');
+    let usage: ReplyUsage | undefined;
+    const rate = lead ? this.lead.rate(task.id) : undefined;
     const result = await streamChat(connection, secret, messages, request.signal,
-      () => request.onProgress(), system, tools, () => request.onProgress());
+      () => request.onProgress(), system, tools, () => request.onProgress(), undefined,
+      { change: () => {}, usage: value => { usage = value; } }).catch(error => {
+      // The provider already reported what this reply cost.
+      if (usage) request.onCost?.(turnCostMicros(kind, usage, rate));
+      throw error;
+    });
+    const costMicros = turnCostMicros(kind, usage, rate);
+    request.onCost?.(costMicros);
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
     // A fixed page task never interprets calls or commands in either the response or the page.
-    if (task.readPage) return { text: result.content || '', tokens: result.tokens ?? 0 };
+    if (task.readPage) return { text: result.content || '', tokens: result.tokens ?? 0, ...costField(costMicros) };
     const step = await runStep({ task, text, calls: result.calls, userData: this.#userData, signal: request.signal, browser,
       beforeEffect: request.beforeEffect });
-    return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0 };
+    return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0, ...costField(costMicros) };
+  }
+
+  async #connect(kind: ProviderKind, model: string, key?: Lease['key'], effort?: Connection['effort']) {
+    const connection: Connection = {
+      id: 'fleet-' + (key?.id ?? kind),
+      kind,
+      name: presets[kind].label,
+      url: key?.baseUrl ?? presets[kind].url,
+      model,
+      ...(effort ? { effort } : {}),
+      toolProtocol: kind === 'custom' ? 'text' : 'native',
+    };
+    const secret = !key || isKeylessProvider(kind) ? undefined
+      : key.connectionId ? await this.#readSavedKey(key.connectionId)
+      : await this.#secrets.read(secretName(key.id), providerBinding(connection));
+    return { connection, secret };
+  }
+
+  /** One request for the lead, with no tools. It takes a key from the same pool, so it follows the same limits as the workers. */
+  async #askLead({ provider: kind, model, effort, rate }: LeadModel, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
+    const signal = AbortSignal.any([stop, AbortSignal.timeout(leadRequestMs)]);
+    let lease: Lease | undefined;
+    while (!isLocalProvider(kind) && !(lease = this.#pool.lease(kind))) {
+      if (!this.#pool.hasUsableKey(kind)) throw new Error(`No enabled key for ${presets[kind].label}. Add a key for this provider in Keys.`);
+      await wait(500, undefined, { signal });
+    }
+    try {
+      const { connection, secret } = await this.#connect(kind, model, lease?.key, effort);
+      signal.throwIfAborted();
+      let usage: ReplyUsage | undefined;
+      const result = await streamChat(connection, secret, messages.filter(item => item.role === 'user').map((item, index) => ({ id: 'lead-' + index, role: 'user', text: item.content })),
+        signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
+        { change: () => {}, usage: value => { usage = value; } });
+      this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens ?? 0 });
+      return { text: result.content, ...costField(turnCostMicros(kind, usage, rate)) };
+    } catch (error) {
+      const { status, retryAfter } = (error ?? {}) as { status?: unknown; retryAfter?: unknown };
+      this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'
+        ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#now()) : { kind: 'failed' });
+      throw error;
+    }
   }
 
   async #readSavedKey(connectionId: string) {
@@ -656,7 +735,28 @@ export class FleetService {
     // Bind before the checkpoint write. A later Settings change invalidates this exact browser instance.
     const browser = approval.kind === 'browse_page' || approval.kind === 'browser_action' ? this.#browsers.forTask(task) : undefined;
     this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, browser,
-      task.group ? change => this.#goalRun.edits.record(task, change) : undefined));
+      task.group && !task.group.lead ? change => this.#goalRun.edits.record(task, change) : undefined, () => this.#port(id)));
+  }
+
+  /** A task keeps its port until it ends. The lead's checks run one at a time, so they share one. */
+  #port(id: string) {
+    return this.#ports.port(id, other => {
+      if (other === 'lead-check') return true;
+      const status = this.#fleet.task(other)?.status;
+      return Boolean(status && status !== 'done' && status !== 'stopped');
+    });
+  }
+
+  /** Packages and caches of a finished copy can be large, and nothing else uses them. */
+  #clearCopy(task: FleetTask) {
+    this.#ports.release(task.id);
+    if (task.workspaceId) void clearSandbox(this.#userData, task.workspaceId).catch(this.#onError);
+  }
+
+  /** Key counters are saved along with other work. Unreadable saved keys must not hold that work back. */
+  async #updatePool() {
+    try { this.#store.checkReadable('pool.json'); } catch { return; }
+    await this.#savePool();
   }
 
   #savePool() {

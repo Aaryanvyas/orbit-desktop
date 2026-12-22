@@ -2,16 +2,20 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer } from 'node:http';
-import { lstat, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { randomUUID } from 'node:crypto';
-import { join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { once } from 'node:events';
+import { createInterface } from 'node:readline';
+import interruptionFixture from './fleet-lead-native-fixture.cjs';
+import { allocateLeadProofRuns, buildFleetLeadNativeProof } from './fleet-lead-native-proof-build.mjs';
 
 const root = resolve('.cache');
 await mkdir(root, { recursive: true });
 const electron = join(execFileSync(process.execPath, ['scripts/run-electron.mjs', '--prepare'], { encoding: 'utf8' }).trim(), 'electron.exe');
 const profile = await mkdtemp(join(root, 'continuity-test-'));
 const file = join(profile, 'orbit-v1.json');
+const ownedLeadProofProfiles = new Set();
 const counts = new Map();
 let unexpected = 0;
 let greetings = 0;
@@ -94,8 +98,9 @@ const config = {
     url: 'http://127.0.0.1:' + server.address().port + '/v1' }],
   continuity: { autoContinue: true, stallSeconds: 30 }, threads: [],
 };
-async function stage(name, enabled = true, seed) {
-  const data = seed ? structuredClone(seed) : JSON.parse(await readFile(file, 'utf8'));
+async function stage(name, enabled = true, seed, currentProfile = profile, launch = runElectronIn) {
+  const dataFile = join(currentProfile, 'orbit-v1.json');
+  const data = seed ? structuredClone(seed) : JSON.parse(await readFile(dataFile, 'utf8'));
   data.continuity.autoContinue = enabled;
   // The verify stage moves the default to another endpoint. Later stages must use the original one again.
   if (name === 'changed') data.connections[0].url += '/different';
@@ -108,23 +113,99 @@ async function stage(name, enabled = true, seed) {
     options: { budgetMinutes: 1 }, connectionId: 'local', messages: [] });
   // Compact checks persist their window width separately from history. Reset it for
   // independent scenarios, but keep it for real reopen / recovery checks.
-  if (seed) await writeFile(join(profile, 'window.json'), JSON.stringify({ width: 1280, height: 800 }));
-  await writeFile(file, JSON.stringify(data));
-  await runElectron('scripts/continuity-app.cjs', '--stage=' + name,
+  if (seed) await writeFile(join(currentProfile, 'window.json'), JSON.stringify({ width: 1280, height: 800 }));
+  await writeFile(dataFile, JSON.stringify(data));
+  return launch(currentProfile, 0, 'scripts/continuity-app.cjs',
+    name === 'fleet-lead-normal-denied' ? '--stage=fleet-lead-candidate' : '--stage=' + name,
+    ...(name === 'fleet-lead-normal-denied' ? ['--orbit-use-normal-proof-negative'] : []),
     ...(['photo-stack', 'photo-batch', 'fleet-plan', 'history-import', 'provider-relay'].includes(name) ? ['--force-high-contrast'] : []));
 }
 
 async function runElectron(script, flag, ...options) {
+  return runElectronIn(profile, 0, script, flag, ...options);
+}
+async function runElectronIn(currentProfile, expectedExit, script, flag, ...options) {
   const env = { ...process.env };
   delete env.ELECTRON_RUN_AS_NODE;
-  const child = spawn(electron, [resolve(script), '--user-data-dir=' + profile, flag, ...options],
+  const child = spawn(electron, [resolve(script), '--user-data-dir=' + currentProfile, flag, ...options],
     { env, stdio: 'inherit', windowsHide: true });
   const timer = setTimeout(() => child.kill(), 125_000);
   try {
     const [code] = await once(child, 'exit');
-    assert.equal(code, 0, 'Electron did not finish ' + flag);
+    assert.equal(code, expectedExit, 'Unexpected Electron exit for ' + flag);
   } finally { clearTimeout(timer); }
 }
+
+async function interruptResolutionProcess(currentProfile, _expectedExit, script, flag, ...options) {
+  assert.ok(ownedLeadProofProfiles.has(currentProfile));
+  assert.equal(flag, '--stage=fleet-lead-candidate');
+  const env = { ...process.env };
+  delete env.ELECTRON_RUN_AS_NODE;
+  const child = spawn(electron, [resolve(script), '--user-data-dir=' + currentProfile, flag, ...options,
+    '--orbit-proof-resolution-interrupt'], { env, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true });
+  const lines = createInterface({ input: child.stdout, crlfDelay: Infinity });
+  let evidence, invalid = false, stopped = false, timedOut = false;
+  lines.on('line', line => {
+    if (!line.startsWith(interruptionFixture.marker)) { console.log(line); return; }
+    const [prefix, commit, digest, extra] = line.split(' ');
+    if (prefix !== interruptionFixture.marker || evidence || extra !== undefined ||
+        !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(commit) || !/^[a-f0-9]{64}$/.test(digest)) {
+      invalid = true;
+    } else evidence = { commit, digest };
+    // This is the only interruption target: the disposable Electron process spawned above.
+    if (!child.killed) stopped = child.kill('SIGKILL');
+  });
+  const timer = setTimeout(() => {
+    timedOut = true;
+    if (!child.killed) child.kill('SIGKILL');
+  }, 125_000);
+  try {
+    const [code, signal] = await once(child, 'close');
+    assert.ok(evidence && stopped && !invalid && !timedOut, 'Exact post-ref interruption marker was not observed');
+    assert.equal(code, null);
+    assert.equal(signal, 'SIGKILL', 'The supervised process did not terminate forcibly');
+    return evidence;
+  } finally {
+    clearTimeout(timer);
+    lines.close();
+  }
+}
+
+async function snapshotLeadResolution(runProfile, evidence) {
+  assert.ok(ownedLeadProofProfiles.has(runProfile));
+  const folder = join(runProfile, 'fleet-lead-proof-project');
+  const checkpoint = await readFile(join(runProfile, 'fleet-lead-native-proof.json'));
+  const saved = JSON.parse(checkpoint);
+  assert.equal(saved.phase, evidence ? 'resolution-preparing' : 'resolution-ready');
+  assert.equal(saved.events.at(-1)?.kind, evidence ? 'resolution-intent' : 'resolution-ready');
+  assert.match(saved.job, /^[a-f0-9-]{36}$/);
+  const git = (...args) => execFileSync('git', ['--no-optional-locks', '-C', folder, ...args], { encoding: 'utf8' });
+  const refs = git('for-each-ref', '--format=%(refname)%00%(objectname)%00%(symref)');
+  const refNames = refs.trimEnd().split(/\r?\n/).map(line => line.split('\0')[0]);
+  assert.deepEqual(refNames, ['refs/heads/main', 'refs/heads/owner-work',
+    'refs/orbit/candidates/' + saved.job, 'refs/orbit/resolutions/' + saved.job]);
+  const mandatory = ['.git/HEAD', '.git/index', 'owner-staged.txt', 'owner-dirty.txt'];
+  const reflogs = ['.git/logs/HEAD', '.git/logs/refs/heads/main', '.git/logs/refs/heads/owner-work',
+    '.git/logs/refs/orbit/candidates/' + saved.job, '.git/logs/refs/orbit/resolutions/' + saved.job];
+  const files = await Promise.all(mandatory.map(path => readFile(join(folder, path))));
+  const logs = await Promise.all(reflogs.map(path => readFile(join(folder, path)).catch(error => {
+    if (error.code !== 'ENOENT') throw error;
+    return null;
+  })));
+  if (evidence) {
+    assert.match(saved.resolutionBinding, /^[a-f0-9]{64}$/);
+    assert.ok(!saved.events.some(event => event.kind === 'resolution-ready'));
+    const ref = 'refs/orbit/resolutions/' + saved.job;
+    assert.equal(interruptionFixture.ownerDigest(folder, saved.job), evidence.digest, 'Publication changed the original checkout');
+    assert.equal(git('rev-parse', '--verify', ref).trim(), evidence.commit);
+    const target = git('rev-parse', '--verify', 'refs/heads/owner-work').trim();
+    assert.equal(git('rev-list', '--parents', '-1', ref).trim(), evidence.commit + ' ' + target);
+    assert.equal(git('show', ref + ':guide/lead-result.txt'), 'Current guide note.\nReviewed guide result.\n');
+    assert.equal(git('show', ref + ':examples/lead-result.txt'), 'Reviewed examples result.\n');
+  }
+  return { checkpoint, refs, files, logs, status: git('status', '--porcelain=v1') };
+}
+
 try {
   const fresh = { ...config, firstRun: true };
   await stage('setup-skip', true, { ...fresh, activeConnection: undefined, connections: [] });
@@ -150,6 +231,71 @@ try {
   console.log('Chat and Quick Ask drafts survived a restart. Sent and deleted drafts stayed cleared.');
   await stage('fleet-plan', true, config);
   await stage('goal-combine', true, config);
+  await buildFleetLeadNativeProof();
+  const leadRuns = await allocateLeadProofRuns(async () => {
+    const created = await mkdtemp(join(root, 'continuity-test-'));
+    ownedLeadProofProfiles.add(created);
+    return created;
+  });
+  let interruptedResolution;
+  for (const run of leadRuns) {
+    if (run.interruptResolution) {
+      assert.equal(run.seed, true);
+      assert.equal(interruptedResolution, undefined);
+      const evidence = await stage(run.stage, true, config, run.profile, interruptResolutionProcess);
+      interruptedResolution = { profile: run.profile, evidence };
+      continue;
+    }
+    if (run.reopenInterruptedResolution) {
+      assert.equal(run.stage, 'fleet-lead-candidate');
+      assert.equal(run.seed, false);
+      assert.equal(interruptedResolution?.profile, run.profile);
+      const evidence = interruptedResolution.evidence;
+      const before = await snapshotLeadResolution(run.profile, evidence);
+      const providerBefore = { counts: [...counts], unexpected, photoRequests, screenshotRequests, greetings, drafts: [...draftRequests] };
+      await runElectronIn(run.profile, 0, 'scripts/continuity-app.cjs', '--stage=' + run.stage, '--orbit-proof-resolution-interrupted-reopen');
+      assert.deepEqual(await snapshotLeadResolution(run.profile, evidence), before, 'Interrupted resolution replayed or changed the checkout');
+      assert.deepEqual({ counts: [...counts], unexpected, photoRequests, screenshotRequests, greetings, drafts: [...draftRequests] },
+        providerBefore, 'Interrupted resolution restart contacted the loopback provider');
+      console.log('Forced Electron interruption after resolution ref creation preserved the checkout without replay.');
+      continue;
+    }
+    if (run.reopenResolution) {
+      assert.equal(run.stage, 'fleet-lead-candidate');
+      assert.equal(run.seed, false);
+      const before = await snapshotLeadResolution(run.profile);
+      const providerBefore = { counts: [...counts], unexpected, photoRequests, screenshotRequests, greetings, drafts: [...draftRequests] };
+      // Bypass the seeding helper, not the app's startup: never rewrite the profile on reopen.
+      await runElectronIn(run.profile, 0, 'scripts/continuity-app.cjs', '--stage=' + run.stage, '--orbit-proof-resolution-reopen');
+      assert.deepEqual(await snapshotLeadResolution(run.profile), before, 'Reopening changed resolution or checkout bytes');
+      assert.deepEqual({ counts: [...counts], unexpected, photoRequests, screenshotRequests, greetings, drafts: [...draftRequests] },
+        providerBefore, 'Reopening contacted the loopback provider');
+      console.log('Separate Electron restart preserved the resolved preview and checkout without replay.');
+      continue;
+    }
+    if (run.reloadFinalReview) {
+      assert.equal(run.stage, 'fleet-lead-candidate');
+      assert.equal(run.seed, true);
+      await stage(run.stage, true, config, run.profile, (...args) =>
+        runElectronIn(...args, '--orbit-proof-final-review-reload'));
+      continue;
+    }
+    if (!run.deniedExit) {
+      await stage(run.stage, true, run.seed ? config : undefined, run.profile);
+      continue;
+    }
+    // Rejected proof process must not proceed into the regular application profile startup.
+    const sentinel = join(run.profile, 'orbit-v1.json');
+    const exact = JSON.stringify({ ...config, threads: [] });
+    await writeFile(sentinel, exact);
+    await runElectronIn(run.profile, run.deniedExit, 'scripts/continuity-app.cjs', '--stage=' + run.stage);
+    assert.equal(await readFile(sentinel, 'utf8'), exact);
+    const entries = await readdir(run.profile);
+    for (const name of ['orbit.log', 'fleet', 'uploads', 'temporary-uploads', 'orbit-drafts-v1.json', 'fleet-lead-native-proof.json']) {
+      assert.ok(!entries.includes(name), 'Rejected proof process wrote application profile item: ' + name);
+    }
+    console.log('Invalid native proof exited before application profile startup.');
+  }
   assert.equal(counts.size + unexpected + photoRequests, 0, 'Drafting a Fleet plan sends nothing');
   await stage('history-import', true, config);
   await stage('history-reopen');
@@ -162,6 +308,15 @@ try {
   await stage('photo-results', true, config);
   await stage('error-paths', true, config);
   assert.equal(screenshotRequests, 1, 'One request for three screenshots and nothing when saving the table');
+  await stage('photo-batch-unsupported', true, config);
+  for (const [kind, model, url] of [
+    ['ollama', 'qwen2.5vl:7b', 'http://127.0.0.1:11434/v1'],
+    ['lmstudio', 'glm-4.5v', 'http://127.0.0.1:1234/v1'],
+  ]) {
+    await stage('photo-batch-local', true, { ...config, connections: [
+      { id: 'local', name: 'Offline photos', kind, model, url, contextTokens: 128_000 },
+    ] });
+  }
   await stage('photo-batch', true, { ...config, connections: [{ id: 'local', name: 'Offline photos', kind: 'openai',
     model: 'gpt-5-mini', url: 'https://api.openai.com/v1' }] });
   await stage('photo-batch-reopen');
@@ -245,5 +400,10 @@ try {
 } finally {
   server.closeAllConnections();
   server.close();
+  for (const owned of ownedLeadProofProfiles) {
+    assert.equal(dirname(owned), root);
+    assert.match(basename(owned), /^continuity-test-[A-Za-z0-9]+$/);
+    await rm(owned, { recursive: true, force: true, maxRetries: 5 });
+  }
   await rm(profile, { recursive: true, force: true, maxRetries: 5 });
 }

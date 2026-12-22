@@ -1,5 +1,6 @@
 import type { DictationEvent } from './dictation-types';
 import type { DriveView } from './drive-types';
+import { fleetLeadNativeProof } from './fleet-lead-native-proof';
 import { contextBridge, ipcRenderer } from 'electron';
 import type { OllamaProgress, Orbit, StreamEvent, Thread } from './shared';
 
@@ -126,6 +127,8 @@ const orbit: Orbit = {
   ollamaPull: () => ipcRenderer.invoke('orbit:ollamaPull'),
   ollamaCancel: () => ipcRenderer.invoke('orbit:ollamaCancel'),
   ollamaDownload: () => ipcRenderer.invoke('orbit:ollamaDownload'),
+  openLink: (url: unknown) => ipcRenderer.invoke('orbit:openLink', url),
+  openKeyPage: (kind: unknown) => ipcRenderer.invoke('orbit:openKeyPage', kind),
   onOllamaProgress(listener) {
     const handler = (_event: unknown, progress: OllamaProgress) => listener(progress);
     ipcRenderer.on('orbit:ollamaProgress', handler);
@@ -215,11 +218,30 @@ const orbit: Orbit = {
   fleetDecide: (id, approvalId, approved) => ipcRenderer.invoke('orbit:fleetDecide', id, approvalId, approved),
   fleetCheckGoal: (plan, model) => ipcRenderer.invoke('orbit:fleetCheckGoal', plan, model),
   fleetForgetGoal: () => ipcRenderer.invoke('orbit:fleetForgetGoal'),
+  fleetLeadDraft: (action, displayRevision) => ipcRenderer.invoke('orbit:fleetLeadDraft', action, displayRevision),
   fleetDraftGoal: (goal, folder, model) => ipcRenderer.invoke('orbit:fleetDraftGoal', goal, folder, model),
   fleetCombineGoal: id => ipcRenderer.invoke('orbit:fleetCombineGoal', id),
-  fleetStartGoal: id => ipcRenderer.invoke('orbit:fleetStartGoal', id),
+  fleetStartGoal: (id, keepManualRecord) => ipcRenderer.invoke('orbit:fleetStartGoal', id, keepManualRecord),
+  fleetManualRecord: () => ipcRenderer.invoke('orbit:fleetManualRecord'),
+  fleetDeleteManualRecord: () => ipcRenderer.invoke('orbit:fleetDeleteManualRecord'),
   fleetStopGoal: id => ipcRenderer.invoke('orbit:fleetStopGoal', id),
   fleetGoalEdit: id => ipcRenderer.invoke('orbit:fleetGoalEdit', id),
+  fleetLeadStart: input => ipcRenderer.invoke('orbit:fleetLeadStart', input),
+  fleetLeadAct: (action, revision, note) => ipcRenderer.invoke('orbit:fleetLeadAct', action, revision, note),
+  fleetLeadAssign: (revision, task, model) => ipcRenderer.invoke('orbit:fleetLeadAssign', revision, task, model),
+  fleetLeadRaise: (task, raise) => ipcRenderer.invoke('orbit:fleetLeadRaise', task, raise),
+  fleetLeadReview: () => ipcRenderer.invoke('orbit:fleetLeadReview'),
+  fleetLeadCheck: commands => ipcRenderer.invoke('orbit:fleetLeadCheck', commands),
+  fleetLeadRace: (revision, task, models) => ipcRenderer.invoke('orbit:fleetLeadRace', revision, task, models),
+  fleetLeadRaceEntries: task => ipcRenderer.invoke('orbit:fleetLeadRaceEntries', task),
+  fleetLeadRaceCheck: (task, commands) => ipcRenderer.invoke('orbit:fleetLeadRaceCheck', task, commands),
+  fleetLeadKeep: task => ipcRenderer.invoke('orbit:fleetLeadKeep', task),
+  fleetLeadSendBack: (task, note, output) => ipcRenderer.invoke('orbit:fleetLeadSendBack', task, note, output),
+  fleetLeadComment: (file, line, note) => ipcRenderer.invoke('orbit:fleetLeadComment', file, line, note),
+  fleetLeadCheckStop: () => ipcRenderer.invoke('orbit:fleetLeadCheckStop'),
+  fleetLeadApply: id => ipcRenderer.invoke('orbit:fleetLeadApply', id),
+  fleetLeadForgetScores: () => ipcRenderer.invoke('orbit:fleetLeadForgetScores'),
+  fleetLeadFull: (on, confirmed) => ipcRenderer.invoke('orbit:fleetLeadFull', on, confirmed),
   fleetPickWorkspace: purpose => ipcRenderer.invoke('orbit:fleetPickWorkspace', purpose),
   fleetConcurrency: value => ipcRenderer.invoke('orbit:fleetConcurrency', value),
   mcpStatus: () => ipcRenderer.invoke('orbit:mcpStatus'),
@@ -256,3 +278,16 @@ const orbit: Orbit = {
   },
 };
 contextBridge.exposeInMainWorld('orbit', orbit);
+if (fleetLeadNativeProof) {
+  // Only the separately built proof preload contains these names. There is no generic invoke hook.
+  contextBridge.exposeInMainWorld('orbitLeadNativeProof', {
+    check: (plan: unknown, model: unknown, policy: unknown) => ipcRenderer.invoke('orbit:leadNativeProofCheck', plan, model, policy),
+    start: (receipt: unknown) => ipcRenderer.invoke('orbit:leadNativeProofStart', receipt),
+    status: () => ipcRenderer.invoke('orbit:leadNativeProofStatus'),
+    approveCandidate: (receipt: unknown) => ipcRenderer.invoke('orbit:leadNativeProofApproveCandidate', receipt),
+    checkConflict: () => ipcRenderer.invoke('orbit:leadNativeProofCheckConflict'),
+    approveResolution: (receipt: unknown) => ipcRenderer.invoke('orbit:leadNativeProofApproveResolution', receipt),
+    checkFinalReview: () => ipcRenderer.invoke('orbit:leadNativeProofCheckFinalReview'),
+    confirmFinalReview: (receipt: unknown) => ipcRenderer.invoke('orbit:leadNativeProofConfirmFinalReview', receipt),
+  });
+}

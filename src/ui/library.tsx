@@ -1,5 +1,5 @@
 import * as en from './locales/en';
-import { interfaceLanguage, message as uiText } from './locale';
+import { interfaceLanguage, message as uiText, translatedLibraryFileImportIssue, translatedLibraryImportIssue } from './locale';
 import { Suspense, lazy, useEffect, useRef, useState } from 'react';
 import type { AppData, PhoneHealth, PhoneStatus } from '../shared';
 import { Icon } from './visuals';
@@ -38,7 +38,7 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
   async function fromCode() {
     if (tab === 'backups' || tab === 'plugins') return;
     const result = await window.orbit.importCode(tab, code);
-    if (!result.ok) { note(result.error, true); setCodeInvalid(true); codeField.current?.focus(); return; }
+    if (!result.ok) { note(translatedLibraryImportIssue(result), true); setCodeInvalid(true); codeField.current?.focus(); return; }
     setCodeInvalid(false);
     update(result.value); setCode(''); note(tab === 'prompts' ? uiText(en.library_prompt_pack_imported) : uiText(en.library_persona_added));
   }
@@ -54,7 +54,7 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
     const result = await window.orbit.importSession()
       .catch(() => ({ ok: false as const, error: openError }));
     setBackupPending(false);
-    if (!result.ok) { note(result.error, true); return; }
+    if (!result.ok) { note(translatedLibraryFileImportIssue(result), true); return; }
     if (!result.value) { note(''); return; }
     update(result.value.data);
     if (result.value.added && openChat) { openChat(result.value.id); return; }
@@ -67,7 +67,7 @@ export function Library({ data, update, close, usePrompt, openChat, initial = 'p
     const result = await window.orbit.importBackup()
       .catch(() => ({ ok: false as const, error: openError }));
     setBackupPending(false);
-    if (!result.ok) { note(result.error, true); return; }
+    if (!result.ok) { note(translatedLibraryFileImportIssue(result), true); return; }
     if (result.value) {
       update(result.value.data);
       note(uiText(en.library_imported_backup_count, result.value.added, result.value.skipped));
@@ -207,6 +207,9 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.fleetAccess)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ fleetAccess: event.target.checked }))}/>{uiText(en.allow_fleet_access)}</label>
       <p className="muted font-note">{uiText(en.paired_phones_can_control_text_tasks_and_tasks_in)}</p></div>
+      <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.approveResults)} disabled={busy || !status || (!status.fleetAccess && !status.approveResults)}
+        onChange={event => void act(() => window.orbit.phoneSettings({ approveResults: event.target.checked }))}/>{uiText(en.phone_approve_results)}</label>
+      <p className="muted font-note">{uiText(en.phone_approve_results_help)}</p></div>
       <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.tailnet)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ tailnet: event.target.checked }))}/>{uiText(en.also_accept_phones_on_my_tailscale_network)}</label>
       <p className="muted font-note">{uiText(en.off_by_default_with_it_on_phones_signed_in)}</p></div>

@@ -1,8 +1,8 @@
 /** A local outline, not a set of Fleet start requests. No permissions or executable steps here. */
 export type PlanPart = { name: string; scope: string; after: number[] };
-export type FleetPlan = {
+export type FleetPlan = FleetPlanDraft & { folder: string };
+export type FleetPlanDraft = {
   goal: string;
-  folder: string;
   tasks: PlanPart[];
   parallel: number;
   turns: number;
@@ -39,6 +39,15 @@ const relativeScope = (path: string) => readable(path, planLimits.scope) && path
 export function planProblem(plan: FleetPlan, slots: number): string | undefined {
   if (!readable(plan.goal, planLimits.goal)) return 'Write one goal on a single line.';
   if (!localFolder(plan.folder)) return 'Choose a local project folder.';
+  return draftPlanProblem(plan, slots);
+}
+
+/**
+ * Lexical validation for a saved outline without a project folder or permission.
+ * Only the Fleet lead may let tasks share a folder: it checks each result against the others before combining it.
+ */
+export function draftPlanProblem(plan: FleetPlanDraft, slots: number, shareFolders = false): string | undefined {
+  if (!readable(plan.goal, planLimits.goal)) return 'Write one goal on a single line.';
   if (!Array.isArray(plan.tasks) || !bounded(plan.tasks.length, 2, planLimits.tasks)) return 'Plan 2 to 6 tasks.';
   if (!Number.isInteger(slots) || slots < 1) return 'Wait for Fleet to refresh its capacity.';
   const capacity = Math.min(planLimits.parallel, slots, plan.tasks.length);
@@ -56,7 +65,7 @@ export function planProblem(plan: FleetPlan, slots: number): string | undefined 
     if (!relativeScope(task.scope)) return `Use a relative path like src/view for task ${i + 1}.`;
     const scope = task.scope.normalize().toLowerCase() + '/';
     const overlap = scopes.findIndex(other => other.startsWith(scope) || scope.startsWith(other));
-    if (overlap >= 0) return `Tasks ${overlap + 1} and ${i + 1} overlap. Choose separate paths.`;
+    if (overlap >= 0 && !shareFolders) return `Tasks ${overlap + 1} and ${i + 1} overlap. Choose separate paths.`;
     scopes.push(scope);
     const after = task.after;
     if (!Array.isArray(after) || after.length > i || new Set(after).size !== after.length ||

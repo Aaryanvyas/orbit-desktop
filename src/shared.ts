@@ -2,7 +2,7 @@ import type { HistoryNoticeInfo } from './history-notice';
 import type { QuickInfo, QuickOptions } from './quick-ask';
 import type { DictationEvent, SpeechProbe } from './dictation-types';
 import type { DriveView } from './drive-types';
-import type { FleetSchedule, FleetSnapshot, FleetTask, ScheduleRepeat } from './fleet-types';
+import type { FleetGoalCheckResult, FleetSchedule, FleetSnapshot, FleetTask, ScheduleRepeat } from './fleet-types';
 import type { McpServerStatus, McpStatus } from './main/mcp/registry';
 import type { FontPrefs } from './preferences';
 export type Theme = 'system' | 'dark' | 'light' | 'midnight';
@@ -17,6 +17,17 @@ export type Mode = 'chat' | 'plan' | 'act';
 export const hostedProviders = ['openai', 'anthropic', 'google', 'openrouter', 'mistral', 'groq', 'deepseek'] as const;
 /** Fleet and setup also accept a custom server, where a key is optional. */
 export const keyedConnections = [...hostedProviders, 'custom'] as const;
+
+/** Each hosted provider's own page for creating an API key. Only these fixed addresses are ever opened. */
+export const keyPages: Partial<Record<ProviderKind, string>> = {
+  openai: 'https://platform.openai.com/api-keys',
+  anthropic: 'https://console.anthropic.com/settings/keys',
+  google: 'https://aistudio.google.com/apikey',
+  mistral: 'https://console.mistral.ai/api-keys',
+  groq: 'https://console.groq.com/keys',
+  deepseek: 'https://platform.deepseek.com/api_keys',
+  openrouter: 'https://openrouter.ai/keys',
+};
 export type ProviderKind = 'codex' | 'lmstudio' | 'ollama' | (typeof keyedConnections)[number];
 export type LocalProviderKind = 'lmstudio' | 'ollama';
 export function isLocalProvider(value: unknown): value is LocalProviderKind {
@@ -392,7 +403,7 @@ export type PhoneHealth = { status: 'unreachable' | 'running' | 'paired'; versio
 export interface PhoneDevice { id: string; name: string; added: number; lastSeen?: number; connected: boolean; fingerprint: string }
 export interface PhoneStatus {
   available: boolean; error?: string;
-  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; hosts?: string[];
+  enabled?: boolean; listening?: boolean; port?: number; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; hosts?: string[];
   folders?: { id: string; name: string; path: string }[]; devices?: PhoneDevice[];
   offer?: { qr: string; expires: number; fingerprint?: string }; qr?: { size: number; path: string };
 }
@@ -406,7 +417,27 @@ export interface StreamEvent {
   photoProgress?: PhotoBatchProgress;
   watch?: { restarts: number; resumed?: boolean; retryAt?: number };
 }
+export type ManualFleetWorkerState = 'queued' | 'done' | 'stopped' | 'needs-attention';
+export type ManualFleetRunState = 'running' | 'complete' | 'stopped' | 'failed';
+export type ManualFleetRecordView =
+  | { state: 'empty' }
+  | { state: 'unavailable' }
+  | { state: ManualFleetRunState | 'interrupted'; startedAt: number; updatedAt: number;
+      events: readonly { at: number; number: number; status: ManualFleetWorkerState }[] };
+
 export type Reply<T> = { ok: true; value: T } | { ok: false; error: string };
+export type HistoryImportErrorKey = 'historyImport.windowUnavailable' | 'historyImport.previewExpired' | 'historyImport.savePending';
+export type HistoryImportFailure = { ok: false; error: string; errorKey?: HistoryImportErrorKey };
+type HistoryReply<T> = { ok: true; value: T } | HistoryImportFailure;
+export type ChatExportErrorKey = 'chatExport.unsupportedFormat' | 'chatExport.temporaryChat';
+export type ChatExportFailure = { ok: false; error: string; errorKey?: ChatExportErrorKey };
+export type LibraryImportErrorKey = 'libraryImport.duplicatePersona' | 'libraryImport.personaCapacity';
+export type LibraryImportFailure = { ok: false; error: string; errorKey?: LibraryImportErrorKey };
+export type LibraryFileImportErrorKey = 'libraryFileImport.sensitiveFile' | 'libraryFileImport.backupFile'
+  | 'libraryFileImport.sessionFile' | 'libraryFileImport.sessionTooLarge' | 'libraryFileImport.sessionFormat'
+  | 'libraryFileImport.sessionEmpty';
+export type LibraryFileImportFailure = { ok: false; error: string; errorKey?: LibraryFileImportErrorKey };
+type LibraryFileImportReply<T> = { ok: true; value: T } | LibraryFileImportFailure;
 export interface Orbit {
   driveEnable(enabled: boolean): Promise<Reply<void>>;
   driveDemo(example: import('./drive-types').DriveDemoChoice): Promise<Reply<import('./drive-types').DriveDemo>>;
@@ -473,7 +504,9 @@ export interface Orbit {
   deleteProject(id: string): Promise<Reply<AppData>>;
   addProjectFile(id: string, name: string, bytes: Uint8Array, image: boolean): Promise<Reply<Project>>;
   removeProjectFile(id: string, attachmentId: string): Promise<Reply<Project>>;
-  proposeChatExport(id: string, format?: 'markdown' | 'json'): Promise<Reply<{ id: string; path: string } | undefined>>;
+  proposeChatExport(id: string, format?: 'markdown' | 'json'): Promise<
+    { ok: true; value: { id: string; path: string } | undefined } | ChatExportFailure
+  >;
   copyChatCode(id: string): Promise<Reply<void>>;
   previewCanvas(source: string): Promise<Reply<string>>;
   releaseCanvas(id: string): Promise<Reply<void>>;
@@ -491,6 +524,10 @@ export interface Orbit {
   ollamaPull(): Promise<Reply<OllamaStatus>>;
   ollamaCancel(): Promise<Reply<void>>;
   ollamaDownload(): Promise<Reply<void>>;
+  /** Asks in a native dialog that shows the real address, then opens an https link from an answer. */
+  openLink(url: string): Promise<Reply<void>>;
+  /** Opens the provider's own API key page in the browser. */
+  openKeyPage(kind: ProviderKind): Promise<Reply<void>>;
   onOllamaProgress(listener: (event: OllamaProgress) => void): () => void;
   probeLocal(kind: LocalProviderKind): Promise<Reply<string[]>>;
   testConnection(connection: Connection, key: string): Promise<Reply<string>>;
@@ -560,15 +597,15 @@ export interface Orbit {
   rename(id: string, title: string): Promise<Reply<Thread>>;
   remove(id: string): Promise<Reply<void>>;
   savePrompt(prompt: Prompt): Promise<Reply<AppData>>;
-  importCode(type: 'prompts' | 'persona', code: string): Promise<Reply<AppData>>;
+  importCode(type: 'prompts' | 'persona', code: string): Promise<{ ok: true; value: AppData } | LibraryImportFailure>;
   copyShareCode(type: 'prompts' | 'persona', name?: string): Promise<Reply<void>>;
   persona(name: string | undefined): Promise<Reply<AppData>>;
-  importBackup(): Promise<Reply<{ added: number; skipped: number; data: AppData } | undefined>>;
-  chooseHistory(request: string): Promise<Reply<HistoryPreview | undefined>>;
+  importBackup(): Promise<LibraryFileImportReply<{ added: number; skipped: number; data: AppData } | undefined>>;
+  chooseHistory(request: string): Promise<HistoryReply<HistoryPreview | undefined>>;
   cancelHistory(request: string): Promise<Reply<void>>;
-  confirmHistory(token: string): Promise<Reply<Thread[]>>;
+  confirmHistory(token: string): Promise<HistoryReply<Thread[]>>;
   /** Opens a Claude Code or Codex session file and adds its conversation as a chat. */
-  importSession(): Promise<Reply<{ added: number; title: string; id: string; data: AppData } | undefined>>;
+  importSession(): Promise<LibraryFileImportReply<{ added: number; title: string; id: string; data: AppData } | undefined>>;
   phoneHealth(): Promise<Reply<PhoneHealth>>;
   fleetSnapshot(): Promise<Reply<FleetSnapshot>>;
   fleetAddKeys(input: { provider: ProviderKind; text: string; baseUrl?: string; label?: string }): Promise<Reply<{ added: number; duplicates: number; rejected: number }>>;
@@ -576,21 +613,54 @@ export interface Orbit {
   fleetUpdateKey(id: string, patch: { enabled?: boolean; label?: string }): Promise<Reply<void>>;
   fleetRemoveKey(id: string): Promise<Reply<void>>;
   fleetCreateTask(input: { title?: string; goal: string; provider: ProviderKind | 'any'; model: string; maxTurns?: number;
-    workspace?: string; confirmedWorkspace?: string; autonomy?: 'review' | 'auto'; budgetHours?: number; separate?: boolean; browse?: 'ask' | 'allow'; readPage?: string }): Promise<Reply<FleetTask>>;
+    workspace?: string; confirmedWorkspace?: string; autonomy?: 'review' | 'auto'; budgetHours?: number; spendCapUsd?: number; separate?: boolean; browse?: 'ask' | 'allow'; readPage?: string }): Promise<Reply<FleetTask>>;
   /** Ends a fleet task's separate copy: keep its work on the branch, or discard both. */
   fleetFinishCopy(id: string, mode: 'keep' | 'discard'): Promise<Reply<{ branch: string; committed: boolean }>>;
   /** Saves a schedule that starts the task again and again while Orbit is open. */
   fleetCreateSchedule(input: Parameters<Orbit['fleetCreateTask']>[0] & { repeat: ScheduleRepeat; time: string; day?: number }): Promise<Reply<FleetSchedule>>;
   fleetScheduleControl(id: string, action: 'enable' | 'disable' | 'run' | 'remove'): Promise<Reply<void>>;
   fleetDecide(id: string, approvalId: string, approved: boolean): Promise<Reply<void>>;
-  fleetCheckGoal(plan: import('./fleet-plan').FleetPlan, model: string): Promise<Reply<{ id: string; commit: string }>>;
+  fleetCheckGoal(plan: import('./fleet-plan').FleetPlan, model: string): Promise<Reply<FleetGoalCheckResult>>;
   fleetForgetGoal(): Promise<Reply<void>>;
+  fleetLeadDraft(action: 'enable' | 'disable' | 'save' | 'open' | 'remove', displayRevision?: string):
+    Promise<Reply<import('./fleet-plan').FleetPlanDraft | undefined>>;
   fleetDraftGoal(goal: string, folder: string, model: string): Promise<Reply<import('./fleet-plan').FleetPlan>>;
   fleetCombineGoal(id: string): Promise<Reply<import('./fleet-types').FleetGoalCombine>>;
-  fleetStartGoal(id: string): Promise<Reply<string>>;
+  fleetStartGoal(id: string, keepManualRecord?: boolean): Promise<Reply<string>>;
+  fleetManualRecord(): Promise<Reply<ManualFleetRecordView>>;
+  fleetDeleteManualRecord(): Promise<Reply<void>>;
   fleetStopGoal(id: string): Promise<Reply<void>>;
   fleetGoalEdit(id: string): Promise<Reply<WorkspaceChange>>;
-  fleetPickWorkspace(purpose?: 'plan'): Promise<Reply<string | undefined>>;
+  /** Start a lead run. The folder must be the one last chosen with fleetPickWorkspace('lead'). */
+  fleetLeadStart(input: import('./fleet-lead').LeadStartInput): Promise<Reply<string>>;
+  fleetLeadAct(action: 'approve' | 'decline' | 'continue' | 'stop' | 'dismiss', revision?: string, note?: string): Promise<Reply<void>>;
+  /** Choose a task's model by its place in the run's list. Null leaves a task that asks for a stronger model as failed. */
+  fleetLeadAssign(revision: string | undefined, task: number, model: number | null): Promise<Reply<void>>;
+  /** Let a capped task continue with the amounts that were shown. */
+  fleetLeadRaise(task: number, raise: import('./fleet-lead').LeadRaise): Promise<Reply<void>>;
+  /** What applying the candidate would change. Nothing changes yet. */
+  fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
+  /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
+  fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
+  /** Have a worker change one task of a finished run. `output` adds the end of the failed check's output to the note. */
+  fleetLeadSendBack(task: number, note: string, output: boolean): Promise<Reply<void>>;
+  /** Send a changed file back to its task with a comment, on one line of the finished file or on the whole file. */
+  fleetLeadComment(file: string, line: number | undefined, note: string): Promise<Reply<void>>;
+  fleetLeadCheckStop(): Promise<Reply<void>>;
+  /** On a plan that waits for review: let 2 or 3 models do one task, by their places in the run's list. One model ends the race. */
+  fleetLeadRace(revision: string, task: number, models: number[]): Promise<Reply<void>>;
+  /** The finished versions of a raced task. */
+  fleetLeadRaceEntries(task: number): Promise<Reply<import('./fleet-lead').LeadRaceEntry[]>>;
+  /** Run these commands on each finished version. */
+  fleetLeadRaceCheck(task: number, commands: string[]): Promise<Reply<void>>;
+  /** Keep this version and leave the others out. */
+  fleetLeadKeep(task: number): Promise<Reply<void>>;
+  /** Asks once more in a native prompt. False means the owner cancelled. */
+  fleetLeadApply(id: string): Promise<Reply<boolean>>;
+  /** Clears how models did in earlier runs on this PC. */
+  fleetLeadForgetScores(): Promise<Reply<void>>;
+  fleetLeadFull(on: boolean, confirmed?: true): Promise<Reply<void>>;
+  fleetPickWorkspace(purpose?: 'plan' | 'lead'): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;
   fleetConcurrency(value: number): Promise<Reply<void>>;
   mcpStatus(): Promise<Reply<McpStatus>>;
@@ -600,7 +670,7 @@ export interface Orbit {
   mcpCancelSignIn(name: string): Promise<Reply<void>>;
   mcpSignOut(name: string): Promise<Reply<McpServerStatus>>;
   phoneStatus(): Promise<Reply<PhoneStatus>>;
-  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
+  phoneSettings(change: { enabled?: boolean; tailnet?: boolean; fleetAccess?: boolean; approveResults?: boolean; port?: number }): Promise<Reply<PhoneStatus>>;
   phonePair(): Promise<Reply<PhoneStatus>>;
   phoneCancelPair(): Promise<Reply<PhoneStatus>>;
   phoneRevoke(id: string): Promise<Reply<PhoneStatus>>;

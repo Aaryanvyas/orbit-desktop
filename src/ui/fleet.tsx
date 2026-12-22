@@ -2,20 +2,29 @@ import * as en from './locales/en';
 import { dateLocale, message as uiText } from './locale';
 import { localFleetNote } from './fleet-notes';
 import { externalKey, permissions, type Permission } from '../preferences';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ProviderKind } from '../shared';
 import { isLocalProvider, keyedConnections, presets } from '../shared';
 export { formatBudget } from '../fleet-types';
-import { dayNames, formatBudget, describeRepeat, fleetLimits, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
+import { dayNames, formatBudget, describeRepeat, fleetLimits, type FleetApprovalFlag, type FleetGoalStatus, type FleetHealth, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask, type ScheduleRepeat } from '../fleet-types';
+import { planLimits } from '../fleet-plan';
 import { Icon } from './visuals';
 import { moveFocus } from './keyboard';
 import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
-import { FleetPlanEditor } from './fleet-plan';
+import { FleetPlanEditor, type PlanAssistantHandoff } from './fleet-plan';
 import { FleetSummary } from './fleet-summary';
+import { AutonomyBadge, LeadPanel } from './fleet-lead';
 import { ErrorNote } from './error-note';
 
+const approvalFlagText = {
+  network: en.fleet_flag_network, automation: en.fleet_flag_automation, package: en.fleet_flag_package,
+  build: en.fleet_flag_build, script: en.fleet_flag_script,
+} as const satisfies Record<FleetApprovalFlag, string>;
+
 const poolProviders = keyedConnections;
+const fleetPollMs = 1500;
+const planHandoffFreshMs = 3 * fleetPollMs;
 
 const healthLabels = {
   stalled: en.fleet_stalled,
@@ -43,6 +52,22 @@ function formatWait(ms: number) {
 
 /** Remaining time budget for the task row, such as "1 h 20 min left". Empty when the task has no budget. */
 /** A calm message when the time budget field holds a value Fleet cannot use. Empty means no limit. */
+export function spendCapProblem(value: string): string | undefined {
+  const text = value.trim();
+  if (!text) return undefined;
+  const usd = Number(text);
+  if (!Number.isFinite(usd) || usd < fleetLimits.minSpendCapUsd || usd > fleetLimits.maxSpendCapUsd) {
+    return uiText(en.fleet_spend_cap_problem, fleetLimits.minSpendCapUsd, fleetLimits.maxSpendCapUsd);
+  }
+  return undefined;
+}
+
+function spendLine(task: FleetTask): string {
+  const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
+  if (task.spendCapMicros !== undefined) return uiText(en.fleet_spent_of_cap, usd(task.spentMicros ?? 0), usd(task.spendCapMicros));
+  return task.spentMicros ? uiText(en.fleet_spent, usd(task.spentMicros)) : '';
+}
+
 export function budgetProblem(value: string): string | undefined {
   const text = value.trim();
   if (!text) return undefined;
@@ -172,6 +197,145 @@ export function fleetTaskStatus(task: FleetTask): string {
   return cardStatus(task, fleetWatch(task.status, task.turns.filter(turn => turn.status === 'stalled').length));
 }
 
+/** The host counter advances after a whole wave; current rows can verify progress sooner. */
+function manualPlanProgress(plan: FleetGoalStatus, tasks: readonly FleetTask[], stale: boolean) {
+  const { id, completed, total } = plan;
+  const unavailable = () => uiText(en.fleet_plan_progress_unavailable);
+  if (stale || !id || total === undefined || !Number.isInteger(total) || total < 2 || total > planLimits.tasks ||
+      completed === undefined || !Number.isInteger(completed) || completed < 0 || completed > total) return unavailable();
+
+  const rows = new Map<number, FleetTask['status']>(), numbers = new Map<string, number>();
+  for (const { id: taskId, group, status, approval, question, error } of tasks) {
+    if (!group || group.id !== id || group.total !== total || !Number.isInteger(group.number) ||
+        group.number < 1 || group.number > total) continue;
+    const previousNumber = numbers.get(taskId), previousStatus = rows.get(group.number);
+    if ((previousNumber !== undefined && previousNumber !== group.number) ||
+        (previousStatus !== undefined && previousStatus !== status) ||
+        (status === 'done' && (approval || question || error))) return unavailable();
+    numbers.set(taskId, group.number);
+    rows.set(group.number, status);
+  }
+  const finished = [...rows.values()].filter(status => status === 'done').length;
+  return finished < completed ? unavailable() : uiText(en.fleet_plan_tasks_finished, finished, total);
+}
+
+function currentPlanReviews(plan: FleetGoalStatus, tasks: readonly FleetTask[] | undefined, stale: boolean) {
+  const { id, total, completed } = plan;
+  if (stale || !tasks || plan.state !== 'running' || !id || total === undefined || !Number.isInteger(total) ||
+      total < 2 || total > planLimits.tasks || completed === undefined || !Number.isInteger(completed) ||
+      completed < 0 || completed > total) return;
+
+  const seen = new Set<string>(), duplicate = new Set<string>(), numbers = new Set<number>();
+  for (const task of tasks) {
+    if (seen.has(task.id)) duplicate.add(task.id);
+    seen.add(task.id);
+  }
+  const reviews: { number: number; target: string; approval: boolean }[] = [];
+  let finished = 0;
+  for (const task of tasks) {
+    const { group, status, approval, question, questionRevision, error } = task;
+    if (group?.id !== id) continue;
+    if (!task.id || duplicate.has(task.id) || group.total !== total || !Number.isInteger(group.number) ||
+        group.number < 1 || group.number > total || numbers.has(group.number)) return;
+    numbers.add(group.number);
+    if (status === 'done') {
+      if (approval || question || error) return;
+      finished++;
+    }
+    if (!approval && !question) continue;
+    const target = fleetPromptTarget(task);
+    if (!target || status !== 'needs-attention' || error || (approval && (!approval.id || question)) ||
+        (question && !questionRevision)) return;
+    reviews.push({ number: group.number, target, approval: Boolean(approval) });
+  }
+  return finished >= completed ? reviews.sort((a, b) => a.number - b.number) : undefined;
+}
+
+function PlanReviews({ plan, tasks, stale }: { plan: FleetGoalStatus; tasks: readonly FleetTask[] | undefined; stale: boolean }) {
+  const reviews = currentPlanReviews(plan, tasks, stale);
+  const label = uiText(en.fleet_plan_attention);
+  return <div className="todo-panel"><details data-plan-reviews="">
+    <summary><Icon name="down" size={15}/><span className="todo-heading">{label}</span></summary>
+    {reviews === undefined ? <p className="fleet-note" role="status">{uiText(en.fleet_plan_reviews_unavailable)}</p> :
+      !reviews.length ? <p className="fleet-note">{uiText(en.fleet_plan_no_pending_reviews)}</p> :
+      <ul className="todo-list" aria-label={label}>
+        {reviews.map(review => <li className="todo-item" key={review.number}>
+          <span>{uiText(en.task_724742, review.number)} · {uiText(review.approval ? en.waiting_for_your_approval : en.flow_copy_22)}</span>
+          <button type="button" className="secondary" onClick={() => document.getElementById(review.target)?.focus()}>
+            {uiText(en.fleet_go_to_plan_task, review.number)}
+          </button>
+        </li>)}
+      </ul>}
+  </details></div>;
+}
+
+type HandoffSnapshot = Pick<FleetSnapshot, 'now' | 'goalRun' | 'tasks'>;
+const handoffText = {
+  pending: en.fleet_plan_handoff_pending, unavailable: en.fleet_plan_handoff_unavailable,
+  running: en.fleet_plan_handoff_running, needsReview: en.fleet_plan_handoff_review,
+  complete: en.fleet_plan_handoff_complete, stopped: en.fleet_plan_handoff_stopped, failed: en.fleet_plan_handoff_failed,
+} as const;
+
+function freshHandoffSample(sample: number, clock: number) {
+  return Number.isSafeInteger(sample) && Number.isSafeInteger(clock) && sample > 0 && sample <= clock && clock - sample < planHandoffFreshMs;
+}
+
+/** Fixed next steps from the exact PC run, never guesses or a duplicate of its review list. */
+export function planHandoffState(handoff: PlanAssistantHandoff, snapshot: HandoffSnapshot | undefined,
+  clock: number, loadError: boolean, retired = false): keyof typeof handoffText {
+  if (retired || loadError || !Number.isSafeInteger(clock) || clock < handoff.confirmedAt) return 'unavailable';
+  const pending = clock - handoff.confirmedAt < planHandoffFreshMs ? 'pending' : 'unavailable';
+  if (!snapshot) return pending;
+  if (!freshHandoffSample(snapshot.now, clock)) return 'unavailable';
+  const run = snapshot.goalRun;
+  if (snapshot.now < handoff.requestedAt || run?.id !== handoff.runId) {
+    return snapshot.now <= handoff.confirmedAt ? pending : 'unavailable';
+  }
+  if (run.total !== handoff.expectedTotal || run.completed === undefined || !Number.isInteger(run.completed) ||
+    run.completed < 0 || run.completed > run.total) return 'unavailable';
+  switch (run.state) {
+    case 'running': return currentPlanReviews(run, Array.isArray(snapshot.tasks) ? snapshot.tasks : undefined, false)?.length ? 'needsReview' : 'running';
+    case 'complete': return run.completed === run.total ? 'complete' : 'unavailable';
+    case 'stopped': return 'stopped';
+    case 'failed': return 'failed';
+    default: return 'unavailable';
+  }
+}
+
+function PlanHandoff({ handoff, snapshot, loadError }: {
+  handoff: PlanAssistantHandoff; snapshot?: HandoffSnapshot; loadError: boolean;
+}) {
+  const [clock, setClock] = useState(0);
+  const [retired, retire] = useState(false);
+  const lastClock = useRef(0);
+  const sampledAt = snapshot?.now;
+  useLayoutEffect(() => {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function refresh() {
+      clearTimeout(timer);
+      const now = Date.now();
+      if (!Number.isSafeInteger(now) || now < handoff.confirmedAt || now < lastClock.current) { setClock(0); return; }
+      lastClock.current = now;
+      setClock(now);
+      const pendingEnd = handoff.confirmedAt + planHandoffFreshMs;
+      const sampleEnd = sampledAt !== undefined && freshHandoffSample(sampledAt, now) ? sampledAt + planHandoffFreshMs : now;
+      const deadlines = [pendingEnd, sampleEnd].filter(end => end > now);
+      if (deadlines.length) timer = setTimeout(refresh, Math.min(...deadlines) - now);
+    }
+    refresh();
+    document.addEventListener('visibilitychange', refresh);
+    window.addEventListener('focus', refresh);
+    return () => { clearTimeout(timer); document.removeEventListener('visibilitychange', refresh); window.removeEventListener('focus', refresh); };
+  }, [handoff.confirmedAt, sampledAt]);
+  const run = snapshot?.goalRun;
+  const replaced = !loadError && sampledAt !== undefined && sampledAt > handoff.confirmedAt && freshHandoffSample(sampledAt, clock) &&
+    (run?.id ? run.id !== handoff.runId : run?.state === 'interrupted');
+  useLayoutEffect(() => { if (replaced) retire(true); }, [replaced]);
+  const state = planHandoffState(handoff, snapshot, clock, loadError, retired || replaced);
+  return <p className="fleet-note" data-plan-assistant-handoff="" role="status" aria-label={uiText(en.fleet_plan_assistant_preview)}>
+    {uiText(handoffText[state])}</p>;
+}
+
 /** One polite announcement for the tasks whose status changed since the last snapshot. Empty when none changed. */
 export function fleetAnnouncement(before: ReadonlyMap<string, string> | undefined, tasks: readonly FleetTask[]): string {
   if (!before) return '';
@@ -213,6 +377,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const [maxTurns, setMaxTurns] = useState(40);
   const [budgetHours, setBudgetHours] = useState('');
   const budgetError = budgetProblem(budgetHours);
+  const [spendCap, setSpendCap] = useState('');
+  const spendError = spendCapProblem(spendCap);
   const [open, setOpen] = useState<string>();
   const [now, setNow] = useState(Date.now());
   const [folder, setFolder] = useState('');
@@ -236,7 +402,9 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   const [announcement, setAnnouncement] = useState('');
   const [serverError, setServerError] = useState('');
   const [details, setDetails] = useState(false);
+  const [assistantHandoff, setAssistantHandoff] = useState<PlanAssistantHandoff>();
   const refreshing = useRef(false);
+  const handoffArrival = useRef<{ snapshot: FleetSnapshot; at: number }>();
   const serverRequest = useRef(0);
   const seen = useRef<{ status: Map<string, string>; prompts: Map<string, string> }>();
 
@@ -263,8 +431,11 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     refreshing.current = true;
     try {
       const result = await window.orbit.fleetSnapshot();
-      if (result.ok) { setSnapshot(result.value); setLoadError(''); }
-      else setLoadError(result.error);
+      if (result.ok) {
+        handoffArrival.current = { snapshot: result.value, at: Date.now() };
+        setSnapshot(result.value);
+        setLoadError('');
+      } else setLoadError(result.error);
     } catch {
       setLoadError(uiText(en.l10n_orbit_could_not_refresh_fleet_it_will_try_again));
     } finally { refreshing.current = false; }
@@ -279,21 +450,22 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   useEffect(() => {
     void refresh();
     void refreshMcp();
-    const poll = setInterval(() => { setNow(Date.now()); void refresh(); }, 1500);
+    const poll = setInterval(() => { setNow(Date.now()); void refresh(); }, fleetPollMs);
     return () => clearInterval(poll);
   }, []);
 
   useEffect(() => {
-    if (!snapshot) return;
+    const currentTasks = snapshot?.tasks;
+    if (!Array.isArray(currentTasks)) return;
     const before = seen.current;
     seen.current = {
-      status: new Map(snapshot.tasks.map(task => [task.id, fleetTaskStatus(task)])),
-      prompts: new Map(snapshot.tasks.map(task => [task.id, promptKey(task)])),
+      status: new Map(currentTasks.map(task => [task.id, fleetTaskStatus(task)])),
+      prompts: new Map(currentTasks.map(task => [task.id, promptKey(task)])),
     };
-    const message = fleetAnnouncement(before?.status, snapshot.tasks);
+    const message = fleetAnnouncement(before?.status, currentTasks);
     if (message) setAnnouncement(message);
     if (!before || section !== 'tasks') return;
-    const fresh = snapshot.tasks.find(task => promptKey(task) && before.prompts.get(task.id) !== promptKey(task));
+    const fresh = currentTasks.find(task => promptKey(task) && before.prompts.get(task.id) !== promptKey(task));
     const target = fresh && fleetPromptTarget(fresh);
     const active = document.activeElement;
     const typing = active instanceof HTMLElement && (active.isContentEditable || ['INPUT', 'TEXTAREA', 'SELECT'].includes(active.tagName));
@@ -301,8 +473,14 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
   }, [snapshot]);
 
   const runStatus = snapshot?.goalRun;
+  const arrival = handoffArrival.current;
+  const invalidHandoffSample = Boolean(snapshot && (!arrival || arrival.snapshot !== snapshot || !freshHandoffSample(snapshot.now, arrival.at)));
+  const checkedPlanObservation = !loadError && snapshot?.checkedPlanPreview
+    ? { facts: snapshot.checkedPlanPreview, sampledAt: snapshot.now } : undefined;
   const keys = snapshot?.keys ?? [];
-  const tasks = [...(snapshot?.tasks ?? [])].sort((a, b) => taskPriority(a) - taskPriority(b));
+  const rawTasks = snapshot?.tasks;
+  const taskRows = Array.isArray(rawTasks) ? rawTasks : undefined;
+  const tasks = [...(taskRows ?? [])].sort((a, b) => taskPriority(a) - taskPriority(b));
   const needsYou = tasks.filter(task => taskPriority(task) < 2).length;
   const historyWarning = snapshot?.historyWarning;
   const schedules = snapshot?.schedules ?? [];
@@ -317,6 +495,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       <button className="icon-plain" aria-label={uiText(en.close_fleet)} title={uiText(en.close_fleet)} onClick={close}><Icon name="close"/></button>
     </div>
     <p className="visually-hidden" role="status" aria-live="polite" aria-atomic="true">{announcement}</p>
+    <AutonomyBadge status={snapshot?.lead}/>
     {notice && <ErrorNote error={notice}/>}
     {confirmation && !notice && <p className="fleet-confirmation" role="status">{confirmation}</p>}
     {loadError && <div className="fleet-recover">
@@ -326,18 +505,23 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     </div>}
 
     <nav className="fleet-nav" aria-label={uiText(en.fleet_sections)} onKeyDown={event => moveFocus(event, 'horizontal')}>
-      {Object.entries({ tasks: uiText(en.tasks), schedules: uiText(en.schedules), keys: uiText(en.keys), mcp: uiText(en.mcp_servers), plan: uiText(en.plan_a_goal), create: uiText(en.new_task) }).map(([id, name]) =>
-        <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => setSection(id)}>{name}</button>)}
+      {Object.entries({ tasks: uiText(en.tasks), schedules: uiText(en.schedules), keys: uiText(en.keys), mcp: uiText(en.mcp_servers), lead: uiText(en.fleet_lead_title), plan: uiText(en.plan_a_goal), create: uiText(en.new_task) }).map(([id, name]) =>
+        <button key={id} data-fleet={id} aria-pressed={section === id} onClick={() => {
+          if (id !== 'tasks') setAssistantHandoff(undefined);
+          setSection(id);
+        }}>{name}</button>)}
     </nav>
 
     {runStatus && <section className="setting-card fleet-plan">
-      <p role="status">{runStatus.state === 'running' ? 'Plan · ' + runStatus.completed + ' of ' + runStatus.total + ' complete' :
+      <p role="status">{runStatus.state === 'running' ? manualPlanProgress(runStatus, tasks, Boolean(loadError) || !taskRows) :
         runStatus.state === 'complete' ? uiText(en.plan_complete_review_the_results_in_tasks) :
         runStatus.state === 'interrupted' ? uiText(en.a_plan_was_interrupted_nothing_restarted_check_your_git) :
         runStatus.state === 'failed' ? uiText(en.the_plan_stopped_check_task_limits_available_slots_and) :
         uiText(en.plan_stopped_existing_copies_have_been_kept)}</p>
       {runStatus.goal && <span>{runStatus.goal}</span>}
-      {section === 'tasks' && <FleetSummary key={runStatus.id} status={runStatus} tasks={tasks}/>}
+      {section === 'tasks' && runStatus.state === 'running' && runStatus.id &&
+        <PlanReviews key={'reviews-' + runStatus.id} plan={runStatus} tasks={taskRows} stale={Boolean(loadError)}/>}
+      {section === 'tasks' && <FleetSummary key={'results-' + runStatus.id} status={runStatus} tasks={tasks}/>}
       {runStatus.copies && <details>
         <summary>{uiText(en.where_are_the_copies)}</summary>
         <p className="fleet-note">{uiText(en.each_task_has_a_folder_here_changes_stay_in)}</p>
@@ -346,6 +530,9 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       {runStatus.state === 'running' && runStatus.id && <button className="secondary"
         onClick={() => void run(() => window.orbit.fleetStopGoal(runStatus.id!))}>{uiText(en.stop_plan)}</button>}
     </section>}
+
+    {section === 'tasks' && assistantHandoff && <PlanHandoff key={assistantHandoff.displayRevision + ':' + assistantHandoff.runId}
+      handoff={assistantHandoff} snapshot={snapshot} loadError={Boolean(loadError) || invalidHandoffSample}/>}
 
     {section === 'keys' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="key"/></span><div><h2>{uiText(en.keys)}</h2>
@@ -399,7 +586,11 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
       </details>
     </section>}
 
-    <FleetPlanEditor started={() => setSection('tasks')} active={section === 'plan'} slots={loadError ? 0 : snapshot?.concurrency ?? 0}/>
+    {section === 'lead' && <LeadPanel status={snapshot?.lead} keys={keys} stale={Boolean(loadError) || !snapshot} refresh={refresh}/>}
+
+    <FleetPlanEditor started={handoff => { setAssistantHandoff(handoff); setSection('tasks'); }}
+      active={section === 'plan'} slots={loadError ? 0 : snapshot?.concurrency ?? 0}
+      checkedPlanObservation={checkedPlanObservation}/>
 
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>{uiText(en.new_task)}</h2>
@@ -463,8 +654,8 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             <span><strong>{uiText(en.open_pages_without_asking)}</strong> <small>{uiText(en.fleet_can_read_many_pages_confirm_each_click_entry)}</small></span></label></>}
         </fieldset>}
         <details className="fleet-wide fleet-options">
-          <summary>{uiText(en.title_limits_and_schedule)}<span>{budgetError ? uiText(en.check_the_time_budget) : [title.trim(), maxTurns + ' turns',
-              budgetHours && budgetHours + ' h', repeat === 'once' ? uiText(en.l10n_run_once) : describeRepeat({ repeat, time, day })].filter(Boolean).join(' · ')}</span>
+          <summary>{uiText(en.title_limits_and_schedule)}<span>{budgetError ? uiText(en.check_the_time_budget) : spendError ? uiText(en.check_the_spending_cap) : [title.trim(), maxTurns + ' turns',
+              budgetHours && budgetHours + ' h', spendCap.trim() && 'US$' + spendCap.trim(), repeat === 'once' ? uiText(en.l10n_run_once) : describeRepeat({ repeat, time, day })].filter(Boolean).join(' · ')}</span>
           </summary>
           <div className="fleet-form">
             <label className="fleet-wide">{uiText(en.title_optional)}<input value={title} maxLength={fleetLimits.maxTitleLength} onChange={event => setTitle(event.target.value)}/>
@@ -475,6 +666,11 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
                 placeholder={uiText(en.no_limit)} aria-invalid={budgetError ? true : undefined} aria-describedby={budgetError ? 'fleet-budget-error' : undefined}
                 onChange={event => setBudgetHours(event.target.value)}/>
               {budgetError && <ErrorNote id="fleet-budget-error" error={budgetError}/>}
+            </label>
+            <label>{uiText(en.fleet_spend_cap_optional)}<input type="number" min={fleetLimits.minSpendCapUsd} max={fleetLimits.maxSpendCapUsd} step={0.01} value={spendCap}
+                placeholder={uiText(en.no_limit)} aria-invalid={spendError ? true : undefined} aria-describedby={spendError ? 'fleet-spend-error' : 'fleet-spend-help'}
+                onChange={event => setSpendCap(event.target.value)}/>
+              {spendError ? <ErrorNote id="fleet-spend-error" error={spendError}/> : <small id="fleet-spend-help">{uiText(en.fleet_spend_cap_help)}</small>}
             </label>
             <div className="fleet-wide fleet-repeat">
               <label>{uiText(en.repeat)}<select value={repeat} onChange={event => {
@@ -500,15 +696,16 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
           </div>
         </details>
         <div className="fleet-actions">
-          <button className="primary" disabled={busy || Boolean(budgetError) || !goal.trim() || !model.trim() || (reading && (!readPage.trim() || needsProvider)) || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
+          <button className="primary" disabled={busy || Boolean(budgetError) || Boolean(spendError) || !goal.trim() || !model.trim() || (reading && (!readPage.trim() || needsProvider)) || (repeat !== 'once' && !time) || (folder !== '' && autonomy === 'auto' && !autoAccepted)} onClick={() => {
             const input = {
               title, goal, model, provider: taskProvider, maxTurns,
               ...(budgetHours.trim() && Number(budgetHours) > 0 ? { budgetHours: Number(budgetHours) } : {}),
+              ...(spendCap.trim() ? { spendCapUsd: Number(spendCap) } : {}),
               ...(folder ? { workspace: folder, autonomy, confirmedWorkspace: autoAccepted ? folder : undefined, ...(separate ? { separate: true } : {}) } : {}),
               ...(reading ? { readPage: readPage.trim() } : {}),
               ...(browsePages && repeat === 'once' && (browse === 'ask' || browse === 'allow') ? { browse } : {}),
             };
-            const done = () => { setBrowse('off'); setReadPage(''); setGoal(''); setTitle(''); setBudgetHours(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
+            const done = () => { setBrowse('off'); setReadPage(''); setGoal(''); setTitle(''); setBudgetHours(''); setSpendCap(''); setAutoAccepted(false); setSection(repeat === 'once' ? 'tasks' : 'schedules'); setRepeat('once'); };
             if (repeat === 'once') void run(() => window.orbit.fleetCreateTask(input), done);
             else void run(() => window.orbit.fleetCreateSchedule({ ...input, repeat, time, ...(repeat === 'weekly' ? { day } : {}) }), done);
           }}>{repeat === 'once' ? uiText(en.start_task) : uiText(en.save_schedule)}</button>
@@ -586,7 +783,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             <div className="fleet-task-title"><strong>{schedule.title}</strong>
               <small>{describeRepeat(schedule)} · {schedule.enabled ? uiText(en.l10n_next_run_0, formatRunTime(schedule.nextRun, now)) : uiText(en.off)}</small>
               {schedule.task.readPage && <small>{uiText(en.review_on_this_pc_each_run, schedule.task.readPage)}</small>}
-              <small>{schedule.task.model}{schedule.task.budgetHours ? uiText(en.l10n_0_h_budget_per_run, schedule.task.budgetHours) : ''}{schedule.task.workspace ? (schedule.task.separate ? uiText(en.l10n_separate_copy_of_0, schedule.task.workspace) : ' · ' + schedule.task.workspace) : ''}</small>
+              <small>{schedule.task.model}{schedule.task.budgetHours ? uiText(en.l10n_0_h_budget_per_run, schedule.task.budgetHours) : ''}{schedule.task.spendCapUsd ? uiText(en.fleet_spend_cap_per_run, schedule.task.spendCapUsd.toFixed(2)) : ''}{schedule.task.workspace ? (schedule.task.separate ? uiText(en.l10n_separate_copy_of_0, schedule.task.workspace) : ' · ' + schedule.task.workspace) : ''}</small>
             </div>
             <span className="fleet-row-actions">
               <button className="secondary" disabled={busy} onClick={() => void run(() => window.orbit.fleetScheduleControl(schedule.id, 'run'))}>{uiText(en.run_now)}</button>
@@ -642,7 +839,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             <TurnArc task={task} stale={Boolean(loadError)}/>
             <small className={'watch-status ' + watch.tone} data-watch={watch.label} title={task.approval || task.question ? undefined : localDetail(watch.detail)}>
               <b>{localStatus(cardStatus(task, watch))}</b>
-              <span id={`fleet-budget-${task.id}`}>{task.health in healthLabels ? `${uiText(healthLabels[task.health as keyof typeof healthLabels])} · ` : ''}{turnCount(task)}{task.budgetMs ? ` · ${formatBudget(task)}` : ''} · {task.model}</span>
+              <span id={`fleet-budget-${task.id}`}>{task.health in healthLabels ? `${uiText(healthLabels[task.health as keyof typeof healthLabels])} · ` : ''}{turnCount(task)}{task.budgetMs ? ` · ${formatBudget(task)}` : ''}{spendLine(task)} · {task.model}</span>
             </small>
             {watch.label === 'Restarted' && <small>{localDetail(watch.detail)}</small>}
           </div>
@@ -653,7 +850,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
             <button className="secondary" aria-label={uiText(en.flow_copy_27, task.title)} disabled={busy} onClick={() => void run(() => window.orbit.fleetControl(task.id, 'remove'))}>{uiText(en.remove)}</button>
           </span>
         </header>
-        {task.group && <p className="fleet-folder-note">{uiText(en.plan_task)}{task.group.number}{uiText(en.of)}{task.group.total} · <code>{task.group.scope}</code>{uiText(en.stop_ends_this_plan)}</p>}
+        {task.group && <p className="fleet-folder-note">{uiText(en.plan_task)}{task.group.number}{uiText(en.of)}{task.group.total} · <code>{task.group.scope}</code>{uiText(task.group.lead ? en.fleet_lead_stop_task : en.stop_ends_this_plan)}</p>}
         {task.readPage && !task.approval && <p className="fleet-folder-note">{uiText(en.read_only_39b5db)}<code>{task.readPage}</code></p>}
         {task.browse && <p className="fleet-folder-note">{task.browse === 'allow' ? uiText(en.opens_pages_automatically_page_input_waits_for_approval) : uiText(en.web_pages_wait_for_your_approval)}</p>}
         {task.workspace && !task.worktree && <p className="fleet-folder-note"><code title={task.workspace}>{task.workspace}</code> {task.autonomy === 'auto' ? uiText(en.changes_apply_automatically) : uiText(en.changes_wait_for_your_approval)}</p>}
@@ -682,6 +879,10 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
         {task.approval && <div className="fleet-approval" role="group" id={`fleet-approval-${task.id}`} tabIndex={-1}
           aria-label={uiText(en.fleet_approval_for, task.title)}>
           <strong>{task.approval.summary}</strong>
+          {task.approval.flags?.length ? <div className="fleet-warning fleet-approval-flags" role="note">
+            <p>{uiText(en.fleet_approval_flags)}</p>
+            <ul>{task.approval.flags.map(flag => <li key={flag}>{uiText(approvalFlagText[flag])}</li>)}</ul>
+          </div> : null}
           <pre>{task.approval.detail}</pre>
           <span className="fleet-row-actions">
             <button className="primary" disabled={busy} onClick={() => void run(() => window.orbit.fleetDecide(task.id, task.approval!.id, true))}>{task.readPage ? uiText(en.read_and_share_once) : uiText(en.approve)}</button>

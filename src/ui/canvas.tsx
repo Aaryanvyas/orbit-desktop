@@ -128,7 +128,7 @@ export function Canvas({ versions, selected, change, close, copy, save, resize, 
     <div className="canvas-meta" role="status">
       <span>{editing ? (dirty ? uiText(en.unsaved_changes) : uiText(en.editing_local_copy)) :
         savedSource !== undefined ? uiText(en.saved_local_copy) : uiText(en.original_response_read_only)}</span>
-      <span>{lines.toLocaleString()}{uiText(en.lines)}{source.length.toLocaleString()}{uiText(en.characters)}</span>
+      <span>{lines.toLocaleString()}{uiText(lines === 1 ? en.line : en.lines)}{source.length.toLocaleString()}{uiText(source.length === 1 ? en.character : en.characters)}</span>
     </div>
     {error && <ErrorNote error={error}/>}
     {editing ? <div className="canvas-editor-wrap">

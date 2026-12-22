@@ -54,8 +54,13 @@ describe('Canvas header and status', () => {
   it('marks a saved local copy and uses its source', () => {
     const html = render([code], { savedSource: 'edited' });
     expect(html).toContain('<span>Saved local copy</span>');
-    expect(html).toContain('<span>1 lines · 6 characters</span>');
+    expect(html).toContain('<span>1 line · 6 characters</span>');
     expect(html).toContain('<code>edited</code>');
+  });
+
+  it('uses singular and plural counts for one and zero characters', () => {
+    expect(render([code], { savedSource: 'x' })).toContain('<span>1 line · 1 character</span>');
+    expect(render([code], { savedSource: '' })).toContain('<span>1 line · 0 characters</span>');
   });
 });
 

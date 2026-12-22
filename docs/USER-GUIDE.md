@@ -111,9 +111,75 @@ profile menu. Use **Revoke** on the PC to remove a phone.
 
 ## Task fleet
 
+### Models for a lead run
+
+In the **Fleet lead** tab, open **Worker models** to list up to six models the workers may use. The lead gives each task one of them, with a role, a reason and a rough cost, before anything starts. Pick **Cheapest that works**, **Balanced** or **Best results** to guide it, and set a price ceiling to refuse models above it. Orbit offers the same choices the next time you open that project.
+
+- Change any task's model on the plan, or write what you want, such as “use the cheaper model for the tests”, and ask for a new plan.
+- Change the model of a task that is already working. The new model takes over in the same copy when the current reply ends.
+- After two failures, a task moves to the next stronger model on your list. If that could use more than the task's share of the cap, Orbit asks you first. In Full autonomy it goes on, and the cap still holds.
+- A model from a different maker checks each result when your list has one. Every provider on the list can receive task files or changes.
+
+Costs are estimates from standard prices, and a model without a known price says so. If you list an OpenRouter model, Orbit reads OpenRouter's public model list for prices and abilities. That request contains no key or project data.
+
+### Use free models on your PC first
+
+When the list has both a hosted model and one from Ollama or LM Studio, tick **Use local models where possible**. The lead then gives scouting, tests and documentation to the local ones, unless you ask for another model. If a local model fails a task twice, the task moves to a stronger model as usual.
+
+Orbit asks Ollama or LM Studio about each local model when you start. It counts only if it supports tools and has a context of at least 32,000 tokens. Ollama often runs with less: raise the context length in its settings. If no local model passes, Orbit says so and the run doesn't start.
+
+### Race models on one task
+
+When a run may use two or more models, open **Race this task** on the plan and tick one or two more. You can also ask for it in words when you request a new plan. Each model does the task in its own copy, and every version counts toward the run's cap.
+
+When all of them finish, Orbit shows the versions side by side with their cost, time and changes. Run your build and test commands on each if you like, then choose **Keep this version**. The others are left out, and tasks that waited continue from the version you kept. If only one model finishes, Orbit keeps that one. In Full autonomy the lead chooses and logs the reason.
+
+### Mix providers in one run
+
+Each model on the list has its own provider, so one run can use, for example, an Anthropic lead, OpenAI and OpenRouter workers, and a free model on your PC. Add a key for each provider in **Keys** first. You can name a model or a provider in the goal, such as "use OpenRouter for the tests".
+
+Orbit knows standard prices for common OpenAI, Anthropic and Google models, and OpenRouter reports the cost of each reply. For any other hosted model, such as one from Mistral, Groq or DeepSeek, Orbit asks for its input and output price and uses that for estimates and the spending cap. Copy both from the provider's price page. If they are too low, the cap will be too. A custom server can't be used in a lead run yet.
+
+### See which models work for you
+
+After a lead run, the **Fleet lead** tab shows **How models did on this PC**: how many results were accepted, races won, and the average cost and time, for each model and role. Only names and totals are saved, never a goal or a file.
+
+Once a model has at least three results at one kind of task, the lead sees them when it plans, and the decision log says so. They are a hint: what you ask for comes first. **Reset results** clears them.
+
+### Spending limits for a lead run
+
+The cap covers the whole run, including the lead's own requests. You can also set a cap for each worker. When a worker has used 85% of its cap, or the run 85% of its own, Orbit pauses that worker between replies and asks you on the PC and on a paired phone. Let it continue with the amount shown, choose a cheaper model, or leave the task out. If continuing needs a higher cap for the run, the button names that amount too. The last reply before a pause can end past the 85%, or slightly past the cap.
+
+In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
+
+### Reviews and fixes
+
+A second model reads each result before it joins the others, from a different maker when your list has one. It can't change files. If it finds problems, a worker fixes exactly those in the same copy, for up to two rounds. After that the task starts over, and the decision log shows every finding.
+
+When the run is finished you can still open **Ask for a change**, pick a task and write what to do. If your build or tests failed, Orbit offers to include the end of that output. The worker starts from the finished result, its change is reviewed like any other, and the run's cap still counts. If it fails or you stop it, the finished result stays as it was. Run your checks again afterwards.
+
+You can also comment while you review the changes. Click a line number in the new file, or choose **Comment** under it. The task that changed the file gets your note.
+
+### Approve finished work from your phone
+
+This is off by default. On the PC, open **Phone**, then **Network and task access**, and turn on **Allow approving candidates from my paired phone**. It needs Fleet access and an Android version that supports it.
+
+A paired phone can then read every change in a finished run, send work back with a note, or approve it. Approving applies the result to your project's current branch on the PC without another prompt there. It works only if your checks pass, or the project has none, and only when the phone could show the whole change. Orbit never pushes, and the run's decision log shows what came from the phone.
+
+### Test the result before you apply it
+
+When a run is ready, **Test the combined result** lists build and test commands. Orbit suggests them from the project's files. Edit the list, one command per line, and choose **Run checks**. Orbit combines the finished work with your branch as it is now, in a separate copy, and runs the commands there in order. It stops at the first failure and shows the end of that command's output.
+
+- Once you have run checks for a project, its results can only be applied after they pass. If your branch gets a new commit, run them again. **Turn off checks** removes the rule for that project.
+- The copy starts without installed packages, so begin with an install command if your project needs one. Each command can take up to 20 minutes.
+- Checks run code the workers wrote. Orbit's command sandbox limits what that code can change, but not what it can read or send over the network. Only you can start them, on this PC, also in Full autonomy.
+- A check that passes doesn't apply anything. You still review the changes and confirm in a Windows prompt.
+
+### Running tasks
+
 Open **Task fleet** in the sidebar to run several long tasks at once. Add API keys for one or more providers (up to 50). Each running task takes one key, so rate limits on one key do not stop the others. A key that is rate limited rests for the time the provider gives, and Orbit moves the task to a free key.
 
-Orbit checks each running task. If it gets no response for two minutes, Orbit cancels the request and retries from the task's checkpoint. If the last replies repeat each other or stop mentioning the goal, Orbit sends a correction. After a few corrections in a row, it stops and asks you to look. Tasks are saved after every turn; a task that was running when Orbit closed comes back paused, and you resume it when you are ready.
+Orbit checks each running task. If it gets no response for two minutes, Orbit cancels the request and retries from the task's checkpoint. If the last replies repeat each other or stop mentioning the goal, Orbit sends a correction. After a few corrections in a row, it stops and asks you to look. It also warns a task that runs the same step three times with the same result, alternates between two steps, or gets the same failure from a command twice. If that happens again, the task stops and waits. In a lead run, that counts as a failed attempt. Tasks are saved after every turn; a task that was running when Orbit closed comes back paused, and you resume it when you are ready.
 
 Windows encrypts stored keys. Only a masked value appears in the key list. Choose a folder on the desktop for file tools, or leave it blank for a text task. Folder tasks can ask questions directly on the task card. Automatic mode can apply edits. Every command, including read-only inspections, requires a desktop decision, and Fleet rejects commands flagged as risky.
 
@@ -124,6 +190,8 @@ Open **Add guidance** on a task that is still working, write a short note such a
 ### Separate copies
 
 When a folder task's folder is inside a Git repository, tick **Work in a separate copy**. Fleet makes a Git worktree on a new `orbit/` branch from the folder's last commit, so tasks running side by side never edit the same files. Uncommitted changes in your folder are not included. When the task is not running, **Keep as branch** commits what is left and removes the copy; **Discard copy** removes the copy and its branch. Removing the task keeps its work on the branch.
+
+Each running task gets a port of its own in `PORT`, so two tasks can start the same project's server at once. A separate copy installs its own packages, and downloads for npm, pnpm, Yarn, pip, uv, NuGet, Gradle, Go and Cargo go to a temporary folder that Orbit removes with the copy. The first install in a new copy therefore takes longer.
 
 ### Schedules
 
@@ -169,7 +237,7 @@ Some remote servers ask you to sign in instead of taking a key in a header. When
 
 ## Design references
 
-The Plan and Act split, approval before every write, and checkpoints were compared with the design of [Cline](https://github.com/cline/cline) (Apache License 2.0) while this release was prepared. No Cline source code is included. The stall, continuation and drift handling in the task fleet is adapted from the Task Continuity Agent by orcaonmars (MIT), reimplemented in TypeScript.
+The stall, continuation and drift handling in the task fleet is adapted from the Task Continuity Agent by orcaonmars (MIT), reimplemented in TypeScript.
 
 ## License
 

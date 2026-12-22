@@ -35,6 +35,8 @@ const riskRules: Rule[] = [
 
 function outsideWorkspace(source: string, workspace: string, api = path.win32) {
   if (/(?:^|[\s'"(=,])\.\.(?:[\\/]|['"\s)]|$)/.test(source)) return true;
+  // A worker's own port is the one variable its commands may read.
+  source = source.replace(/\$env:PORT\b(?!\s*=)/gi, '0');
   if (/\$env:|\$home\b|%[a-z_]+%|(?:^|[\s'"(])~(?:[\\/]|$)/i.test(source)) return true;
   if (/(?:^|[\s'"(=,])\\\\[^\s\\]/.test(source)) return true;
   const root = api.resolve(workspace);
@@ -53,6 +55,26 @@ export function reviewShellCommand(source: string, workspace: string): ShellRevi
   const risks = [...new Set(riskRules.filter(rule => rule.test.test(source)).map(rule => rule.reason))];
   if (outsideWorkspace(source, workspace)) risks.push(outsideRisk);
   return { risks };
+}
+
+// Commands that reach the internet or another machine. Only a flag for the review card: it never allows or blocks.
+const networkUse = new RegExp([
+  String.raw`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|curl(?:\.exe)?|wget|downloadstring|downloadfile)\b`,
+  String.raw`\bnet\.webclient\b|\bsystem\.net\.http\b`,
+  String.raw`\bgit\s+(?:clone|fetch|pull|push|ls-remote|submodule\s+update|remote\s+update)\b`,
+  String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|ci|update|upgrade|up|publish|dlx|create|x)\b|\b(?:npx|pnpx|bunx)\b`,
+  String.raw`\b(?:pip3?|pipx|uv)\s+(?:install|download|sync|add)\b|\bpython3?\s+-m\s+pip\s+install\b|\bpoetry\s+(?:install|add|update)\b`,
+  String.raw`\bcargo\s+(?:install|fetch|update|add|publish)\b|\bgo\s+(?:get|install|mod\s+download)\b`,
+  String.raw`\bdotnet\s+(?:restore|add\s+package|tool\s+install)\b|\bnuget\b|\b(?:install|save|find|update)-(?:module|package|script)\b`,
+  String.raw`\b(?:winget|choco|scoop|gh|ssh|scp|sftp|ftp|telnet|tnc|test-netconnection|test-connection|nslookup|resolve-dnsname|ping)\b`,
+  String.raw`\bhttps?://`,
+].join('|'), 'i');
+
+export const networkRisk = 'Uses the network';
+
+/** True when a command looks like it downloads, uploads or contacts another machine. */
+export function usesNetwork(source: string): boolean {
+  return typeof source === 'string' && networkUse.test(source);
 }
 
 /** Task commands must stay inside the chosen folder and away from credential files. */
@@ -141,6 +163,11 @@ export async function runShellCommand(
       if (forced || finished) return;
       forced = reason;
       stopCommandTree(child);
+      // A program the command left in the background keeps the output open after PowerShell exits. It is no
+      // longer in the process tree, so close our end rather than wait for it.
+      const release = () => { child.stdout.destroy(); child.stderr.destroy(); };
+      if (child.exitCode !== null || child.signalCode !== null) release();
+      else child.once('exit', release);
     };
     const abort = () => interrupt('stopped');
     const timeout = setTimeout(() => interrupt('timed-out'), timeoutMs);

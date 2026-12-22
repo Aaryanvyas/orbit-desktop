@@ -7,13 +7,14 @@ import { execFileSync } from 'node:child_process';
 import { _electron as electron } from 'playwright-core';
 import ts from 'typescript';
 import { build } from 'vite';
+import longChat from './long-chat.cjs';
 
 // This is a source precondition, not a native-dialog test. If main starts handling
 // the decode error differently, the fixture must not silently keep the #262 guard current.
-function assertBackupErrorHandoff(source) {
+function assertBackupErrorHandoff(source,historySource,chatExportSource,libraryImportSource,libraryFileImportSource) {
   const parsed = ts.createSourceFile('index.ts',source,ts.ScriptTarget.Latest,true);
   const printer = ts.createPrinter({removeComments:true});
-  const printed = node => node && printer.printNode(ts.EmitHint.Unspecified,node,parsed).replace(/\s+/g,' ').trim();
+  const printed = (node,file=parsed) => node && printer.printNode(ts.EmitHint.Unspecified,node,file).replace(/\s+/g,' ').trim();
   const body = name => parsed.statements.find(
     node=>ts.isFunctionDeclaration(node) && node.name?.text===name)?.body?.statements ?? [];
   const calls = (statements,name) => statements.flatMap(node=>
@@ -37,10 +38,63 @@ function assertBackupErrorHandoff(source) {
   const forward = callback(channels[0]).at(-1);
   assert.ok(forward && ts.isTryStatement(forward) && !forward.finallyBlock,changed);
   assert.equal(printed(forward.tryBlock),'{ return { ok: true, value: await handle(...args) }; }',changed);
-  assert.equal(printed(forward.catchClause?.block.statements[0]),
-    "if (error instanceof Error && !('code' in error)) return { ok: false, error: error.message };",changed);
+  assert.deepEqual(forward.catchClause?.block.statements.map(node=>printed(node)),[
+    'const keyedFailure = historyImportFailure(channelName, error) ?? chatExportFailure(channelName, error) ?? libraryImportFailure(channelName, error) ?? libraryFileImportFailure(channelName, error);',
+    'if (keyedFailure) return keyedFailure;',
+    "if (error instanceof Error && !('code' in error)) return { ok: false, error: error.message };",
+    "return { ok: false, error: reachErrorMessage(error) ?? fileErrorMessage(error) ?? 'Orbit could not complete this operation. Try again.' };"
+  ],changed);
+  assertKeyedScope('history-import-problem',historySource,'historyImportFailure',[
+    "if ((channel !== 'chooseHistory' && channel !== 'confirmHistory') || !(error instanceof HistoryImportProblem)) return;",
+    'const { errorKey } = error;',
+    'if (Object.hasOwn(historyImportEnglish, errorKey)) return { ok: false, error: historyImportEnglish[errorKey], errorKey };'
+  ]);
+  assertKeyedScope('chat-export-problem',chatExportSource,'chatExportFailure',[
+    "if (channel !== 'proposeChatExport' || !(error instanceof ChatExportProblem)) return;",
+    'const { errorKey } = error;',
+    'if (Object.hasOwn(chatExportEnglish, errorKey)) return { ok: false, error: chatExportEnglish[errorKey], errorKey };'
+  ]);
+  assertKeyedScope('library-import-problem',libraryImportSource,'libraryImportFailure',[
+    "if (channel !== 'importCode' || !(error instanceof LibraryImportProblem)) return;",
+    'const { errorKey } = error;',
+    'if (Object.hasOwn(libraryImportEnglish, errorKey)) return { ok: false, error: libraryImportEnglish[errorKey], errorKey };'
+  ]);
+  assertKeyedScope('library-file-import-problem',libraryFileImportSource,'libraryFileImportFailure',[
+    "if ((channel !== 'importBackup' && channel !== 'importSession') || !(error instanceof LibraryFileImportProblem)) return;",
+    'const { errorKey } = error;',
+    'if (!Object.hasOwn(libraryFileImportEnglish, errorKey)) return;',
+    'const { scope, message } = libraryFileImportEnglish[errorKey];',
+    "if (scope === 'both' || scope === channel) return { ok: false, error: message, errorKey };"
+  ]);
+  const libraryRegistrations = calls(body('handleIpc'),'channel').filter(([name])=>name && ts.isStringLiteral(name) && name.text==='importCode');
+  assert.equal(libraryRegistrations.length,1,changed);
+  assert.equal(libraryRegistrations[0].length,2,changed);
+  const libraryBody = callback(libraryRegistrations[0]);
+  assert.equal(libraryBody.length,4,changed);
+  const [input,dispatch,save,reply] = libraryBody;
+  assert.equal(printed(input),'const code = expectText(value, 124000);',changed);
+  assert.ok(dispatch && ts.isIfStatement(dispatch) && dispatch.elseStatement && ts.isIfStatement(dispatch.elseStatement),changed);
+  assert.equal(printed(dispatch.elseStatement.expression),"type === 'persona'",changed);
+  assert.equal(printed(dispatch.elseStatement.thenStatement),
+    '{ const persona = decodePersona(code); state.personas = appendImportedPersona(state.personas, persona); }',changed);
+  assert.equal(printed(save),'await persist();',changed);
+  assert.equal(printed(reply),'return state;',changed);
+  function assertKeyedScope(file,sourceText,name,expected) {
+    const imported = parsed.statements.find(node=>ts.isImportDeclaration(node)
+      && ts.isStringLiteral(node.moduleSpecifier) && node.moduleSpecifier.text==='./'+file);
+    const bindings = imported?.importClause?.namedBindings;
+    assert.ok(bindings && ts.isNamedImports(bindings)
+      && bindings.elements.some(entry=>!entry.propertyName && entry.name.text===name),changed);
+    const parsedFile = ts.createSourceFile(file+'.ts',sourceText,ts.ScriptTarget.Latest,true);
+    const scoped = parsedFile.statements.find(node=>ts.isFunctionDeclaration(node) && node.name?.text===name);
+    assert.deepEqual(scoped?.body?.statements.map(node=>printed(node,parsedFile)),expected,changed);
+  }
 }
-assertBackupErrorHandoff(await readFile(resolve('src/main/index.ts'),'utf8'));
+assertBackupErrorHandoff(await readFile(resolve('src/main/index.ts'),'utf8'),
+  await readFile(resolve('src/main/history-import-problem.ts'),'utf8'),
+  await readFile(resolve('src/main/chat-export-problem.ts'),'utf8'),
+  await readFile(resolve('src/main/library-import-problem.ts'),'utf8'),
+  await readFile(resolve('src/main/library-file-import-problem.ts'),'utf8'));
 
 // The share-code encoder and backup decoder come from a test bundle.
 // The UI and preload are the production build.
@@ -106,6 +160,20 @@ async function setupAndChat(client,page){
   await button(page,'Settings').click(); await visible(page.getByRole('heading',{name:'Settings',exact:true}));
   await languages(client,page);
 }
+async function setupThenPhone(client,page){
+  await page.locator('[data-route="local"]').click();
+  await page.locator('[data-provider]').selectOption('lmstudio');
+  assert.equal(await button(page,'Pair your phone').count(),0,'Pairing is offered only after the model answers');
+  await button(page,'Test connection').click();
+  await button(page,'Pair your phone').click();
+  await visible(page.getByRole('heading',{name:'Phone',exact:true}));
+  await visible(page.getByText('No phones are paired.',{exact:true}));
+  const {calls,phoneCode}=await stats(client);
+  assert.ok(calls.includes('saveConnection'),'The model connection is saved first');
+  assert.equal(phoneCode,'','No pairing code is made until the person asks for one');
+  await button(page,'Close phone').click();
+  assert.match(await page.locator('#message-box').inputValue(),/small project/);
+}
 async function languages(client,page){
   const language=page.getByRole('combobox',{name:'Language',exact:true});
   assert.equal(await language.inputValue(),'system');
@@ -119,6 +187,18 @@ async function languages(client,page){
   assert.equal(await language.inputValue(),'en');
   assert.equal(await page.locator('html').getAttribute('lang'),'en');
   assert.deepEqual((await stats(client)).languages.slice(-2),['zh-CN','en']);
+}
+async function summaryLocale(client,page){
+  await page.getByRole('button',{name:/^Museum notes /}).click();
+  const summary=page.locator('.summary-notice summary');
+  assert.equal(await summary.innerText(),'Earlier work summarized, 1 message');
+  await button(page,'Settings').click();
+  await page.getByRole('combobox',{name:'Language',exact:true}).selectOption('zh-CN');
+  await button(page,'关闭设置').click();
+  assert.equal(await summary.innerText(),'此前的工作已整理为摘要，共 1 条消息');
+  await summary.click();
+  await visible(page.getByText('The museum visit starts in the courtyard.',{exact:true}));
+  assert.equal((await stats(client)).calls.includes('send'),false);
 }
 async function snip(client,page){
   await visible(page.getByText('Museum fixture',{exact:true}));
@@ -263,10 +343,13 @@ async function backupImport(client, page) {
 // Fresh processes, storage and provider state on every pass. A failed pass is never retried.
 for(let pass=1;pass<=3;pass++){
   await run('app',setupAndChat);
+  await run('app',setupThenPhone);
+  await run('summary-locale',summaryLocale);
   await run('snip',snip);
   await run('quick-reply-error',(client,page)=>quickAskFailure(client,page,false));
   await run('quick-request-error',(client,page)=>quickAskFailure(client,page,true));
   await run('quick-request-error-empty',(client,page)=>quickAskFailure(client,page,true,false));
   await run('backup-import',backupImport);
+  await run('long-chat',longChat.verifyLongChat);
   console.log('Desktop UI flows passed: '+pass+'/3');
 }

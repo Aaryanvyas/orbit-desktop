@@ -89,6 +89,19 @@ it('renders actual Settings labels in Chinese without changing stable IDs, names
 });
 
 
+it('shows a saved key placeholder in Chinese and keeps the mask as stored', async () => {
+  vi.stubGlobal('localStorage', { setItem: noop });
+  await chooseLanguage('zh-CN');
+  const saved = { id: 'saved', kind: 'custom', name: 'Local server', model: 'demo', url: 'http://127.0.0.1:8000/v1', keyMask: '••••0000' } as const;
+  const page = renderToStaticMarkup(<Settings data={{ ...defaultData(), connections: [saved], activeConnection: saved.id }}
+    voiceMissing={false} update={noop} close={noop} runSetup={noop} unarchive={noop} deleteChat={noop}/>);
+  expect(page).toContain('placeholder="已保存 ••••0000"');
+  expect(page).not.toContain('Saved ••••0000');
+  await chooseLanguage('en');
+  expect(renderToStaticMarkup(<Settings data={{ ...defaultData(), connections: [saved], activeConnection: saved.id }}
+    voiceMissing={false} update={noop} close={noop} runSetup={noop} unarchive={noop} deleteChat={noop}/>)).toContain('placeholder="Saved ••••0000"');
+});
+
 it('localizes first-run setup while keeping field routing and connection values stable', async () => {
   vi.stubGlobal('localStorage', { setItem: noop });
   await chooseLanguage('zh-CN');
@@ -206,6 +219,9 @@ it('localizes real setup output and the code expiry notice without changing targ
   const message = connectionTestMessage('HTTP 401', 'Demo service', 'Demo model');
   expect(localizedConnectionFailure(message, 'Demo service', 'Demo model'))
     .toBe('Demo service 拒绝了 API 密钥。请检查「API 密钥」栏，再次测试。');
+  const refused = connectionTestMessage('HTTP 403', 'Ollama', 'llama3.2', false);
+  expect(localizedConnectionFailure(refused, 'Ollama', 'llama3.2'))
+    .toBe('Ollama 拒绝了访问。请确认 Ollama 正在这台电脑上运行并且有模型 llama3.2，再次测试。');
   const wrongModel = connectionTestMessage('model_not_found', 'Demo service', 'Demo model');
   expect(localizedConnectionFailure(wrongModel, 'Demo service', 'Demo model'))
     .toBe('Demo service 没有模型 Demo model。请检查「模型」栏，或从列表中选择。');

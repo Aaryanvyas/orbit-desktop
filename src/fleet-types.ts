@@ -1,4 +1,5 @@
 import type { ProviderKind } from './shared';
+import type { LeadStatus } from './fleet-lead';
 
 export type FleetKeyState = 'ready' | 'busy' | 'cooling' | 'disabled';
 
@@ -59,7 +60,12 @@ export interface FleetApproval {
   detail: string;
   params: Record<string, string | number>;
   requestedAt: number;
+  /** Extra reasons to read this card closely, shown on the PC. A flag never allows or skips review. */
+  flags?: FleetApprovalFlag[];
 }
+
+export type FleetApprovalFlag = 'network' | 'automation' | 'package' | 'build' | 'script';
+export const fleetApprovalFlags: readonly FleetApprovalFlag[] = ['network', 'automation', 'package', 'build', 'script'];
 
 /** A task's own checkout: a git worktree on its own branch, made from the owner's folder. */
 export interface FleetWorktree {
@@ -97,17 +103,20 @@ export interface FleetGoalStatus {
 
 export interface FleetTask {
   /** Only created by the local plan scheduler. Never serialized as a restartable task. */
-  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string };
+  group?: { id: string; number: number; total: number; scope: string; source: string; commit: string; lead?: true; readOnly?: true };
   id: string;
   title: string;
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  effort?: import('./preferences').Effort;
   /** Folder the task may read and change. Absent for text-only tasks. */
   workspace?: string;
   workspaceId?: string;
   /** Set when the task works in a separate copy instead of the owner's folder. */
   worktree?: FleetWorktree;
+  /** The owner's folder that an ended separate copy came from, so the task stays as private as that folder. Empty when unknown. */
+  endedSource?: string;
   autonomy: FleetAutonomy;
   /** Whether the task may open public web pages, and whether opening, clicking and typing ask first. Absent means no web pages. */
   browse?: FleetBrowse;
@@ -127,6 +136,12 @@ export interface FleetTask {
   budgetMs?: number;
   /** Active time used from the current budget. Reset to zero on Resume. */
   budgetUsedMs?: number;
+  /** Optional spending cap for the whole task in millionths of a US dollar. Resume never raises or resets it. */
+  spendCapMicros?: number;
+  /** Estimated spend so far in millionths of a US dollar, counted from each reply's reported usage. */
+  spentMicros?: number;
+  /** A capped task's last cost could not be priced. No new turn starts until the owner resumes it. */
+  spendUnpriced?: true;
   status: FleetTaskStatus;
   health: FleetHealth;
   healthNote: string;
@@ -178,6 +193,8 @@ export interface FleetSchedule {
     model: string;
     maxTurns?: number;
     budgetHours?: number;
+    /** Spending cap for each run, in US dollars. */
+    spendCapUsd?: number;
     readPage?: string;
     workspace?: string;
     autonomy?: FleetAutonomy;
@@ -218,9 +235,25 @@ export interface FleetTotals {
 /** A local history warning; no names, paths, or saved content. */
 export type FleetHistoryWarning = { kind: 'unavailable' } | { kind: 'skipped'; count: number };
 
+/** Desktop display only. The revision is not a project-check receipt or a permission. */
+export type FleetCheckedPlanPreview = Readonly<{
+  displayRevision: string; taskCount: number; parallel: number; validUntil: number;
+}>;
+
+/** Earliest wall-clock deadline for a checked-plan observation; not a receipt check. */
+export function checkedPlanDisplayDeadline(sampledAt: number, validUntil: number): number | undefined {
+  if (!Number.isSafeInteger(sampledAt) || sampledAt <= 0 || !Number.isSafeInteger(validUntil) ||
+    validUntil <= sampledAt || validUntil - sampledAt > 120_000) return;
+  return Math.min(validUntil, sampledAt + 4500);
+}
+
+export type FleetGoalCheckResult = Readonly<{ id: string; commit: string; displayRevision: string }>;
+
 export interface FleetSnapshot {
   historyWarning?: FleetHistoryWarning;
+  lead?: LeadStatus;
   goalRun?: FleetGoalStatus;
+  checkedPlanPreview?: FleetCheckedPlanPreview;
   now: number;
   concurrency: number;
   keys: FleetKey[];
@@ -252,7 +285,27 @@ export const fleetLimits = {
   maxKeyLength: 512,
   minBudgetHours: 0.1,
   maxBudgetHours: 72,
+  minSpendCapUsd: 0.01,
+  maxSpendCapUsd: 1000,
 } as const;
+
+/** The plain notes shown when a task pauses to keep its spending cap. */
+export const spendCapNote = 'Spending cap reached.';
+export const spendUnpricedNote = 'Paused to keep the spending cap: this model reported no usage Orbit can price.';
+
+/** A dollar amount for a spending cap, as millionths of a dollar. Undefined means no cap. */
+export function spendCapFromUsd(usd: unknown): number | undefined {
+  if (usd === undefined || usd === null || usd === '' || usd === 0) return undefined;
+  if (typeof usd !== 'number' || !Number.isFinite(usd) || usd < fleetLimits.minSpendCapUsd || usd > fleetLimits.maxSpendCapUsd) {
+    throw new Error(`Choose a spending cap from US$${fleetLimits.minSpendCapUsd} to US$${fleetLimits.maxSpendCapUsd}.`);
+  }
+  return Math.round(usd * 1_000_000);
+}
+
+/** True once a capped task has nothing left to spend. */
+export function spendCapReached(task: Pick<FleetTask, 'spendCapMicros' | 'spentMicros'>): boolean {
+  return task.spendCapMicros !== undefined && (task.spentMicros ?? 0) >= task.spendCapMicros;
+}
 
 /** The plain note shown when a task pauses because its time budget ran out. */
 export const budgetUsedNote = 'Time budget used.';

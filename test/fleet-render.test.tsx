@@ -5,7 +5,10 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { McpStatus } from '../src/main/mcp/registry';
 import { externalKey, type Permission } from '../src/preferences';
 import { fleetLimits, type FleetKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../src/fleet-types';
-import { Fleet, formatBudget } from '../src/ui/fleet';
+import { Fleet, formatBudget, planHandoffState } from '../src/ui/fleet';
+import type { PlanAssistantHandoff } from '../src/ui/fleet-plan';
+import * as zh from '../src/ui/locales/zh-CN';
+import { chooseLanguage, languageChoice } from '../src/ui/locale';
 
 // The fleet loads its data in effects, which never run in a server render. To show real data, each
 // useState call in Fleet is given a starting value by its position. The first test checks that the
@@ -21,7 +24,7 @@ vi.mock('react', async importOriginal => {
 });
 
 const stateOrder = ['section', 'answers', 'snapshot', 'notice', 'busy', 'provider', 'keysText', 'baseUrl', 'label', 'title', 'goal',
-  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'readPage', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError', 'details'] as const;
+  'model', 'taskProvider', 'maxTurns', 'budgetHours', 'spendCap', 'open', 'now', 'folder', 'autonomy', 'autoAccepted', 'separate', 'browse', 'readPage', 'discarding', 'repeat', 'time', 'day', 'mcp', 'checking', 'signingIn', 'loadError', 'confirmation', 'announcement', 'serverError', 'details', 'assistantHandoff'] as const;
 type StateName = (typeof stateOrder)[number];
 
 const noop = () => {};
@@ -58,6 +61,45 @@ function article(html: string, title: string) {
   const start = html.lastIndexOf('<article', at);
   return html.slice(start, html.indexOf('</article>', at));
 }
+
+describe('read-only handoff from an opted-in PC plan', () => {
+  const handoff: PlanAssistantHandoff = { runId: 'returned-run-id', displayRevision: 'checked-preview-only',
+    expectedTotal: 2, requestedAt: 20_000, confirmedAt: 20_100 };
+  const run = { id: handoff.runId, goal: 'Same named plan', state: 'running' as const, total: 2, completed: 0 };
+  const state = (goalRun: FleetSnapshot['goalRun'], tasks: FleetTask[] = []) => snapshot({ now: 20_200, goalRun, tasks });
+  const decision = (id: string) => task('ask', 'needs-attention', {
+    group: { id, number: 1, total: 2, scope: 'notes', source: '/example', commit: 'b'.repeat(40) },
+    question: 'A private prompt', questionRevision: 'fixture-question',
+  });
+
+  it('has no default handoff and never recovers scope from the names or current run alone', () => {
+    expect(render({ snapshot: state(run) })).not.toContain('data-plan-assistant-handoff');
+    expect(render({ snapshot: state(run), section: 'plan', assistantHandoff: handoff })).not.toContain('data-plan-assistant-handoff');
+    expect(planHandoffState(handoff, undefined, 20_150, false)).toBe('pending');
+    expect(planHandoffState(handoff, snapshot({ now: 19_999, goalRun: run }), 20_210, false)).toBe('pending');
+    expect(planHandoffState(handoff, undefined, 24_600, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state({ ...run, id: 'different-plan' }), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state(undefined), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state(run), 20_210, false, true)).toBe('unavailable');
+  });
+
+  it('only uses fresh exact host statuses and sends people to the existing review or reports', () => {
+    expect(planHandoffState(handoff, state(run, [decision('different-plan')]), 20_210, false)).toBe('running');
+    expect(planHandoffState(handoff, state(run, [decision(run.id)]), 20_210, false)).toBe('needsReview');
+    expect(planHandoffState(handoff, state({ ...run, state: 'complete', completed: 2 }), 20_210, false)).toBe('complete');
+    expect(planHandoffState(handoff, state({ ...run, state: 'complete' }), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state({ ...run, state: 'stopped' }), 20_210, false)).toBe('stopped');
+    expect(planHandoffState(handoff, state({ ...run, state: 'failed' }), 20_210, false)).toBe('failed');
+    expect(planHandoffState(handoff, state({ state: 'interrupted' }), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state({ ...run, total: 3 }), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state(run), 20_210, true)).toBe('unavailable');
+    expect(planHandoffState(handoff, state(run), 24_699, false)).toBe('running');
+    expect(planHandoffState(handoff, state(run), 24_700, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, snapshot({ now: Infinity, goalRun: run }), 20_210, false)).toBe('unavailable');
+    expect(planHandoffState(handoff, state(run), 20_199, false)).toBe('unavailable');
+    expect(zh.default['This plan needs your input. See the review queue in Tasks.']).toBe('这份计划需要你处理。请查看任务列表中的待处理事项。');
+  });
+});
 
 describe('fleet state seeding', () => {
   it('matches the order of state in the fleet source', () => {
@@ -111,6 +153,154 @@ describe('fleet web pages', () => {
     expect(html).toContain('Decline and stop');
     expect(html).toContain(readPage);
     expect(html).toContain('ollama / sample');
+  });
+});
+
+describe('current manual Fleet plan progress', () => {
+  const goalRun = { id: 'current-plan', state: 'running' as const, goal: 'Sample plan', completed: 0, total: 3 };
+  const group = (number: number, id = goalRun.id, total = goalRun.total) =>
+    ({ id, number, total, scope: 'notes', source: '/example', commit: 'a'.repeat(40) });
+  const finished = task('finished', 'done', { group: group(1) });
+  const awaiting = task('awaiting', 'needs-attention', { group: group(2),
+    approval: { id: 'review', kind: 'write_file', summary: 'Review this copy edit', detail: 'Sample text', params: {}, requestedAt: 1 },
+  });
+
+  it('updates from verified rows before a wave finishes without hiding the next review', () => {
+    const working = { ...finished, status: 'running' as const };
+    const first = render({ snapshot: snapshot({ goalRun, tasks: [working, awaiting] }) });
+    expect(first).toContain('<p role="status">Plan · 0 of 3 tasks finished</p>');
+    const progressed = render({ snapshot: snapshot({ goalRun, tasks: [finished, awaiting] }) });
+    expect(progressed).toContain('<p role="status">Plan · 1 of 3 tasks finished</p>');
+    expect(progressed).toContain('Review this copy edit');
+    expect(progressed).toContain('>Approve</button>');
+    expect(progressed).not.toContain('Combine into a goal branch');
+  });
+
+  it('does not count other plans, duplicate numbers, failed or invalid rows as more success', () => {
+    const tasks = [finished, { ...finished, id: 'duplicate' }, task('old', 'done', { group: group(2, 'old-plan') }),
+      task('ordinary', 'done'), task('failed', 'needs-attention', { group: group(3), error: 'Synthetic failure' }),
+      task('wrong-total', 'done', { group: group(2, goalRun.id, 4) }),
+      task('invalid-number', 'done', { group: group(4) })];
+    const html = render({ snapshot: snapshot({ goalRun, tasks }) });
+    expect(html).toContain('<p role="status">Plan · 1 of 3 tasks finished</p>');
+  });
+
+  it('does not present cached, conflicting, or missing confirmed rows as current progress', () => {
+    const snapshotWithProgress = snapshot({ goalRun, tasks: [finished, awaiting] });
+    const stale = render({ snapshot: snapshotWithProgress, loadError: 'Could not refresh' });
+    expect(stale).toContain('<p role="status">Plan progress unavailable.</p>');
+    expect(stale).not.toMatch(/Plan · \d+ of \d+ tasks finished/);
+    const conflicting = snapshot({ goalRun, tasks: [finished, { ...finished, id: 'conflict', status: 'paused' }] });
+    expect(render({ snapshot: conflicting })).toContain('<p role="status">Plan progress unavailable.</p>');
+    const missing = snapshot({ goalRun: { ...goalRun, completed: 1 }, tasks: [awaiting] });
+    expect(render({ snapshot: missing })).toContain('<p role="status">Plan progress unavailable.</p>');
+    expect(render({ snapshot: snapshot() })).not.toMatch(/Plan ·|Plan progress unavailable/);
+  });
+
+  it('makes progress unavailable when one task ID claims two valid plan numbers', () => {
+    const data = snapshot({ goalRun, tasks: [finished, { ...finished, group: group(3) }, awaiting] });
+    const html = render({ snapshot: data });
+    expect(html).toContain('<p role="status">Plan progress unavailable.</p>');
+    expect(html).not.toMatch(/Plan · \d+ of \d+ tasks finished/);
+    expect(html).toContain('Review this copy edit');
+    expect(html).toContain('>Approve</button>');
+  });
+
+  it.each([
+    [{ approval: { ...awaiting.approval!, id: 'additional-review' } }, 'Approval for Task finished'],
+    [{ question: 'Which sample should be used?', questionRevision: 'question-revision' }, 'Which sample should be used?'],
+    [{ error: 'Synthetic conflicting error' }, 'Synthetic conflicting error'],
+  ] as const)('does not count a done row with a contradictory pending issue (%j)', (extra, detail) => {
+    const contradictory = { ...finished, ...extra };
+    const html = render({ snapshot: snapshot({ goalRun, tasks: [contradictory, awaiting] }) });
+    expect(html).toContain('<p role="status">Plan progress unavailable.</p>');
+    expect(html).not.toMatch(/Plan · \d+ of \d+ tasks finished/);
+    expect(html).toContain(detail);
+    expect(html).toContain('Review this copy edit');
+    expect(html).toContain('>Approve</button>');
+  });
+
+  it('renders the same verified and unavailable statuses in Simplified Chinese', async () => {
+    const previous = languageChoice();
+    vi.stubGlobal('localStorage', { setItem: vi.fn() });
+    try {
+      await chooseLanguage('zh-CN');
+      const data = snapshot({ goalRun, tasks: [finished, awaiting] });
+      const current = render({ snapshot: data });
+      expect(current).toContain('<p role="status">计划：已完成 1/3 项任务</p>');
+      expect(current).not.toContain('tasks finished');
+      expect(render({ snapshot: data, loadError: 'Could not refresh' })).toContain('暂时无法查看计划进度。');
+    } finally {
+      await chooseLanguage(previous);
+      vi.unstubAllGlobals();
+    }
+  });
+});
+
+describe('current manual Fleet plan reviews', () => {
+  const running = { id: 'active-plan', state: 'running' as const, completed: 0, total: 3 };
+  const group = (number: number, id = running.id) =>
+    ({ id, number, total: running.total, scope: 'notes', source: '/example', commit: 'b'.repeat(40) });
+  const review = { id: 'review', kind: 'write_file' as const, summary: 'Review the sample', detail: 'Sample only', params: {}, requestedAt: 1 };
+  const approving = task('active-review', 'needs-attention', { group: group(1), approval: review });
+  const asking = task('active-question', 'needs-attention', { group: group(2), question: 'Which sample?', questionRevision: 'question-1' });
+  const extract = (html: string) => html.match(/<details data-plan-reviews=""[^>]*>[\s\S]*?<\/details>/)?.[0] ?? '';
+  const queue = (tasks: FleetTask[], goalRun: FleetSnapshot['goalRun'] = running, loadError = '') =>
+    extract(render({ snapshot: snapshot({ goalRun, tasks }), loadError }));
+
+  it('starts closed and only points to pending questions and approvals belonging to the current plan', () => {
+    const old = task('old-review', 'needs-attention', { group: group(3, 'old-plan'), approval: review });
+    const unrelated = task('ordinary-review', 'needs-attention', { approval: review });
+    const html = render({ snapshot: snapshot({ goalRun: running, tasks: [asking, old, unrelated, approving] }) });
+    const reviews = extract(html);
+    expect(reviews).toContain('What needs my attention in this plan?');
+    expect(reviews).not.toMatch(/<details[^>]*\bopen/);
+    expect(reviews).toContain('Task 1 · Waiting for your approval');
+    expect(reviews).toContain('Task 2 · Has a question for you');
+    expect(reviews).toContain('Go to task 1');
+    expect(reviews).toContain('Go to task 2');
+    expect(reviews.indexOf('Go to task 1')).toBeLessThan(reviews.indexOf('Go to task 2'));
+    expect(reviews).not.toMatch(/Go to task 3|Which sample\?|Sample only|>Approve</);
+    expect(html).toContain('Approval for Task old-review');
+  });
+
+  it('distinguishes fresh empty, pending data unavailable, terminal and replaced plans', () => {
+    const empty = 'No approvals or questions in this plan right now.';
+    const unavailable = 'Plan reviews unavailable.';
+    expect(extract(render({}))).toBe('');
+    expect(queue([approving], { ...running, state: 'stopped' })).toBe('');
+    expect(queue([approving], { ...running, id: 'replacement' })).toContain(empty);
+    expect(queue([approving], { ...running, id: 'replacement' })).not.toContain('Go to task');
+    expect(queue([])).toContain(empty);
+    const snapshotWithoutRows = { ...snapshot({ goalRun: running }), tasks: undefined };
+    const missing = render({ snapshot: snapshotWithoutRows });
+    expect(extract(missing)).toContain(unavailable);
+    expect(extract(missing)).not.toMatch(/Go to task|No approvals/);
+    expect(missing).toContain('Plan progress unavailable.');
+    expect(queue([approving], running, 'Could not refresh')).toContain(unavailable);
+    expect(queue([approving], running, 'Could not refresh')).not.toMatch(/Go to task|No approvals/);
+    expect(queue([approving], { ...running, completed: 1 })).toContain(unavailable);
+    expect(queue([approving, { ...asking, group: group(1) }])).toContain(unavailable);
+    expect(queue([approving, { ...approving, group: group(3, 'old-plan') }])).toContain(unavailable);
+    expect(queue([{ ...asking, questionRevision: undefined }])).toContain(unavailable);
+  });
+
+  it('localizes the queue, pending labels, links and empty state in Simplified Chinese', async () => {
+    const previous = languageChoice();
+    vi.stubGlobal('localStorage', { setItem: vi.fn() });
+    try {
+      await chooseLanguage('zh-CN');
+      const html = queue([approving, asking]);
+      expect(html).toContain('这个计划中有哪些任务需要我处理？');
+      expect(html).toContain('等待你批准');
+      expect(html).toContain('有问题等你回答');
+      expect(html).toContain('前往任务 2');
+      expect(queue([])).toContain('这个计划目前没有待批准的事项或待回答的问题。');
+      expect(queue([approving], running, 'Could not refresh')).toContain('暂时无法查看计划中待处理的事项。');
+    } finally {
+      await chooseLanguage(previous);
+      vi.unstubAllGlobals();
+    }
   });
 });
 

@@ -1,7 +1,7 @@
 import * as en from './locales/en';
 import { interpolate, message as uiText } from './locale';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { isLocalProvider, keyedConnections, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
+import { isLocalProvider, keyPages, keyedConnections, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
 import { OllamaSetup } from './ollama-setup';
 import { CodexSignIn } from './codex-sign-in';
 import { Icon } from './visuals';
@@ -15,9 +15,11 @@ export const setupChoices = [
 ] as const;
 type Choice = (typeof setupChoices)[number];
 
-function setupError(message: string, kind: ProviderKind): { message: string; field?: SetupField } {
+export function setupError(message: string, kind: ProviderKind): { message: string; field?: SetupField } {
   if (/rate limited|hit a limit|429/.test(message)) return { message: uiText(en.setup_copy_8) };
   if (/rejected the API key|turned down the API key|denied access/.test(message)) {
+    // Local providers have no API key field here.
+    if (isLocalProvider(kind)) return { message: uiText(en.setup_local_access_refused, presets[kind].label), field: 'model' };
     return { message: uiText(en.setup_copy_9), field: 'key' };
   }
   if (/rejected the request \(404\)/.test(message)) {
@@ -50,7 +52,7 @@ function errorField(message: string): SetupField | undefined {
 }
 
 export function Onboarding({ connections, onFinish, onSkip }: {
-  connections: Connection[]; onFinish: (connection: Connection) => void; onSkip: () => void;
+  connections: Connection[]; onFinish: (connection: Connection, next?: 'phone') => void; onSkip: () => void;
 }) {
   const [choice, setChoice] = useState<Choice>();
   const [connection, setConnection] = useState<Connection>();
@@ -143,13 +145,13 @@ export function Onboarding({ connections, onFinish, onSkip }: {
     finally { setBusy(''); }
   }
 
-  async function save() {
+  async function save(next?: 'phone') {
     if (!connection || !reply || unavailable) return;
     setError('');
     setBusy(uiText(en.setup_copy_23));
     try {
       const result = await window.orbit.saveConnection(connection, key);
-      if (result.ok) { setKey(''); onFinish(result.value); }
+      if (result.ok) { setKey(''); onFinish(result.value, next); }
       else setError(result.error);
     } catch { setError(uiText(en.setup_copy_24)); }
     finally { setBusy(''); }
@@ -219,10 +221,12 @@ export function Onboarding({ connections, onFinish, onSkip }: {
                 onChange={event => { setConnection({ ...connection, model: event.target.value }); clearResult(); }}/>
                 <datalist id="onboard-models">{models.map(model => <option key={model} value={model}/>)}</datalist>
               </label>
-              <label>{uiText(en.api_key)}{kind === 'custom' && '(optional)'}<input type="password" autoComplete="off"
+              <label>{uiText(en.api_key)}{kind === 'custom' && uiText(en.optional)}<input type="password" autoComplete="off"
                 required={requiresProviderKey(connection.kind) && !connection.keyMask} maxLength={4096} value={key}
                 placeholder={connection.keyMask ? uiText(en.saved_key) : uiText(en.enter_your_api_key)} disabled={waiting} ref={keyField} {...problemProps('key')}
                 onChange={event => { setKey(event.target.value); setModels([]); clearResult(); }}/></label>
+              {kind && keyPages[kind] && !connection.keyMask && <button type="button" className="key-page" disabled={waiting}
+                onClick={() => void window.orbit.openKeyPage(kind)}>{uiText(en.get_an_api_key, presets[kind].label)}</button>}
             </>}
           </div>
           {local && !models.length && <p id="onboard-models-reason" className="visually-hidden">{uiText(en.select_an_installed_model_after_the_server_responds)}</p>}
@@ -232,6 +236,7 @@ export function Onboarding({ connections, onFinish, onSkip }: {
               onClick={() => void detect(connection)}>{local ? uiText(en.refresh_models) : uiText(en.load_models)}</button>}
             <button className={reply ? 'secondary' : 'primary'} type="submit" data-test disabled={unavailable}>
               {reply ? uiText(en.test_again) : uiText(en.test_connection_5bcf31)}</button>
+            {reply && <button type="button" className="secondary" data-pair disabled={unavailable} onClick={() => void save('phone')}>{uiText(en.pair_your_phone)}</button>}
             {reply && <button type="button" className="primary" data-start disabled={unavailable} onClick={() => void save()}>{uiText(en.start_chatting)}</button>}
           </div>
         </form>}

@@ -59,7 +59,7 @@ After the handshake the phone must send `hello` first. Every request carries a p
 ```json
 { "id": 1, "type": "hello", "protocol": 1, "app": "Orbit Android 1.1" }
 { "type": "reply", "re": 1, "ok": true, "result": { "protocol": 1, "desk": { "name": "PC", "version": "0.2.3" },
-  "device": { "id": "â€¦", "name": "Pixel 8" }, "folders": [{ "id": "â€¦", "name": "orbit-site" }] } }
+  "device": { "id": "…", "name": "Pixel 8" }, "folders": [{ "id": "…", "name": "orbit-site" }] } }
 { "type": "reply", "re": 7, "ok": false, "error": { "code": "denied", "message": "This folder is not shared with your phone." } }
 ```
 
@@ -77,13 +77,13 @@ Error codes: `bad-request`, `not-found`, `denied`, `busy`, `rate-limited`, `unsu
 | `files.poll` | `ticket` | Pending or a one-time result, below |
 | `files.cancel` | `ticket` | `{}` |
 | `tasks.list` | | `[TaskSummary]`, newest first, only tasks in shared folders |
-| `task.start` | `folder`, `prompt` (â‰¤ 64,000 chars) | `{ task: TaskSummary, seq: 0 }`; starts in Plan mode and subscribes |
+| `task.start` | `folder`, `prompt` (at most 64,000 chars) | `{ task: TaskSummary, seq: 0 }`; starts in Plan mode and subscribes |
 | `task.get` | `task` | `{ task: TaskSnapshot, seq }`; subscribes |
 | `task.subscribe` | `task`, `after` | `{ reset, seq }`; resends events after `after` |
 | `task.unsubscribe` | `task` | `{}` |
 | `task.send` | `task`, `text` | `{}`; a follow-up message |
 | `task.act` | `task`, `planRevision` (optional id) | `{}`; switches a ready plan to Act. Send the `planRevision` from the view the phone shows: if the plan changed since, the PC answers `denied` and nothing starts. Without it, the current plan starts, as with older phones. |
-| `step.decide` | `task`, `step`, `approve`, `note?` (â‰¤ 2,000), `confirmRisk?` | `{}` |
+| `step.decide` | `task`, `step`, `approve`, `note?` (at most 2,000), `confirmRisk?` | `{}` |
 | `task.stop` | `task` | `{}` |
 
 Ids are 1 to 128 characters from `A-Z a-z 0-9 _ -`. Unknown fields are ignored unless a request explicitly restricts them. A wrong type refuses the request.
@@ -124,7 +124,7 @@ No automatic retry or alternate connection.
 ### Events
 
 ```json
-{ "type": "event", "task": "<task id>", "seq": 42, "event": { "event": "step", "step": { â€¦ } } }
+{ "type": "event", "task": "<task id>", "seq": 42, "event": { "event": "step", "step": { … } } }
 ```
 
 | `event` | Fields |
@@ -144,7 +144,7 @@ No automatic retry or alternate connection.
 ```ts
 TaskSummary  { id, title, folder, mode: 'plan' | 'act', state: 'working' | 'waiting' | 'finished' | 'idle', updated, pending }
 TaskSnapshot extends TaskSummary { messages: MessageView[] (last 60), steps: StepView[] (last 40), todos?, planReady, planRevision? }
-MessageView  { id, role: 'user' | 'assistant' | 'tool', text (â‰¤ 20,000 chars), status }
+MessageView  { id, role: 'user' | 'assistant' | 'tool', text (at most 20,000 chars), status }
 StepView     { id, kind, status, title, command?, risks?, diff?, diffTruncated?, output? (last 8,000 chars), exitCode? }
 ```
 
@@ -195,10 +195,13 @@ The phone can see and control the desktop task fleet through the same paired, en
 | --- | --- | --- |
 | `fleet.list` | none | An array of fleet task views (up to 50) |
 | `fleet.start` | `goal` (text, up to 8000 characters), `model` (text), `provider` (optional, default `any`), `title` (optional, up to 120 characters), `readPage` (optional, see below) | The new task view. Starts are rate limited with the same limit as coding tasks. This route has no workspace or interactive browser. |
-| `fleet.startShared` | `goal`, `model`, `provider?`, `title?` as above, `folder`, `folderName`, `maxTurns?`, `budgetHours?` | A new task in the explicitly selected shared folder. See below. |
+| `fleet.startCappedText` | `goal`, `model`, `provider?`, `title?` as above; required numeric `spendCapUsd` (US$0.01–1000) | A text-only task with the same Fleet access and start rate limit. No folder, page or additional permissions. Older PCs return `unsupported`. Never retry as `fleet.start`. |
+| `fleet.startShared` | `goal`, `model`, `provider?`, `title?` as above, `folder`, `folderName`, `maxTurns?`, `budgetHours?`, `spendCapUsd?` (US$0.01 to 1000) | A new task in the explicitly selected shared folder. See below. |
 | `fleet.control` | `task` (id), `action`: `pause`, `resume` or `stop` | `{}` |
 | `fleet.steer` | `task` (id), `text` (up to 2000 characters) | `{}`. The task reads the guidance on its next turn and keeps it in its instructions, as when it is added on the desktop. Refused with `denied` and a plain reason when the task has ended, is waiting for an answer, or already has five unread notes. Older desktops answer `unsupported`. |
 | `fleet.answer` | `task` (id), `questionRevision` (id), `text` (up to 4000 characters) | `{}`. One explicit answer for the current question. A missing, stale or already used revision returns `denied`. |
+
+A spending cap stops **the next turn** when recorded spend reaches the limit. The final turn can take spending over it. If a turn cannot be priced, the task pauses for review. An omitted cap retains the ordinary start behavior.
 
 A fleet task view has these fields: `id`, `title`, `goal` (up to 500 characters), `provider`, `model`, `status` (`queued`, `waiting-key`, `running`, `paused`, `needs-attention`, `done` or `stopped`), `health` (`healthy`, `stalled`, `drifting`, `looping` or `finished`), `healthNote` (up to 200 characters), `turns`, `maxTurns` and `updated` (a time in milliseconds), and, when they apply, `budget` (the time left, in words) and `question` (up to 1000 characters, only while the task waits for an answer).
 
@@ -271,3 +274,67 @@ is present (including older desktops or a partial preview), answer on the PC.
 Older phones may still view, steer and stop tasks but must update to send answers.
 Fleet approvals stay on the PC. Missing Fleet access returns `fleet-disabled`;
 a PC without Fleet returns `unsupported`.
+
+### Steering the Fleet lead
+
+A PC with the Fleet lead adds `fleetLead: true` to its `hello` reply. This signals support, not
+permission. Both requests need Fleet access, and the run's project must be exactly one of the folders
+shared with `fleet: true`. A shared parent folder isn't enough.
+
+| Request | Fields | Result |
+|---|---|---|
+| `fleet.lead.get` | `picks?: true`, only when `hello` has `fleetLeadPicks` | `{ run? }`. No `run` means there is none, or its project isn't shared. |
+| `fleet.lead.review` | `run` (id) | The finished work with every change. See below. |
+| `fleet.lead.act` | `run` (id), `action`: `approve`, `decline`, `stop` or `continue`; `revision` (required for `approve` and `decline`, refused otherwise); `note?` (up to 500 characters, `decline` only) | `{}` |
+
+`run` has `run` (id), `phase` (`planning`, `plan-review`, `running`, `interrupted`, `ready`, `failed`,
+`stopped` or `applied`), `goal`, `folder` (the shared label), `commit` (12 characters), `provider`,
+`model`, `parallel`, `turns`, `minutes`, `full`, `tasks`, `log` (the last 40 decisions), and optionally
+`capUsd` and `spentUsd` (absent for a model on the PC), `branch`, `problem`, and `revision` or `reviewOnPc`.
+A task has `number`, `name`, `scope`, `after`, `state` and `attempt`. A decision has `seq`, `at`, `by`
+(`owner`, `phone`, `lead` or `orbit`), `kind`, `task?` and `detail?`. Show an unknown value as text.
+
+`revision` names one exact plan. It is sent only while that plan waits and only when nothing in it was
+hidden or shortened. Otherwise `reviewOnPc: true` says to review it on the PC. Send back the revision
+that was on screen. A changed plan returns `denied`, and an earlier or unshared run returns `not-found`.
+Declining with a note asks for a new plan; without one it ends the run.
+
+`fleetLeadPicks: true` in `hello` means workers can use different models. Send `picks: true` with
+`fleet.lead.get` and with `approve` only if the app shows every task's model before approval. The run then
+has `models` (each with `provider`, `model`, `effort?` and `free?`), and each task has `role`, `model` (its
+place in that list, from 0), and optionally `why`, `estimateUsd` (a rough low and high), `switching` and
+`raise`. Tasks that race for the same work share `race`, the number of the first one. A finished version
+is `entered` until the owner keeps one on the PC. Without `picks`, a plan that uses any model other than the lead's has `reviewOnPc: true`.
+
+To change a model, send `action: "assign"` with `task` (its number) and `model` (its place in the list).
+While the plan waits, `revision` is required, and the plan gets a new one. A working task moves when its
+current reply ends. A task in the state `asking` failed twice and needs a stronger model that could pass its
+share of the cap: assign the model in `raise` to go on, or `model: null` to leave the task out.
+
+A task in the state `capped` is paused near its cap or the run's. Its `capped` field has `spentMicros` and
+`capMicros` (both 0 when it hasn't started), and `raise` with `addMicros` and, only when the cap for the whole
+run must go up too, `runCapMicros`. Amounts are millionths of a US dollar. To continue, show both amounts, then
+send `action: "raise"` with `task` and exactly those amounts. If continuing would now cost more, the PC returns
+`denied`; read the run again. A cheaper `model` or `model: null` with `assign` also ends the wait.
+
+```json
+{ "id": 14, "type": "fleet.lead.act", "run": "0b0e", "action": "approve", "revision": "5a1c" }
+```
+
+A finished run (`ready`) has `check` (`running`, `passed`, `failed` or `stopped`) once the owner ran the
+project's checks. It has `canReview: true` only while the owner allows approving candidates from a paired
+phone, which is off by default. Then `fleet.lead.review` with `run` returns `branch` (the owner's current
+one), `from` and `to` (12 characters), `moved`, `tested` (`passed`, `needed` or `off`), `expires`, and
+`files`, each with `path` and a unified diff in `patch`. If the result is already in the branch, the reply is
+`{ "applied": true }`.
+
+`review` in that reply names the exact result. It is missing when `tested` is `needed`, and when a file was
+hidden, too large or not text, which also sets `applyOnPc: true`. Show every file, then send
+`action: "apply"` with `review`. It works once, until `expires`. Read a new review after `denied`.
+
+To send work back, use `action: "send-back"` with a `note` (up to 500 characters) and either `task`, with
+`output: true` to include the end of a failed check, or `file` with an optional `line` in the new file.
+
+After a disconnect, read the run again. Never resend an action automatically. Local paths and worker notes
+stay on the PC, and so do changes while `canReview` is missing. A phone can't start a run, approve a
+sensitive edit or turn on Full autonomy.

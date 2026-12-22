@@ -1,8 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { isKeylessProvider, presets, type KeylessProviderKind, type ProviderKind } from '../../shared';
-import { budgetFromHours, budgetUsedNote, fleetLimits, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
+import { budgetFromHours, budgetUsedNote, fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, steerLimits, type FleetApproval, type FleetAutonomy, type FleetBrowse, type FleetKey, type FleetSnapshot, type FleetTask, type FleetTotals, type FleetTurn, type FleetWorktree } from '../../fleet-types';
 import { classifyStatus, type KeyOutcome, type KeyPool, type Lease } from './keys';
-import { assess, extractCheckpoint, interruptionNote, interruptionNudge, nudgeFor, nudges, parseStatus } from './monitor';
+import { assess, extractCheckpoint, interruptionNote, interruptionNudge, markStep, nudgeFor, nudges, parseStatus, stepWindow, stuckSteps, type StepMark } from './monitor';
 import { retryDelayMs } from '../../continuity-status';
 import { pageReview } from '../page-scope';
 import { friendlyError } from '../../friendly-error';
@@ -18,11 +18,15 @@ export interface TurnRequest {
   onProgress: () => void;
   /** Write a recovery marker before entering an automatic side effect. */
   beforeEffect: () => Promise<void>;
+  /** Report the reply's cost as soon as it is known, so a stop or a failed step cannot lose it. Counted once per turn. */
+  onCost?: (costMicros: number | undefined) => void;
 }
 
 export interface TurnResult extends TurnOutcome {
   text: string;
   tokens: number;
+  /** Estimated cost of this turn in millionths of a dollar. Absent when the reply's usage can't be priced. */
+  costMicros?: number;
 }
 
 export type TurnRunner = (request: TurnRequest) => Promise<TurnResult>;
@@ -51,6 +55,8 @@ export interface FleetOptions {
   concurrency?: number;
   /** A request with no output for this long is cancelled and retried with the checkpoint. */
   stallMs?: number;
+  /** A command or change reports nothing while it runs, so it gets longer than any step is allowed to take. */
+  effectStallMs?: number;
   maxInterventions?: number;
   maxStalls?: number;
   maxErrors?: number;
@@ -81,6 +87,7 @@ export interface CreateTaskInput {
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  effort?: FleetTask['effort'];
   maxTurns?: number;
   workspace?: string;
   workspaceId?: string;
@@ -90,6 +97,8 @@ export interface CreateTaskInput {
   readPage?: string;
   /** Optional time budget in hours (0.1 to 72). Absent or zero means no budget. */
   budgetHours?: number;
+  /** Optional spending cap for the whole task in US dollars. Absent or zero means no cap. */
+  spendCapUsd?: number;
 }
 
 /** A tick that arrives much later than expected (for example after sleep) counts at most this much budget time. */
@@ -104,6 +113,8 @@ export function turnLimitOf(task: Pick<FleetTask, 'maxTurns' | 'turnGrant'>): nu
 export interface TurnOutcome {
   /** Output of a tool the model used this turn, sent back with the next turn. */
   toolResult?: string;
+  /** The step behind that result, for spotting repeats. */
+  step?: StepMark;
   /** A change or command that waits for the owner before it runs. */
   approval?: FleetApproval;
   /** The model asked the owner something. The task stops until the owner resumes it. */
@@ -125,6 +136,7 @@ export class Fleet {
   readonly #onFinished?: () => void;
   readonly #onError: (error: unknown) => void;
   readonly #stallMs: number;
+  readonly #effectStallMs: number;
   readonly #maxInterventions: number;
   readonly #maxStalls: number;
   readonly #maxErrors: number;
@@ -135,6 +147,8 @@ export class Fleet {
   readonly #listeners = new Set<() => void>();
   /** When each budgeted, active task was last charged. Kept in memory only. */
   readonly #budgetMarks = new Map<string, number>();
+  /** Each task's recent steps, and whether it was already told to stop repeating them. Kept in memory only. */
+  readonly #steps = new Map<string, { marks: StepMark[]; warned: number }>();
   #concurrency: number;
   #timer?: ReturnType<typeof setInterval>;
 
@@ -146,6 +160,8 @@ export class Fleet {
     this.#onFinished = options.onFinished;
     this.#onError = error => observe(() => options.onError?.(error));
     this.#stallMs = options.stallMs ?? 120_000;
+    // Commands stop themselves after ten minutes. This only frees a slot if that fails.
+    this.#effectStallMs = Math.max(this.#stallMs, options.effectStallMs ?? 660_000);
     this.#maxInterventions = options.maxInterventions ?? 6;
     this.#maxStalls = options.maxStalls ?? 3;
     this.#maxErrors = options.maxErrors ?? 4;
@@ -179,6 +195,7 @@ export class Fleet {
     const now = this.#clock();
     const maxTurns = Math.min(Math.max(Math.floor(input.maxTurns ?? fleetLimits.defaultTurns), 1), fleetLimits.maxTurns);
     const budgetMs = budgetFromHours(input.budgetHours);
+    const spendCapMicros = spendCapFromUsd(input.spendCapUsd);
     const task: FleetTask = {
       id: input.id ?? randomUUID(),
       ...(input.group ? { group: input.group } : {}),
@@ -186,6 +203,7 @@ export class Fleet {
       goal,
       provider: input.provider,
       model: input.model.trim(),
+      ...(input.effort ? { effort: input.effort } : {}),
       ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
       ...(input.workspace && input.worktree ? { worktree: input.worktree } : {}),
       autonomy: input.autonomy ?? 'review',
@@ -193,6 +211,7 @@ export class Fleet {
       ...(input.readPage ? { readPage: input.readPage } : {}),
       maxTurns,
       ...(budgetMs ? { budgetMs, budgetUsedMs: 0 } : {}),
+      ...(spendCapMicros !== undefined ? { spendCapMicros, spentMicros: 0 } : {}),
       status: 'queued',
       health: 'healthy',
       healthNote: '',
@@ -213,11 +232,11 @@ export class Fleet {
     return task;
   }
 
-  pause(id: string) {
+  pause(id: string, note = 'Paused by the owner.') {
     const task = this.require(id);
     if (task.status !== 'queued' && task.status !== 'waiting-key' && task.status !== 'running') return;
     task.status = 'paused';
-    task.healthNote = 'Paused by the owner.';
+    task.healthNote = note;
     this.#controllers.get(id)?.abort(new PauseError('paused'));
     this.#save(task);
     this.#notify();
@@ -236,6 +255,11 @@ export class Fleet {
     const reach = Math.min(task.turns.length + 20, fleetLimits.maxTurns);
     if (task.turns.length >= turnLimitOf(task) && reach > turnLimitOf(task)) task.turnGrant = reach - task.maxTurns;
     if (task.turns.length >= fleetLimits.maxTurns) throw new Error('This task reached the maximum number of turns.');
+    // A hard cap: Resume never grants more money. Start a new task to spend more.
+    if (spendCapReached(task)) throw new Error('This task reached its spending cap. Start a new task to spend more.');
+    this.#steps.delete(id);
+    // The owner asked to go on now, so a wait left from an earlier failure no longer applies.
+    task.retryAt = undefined;
     task.status = 'queued';
     task.health = 'healthy';
     task.healthNote = '';
@@ -243,6 +267,7 @@ export class Fleet {
     task.interventions = 0;
     task.stalls = 0;
     task.consecutiveErrors = 0;
+    delete task.spendUnpriced;
     // Each Resume grants a fresh time budget.
     if (task.budgetMs && !task.group) task.budgetUsedMs = 0;
     this.#budgetMarks.delete(id);
@@ -252,6 +277,15 @@ export class Fleet {
     if (task.readPage) this.#applyOutcome(task, { approval: pageReview(task) });
     this.#save(task);
     this.#notify();
+  }
+
+  /** Give a paused lead worker a higher cap and continue it. If it cannot continue, its cap stays as it was. */
+  extend(id: string, capMicros: number) {
+    const task = this.require(id);
+    const before = task.spendCapMicros;
+    if (!task.group?.lead || before === undefined || !(capMicros > before)) throw new Error('This task has no cap to raise.');
+    task.spendCapMicros = capMicros;
+    try { this.resume(id); } catch (error) { task.spendCapMicros = before; throw error; }
   }
 
   stop(id: string) {
@@ -276,6 +310,7 @@ export class Fleet {
     task.health = 'finished';
     task.question = undefined;
     task.questionRevision = undefined;
+    task.endedSource = task.worktree?.source ?? task.workspace ?? '';
     task.worktree = undefined;
     task.workspace = undefined;
     task.workspaceId = undefined;
@@ -291,6 +326,7 @@ export class Fleet {
     this.#controllers.get(id)?.abort(new StopError('removed'));
     await this.drainTask(id);
     this.#tasks.delete(task.id);
+    this.#steps.delete(task.id);
     await this.#forget(task.id).catch(this.#onError);
     this.#notify();
   }
@@ -323,7 +359,7 @@ export class Fleet {
     for (const [id, controller] of this.#controllers) {
       const task = this.#tasks.get(id);
       if (!task || controller.signal.aborted) continue;
-      if (now - task.lastActivity > this.#stallMs) controller.abort(new StallError('stalled'));
+      if (now - task.lastActivity > (task.effectInFlight ? this.#effectStallMs : this.#stallMs)) controller.abort(new StallError('stalled'));
     }
     let running = this.#controllers.size;
     // Tasks with fewer turns go first, then the least recently active, so no task monopolises a key.
@@ -350,6 +386,7 @@ export class Fleet {
       if (running >= this.#concurrency) {
         continue;
       }
+      if (this.#pauseForSpend(task)) continue;
       const source = isKeylessProvider(task.provider) ? task.provider : this.#pool.lease(task.provider);
       if (!source) {
         this.#markWaiting(task, now);
@@ -393,6 +430,30 @@ export class Fleet {
   subscribe(listener: () => void): () => void {
     this.#listeners.add(listener);
     return () => this.#listeners.delete(listener);
+  }
+
+  /** Count a reply's cost, even when the turn was stopped or failed after the reply arrived. Returns whether the task changed. */
+  #chargeSpend(task: FleetTask, cost: number | undefined) {
+    if (cost === undefined || !Number.isFinite(cost)) {
+      if (task.spendCapMicros === undefined) return false;
+      task.spendUnpriced = true;
+      return true;
+    }
+    if (cost <= 0) return false;
+    task.spentMicros = (task.spentMicros ?? 0) + Math.ceil(cost);
+    return true;
+  }
+
+  /** Hold a capped task before its next turn. Returns whether it was paused. */
+  #pauseForSpend(task: FleetTask) {
+    const note = spendCapReached(task) ? spendCapNote : task.spendUnpriced ? spendUnpricedNote : undefined;
+    if (!note) return false;
+    task.status = 'paused';
+    task.health = 'healthy';
+    task.healthNote = note;
+    task.retryAt = undefined;
+    this.#save(task);
+    return true;
   }
 
   /** Charge active time to each budgeted task, and pause any task whose budget is used up. */
@@ -455,6 +516,17 @@ export class Fleet {
     const keyLabel = typeof source === 'string' ? presets[source].label : source.key.label;
     const guidance = task.guidance ?? [];
     const sent = guidance.length ? guidanceNote(guidance) + '\n\n' + nudge : nudge;
+    let charged = false;
+    const charge = (cost: number | undefined) => {
+      if (charged) return;
+      charged = true;
+      const changed = this.#chargeSpend(task, cost);
+      // A stopped turn may already have saved. A removed task must not be written back.
+      if (changed && this.#controllers.get(task.id) !== controller && this.#tasks.get(task.id) === task) {
+        this.#save(task);
+        this.#notify();
+      }
+    };
     try {
       const turn = this.#runTurn({
         task,
@@ -466,7 +538,8 @@ export class Fleet {
           if (!signal.aborted && this.#controllers.get(task.id) === controller && task.status === 'running') task.lastActivity = this.#clock();
         },
         beforeEffect: () => this.#beforeEffect(task, controller),
-      });
+        onCost: charge,
+      }).then(value => { charge(value.costMicros); return value; });
       const result = await waitForTurn(turn, task, signal);
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
@@ -489,6 +562,8 @@ export class Fleet {
       }
       this.#completeTurn(task, sent, keyLabel, result);
       this.#applyOutcome(task, result);
+      // The step this turn asked for still waits for review; only the next turn is held back.
+      if (task.status !== 'done' && task.status !== 'stopped' && !task.approval && task.question === undefined) this.#pauseForSpend(task);
     } catch (error) {
       if (task.effectInFlight) {
         this.#pool.settle(lease, { kind: 'released' });
@@ -529,8 +604,29 @@ export class Fleet {
       return;
     }
     if (outcome.toolResult !== undefined) {
-      task.pendingNudge = 'Result of your last tool call:\n' + outcome.toolResult.slice(0, 8000) + '\n\nContinue toward the goal.';
+      task.pendingNudge = 'Result of your last tool call:\n' + outcome.toolResult.slice(0, 8000) + '\n\n' + this.#watchStep(task, outcome.step);
     }
+  }
+
+  /** Compare a step with the recent ones and return what to tell the model next. The first repeat is a warning; the next one needs the owner or the lead. */
+  #watchStep(task: FleetTask, step?: StepMark) {
+    if (!step) return nudges.goOn;
+    const seen = this.#steps.get(task.id) ?? { marks: [], warned: 0 };
+    this.#steps.set(task.id, seen);
+    seen.marks = [...seen.marks, step].slice(-stepWindow);
+    // A task that has moved on since its warning starts fresh.
+    if (seen.warned && ++seen.warned > stepWindow) seen.warned = 0;
+    const note = stuckSteps(seen.marks);
+    if (!note || task.status !== 'queued') return nudges.goOn;
+    task.health = 'looping';
+    task.healthNote = note;
+    if (seen.warned) {
+      task.status = 'needs-attention';
+      task.error = note + ' It did so again after a warning. Add guidance or change the goal, then choose Resume.';
+      return nudges.stuck;
+    }
+    Object.assign(seen, { marks: [], warned: 1 });
+    return note + ' ' + nudges.stuck;
   }
 
   /** The change or command waiting for the owner, if any. */
@@ -543,6 +639,7 @@ export class Fleet {
     controller.signal.throwIfAborted();
     if (this.#controllers.get(task.id) !== controller || task.status !== 'running') throw new PauseError('Turn ended.');
     task.effectInFlight = true;
+    task.lastActivity = this.#clock();
     task.updatedAt = this.#clock();
     try {
       await this.#persist(structuredClone(task));
@@ -574,7 +671,8 @@ export class Fleet {
   /** An approved step has no key lease. Stop, removal and shutdown still own its lifetime. */
   runApprovedStep(id: string, execute: (signal: AbortSignal) => Promise<string>) {
     const task = this.require(id);
-    if (!task.approval) throw new Error('Nothing is waiting for approval on this task.');
+    const { approval } = task;
+    if (!approval) throw new Error('Nothing is waiting for approval on this task.');
     if (this.#flights.has(id)) throw new Error('Wait for the active step to finish.');
     if (this.#controllers.size >= this.#concurrency) throw new Error('All Fleet slots are busy. Review this step again when a slot opens.');
     task.approval = undefined;
@@ -590,7 +688,7 @@ export class Fleet {
     }).then(result => {
       controller.signal.throwIfAborted();
       delete task.effectInFlight;
-      this.continueWith(id, result);
+      this.continueWith(id, result, task.readPage ? undefined : markStep(approval.kind, approval.params, result));
     }).catch(() => {
       // A failed operation might already have changed the folder or page.
       if (task.effectInFlight) this.#interruptEffect(task);
@@ -638,7 +736,7 @@ export class Fleet {
     this.continueWith(id, 'Question: ' + question + '\nOwner response: ' + value.trim().slice(0, 4000));
   }
 
-  continueWith(id: string, result: string) {
+  continueWith(id: string, result: string, step?: StepMark) {
     const task = this.require(id);
     if (task.status === 'done' || task.status === 'stopped') return;
     task.approval = undefined;
@@ -654,7 +752,7 @@ export class Fleet {
     task.health = 'healthy';
     task.healthNote = '';
     task.error = undefined;
-    task.pendingNudge = 'Result of your last step:\n' + result.slice(0, 8000) + '\n\nContinue toward the goal.';
+    task.pendingNudge = 'Result of your last step:\n' + result.slice(0, 8000) + '\n\n' + this.#watchStep(task, step);
     this.#save(task);
     this.#notify();
   }
