@@ -136,6 +136,12 @@ describe('Fleet spending cap', () => {
     expect(turnCostMicros('openai', { total: 10, estimatedUsd: 0.0013 })).toBe(1300);
     expect(turnCostMicros('openrouter', { total: 10, credits: 0.02, estimatedUsd: 0.5 })).toBe(20_000);
     expect(turnCostMicros('lmstudio', undefined)).toBe(0);
+    // The owner's price fills a gap. It never replaces a reported cost or Orbit's own price, or guesses missing counts.
+    const rate = { input: 2, output: 10 };
+    expect(turnCostMicros('mistral', { input: 1000, output: 100, cached: 900 }, rate)).toBe(3000);
+    expect(turnCostMicros('openai', { input: 1000, output: 100, estimatedUsd: 0.0013 }, rate)).toBe(1300);
+    expect(turnCostMicros('mistral', { total: 1100 }, rate)).toBeUndefined();
+    expect(turnCostMicros('mistral', undefined, rate)).toBeUndefined();
     expect(turnCostMicros('openai', { total: 10 })).toBeUndefined();
     expect(turnCostMicros('codex', { total: 10 })).toBeUndefined();
   });

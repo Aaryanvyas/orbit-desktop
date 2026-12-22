@@ -12,7 +12,7 @@ import { materializePinnedScope } from './goal-copy';
 import { changes, type Change } from './goal-merge';
 import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
-import { leadFacts, leadModelName, leadModelProblem, modelRules, readLeadModel, readPicks, readSavedPicks, reviewerFor, sameModel, strongerModel,
+import { leadFacts, leadModelName, leadModelProblem, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
 import { LeadScores } from './lead-scores';
 import { openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
@@ -175,6 +175,12 @@ export class LeadEngine {
     return { full: this.#full, ...(scores.length ? { scores } : {}), ...(run ? { run: this.#view(run) } : {}), ...(Object.keys(this.#picks).length ? { picks: structuredClone(this.#picks) } : {}) };
   }
 
+  /** The price the owner entered for the model a lead task uses now. */
+  rate(taskId: string) {
+    const task = this.#run?.tasks.find(item => item.taskId === taskId);
+    return task && this.#run!.models[task.model].rate;
+  }
+
   get active() { return Boolean(this.#run && leadActive(this.#run.phase)); }
 
   /** Work is happening now, so an update should wait. A plan or saved run that waits for the owner survives a restart. */
@@ -262,9 +268,9 @@ export class LeadEngine {
     const { goal, folder, capUsd, preset = 'balanced', maxOutputUsd } = input ?? {};
     if (typeof goal !== 'string' || !goal.trim() || goal.length > planLimits.goal || /[\p{Cc}\p{Bidi_Control}]/u.test(goal)) throw new Error('Write one goal on a single line.');
     if (typeof folder !== 'string' || !folder || folder !== this.#picked) throw new Error('Choose the project folder again.');
-    const lead = readLeadModel(input);
+    const chosen = readLeadModel(input);
     if (input.models !== undefined && (!Array.isArray(input.models) || input.models.length > leadLimits.models)) throw new Error('Choose up to ' + leadLimits.models + ' models for the workers.');
-    const allowed = input.models?.length ? input.models.map(readLeadModel) : [lead];
+    const allowed = input.models?.length ? input.models.map(readLeadModel) : [chosen];
     if (allowed.some((item, index) => allowed.findIndex(other => sameModel(other, item)) !== index)) throw new Error('Each model can be on the list once.');
     if (!leadPresets.includes(preset)) throw new Error('Choose Cheapest, Balanced or Best.');
     if (maxOutputUsd !== undefined && !(typeof maxOutputUsd === 'number' && maxOutputUsd > 0 && maxOutputUsd <= 10_000)) throw new Error('Enter a price ceiling above zero, or leave it empty.');
@@ -280,11 +286,13 @@ export class LeadEngine {
         const problem = leadModelProblem(use, facts);
         if (problem) throw new Error(problem);
         if (maxOutputUsd !== undefined && !isLocalProvider(use.provider)) {
-          if (!facts.price) throw new Error('Orbit doesn’t know the price of ' + use.model + ', so it can’t keep your price ceiling.');
-          if (facts.price.output > maxOutputUsd) throw new Error(use.model + ' costs more than your price ceiling.');
+          const price = facts.price ?? use.rate;
+          if (!price) throw new Error('Orbit doesn’t know the price of ' + use.model + ', so it can’t keep your price ceiling.');
+          if (price.output > maxOutputUsd) throw new Error(use.model + ' costs more than your price ceiling.');
         }
-        models.push({ ...use, ...(facts.price ? { price: facts.price } : {}) });
+        models.push(pricedModel(use, facts));
       }
+      const { price: _known, ...lead } = pricedModel(chosen, await this.#facts(chosen));
       const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 });
       const previous = this.#run;
       if (previous) await this.#cleanUp(previous);
@@ -296,7 +304,7 @@ export class LeadEngine {
       this.#run = run;
       // Last in the list is the most recent, so the oldest project is the one forgotten.
       delete this.#picks[folder];
-      this.#picks = Object.fromEntries([...Object.entries(this.#picks), [folder, { ...lead, models: input.models?.length ? allowed : [], preset,
+      this.#picks = Object.fromEntries([...Object.entries(this.#picks), [folder, { ...chosen, models: input.models?.length ? allowed : [], preset,
         ...(maxOutputUsd !== undefined ? { maxOutputUsd } : {}) }] as const].slice(-leadLimits.picks));
       this.#log(run, 'owner', 'goal-set');
       this.#draft(run);
@@ -1289,7 +1297,7 @@ export class LeadEngine {
     try {
       await this.#save();
       this.#controller.signal.throwIfAborted();
-      reply = await this.#options.ask({ provider: use.provider, model: use.model, ...(use.effort ? { effort: use.effort } : {}) }, messages, this.#controller.signal);
+      reply = await this.#options.ask({ provider: use.provider, model: use.model, ...(use.effort ? { effort: use.effort } : {}), ...(use.rate ? { rate: use.rate } : {}) }, messages, this.#controller.signal);
     } catch (error) {
       run.asking -= held;
       run.spent += held;

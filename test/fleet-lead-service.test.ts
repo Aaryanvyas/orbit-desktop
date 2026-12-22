@@ -129,6 +129,24 @@ it('mixes providers in one run, with each key sent only to its own provider', as
   }
 }, 60_000);
 
+it('keeps the cap with the owner’s price for a model Orbit has no price for', async () => {
+  await service.addKeys({ provider: 'mistral', text: 'mistral-test-000000000000000000001' });
+  model({ src: 'new.md', test: 'new.md' });
+  const rate = { input: 2, output: 10 };
+  await service.lead.start({ goal: 'Add a receipt column', folder: root, provider: 'mistral', model: 'devstral-latest', rate, capUsd: 1 });
+  await phase('plan-review');
+  // 100 tokens in and 20 out.
+  expect(run().spentMicros).toBe(400);
+  expect(run().models).toEqual([{ provider: 'mistral', model: 'devstral-latest', rate, price: rate }]);
+  await service.lead.approve(run().revision, 'owner');
+  await phase('ready');
+  expect(git('diff', '--name-only', 'main', run().branch!).split('\n')).toEqual(['src/new.md', 'test/new.md']);
+  // One plan, two workers with two replies each, and two reviews.
+  expect(requests).toHaveLength(7);
+  expect(run().spentMicros).toBe(2800);
+  expect(service.snapshot().lead!.picks![root]).toMatchObject({ rate });
+}, 60_000);
+
 it('holds a sensitive edit for the owner, and approves it itself only in Full autonomy', async () => {
   model({ src: 'package.json', test: 'new.md' });
   const input = { goal: 'Add a receipt column', folder: root, provider: 'lmstudio' as const, model: 'local', capUsd: 1 };

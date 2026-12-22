@@ -619,14 +619,15 @@ export class FleetService {
     const rules = native ? ['Call one tool per turn. Wait for the result before continuing.'] : fleetRules(task, Boolean(browser));
     const system = [request.system, ...rules, ...runtimeRules(task), ...(browser ? [browseNote] : [])].join('\n\n');
     let usage: ReplyUsage | undefined;
+    const rate = lead ? this.lead.rate(task.id) : undefined;
     const result = await streamChat(connection, secret, messages, request.signal,
       () => request.onProgress(), system, tools, () => request.onProgress(), undefined,
       { change: () => {}, usage: value => { usage = value; } }).catch(error => {
       // The provider already reported what this reply cost.
-      if (usage) request.onCost?.(turnCostMicros(kind, usage));
+      if (usage) request.onCost?.(turnCostMicros(kind, usage, rate));
       throw error;
     });
-    const costMicros = turnCostMicros(kind, usage);
+    const costMicros = turnCostMicros(kind, usage, rate);
     request.onCost?.(costMicros);
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
@@ -654,7 +655,7 @@ export class FleetService {
   }
 
   /** One request for the lead, with no tools. It takes a key from the same pool, so it follows the same limits as the workers. */
-  async #askLead({ provider: kind, model, effort }: LeadModel, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
+  async #askLead({ provider: kind, model, effort, rate }: LeadModel, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(leadRequestMs)]);
     let lease: Lease | undefined;
     while (!isLocalProvider(kind) && !(lease = this.#pool.lease(kind))) {
@@ -669,7 +670,7 @@ export class FleetService {
         signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
         { change: () => {}, usage: value => { usage = value; } });
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens ?? 0 });
-      return { text: result.content, ...costField(turnCostMicros(kind, usage)) };
+      return { text: result.content, ...costField(turnCostMicros(kind, usage, rate)) };
     } catch (error) {
       const { status, retryAfter } = (error ?? {}) as { status?: unknown; retryAfter?: unknown };
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'

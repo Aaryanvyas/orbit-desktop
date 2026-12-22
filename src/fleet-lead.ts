@@ -26,8 +26,10 @@ export type LeadDecisionKind = (typeof leadDecisions)[number];
 export interface LeadDecision { seq: number; at: number; by: LeadActor; kind: LeadDecisionKind; task?: number; detail?: string }
 
 /** One model a run may use. Effort is the provider's own reasoning setting, where it has one. */
-export interface LeadModel { provider: ProviderKind; model: string; effort?: Effort }
-/** Standard US dollars per million tokens, when Orbit knows them. */
+export interface LeadModel { provider: ProviderKind; model: string; effort?: Effort;
+  /** The price the owner entered. Used only for a model whose price Orbit doesn't know. */
+  rate?: LeadPrice }
+/** US dollars per million tokens. */
 export interface LeadPrice { input: number; output: number }
 export const leadPresets = ['cheapest', 'balanced', 'best'] as const;
 export type LeadPreset = (typeof leadPresets)[number];
@@ -116,7 +118,7 @@ export interface LeadScore extends LeadModel { role: LeadRole; accepted: number;
 
 export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks>; scores?: LeadScore[] }
 
-export interface LeadStartInput { goal: string; folder: string; provider: ProviderKind; model: string; effort?: Effort; capUsd: number;
+export interface LeadStartInput extends LeadModel { goal: string; folder: string; capUsd: number;
   /** The most one worker may use before Orbit asks. Without it, workers share the run's cap. */
   workerCapUsd?: number;
   /** Models the workers may use. Empty means the lead's own model. */
@@ -140,6 +142,10 @@ export interface LeadApplyReview {
   tested: 'passed' | 'needed' | 'off';
   expires: number;
 }
+
+/** The most a price may be, in US dollars per million tokens. */
+export const maxLeadRate = 10_000;
+export const validRate = (rate?: LeadPrice) => Boolean(rate && [rate.input, rate.output].every(item => Number.isFinite(item) && item >= 0 && item <= maxLeadRate));
 
 export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
   tasks: 12, racers: 3, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;

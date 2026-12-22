@@ -1,7 +1,7 @@
 import { efforts } from '../../preferences';
-import { leadPresets, leadRoles, leadLimits, type LeadModel, type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole } from '../../fleet-lead';
+import { leadPresets, leadRoles, leadLimits, validRate, type LeadModel, type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole } from '../../fleet-lead';
 import { isLocalProvider, keyedConnections, presets, requiresWebSearch } from '../../shared';
-import { standardPrice } from '../usage-meter';
+import { standardPrice } from '../../model-prices';
 
 /** What is known about a model. An absent value means unknown, never a yes or a no. */
 export interface LeadFacts { price?: LeadPrice; tools?: boolean; context?: number }
@@ -18,13 +18,22 @@ export const leadModelName = ({ provider, model, effort }: LeadModel, list: Lead
 
 /** Reads one model choice strictly. Only the named fields are kept. */
 export function readLeadModel(value: unknown): LeadModel {
-  const { provider, model, effort } = (value ?? {}) as Partial<LeadModel>;
+  const { provider, model, effort, rate } = (value ?? {}) as Partial<LeadModel>;
   if (!isLocalProvider(provider!) && !(keyedConnections as readonly unknown[]).includes(provider)) throw new Error('Choose a provider for this run.');
   // Orbit has no prices for a custom server, so its cap could not hold.
   if (provider === 'custom') throw new Error('Orbit can’t price a custom server, so it can’t keep a spending cap. Choose another provider.');
   if (typeof model !== 'string' || !model.trim() || model.length > 256 || /[\p{Cc}\p{Bidi_Control}]/u.test(model)) throw new Error('Enter the model name for this run.');
   if (effort !== undefined && !efforts.includes(effort)) throw new Error('Choose a reasoning level.');
-  return { provider: provider!, model: model.trim(), ...(effort ? { effort } : {}) };
+  if (rate !== undefined && !validRate(rate)) throw new Error('Enter both prices for ' + model.trim() + ' as US dollars per million tokens.');
+  return { provider: provider!, model: model.trim(), ...(effort ? { effort } : {}), ...(rate ? { rate: { input: rate.input, output: rate.output } } : {}) };
+}
+
+/** Adds what a model costs. Orbit's own price always wins. OpenRouter reports each reply's cost, so it can go without one. */
+export function pricedModel({ rate, ...use }: LeadModel, facts: LeadFacts): PricedModel {
+  if (facts.price) return { ...use, price: facts.price };
+  if (isLocalProvider(use.provider) || (use.provider === 'openrouter' && !rate)) return use;
+  if (!rate) throw new Error('Orbit doesn’t know the price of ' + use.model + ', so it can’t keep your spending cap. Enter its prices, or choose another model.');
+  return { ...use, rate, price: rate };
 }
 
 /** Why a model cannot do a worker's job, or nothing when no problem is known. */
