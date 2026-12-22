@@ -292,6 +292,7 @@ export class Fleet {
     task.health = 'finished';
     task.question = undefined;
     task.questionRevision = undefined;
+    task.endedSource = task.worktree?.source ?? task.workspace ?? '';
     task.worktree = undefined;
     task.workspace = undefined;
     task.workspaceId = undefined;
