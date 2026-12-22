@@ -13,6 +13,16 @@ export function turnCostMicros(kind: string, usage: ReplyUsage | undefined, rate
   return typeof usd === 'number' && Number.isFinite(usd) && usd >= 0 ? Math.ceil(usd * 1_000_000) : undefined;
 }
 
+/**
+ * The provider clearly turned this request away, so there is no bill: a 4xx answer, or 503 and 529 for a busy service.
+ * After 408, 499 or any other 5xx the provider may already have done the work, so that cost stays unknown.
+ */
+export function refused(error: unknown): boolean {
+  const { status, interrupted } = (error ?? {}) as { status?: unknown; interrupted?: unknown };
+  if (typeof status !== 'number' || interrupted === true) return false;
+  return status === 503 || status === 529 || (status >= 400 && status < 500 && status !== 408 && status !== 499);
+}
+
 export function costField(costMicros: number | undefined) {
   return costMicros === undefined ? {} : { costMicros };
 }

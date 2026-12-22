@@ -108,6 +108,12 @@ it('counts nothing for a lead request that was refused or never sent, and the mo
   expect(answer).toHaveBeenCalledTimes(1);
   expect(run()).toMatchObject({ spentMicros: 0, costs: [{ kind: 'plan', count: 1, micros: 0, unknown: 0, unknownMicros: 0 }] });
 
+  // A gateway can give up after the provider already did the work.
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 502 }));
+  await service.lead.start(input);
+  await phase('failed');
+  expect(run()).toMatchObject({ spentMicros: 100_000, unknownMicros: 100_000 });
+
   vi.stubGlobal('fetch', async () => new Response('data: {"choices":[{"delta":{"content":"{"}}]}\n\n', { headers: { 'Content-Type': 'text/event-stream' } }));
   await service.lead.start(input);
   await phase('failed');

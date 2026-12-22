@@ -19,7 +19,7 @@ import { matchesPageReview, pageProposal } from '../page-scope';
 import type { PageReader } from '../read-page';
 import { clearSandbox } from '../sandbox';
 import { Workspace } from '../workspace';
-import { costField, turnCostMicros } from './spend';
+import { costField, refused, turnCostMicros } from './spend';
 import { checkCloud, runsElsewhere } from '../ollama-cloud';
 import { GoalReview } from './goal-review';
 import { draftGoalPlan } from './goal-planner';
@@ -688,8 +688,8 @@ export class FleetService {
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'
         ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#now()) : { kind: 'failed' });
       // The provider may have reported the cost before the request failed or was stopped.
-      // A request that never left, or that the provider refused with a status, has no bill. The workers count it the same way.
-      const costMicros = usage ? turnCostMicros(kind, usage, rate, runsElsewhere(kind, model)) : sent && typeof status !== 'number' ? undefined : 0;
+      // A request that never left, or that the provider refused, has no bill. The workers go by the same rule.
+      const costMicros = usage ? turnCostMicros(kind, usage, rate, runsElsewhere(kind, model)) : sent && !refused(error) ? undefined : 0;
       throw costMicros === undefined ? error : askError(error, costMicros);
     }
   }
