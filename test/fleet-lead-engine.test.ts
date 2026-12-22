@@ -6,6 +6,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
+/** Makes saving the run take this long, like a busy disk. */
+const disk = vi.hoisted(() => ({ delay: 0 }));
+vi.mock('node:fs/promises', async original => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, rename: async (from: string, to: string) => {
+    if (disk.delay && String(to).endsWith('fleet-lead.json')) await new Promise(done => setTimeout(done, disk.delay));
+    return real.rename(from, to);
+  } };
+});
 import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-lead';
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
@@ -80,6 +89,7 @@ beforeEach(async () => {
   git('commit', '--quiet', '-m', 'First column');
 });
 afterEach(async () => {
+  disk.delay = 0;
   for (const env of open.splice(0)) { await quit(env as Env).catch(() => undefined); }
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -323,6 +333,16 @@ it('asks before a worker uses up its cap and continues the same worker with exac
   expect(seen.map(item => item.cap)).toEqual([100_000, 200_000]);
   expect(env.run()).toMatchObject({ capMicros: 2_000_000, tasks: [{ state: 'done', attempt: 1 }, { state: 'done' }] });
   expect(env.run().log.find(entry => entry.kind === 'cap-raised')).toMatchObject({ by: 'phone', task: 1 });
+}, 60_000);
+
+it('still asks when a reply ends before the start of its worker is saved', async () => {
+  disk.delay = 300;
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  expect(seen).toHaveLength(1);
+  expect(kinds(env).filter(kind => kind === 'cap-asked')).toHaveLength(1);
 }, 60_000);
 
 it('asks when the whole run nears its cap, and only raises that cap by the amount shown', async () => {

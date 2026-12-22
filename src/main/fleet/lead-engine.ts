@@ -432,6 +432,20 @@ export class LeadEngine {
       || (run.heard !== run.capMicros && this.#used(run) >= run.capMicros * leadLimits.capAsk);
   }
 
+  /** The save after a worker starts can outlast its first reply. Ask before the next one begins instead of waiting for the disk. */
+  #holdSoon(run: LeadRun, task: LeadTask, number: number) {
+    const near = () => {
+      const worker = this.#worker(task);
+      return this.#live(run) && task.state === 'running' && task.switchTo === undefined && worker && this.#nearCap(run, task, worker) ? worker : undefined;
+    };
+    if (!near()) return;
+    queueMicrotask(() => {
+      const worker = near();
+      if (!worker) return;
+      void this.#hold(run, task, number, worker).then(() => this.#save()).catch(error => this.#options.onError?.(error)).finally(() => this.#options.changed());
+    });
+  }
+
   /** Pause a task between replies and ask the owner. Its copy and conversation stay as they are. */
   async #hold(run: LeadRun, task: LeadTask, number: number, worker?: FleetTask) {
     if (worker) {
@@ -596,7 +610,7 @@ export class LeadEngine {
     let working = run.tasks.filter((task, index) => task.state === 'running' || task.state === 'reviewing' || this.#ops.has(index + 1)).length;
     for (const [index, task] of run.tasks.entries()) {
       const number = index + 1;
-      if (this.#ops.has(number)) continue;
+      if (this.#ops.has(number)) { this.#holdSoon(run, task, number); continue; }
       if (task.state === 'running') {
         const next = this.#inspect(run, task, number);
         if (next) this.#operate(run, number, next);
