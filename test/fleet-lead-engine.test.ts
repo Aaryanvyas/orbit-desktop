@@ -7,11 +7,12 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
 /** Makes saving the run take this long, like a busy disk. */
-const disk = vi.hoisted(() => ({ delay: 0 }));
+const disk = vi.hoisted(() => ({ delay: 0, saves: 0, held: (_save: number): boolean => false }));
 vi.mock('node:fs/promises', async original => {
   const real = await original<typeof import('node:fs/promises')>();
   return { ...real, rename: async (from: string, to: string) => {
     if (disk.delay && String(to).endsWith('fleet-lead.json')) await new Promise(done => setTimeout(done, disk.delay));
+    if (String(to).endsWith('fleet-lead.json') && disk.held(++disk.saves)) throw Object.assign(new Error('EPERM: operation not permitted, rename'), { code: 'EPERM' });
     return real.rename(from, to);
   } };
 });
@@ -94,7 +95,7 @@ beforeEach(async () => {
   git('commit', '--quiet', '-m', 'First column');
 });
 afterEach(async () => {
-  disk.delay = 0;
+  Object.assign(disk, { delay: 0, saves: 0, held: () => false });
   for (const env of open.splice(0)) { await quit(env as Env).catch(() => undefined); }
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -158,6 +159,85 @@ it('retries a worker that fails halfway and never keeps its half-finished files'
   expect(env.run().tasks[0]).toMatchObject({ state: 'done', attempt: 2 });
   expect(kinds(env)).toEqual(expect.arrayContaining(['worker-failed', 'worker-retry']));
   expect(git('ls-tree', '-r', '--name-only', env.run().branch!).split('\n')).toEqual(['docs/notes.md', 'src/new.md', 'src/notes.md', 'test/new.md', 'test/notes.md']);
+}, 60_000);
+
+it('uses up no attempt when another program holds the saved run for a moment', async () => {
+  // Every save finds the file held once.
+  disk.held = save => save % 2 === 1;
+  let attempts = 0;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add') && ++attempts === 1) return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'whole\n');
+  }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['done', 'done']);
+  expect(env.run().tasks[0].attempt).toBe(2);
+  expect(kinds(env).filter(kind => kind === 'worker-failed')).toHaveLength(1);
+}, 60_000);
+
+it('does not blame a worker, charge its cap or pick a stronger model when this PC cannot prepare its copy', async () => {
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', 'text\n'));
+  const env = await boot(work, () => ({ text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 1_000 }), 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }, { provider: 'openai', model: 'gpt-5' }] }));
+  await phase(env, 'plan-review');
+  const spent = env.run().spentMicros;
+  // A file where the folder for the copies has to go.
+  await writeFile(join(data, 'fleet-lead-' + env.run().id), 'in the way');
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => env.run().phase === 'failed');
+  expect(work).not.toHaveBeenCalled();
+  expect(states(env)).toEqual(['failed', 'failed']);
+  expect(env.run().spentMicros).toBe(spent);
+  expect(kinds(env)).not.toContain('model-raised');
+  expect(kinds(env)).not.toContain('model-asked');
+}, 60_000);
+
+it('reviews a finished worker after a restart instead of paying for its work again', async () => {
+  let asked = false;
+  const first = await boot(async request => write(request, 'new.md', 'paid ' + request.task.title + '\n'), messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) };
+    asked = true;
+    return new Promise(() => {});
+  });
+  await begin(first);
+  await until(() => asked);
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  expect(JSON.parse(saved).run.tasks[0].state).toBe('reviewing');
+  // The PC lost power: the request never ended, and the next start has only the disk.
+  open.pop();
+  first.fleet.dispose();
+
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', request.task.goal.includes('fix these points') ? 'fixed\n' : 'second\n'));
+  let reviews = 0;
+  const second = await boot(work, messages => ({ text: isReview(messages) && ++reviews === 1 ? '{"accept":false,"reason":"No title."}' : accept }));
+  expect(states(second)).toEqual(['reviewing', 'waiting']);
+  await new Promise(resolve => setTimeout(resolve, 50));
+  expect(reviews).toBe(0);
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
+  // One fix in the same copy and one worker for B. Nobody did A from the start again.
+  expect(work.mock.calls.map(([request]) => [request.task.title, request.task.goal.includes('fix these points')])).toEqual([['A', true], ['B', false]]);
+  expect(second.run().tasks[0].attempt).toBe(1);
+  expect(git('show', second.run().branch + ':src/new.md')).toBe('fixed');
+}, 60_000);
+
+it('starts the worker again when its copy is gone after a restart', async () => {
+  let asked = false;
+  const first = await boot(async request => write(request, 'new.md', 'first\n'), messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) };
+    asked = true;
+    return new Promise(() => {});
+  });
+  await begin(first);
+  await until(() => asked);
+  open.pop();
+  first.fleet.dispose();
+  await rm(JSON.parse(await readFile(join(data, 'fleet-lead.json'), 'utf8')).run.tasks[0].root, { recursive: true, force: true, maxRetries: 5 });
+  const second = await boot(async request => write(request, 'new.md', 'again\n'), () => ({ text: accept }));
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
+  expect(git('show', second.run().branch + ':src/new.md')).toBe('again');
 }, 60_000);
 
 it('keeps the finished work when a worker keeps failing, and skips what waited for it', async () => {
@@ -394,6 +474,19 @@ it('continues a change to a finished result after Orbit restarts', async () => {
   await next.engine.resume('owner');
   await phase(next, 'ready');
   expect(git('show', next.run().branch + ':src/new.md')).toBe('total');
+  await quit(next);
+
+  // Orbit closed after it moved the branch and before it saved that.
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  saved.run.phase = 'running';
+  saved.run.shown = git('rev-parse', saved.run.tip + '~1');
+  saved.run.again = { task: 1, state: 'done', paths: [] };
+  await writeFile(path, JSON.stringify(saved));
+  const last = await boot(async () => {}, () => ({ text: accept }));
+  await last.engine.resume('owner');
+  await phase(last, 'ready');
+  expect(last.run().problem).toBeUndefined();
 }, 60_000);
 
 it('keeps the whole run under its cap and starts no worker without room for one', async () => {

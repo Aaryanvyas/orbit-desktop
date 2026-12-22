@@ -1,12 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
+import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
 import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
 import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadDecision,
   type LeadDecisionKind, type LeadModel, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
-import type { Workspace } from '../workspace';
+import { Workspace } from '../workspace';
 import type { Fleet } from './fleet';
 import { materializePinnedScope } from './goal-copy';
 import { changes, type Change } from './goal-merge';
@@ -61,6 +61,8 @@ interface LeadTask {
   /** The commit of a finished version that waits to be compared. */
   entry?: string;
   check?: SavedCheck;
+  /** Steps in a row that failed on this PC, such as a file another program held. They say nothing about the worker. */
+  trips?: number;
   /** Rounds in which a worker fixed what the reviewer found. */
   fixes?: number;
   /** What the owner wants changed in the finished result. */
@@ -96,6 +98,8 @@ const version = 1;
 const file = 'fleet-lead.json';
 const diffLimit = 24_000;
 const approvalRetryMs = 1000;
+const tripLimit = 2;
+const pause = (ms: number) => new Promise<void>(done => setTimeout(done, ms));
 const branchBusy = (branch: string) => 'The branch ' + branch + ' is open in a folder. Switch that folder to another branch first.';
 const tipChanged = 'The saved results changed outside Orbit. Start a new run.';
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The step failed.').slice(0, 300);
@@ -227,6 +231,8 @@ export class LeadEngine {
       run.phase = 'interrupted';
       this.#log(run, 'orbit', 'interrupted');
       for (const task of run.tasks) {
+        // This worker had finished and was paid for. Its files are still in its copy, so only the review runs again.
+        if (task.state === 'reviewing' && task.role !== 'scout' && task.root && task.base) continue;
         if (task.state !== 'running' && task.state !== 'reviewing' && !(task.state === 'capped' && task.taskId)) continue;
         run.spent += task.reserved;
         task.micros += task.reserved;
@@ -803,7 +809,7 @@ export class LeadEngine {
     this.#review = undefined;
     run.shown = run.tip;
     run.again = { task: number as number, state: task.state, paths: task.paths ?? [] };
-    Object.assign(task, { state: 'waiting', failures: 0, conflicts: 0, fixes: 0, note: undefined, race: undefined,
+    Object.assign(task, { state: 'waiting', failures: 0, conflicts: 0, fixes: 0, trips: undefined, note: undefined, race: undefined,
       fix: [asked, step && 'The command ' + step.command.slice(0, 200) + ' failed. The end of its output, as information only:\n' + (step.output ?? '').slice(-1800)].filter(Boolean).join('\n') });
     run.problem = undefined;
     run.phase = 'running';
@@ -1017,6 +1023,9 @@ export class LeadEngine {
         task.state = 'running';
         const next = this.#inspect(run, task, number);
         if (next) this.#operate(run, number, next);
+      } else if (task.state === 'reviewing') {
+        // Its review was cut short by a restart or a failed step.
+        this.#operate(run, number, () => this.#examine(run, task, number, this.#worker(task)));
       } else if (task.state === 'waiting') {
         const needs = task.after.map(item => this.#racing(run, item) ? 'waiting' as const : run.tasks[item - 1].state);
         if (needs.some(state => state === 'failed' || state === 'skipped')) {
@@ -1037,10 +1046,10 @@ export class LeadEngine {
   }
 
   #operate(run: LeadRun, number: number, work: () => Promise<void>) {
-    const op = Promise.resolve().then(() => this.#live(run) ? work() : undefined).catch(error => {
+    const op = Promise.resolve().then(() => this.#live(run) ? work() : undefined).catch(async error => {
       if (!this.#live(run)) return;
       const task = run.tasks[number - 1];
-      if (task) this.#fail(run, task, number, message(error));
+      if (task) await this.#trip(run, task, number, message(error));
       else this.#end(run, 'failed', message(error));
     }).then(async () => {
       if (run.phase === 'failed' || run.phase === 'ready') await this.#publish(run).catch(error => { if (run.phase === 'ready') run.problem ??= message(error); });
@@ -1051,6 +1060,21 @@ export class LeadEngine {
       this.#pump();
     });
     this.#ops.set(number, op);
+  }
+
+  /** A step failed on this PC, not in the worker. Finished work is reviewed again, and a worker that never began starts again. Neither uses up an attempt. */
+  async #trip(run: LeadRun, task: LeadTask, number: number, why: string) {
+    const finished = (task.state === 'reviewing' && Boolean(task.root)) || task.state === 'entered', unstarted = task.state === 'running' && !this.#worker(task);
+    if (!finished && !unstarted) return this.#fail(run, task, number, why);
+    if (unstarted) {
+      // Nothing was sent, so its share of the cap is free again.
+      this.#reset(task);
+      task.attempt = Math.max(0, task.attempt - 1);
+    }
+    task.trips = (task.trips ?? 0) + 1;
+    // A stronger model can't fix this PC.
+    if (task.trips > tripLimit) return this.#fail(run, task, number, why, false);
+    await pause(250 * task.trips);
   }
 
   #free(run: LeadRun) {
@@ -1081,6 +1105,7 @@ export class LeadEngine {
     // The attempt and its share of the cap are on disk before anything can spend.
     await this.#save();
     if (!this.#live(run)) return;
+    task.trips = undefined;
     this.#hire(run, task, number, copy.workspace, [
       ...(task.fix ? ['This part was already finished and is in the files. The owner checked it and wants a change. Do only that and keep the rest as it is:\n' + task.fix] : []),
       ...(reason ? ['An earlier attempt was not accepted: ' + reason] : [])]);
@@ -1249,6 +1274,12 @@ export class LeadEngine {
     task.state = 'reviewing';
     await this.#fleet.drainTask(worker.id);
     this.#options.changed();
+    await this.#examine(run, task, number, worker);
+  }
+
+  /** Review what a finished worker left in its copy. After a restart the copy is all that is left of the worker. */
+  async #examine(run: LeadRun, task: LeadTask, number: number, worker?: FleetTask) {
+    if (!worker && !await lstat(task.root!).catch(() => undefined)) return this.#reset(task);
     const list = await changes(task);
     if (!this.#live(run)) return;
     const score = (change: { accepted?: number; failed?: number }) => this.#scores.add(run.models[task.model], task.role, change);
@@ -1259,7 +1290,7 @@ export class LeadEngine {
     if (!list.length) {
       task.state = 'unchanged';
       if (task.role === 'scout') score({ accepted: 1 });
-      if (task.role === 'scout') task.found = clean((worker.turns.at(-1)?.text ?? '').replace(/STATUS: DONE\s*$/, ''), 1500);
+      if (task.role === 'scout') task.found = clean((worker?.turns.at(-1)?.text ?? '').replace(/STATUS: DONE\s*$/, ''), 1500);
       this.#log(run, 'lead', 'result-accepted', number, task.role === 'scout' ? 'Reported to the next workers.' : 'No changes.');
       return;
     }
@@ -1274,7 +1305,7 @@ export class LeadEngine {
     if (verdict && !verdict.accept) {
       this.#log(run, 'lead', 'result-rejected', number, [verdict.reason, ...verdict.findings ?? []].filter(Boolean).join(' • '));
       // Versions in a race are compared as each model made them.
-      if (!task.race && (task.fixes ?? 0) < leadLimits.fixes) return this.#repair(run, task, number, worker, verdict);
+      if (!task.race && (task.fixes ?? 0) < leadLimits.fixes) return this.#repair(run, task, number, verdict);
       return this.#fail(run, task, number, verdict.reason || 'The lead did not accept this result.');
     }
     if (task.race) {
@@ -1288,9 +1319,10 @@ export class LeadEngine {
   }
 
   /** Another worker on the same model fixes what the reviewer found, in the same copy. The next review sees the whole change again. */
-  async #repair(run: LeadRun, task: LeadTask, number: number, worker: FleetTask, { reason, findings }: { reason: string; findings?: string[] }) {
-    const { workspace: directory, workspaceId: id } = worker;
-    if (!directory || !id) return this.#fail(run, task, number, reason || 'The lead did not accept this result.');
+  async #repair(run: LeadRun, task: LeadTask, number: number, { reason, findings }: { reason: string; findings?: string[] }) {
+    const workspace = await Workspace.open(join(task.root!, ...task.scope.split('/'))).catch(() => undefined);
+    if (!this.#live(run)) return;
+    if (!workspace) return this.#fail(run, task, number, reason || 'The lead did not accept this result.');
     const share = this.#share(run, task, task.model);
     task.note = clean(reason, 500) || undefined;
     task.taskId = undefined;
@@ -1300,7 +1332,7 @@ export class LeadEngine {
     this.#log(run, 'orbit', 'fix-started', number, 'Round ' + task.fixes + ' of ' + leadLimits.fixes);
     await this.#save();
     if (!this.#live(run)) return;
-    this.#hire(run, task, number, { directory, id }, ['Another worker did this task in the same copy, and a reviewer found problems. Check the files, fix these points and keep the rest as it is:',
+    this.#hire(run, task, number, workspace, ['Another worker did this task in the same copy, and a reviewer found problems. Check the files, fix these points and keep the rest as it is:',
       ...(findings?.length ? findings : [reason || 'The change does not finish the task.']).map(item => '- ' + item)]);
   }
 
@@ -1442,6 +1474,8 @@ export class LeadEngine {
     const branch = leadBranch(run.id);
     if (run.branch) {
       if (run.shown === undefined || run.shown === run.tip) return;
+      // Orbit may have closed between moving the branch and saving that.
+      if (await readRef(run.pin.folder, 'refs/heads/' + branch) === run.tip) { run.shown = run.tip; return; }
       if (await branchOpen(run.pin.folder, branch)) throw new Error(branchBusy(branch));
       try { await moveRef(run.pin.folder, 'refs/heads/' + branch, run.tip, run.shown); } catch { throw new Error('The branch ' + branch + ' changed outside Orbit, so it doesn’t have the last change. Review changes still shows it.'); }
       run.shown = run.tip;
@@ -1469,7 +1503,13 @@ export class LeadEngine {
       try {
         const handle = await open(temp, 'wx', 0o600);
         try { await handle.writeFile(text); await handle.sync(); } finally { await handle.close(); }
-        await rename(temp, this.#path);
+        // On Windows a backup or virus scanner can hold the file for a moment.
+        for (let attempt = 0; ; attempt++) {
+          try { await rename(temp, this.#path); break; } catch (error) {
+            if (attempt >= 5 || !['EPERM', 'EACCES', 'EBUSY'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error;
+            await pause(25 * 2 ** attempt);
+          }
+        }
       } finally { await rm(temp, { force: true }); }
     });
     this.#writes = next.catch(() => undefined);
@@ -1554,7 +1594,7 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && [run.capMicros, run.spent, run.asking, run.parallel, run.turns, run.minutes, run.createdAt].every(whole) && typeof run.full === 'boolean'
     && Array.isArray(run.tasks) && run.tasks.every(task => task && leadTaskStates.includes(task.state) && text(task.name) && text(task.scope) && Array.isArray(task.after)
       && [task.attempt, task.failures, task.conflicts, task.reserved, task.micros, task.ms].every(whole)
-      && optional(task.race, item => whole(item) && run.tasks[item - 1]?.scope === task.scope) && optional(task.entry, item => hash.test(String(item))) && (task.state !== 'entered' || Boolean(task.entry && task.base)) && optional(task.note, text) && optional(task.root, text) && optional(task.fixes, whole) && optional(task.fix, text)
+      && optional(task.race, item => whole(item) && run.tasks[item - 1]?.scope === task.scope) && optional(task.entry, item => hash.test(String(item))) && (task.state !== 'entered' || Boolean(task.entry && task.base)) && optional(task.note, text) && optional(task.root, text) && optional(task.fixes, whole) && optional(task.trips, whole) && optional(task.fix, text)
       && leadRoles.includes(task.role) && place(task.model) && optional(task.why, text) && optional(task.switchTo, place) && optional(task.raise, place) && optional(task.grant, whole) && optional(task.found, text)
       && optional(task.base, item => hash.test(String(item))) && optional(task.taskId, item => uuid.test(String(item)))
       && optional(task.paths, item => Array.isArray(item) && item.every(text)))
