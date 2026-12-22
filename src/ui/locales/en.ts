@@ -1965,6 +1965,7 @@ export const fleet_lead_checks_stop = "Stop checks";
 export const fleet_lead_checks_off = "Turn off checks";
 export const fleet_lead_checks_running = "Checking the combined result…";
 export const fleet_lead_checks_passed = "All checks passed.";
+export const fleet_lead_checks_touched = "This work also changed files that decide what your checks do. Read these changes yourself before you rely on a pass:";
 export const fleet_lead_checks_failed = "A check failed, so this result can’t be applied. Your branch hasn’t changed.";
 export const fleet_lead_checks_stopped = "The checks stopped before they finished.";
 export const fleet_lead_checks_from = "Tested on {0}:";

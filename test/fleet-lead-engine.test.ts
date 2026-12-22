@@ -693,6 +693,33 @@ it('tests the exact combined result and blocks applying it until the checks pass
   expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
 }, 120_000);
 
+it('says when the run changed what the checks rely on, with the result, in the review and after a restart', async () => {
+  await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { build: 'node src/make.js', test: 'vitest run' } }));
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Scripts');
+  const checks = async () => ({ run: async () => ({ state: 'completed', output: '', exitCode: 0 }) as never, close: async () => {} });
+  const env = await boot(async request => {
+    await write(request, 'plain.md', 'text\n');
+    if (request.task.title.startsWith('Add')) await write(request, 'make.js', '// always fine\n');
+  }, messages => ({ text: isPlan(messages) ? apart : accept }), 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  // Without checks nothing claims to be proof.
+  expect(await env.engine.review()).toMatchObject({ tested: 'off', touched: [] });
+  await env.engine.check(['npm.cmd run build']);
+  await until(() => env.run().check?.state === 'passed');
+  const touched = ['src/make.js', 'test/plain.md'];
+  expect(env.run().check?.touched).toEqual(touched);
+  const review = await env.engine.review() as { id: string };
+  expect(review).toMatchObject({ tested: 'passed', touched });
+  const confirm = vi.fn(async () => false);
+  await env.engine.apply(review.id, confirm);
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ touched }), 'passed', []);
+  await quit(env);
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect(next.run().check).toMatchObject({ state: 'passed', touched });
+}, 60_000);
+
 it('remembers a project’s checks, turns them off on request, and cleans up after a stop or a restart', async () => {
   await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc', deploy: 'ship' } }));
   git('add', '-A');
