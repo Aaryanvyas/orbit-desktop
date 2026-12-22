@@ -1,4 +1,5 @@
 import { execFileSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -1499,6 +1500,8 @@ it('does the task again on top when another task changed the same file while the
   await phase(env, 'ready');
   expect(env.run().tasks).toMatchObject([{ state: 'done', model: 0, attempt: 2 }, { state: 'done' }, { state: 'skipped' }]);
   expect(git('show', env.run().branch + ':src/notes.md')).toBe('first line\nB gpt-5-mini\nA gpt-5-mini');
+  expect(ends(env)).toEqual([[['conflict', 1], ['accepted', 2]], [['accepted', 1]], [['not-kept', 1]]]);
+  expect(env.run().tasks[0].attempts![0].reason).toBe('src/notes.md');
 }, 60_000);
 
 it('remembers how models did, tells the planner once there is enough, and forgets on request', async () => {
@@ -1594,6 +1597,7 @@ it('moves a busy worker between replies and continues from its files and note', 
   release();
   await phase(env, 'ready');
   expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 1, state: 'done', paths: ['src/half.md', 'src/rest.md'] });
+  expect(env.run().tasks[0].attempts).toMatchObject([{ outcome: 'handed-over', model: 0 }, { outcome: 'accepted', model: 1 }]);
   expect(goals['gpt-5.5']).toContain('Files changed so far: half.md');
   expect(goals['gpt-5.5']).toContain('Wrote the first half.');
   // Three clean worker replies and three lead requests. The finished reply before the switch is not charged as unknown.
@@ -1715,6 +1719,128 @@ it('ends a worker that keeps repeating itself and moves the task to a stronger m
   expect(turns).toBe(12);
   expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 3, state: 'done' });
   expect(env.run().log.find(entry => entry.kind === 'worker-failed')?.detail).toMatch(/three times with the same result/);
+}, 60_000);
+
+const ends = (env: Env) => env.run().tasks.map(task => (task.attempts ?? []).map(item => [item.outcome, item.attempt, ...(item.fix ? [item.fix] : [])]));
+
+it('keeps one exact record for each worker: rejected, fixed, failed, retried and silent', async () => {
+  let reviews = 0, tries = 0;
+  const workers: string[] = [];
+  const env = await boot(async request => {
+    if (!workers.includes(request.task.id)) workers.push(request.task.id);
+    if (request.task.title === 'Silent') return;
+    if (request.task.title === 'Shaky' && ++tries === 1) return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'text ' + workers.length + '\n');
+  }, messages => isPlan(messages) ? { text: plan({ name: 'Fixed', folder: 'src' }, { name: 'Shaky', folder: 'test', after: [1] }, { name: 'Silent', folder: 'docs', after: [2] }) }
+    : { text: ++reviews === 1 ? '{"accept":false,"reason":"No title.","findings":["src/new.md: add one"]}' : accept });
+  await begin(env);
+  await phase(env, 'ready');
+  expect(ends(env)).toEqual([[['rejected', 1], ['accepted', 1, 1]], [['failed', 1], ['accepted', 2]], [['no-changes', 1]]]);
+  const [fixed, shaky, silent] = env.run().tasks.map(task => task.attempts!);
+  expect([...fixed, ...shaky, ...silent].map(item => item.worker)).toEqual(workers);
+  expect(fixed[0]).toMatchObject({ base: env.run().commit, model: 0, reason: 'No title. • src/new.md: add one' });
+  expect(fixed[0]).not.toHaveProperty('commit');
+  expect(shaky[0].reason).toMatch(/empty reply/);
+  // Each accepted worker names the commit that holds its work, in the order they joined.
+  expect(git('rev-list', '--reverse', 'main..' + env.run().branch).split('\n')).toEqual([fixed[1].commit, shaky[1].commit]);
+  expect([shaky[1].base, silent[0].base]).toEqual([fixed[1].commit, shaky[1].commit]);
+  const before = env.run().tasks.map(task => task.attempts);
+  await quit(env);
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect(next.run().tasks.map(task => task.attempts)).toEqual(before);
+}, 60_000);
+
+it('records workers that were stopped, left without a review, or cut off by a restart', async () => {
+  const wait = (request: TurnRequest) => new Promise<void>((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed'))));
+  const first = await boot(async request => { if (request.task.title.startsWith('Add')) await write(request, 'new.md', 'text\n'); else await wait(request); }, messages => ({ text: isPlan(messages) ? apart : 'Fine by me' }));
+  await begin(first);
+  await until(() => states(first)[0] === 'done' && first.fleet.snapshot().totals.running);
+  expect(first.run().tasks[0].attempts).toMatchObject([{ outcome: 'unreviewed', commit: first.run().candidate }]);
+  await quit(first);
+  const second = await boot(wait, () => ({ text: accept }));
+  expect(ends(second)).toEqual([[['unreviewed', 1]], [['interrupted', 1]]]);
+  await second.engine.resume('owner');
+  await until(() => second.fleet.snapshot().totals.running);
+  await second.engine.stop('owner');
+  expect(ends(second)[1]).toEqual([['interrupted', 1], ['stopped', 2]]);
+}, 60_000);
+
+it('records a result recovered after a crash as it was reviewed, and drops damaged records without losing the run', async () => {
+  const first = await boot(async request => { if (request.task.title.startsWith('Add')) await write(request, 'new.md', 'text\n');
+    else await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed')))); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(first);
+  await until(() => states(first)[0] === 'done');
+  const [record] = first.run().tasks[0].attempts!;
+  await quit(first);
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const { tip } = saved.run;
+  delete saved.run.tip;
+  delete saved.run.tasks[0].attempts;
+  saved.run.next = { commit: tip, task: 1, outcome: 'accepted', reason: 'Matches the task.' };
+  // The copy goes only after the result is recorded, so a crash in between still has it.
+  Object.assign(saved.run.tasks[0], { state: 'reviewing', root: saved.run.tasks[1].root + '-first' });
+  saved.run.tasks[1].attempts = [{ worker: 'not a worker' }];
+  await writeFile(path, JSON.stringify(saved));
+  const second = await boot(async () => {}, () => ({ text: accept }));
+  expect(second.run().phase).toBe('interrupted');
+  expect(second.run().tasks[0].attempts).toMatchObject([{ worker: record.worker, outcome: 'accepted', commit: tip, reason: 'Matches the task.' }]);
+  expect(ends(second)[1]).toEqual([['interrupted', 1]]);
+  await quit(second);
+  // Only the latest records stay.
+  const long = JSON.parse(await readFile(path, 'utf8'));
+  long.run.tasks[1].attempts = Array.from({ length: 20 }, () => ({ ...record, worker: randomUUID() }));
+  await writeFile(path, JSON.stringify(long));
+  const third = await boot(async () => {}, () => ({ text: accept }));
+  await third.engine.resume('owner');
+  await phase(third, 'ready');
+  expect(third.run().tasks[1].attempts).toHaveLength(20);
+  expect(third.run().tasks[1].attempts!.slice(0, 19)).toEqual(long.run.tasks[1].attempts.slice(1));
+  expect(third.run().tasks[1].attempts!.at(-1)).toMatchObject({ outcome: 'no-changes' });
+}, 60_000);
+
+it('counts a failed attempt and an interrupted one exactly once each, and keeps a record of both', async () => {
+  let tries = 0;
+  const held: number[] = [];
+  const env: Env = await boot(async request => {
+    held.push(env.run().heldMicros!);
+    if (++tries === 1) return { text: '', tokens: 0 };
+    await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason)));
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => tries === 2);
+  // The plan, and the failed attempt: at most what it held, whatever part of that it reported.
+  expect(env.run().spentMicros).toBe(1_000 + held[0]);
+  expect(env.run().spentMicros).toBe(counted(env));
+  expect(cost(env, 'work')).toMatchObject({ count: 1, unknown: 1 });
+  const { micros } = cost(env, 'work')!;
+  expect(ends(env)[0]).toEqual([['failed', 1]]);
+  await quit(env);
+  for (let restart = 0; restart < 2; restart++) {
+    const next = await boot(async () => {}, () => ({ text: accept }), 'openai');
+    expect(cost(next, 'work')).toMatchObject({ count: 2, micros, unknown: 2 });
+    expect(next.run().spentMicros).toBe(1_000 + held[0] + held[1]);
+    expect(next.run().spentMicros).toBe(counted(next));
+    expect(ends(next)[0]).toEqual([['failed', 1], ['interrupted', 2]]);
+    await quit(next);
+  }
+}, 60_000);
+
+it('records both versions of a race, and the model each worker used', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'by ' + request.task.model + '\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'openai', model: 'gpt-5-mini' }, { provider: 'openai', model: 'gpt-5' }], capUsd: 5 }));
+  await phase(env, 'plan-review');
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => states(env).filter(state => state === 'entered').length === 2);
+  expect([ends(env)[0], ends(env)[2]]).toEqual([[['entered', 1]], [['entered', 1]]]);
+  await env.engine.keep(3, 'owner');
+  await phase(env, 'ready');
+  const [kept, , other] = env.run().tasks;
+  expect(kept.attempts).toMatchObject([{ outcome: 'accepted', model: 1 }]);
+  expect(other.attempts).toMatchObject([{ outcome: 'not-kept', model: 0 }]);
+  expect(git('show', kept.attempts![0].commit + ':src/new.md')).toBe('by gpt-5');
+  expect(git('show', other.attempts![0].commit + ':src/new.md')).toBe('by gpt-5-mini');
 }, 60_000);
 
 it('applies to the branch the owner is on and leaves staged, changed and new files exactly as they were', async () => {

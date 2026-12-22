@@ -156,7 +156,7 @@ In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
 
 ### Save a run record
 
-**Save run record…** writes one Markdown file about the run: the goal, who started, approved and applied it, the models that were asked and that answered, the checks, the cost, whose account pays, and every decision with its time. It never contains command output, changed files or the project's folder. Orbit hides the keys, email addresses and file paths it recognizes. It can miss some, so read the file before you share it.
+**Save run record…** writes one Markdown file about the run: the goal, who started, approved and applied it, the models that were asked and that answered, how each worker ended and why, the checks, the cost, whose account pays, and every decision with its time. It never contains command output, changed files or the project's folder. Orbit hides the keys, email addresses and file paths it recognizes. It can miss some, so read the file before you share it.
 
 ### Reviews and fixes
 
@@ -167,6 +167,10 @@ If Orbit closes while a finished result is being reviewed, **Continue** reviews 
 When the run is finished you can still open **Ask for a change**, pick a task and write what to do. If your build or tests failed, Orbit offers to include the end of that output. The worker starts from the finished result, its change is reviewed like any other, and the run's cap still counts. If it fails or you stop it, the finished result stays as it was. Run your checks again afterwards.
 
 You can also comment while you review the changes. Click a line number in the new file, or choose **Comment** under it. The task that changed the file gets your note.
+
+### What became of each worker
+
+Open **Workers on this task** under a task to see every worker that worked on it: the model, the commit it started from, how it ended and why. Accepted work shows the commit that holds it. Orbit keeps the last 20 for each task until you clear the run. Costs are listed for the run, not here.
 
 ### Unfinished work in a result
 

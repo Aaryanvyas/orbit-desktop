@@ -2,7 +2,7 @@ import * as en from './locales/en';
 import { leadLimits, leadPaid, type LeadActor, type LeadCost, type LeadModel, type LeadRunView } from '../fleet-lead';
 import { shareText } from '../private-text';
 import { isLocalProvider, presets } from '../shared';
-import { checkStates, costKinds, decisions, effortNames, phases, roles, spent, taskStates, usd } from './lead-labels';
+import { checkStates, costKinds, decisions, effortNames, outcomes, phases, roles, spent, taskStates, usd } from './lead-labels';
 import { message as uiText } from './locale';
 
 // A saved file can reach someone else, so it says who acted instead of "You".
@@ -57,6 +57,18 @@ export function runRecord(run: LeadRunView): string {
 
   if (run.tasks.length) lines.push('## ' + uiText(en.tasks), '', ...table(['#', uiText(en.name), uiText(en.fleet_lead_record_scope), uiText(en.fleet_lead_record_state), uiText(en.model)],
     run.tasks.map(task => [String(task.number), plain(task.name) + ' (' + uiText(roles[task.role]) + ')', code(task.scope), uiText(taskStates[task.state]), model(run.models[task.model])])), '');
+
+  const workers = run.tasks.flatMap(task => (task.attempts ?? []).map(item => `- ${time(item.at)} ${uiText(en.task_724742, task.number)}, ${uiText(en.fleet_lead_attempt, item.attempt)}`
+    + `${item.fix ? ', ' + uiText(en.fleet_lead_attempt_fix, item.fix) : ''}: **${uiText(outcomes[item.outcome])}** · ${model(run.models[item.model])} · ${code(item.base.slice(0, 12))}`
+    + (item.commit ? ' → ' + code(item.commit.slice(0, 12)) : '') + (item.reason ? ': ' + plain(item.reason) : '')));
+  lines.push('## ' + uiText(en.fleet_lead_record_workers), '');
+  if (!workers.length) lines.push(uiText(en.fleet_lead_record_no_workers), '');
+  else {
+    lines.push(uiText(en.fleet_lead_record_workers_help), '');
+    // A full list may have lost older workers. Nothing says whether it did.
+    for (const task of run.tasks) if ((task.attempts?.length ?? 0) >= leadLimits.attempts) lines.push(uiText(en.fleet_lead_record_workers_cut, task.number, leadLimits.attempts), '');
+    lines.push(...workers, '');
+  }
 
   lines.push('## ' + uiText(en.fleet_lead_costs), '');
   if (paid) lines.push(uiText(en.fleet_lead_record_total, spent(run.spentMicros), usd(run.capMicros)), '');

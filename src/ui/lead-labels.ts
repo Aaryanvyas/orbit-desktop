@@ -1,5 +1,5 @@
 import * as en from './locales/en';
-import type { LeadCheckStep, LeadCostKind, LeadDecision, LeadDecisionKind, LeadPhase, LeadPreset, LeadRole, LeadTaskState } from '../fleet-lead';
+import type { LeadCheckStep, LeadCostKind, LeadDecision, LeadDecisionKind, LeadOutcome, LeadPhase, LeadPreset, LeadRole, LeadTaskState } from '../fleet-lead';
 import type { Effort } from '../preferences';
 
 export const phases = {
@@ -11,6 +11,11 @@ export const taskStates = {
   waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, entered: en.fleet_lead_task_entered, done: en.fleet_lead_task_done,
   unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
 } as const satisfies Record<LeadTaskState, string>;
+
+export const outcomes = {
+  accepted: en.fleet_lead_scores_accepted, unreviewed: en.fleet_lead_outcome_unreviewed, entered: en.fleet_lead_outcome_entered, 'not-kept': en.fleet_lead_outcome_not_kept, 'no-changes': en.fleet_lead_outcome_no_changes,
+  rejected: en.fleet_lead_outcome_rejected, conflict: en.fleet_lead_outcome_conflict, 'handed-over': en.fleet_lead_outcome_handed_over, failed: en.fleet_lead_outcome_failed, stopped: en.fleet_lead_outcome_stopped, interrupted: en.fleet_lead_outcome_interrupted,
+} as const satisfies Record<LeadOutcome, string>;
 
 export const actors = {
   owner: en.fleet_lead_by_owner, phone: en.fleet_lead_by_phone, lead: en.fleet_lead_by_lead, orbit: en.fleet_lead_by_orbit,

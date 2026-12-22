@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import type { LeadRunView } from '../src/fleet-lead';
+import { leadLimits, type LeadRunView } from '../src/fleet-lead';
 import { shareText } from '../src/private-text';
 import { runRecord } from '../src/ui/lead-record';
 import { chooseLanguage } from '../src/ui/locale';
@@ -51,9 +51,20 @@ it('lists each command with its result, without its output', () => {
   expect(text).not.toContain('private output');
 });
 
+it('lists how each worker ended, and says when older ones may be gone', () => {
+  const one = { worker: 'w', attempt: 1, model: 1, at: Date.UTC(2026, 0, 2, 3, 6), base: 'a'.repeat(40), outcome: 'rejected', reason: 'No test • see C:\\Users\\Jane Doe\\a.ts' } as const;
+  const task = { ...base.tasks[0], attempts: [one, { ...one, attempt: 2, fix: 1, model: 0, outcome: 'accepted' as const, commit: 'b'.repeat(40), reason: undefined }] };
+  const text = runRecord({ ...base, tasks: [task] });
+  expect(line(text, '- 2026-01-02 03:06:00 Task 1, attempt 1')).toMatch(/: \*\*Rejected in review\*\* · Ollama · qwen3:8b · `a{12}`: No test • see /);
+  expect(line(text, '- 2026-01-02 03:06:00 Task 1, attempt 2')).toBe('- 2026-01-02 03:06:00 Task 1, attempt 2, fix 1: **Accepted** · OpenAI · gpt-5-mini · `aaaaaaaaaaaa` → `bbbbbbbbbbbb`');
+  expect(text).not.toMatch(/Jane|earlier ones can be missing/);
+  expect(runRecord({ ...base, tasks: [{ ...task, attempts: Array.from({ length: leadLimits.attempts }, () => one) }] })).toContain('Task 1: Orbit keeps the last 20 workers, so earlier ones can be missing.');
+  expect(runRecord(base)).toContain('None are recorded.');
+});
+
 it('keeps the project’s place, secrets and markup from models out of the file', () => {
   const nasty = 'x](http://a.example) <img src=x> | cell\n# Heading\n![i](http://b.example/c.png) \u202eC:\\Users\\Jane Doe\\Secret Client\\a.ts';
-  const text = runRecord({ ...base, goal: nasty, problem: nasty, tasks: [{ ...base.tasks[0], name: nasty }], log: [{ seq: 1, at: 1, by: 'lead', kind: 'result-rejected', detail: nasty }],
+  const text = runRecord({ ...base, goal: nasty, problem: nasty, tasks: [{ ...base.tasks[0], name: nasty, attempts: [{ worker: 'w', attempt: 1, model: 0, at: 1, base: 'a'.repeat(40), outcome: 'failed', reason: nasty }] }], log: [{ seq: 1, at: 1, by: 'lead', kind: 'result-rejected', detail: nasty }],
     costs: [{ ...base.costs![0], served: [nasty] }], check: { state: 'failed', at: 0, branch: 'main', commit: 'c'.repeat(40), steps: [{ command: 'type "C:\\Users\\Jane Doe\\a.txt"', state: 'failed' }], problem: nasty } });
   expect(text).not.toMatch(/Jane|Secret Client|\u202e/);
   expect(text).not.toMatch(/(?<!\\)<img|(?<!\\)\]\(|^# Heading/m);

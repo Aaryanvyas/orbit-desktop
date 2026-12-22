@@ -11,7 +11,7 @@ import { isCloudModel } from '../cloud-model';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
 import { ChangePreview } from './diff';
 import { keepDialogFocus } from './keyboard';
-import { actors, checkStates, costKinds, decisions, effortNames, phases, presetNames, roles, spent, taskStates, usd } from './lead-labels';
+import { actors, checkStates, costKinds, decisions, effortNames, outcomes, phases, presetNames, roles, spent, taskStates, usd } from './lead-labels';
 import { runRecord, servedNames } from './lead-record';
 import { Icon } from './visuals';
 
@@ -45,6 +45,20 @@ function DecisionLog({ log }: { log: LeadDecision[] }) {
 }
 
 const modelName = ({ model, effort }: LeadModel) => plain(model) + (effort ? ' (' + uiText(effortNames[effort]) + ')' : '');
+
+/** What became of each worker on this task, with the exact commits. */
+function Attempts({ run, task }: { run: LeadRunView; task: LeadRunView['tasks'][number] }) {
+  if (!task.attempts?.length) return null;
+  return <details className="fleet-lead-attempts">
+    <summary>{uiText(en.fleet_lead_attempts, task.attempts.length)}</summary>
+    <ol>{task.attempts.map(item => <li key={item.worker}>
+      <strong>{uiText(outcomes[item.outcome])}</strong> · {uiText(en.fleet_lead_attempt, item.attempt)}{item.fix ? ', ' + uiText(en.fleet_lead_attempt_fix, item.fix) : ''} · <bdi>{modelName(run.models[item.model])}</bdi>
+      {' · '}<time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString(dateLocale())}</time>
+      <div className="fleet-note">{uiText(en.fleet_lead_attempt_from)} <code>{item.base.slice(0, 12)}</code>{item.commit && <> → <code>{item.commit.slice(0, 12)}</code></>}</div>
+      {item.reason && <div className="fleet-note"><bdi>{plain(item.reason)}</bdi></div>}
+    </li>)}</ol>
+  </details>;
+}
 
 /** Which model does a task, and what it may cost. The choice stays open until the work is finished. */
 function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunView['tasks'][number]; act: Act; busy: boolean }) {
@@ -177,6 +191,7 @@ function Tasks({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
         <TaskModel run={run} task={task} act={act} busy={busy}/>
         {!planned && <span>{uiText(taskStates[task.state])}{task.attempt > 1 ? ' · ' + uiText(en.fleet_lead_attempt, task.attempt) : ''}</span>}
         {task.note && <span className="fleet-note"><bdi>{plain(task.note)}</bdi></span>}
+        <Attempts run={run} task={task}/>
         {planned && own(task) && task.role !== 'scout' && run.models.length > 1 && <RacePicker run={run} task={task} act={act} busy={busy}/>}
         {task.race === task.number && choice(task.number) && <RaceChoice run={run} first={task.number} act={act} busy={busy}/>}
       </div>
