@@ -309,6 +309,12 @@ While the plan waits, `revision` is required, and the plan gets a new one. A wor
 current reply ends. A task in the state `asking` failed twice and needs a stronger model that could pass its
 share of the cap: assign the model in `raise` to go on, or `model: null` to leave the task out.
 
+A task in the state `capped` is paused near its cap or the run's. Its `capped` field has `spentMicros` and
+`capMicros` (both 0 when it hasn't started), and `raise` with `addMicros` and, only when the cap for the whole
+run must go up too, `runCapMicros`. Amounts are millionths of a US dollar. To continue, show both amounts, then
+send `action: "raise"` with `task` and exactly those amounts. If continuing would now cost more, the PC returns
+`denied`; read the run again. A cheaper `model` or `model: null` with `assign` also ends the wait.
+
 ```json
 { "id": 14, "type": "fleet.lead.act", "run": "0b0e", "action": "approve", "revision": "5a1c" }
 ```

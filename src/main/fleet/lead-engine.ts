@@ -2,9 +2,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
-import { fleetLimits, spendCapFromUsd, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
+import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
 import { leadActive, leadActors, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadDecision,
-  type LeadDecisionKind, type LeadModel, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+  type LeadDecisionKind, type LeadModel, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
 import type { Workspace } from '../workspace';
 import type { Fleet } from './fleet';
@@ -46,6 +46,8 @@ interface LeadTask {
   /** The owner chose another model while this worker was busy. It moves when the current reply ends. */
   switchTo?: number;
   raise?: number;
+  /** The least the next attempt gets, after the owner agreed to it. */
+  grant?: number;
   /** What a scout reported, for the tasks that wait for it. */
   found?: string;
 }
@@ -55,6 +57,9 @@ interface LeadRun {
   lead: LeadModel; models: PricedModel[]; preset: LeadPreset; capMicros: number; spent: number; asking: number;
   parallel: number; turns: number; minutes: number;
   tasks: LeadTask[]; revision?: string; full: boolean;
+  workerCap?: number;
+  /** The run cap the owner was last asked about. Nobody is asked twice about the same amount. */
+  heard?: number;
   tip?: string;
   /** Written before the ref moves, so a crash in between is told apart from someone else moving it. */
   next?: { commit: string; task: number };
@@ -67,6 +72,8 @@ const diffLimit = 24_000;
 const approvalRetryMs = 1000;
 const tipChanged = 'The saved results changed outside Orbit. Start a new run.';
 const message = (error: unknown) => (error instanceof Error ? error.message : 'The step failed.').slice(0, 300);
+const dollars = (micros: number) => 'US$' + (micros / 1_000_000).toFixed(2);
+const wholeCents = (micros: number) => Math.ceil(micros / 10_000) * 10_000;
 const clean = (value: string, limit: number = leadLimits.note) => value.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, limit);
 const terminal = (state: LeadTaskState) => state === 'done' || state === 'unchanged' || state === 'failed' || state === 'skipped';
 const passed = (state: LeadTaskState) => state === 'done' || state === 'unchanged';
@@ -172,7 +179,7 @@ export class LeadEngine {
       run.phase = 'interrupted';
       this.#log(run, 'orbit', 'interrupted');
       for (const task of run.tasks) {
-        if (task.state !== 'running' && task.state !== 'reviewing') continue;
+        if (task.state !== 'running' && task.state !== 'reviewing' && !(task.state === 'capped' && task.taskId)) continue;
         run.spent += task.reserved;
         this.#reset(task);
       }
@@ -225,6 +232,8 @@ export class LeadEngine {
     if (maxOutputUsd !== undefined && !(typeof maxOutputUsd === 'number' && maxOutputUsd > 0 && maxOutputUsd <= 10_000)) throw new Error('Enter a price ceiling above zero, or leave it empty.');
     const capMicros = spendCapFromUsd(capUsd);
     if (!capMicros) throw new Error('Set a spending cap for the whole run.');
+    const workerCap = spendCapFromUsd(input.workerCapUsd);
+    if (workerCap && workerCap > capMicros) throw new Error('The cap for one worker can’t be higher than the cap for the run.');
     this.#starting = true;
     try {
       const models: PricedModel[] = [];
@@ -244,7 +253,7 @@ export class LeadEngine {
       if (this.#disposed) throw new Error('Orbit is closing.');
       this.#review = undefined;
       this.#controller = new AbortController();
-      const run: LeadRun = { id: randomUUID(), phase: 'planning', goal: goal.trim(), pin, lead, models, preset, capMicros, spent: 0, asking: 0,
+      const run: LeadRun = { id: randomUUID(), phase: 'planning', goal: goal.trim(), pin, lead, models, preset, capMicros, ...(workerCap ? { workerCap } : {}), spent: 0, asking: 0,
         parallel: leadLimits.parallel, turns: leadLimits.turns, minutes: leadLimits.minutes, tasks: [], full: this.#full, log: [], createdAt: this.#now() };
       this.#run = run;
       // Last in the list is the most recent, so the oldest project is the one forgotten.
@@ -325,7 +334,7 @@ export class LeadEngine {
   }
 
   /**
-   * Choose the model for one task, or null to leave a task that asks for a stronger model as failed. A waiting plan gets a new
+   * Choose the model for one task, or null to leave out a task that waits for a decision. A waiting plan gets a new
    * revision, so an approval of the old picks no longer counts. A busy worker moves when its current reply ends.
    */
   async assign(revision: unknown, number: unknown, model: unknown, by: LeadActor) {
@@ -335,20 +344,33 @@ export class LeadEngine {
     const task = Number.isInteger(number) ? run.tasks[(number as number) - 1] : undefined;
     if (!task) throw new Error('Choose a task from this plan.');
     if (model === null) {
-      if (task.state !== 'asking') throw new Error('This task isn’t asking for another model.');
+      if (task.state !== 'asking' && task.state !== 'capped') throw new Error('This task isn’t waiting for a decision.');
+      this.#log(run, by, task.state === 'asking' ? 'raise-declined' : 'task-stopped', number as number);
+      if (task.state === 'capped') {
+        run.heard = run.capMicros;
+        this.#settle(run, task, this.#worker(task), true);
+        this.#stopWorker(task);
+      }
       task.state = 'failed';
       task.raise = undefined;
-      this.#log(run, by, 'raise-declined', number as number);
     } else {
       const next = Number.isInteger(model) ? run.models[model as number] : undefined;
       if (!next) throw new Error('Choose a model from this run’s list.');
       if (terminal(task.state) || task.state === 'reviewing') throw new Error('This task’s work is already finished.');
       const from = run.models[task.model];
-      if (task.state === 'running') task.switchTo = model === task.model ? undefined : model as number;
+      if (task.state === 'capped') {
+        if (model === task.model) throw new Error('Choose a different model, or let this one continue.');
+        run.heard = run.capMicros;
+      }
+      if (task.state === 'capped' && this.#worker(task)) {
+        // The paused worker hands over at once.
+        task.switchTo = model as number;
+        task.state = 'running';
+      } else if (task.state === 'running') task.switchTo = model === task.model ? undefined : model as number;
       else {
         if (model === task.model && task.state !== 'asking') return;
         this.#use(task, model as number);
-        if (task.state === 'asking') task.state = 'waiting';
+        if (task.state === 'asking' || task.state === 'capped') task.state = 'waiting';
         if (run.phase === 'plan-review') run.revision = randomUUID();
       }
       this.#log(run, by, 'model-changed', number as number, leadModelName(from) + ' → ' + leadModelName(next));
@@ -356,6 +378,68 @@ export class LeadEngine {
     await this.#save();
     this.#options.changed();
     this.#pump();
+  }
+
+  /** Continue a capped task. The amounts are the most the owner agreed to, so newer spending can only make this refuse, never cost more. */
+  async raiseCap(number: unknown, raise: unknown, by: LeadActor) {
+    const run = this.#run;
+    if (!run || (run.phase !== 'running' && run.phase !== 'interrupted')) throw new Error('This run is not waiting.');
+    const task = Number.isInteger(number) ? run.tasks[(number as number) - 1] : undefined;
+    if (task?.state !== 'capped') throw new Error('This task isn’t waiting at its cap.');
+    const now = this.#raiseFor(run, task);
+    const { addMicros, runCapMicros } = (raise ?? {}) as Partial<LeadRaise>;
+    if (!now || addMicros !== now.addMicros || (now.runCapMicros ?? 0) > (whole(runCapMicros) ? runCapMicros : 0)) throw new Error('The amounts changed. Review them again.');
+    const worker = this.#worker(task);
+    const more = Math.ceil(now.addMicros / 0.9);
+    if (worker) {
+      this.#fleet.extend(worker.id, worker.spendCapMicros! + now.addMicros);
+      task.reserved += more;
+      task.state = 'running';
+    } else {
+      task.grant = more;
+      task.state = 'waiting';
+    }
+    run.capMicros = now.runCapMicros ?? run.capMicros;
+    run.heard = run.capMicros;
+    this.#log(run, by, 'cap-raised', number as number, dollars(now.addMicros) + ' more' + (now.runCapMicros ? ', run cap ' + dollars(now.runCapMicros) : ''));
+    await this.#save();
+    this.#options.changed();
+    this.#pump();
+  }
+
+  #worker(task: LeadTask) { return task.taskId ? this.#fleet.task(task.taskId) : undefined; }
+
+  /** Reported spending so far, including workers that are still going. */
+  #used(run: LeadRun) {
+    return run.spent + run.tasks.reduce((sum, task) => sum + (task.state === 'running' || task.state === 'capped' ? this.#worker(task)?.spentMicros ?? 0 : 0), 0);
+  }
+
+  /** What continuing would add: as much again for the task, and a higher run cap only when the rest of the cap can't hold it. */
+  #raiseFor(run: LeadRun, task: LeadTask): LeadRaise | undefined {
+    const addMicros = wholeCents(Math.max(this.#worker(task)?.spendCapMicros ?? run.workerCap ?? run.capMicros / (run.tasks.length + 1), fleetLimits.minSpendCapUsd * 1_000_000));
+    const held = run.capMicros - this.#free(run);
+    const needed = wholeCents(Math.max(held + Math.ceil(addMicros / 0.9), (this.#used(run) + addMicros) / leadLimits.capAsk));
+    if (needed > fleetLimits.maxSpendCapUsd * 1_000_000) return;
+    return { addMicros, ...(needed > run.capMicros ? { runCapMicros: needed } : {}) };
+  }
+
+  /** Close enough to a cap that the next replies could use it up. */
+  #nearCap(run: LeadRun, task: LeadTask, worker: FleetTask) {
+    if (run.full || isLocalProvider(run.models[task.model].provider)) return false;
+    if (worker.status === 'paused') return spendCapReached(worker) && worker.healthNote === spendCapNote;
+    if (worker.status !== 'queued' && worker.status !== 'waiting-key') return false;
+    return (worker.spentMicros ?? 0) >= (worker.spendCapMicros ?? Infinity) * leadLimits.capAsk
+      || (run.heard !== run.capMicros && this.#used(run) >= run.capMicros * leadLimits.capAsk);
+  }
+
+  /** Pause a task between replies and ask the owner. Its copy and conversation stay as they are. */
+  async #hold(run: LeadRun, task: LeadTask, number: number, worker?: FleetTask) {
+    if (worker) {
+      if (this.#fleet.task(worker.id)?.status === 'running') return;
+      this.#fleet.pause(worker.id, 'Close to its spending cap. The Fleet lead is asking you.');
+    }
+    task.state = 'capped';
+    this.#log(run, 'orbit', 'cap-asked', number, dollars(this.#used(run)) + ' of ' + dollars(run.capMicros) + ' used in this run');
   }
 
   /** A different model starts with a clean count of failures. */
@@ -516,6 +600,11 @@ export class LeadEngine {
       if (task.state === 'running') {
         const next = this.#inspect(run, task, number);
         if (next) this.#operate(run, number, next);
+      } else if (task.state === 'capped' && task.taskId && this.#worker(task)?.status !== 'paused') {
+        // The owner continued or stopped this worker from the task list. Its own cap still holds.
+        task.state = 'running';
+        const next = this.#inspect(run, task, number);
+        if (next) this.#operate(run, number, next);
       } else if (task.state === 'waiting') {
         const needs = task.after.map(item => run.tasks[item - 1].state);
         if (needs.some(state => state === 'failed' || state === 'skipped')) {
@@ -556,6 +645,7 @@ export class LeadEngine {
   async #launch(run: LeadRun, task: LeadTask, number: number) {
     const share = this.#share(run, task, task.model);
     if (this.#short(run, task, number, share)) return;
+    task.grant = undefined;
     const base = run.tip ?? run.pin.commit;
     const reason = task.note, old = task.root, taskId = randomUUID();
     Object.assign(task, { reserved: share, attempt: task.attempt + 1, state: 'running', base, taskId, paths: undefined, note: undefined, root: undefined });
@@ -582,15 +672,17 @@ export class LeadEngine {
     const paid = (index: number) => !isLocalProvider(run.models[index].provider);
     if (!paid(model)) return 0;
     const others = run.tasks.filter(item => item !== task && (item.state === 'waiting' || item.state === 'asking') && paid(item.model)).length;
-    return Math.floor(this.#free(run) / (others + 2));
+    const share = Math.max(Math.floor(this.#free(run) / (others + 2)), Math.min(task.grant ?? 0, this.#free(run)));
+    return run.workerCap ? Math.min(share, Math.max(Math.ceil(run.workerCap / 0.9), task.grant ?? 0)) : share;
   }
 
   // A reply's cost is only known once it arrives, so stop the worker a little before its share is gone.
   #workerCap(share: number) { return Math.min(Math.floor(share * 0.9), fleetLimits.maxSpendCapUsd * 1_000_000); }
 
-  /** End a paid task that has too little of the cap left to start. */
+  /** A paid task with too little of the cap left to start waits for the owner. In Full autonomy it ends. */
   #short(run: LeadRun, task: LeadTask, number: number, share: number) {
     if (isLocalProvider(run.models[task.model].provider) || this.#workerCap(share) >= fleetLimits.minSpendCapUsd * 1_000_000) return false;
+    if (!run.full) { void this.#hold(run, task, number); return true; }
     task.state = 'failed';
     task.note = 'Not enough of the spending cap is left.';
     this.#log(run, 'orbit', 'budget-stop', number);
@@ -603,6 +695,8 @@ export class LeadEngine {
     if (this.#fleet.task(worker.id)?.status === 'running' || task.switchTo === undefined) return;
     const { workspace: directory, workspaceId: id } = worker;
     if (!directory || !id) { task.switchTo = undefined; return; }
+    // What this worker had left stays with the task.
+    task.grant = Math.max(0, task.reserved - (worker.spentMicros ?? 0));
     this.#settle(run, task, worker, !worker.spendUnpriced);
     this.#fleet.stop(worker.id);
     await this.#fleet.drainTask(worker.id);
@@ -610,8 +704,9 @@ export class LeadEngine {
     if (!this.#live(run)) return;
     this.#use(task, task.switchTo ?? task.model);
     const share = this.#share(run, task, task.model);
+    task.taskId = undefined;
     if (this.#short(run, task, number, share)) return;
-    Object.assign(task, { reserved: share, taskId: randomUUID() });
+    Object.assign(task, { reserved: share, taskId: randomUUID(), grant: undefined });
     await this.#save();
     if (!this.#live(run)) return;
     const done = clean(worker.checkpoint || worker.turns.at(-1)?.text || '', 2000);
@@ -666,6 +761,7 @@ export class LeadEngine {
         this.#log(run, 'lead', 'edit-approved', number, summary);
       };
     }
+    if (this.#nearCap(run, task, worker)) return () => this.#hold(run, task, number, worker);
     if (worker.question) return run.full ? () => this.#answer(run, worker, number) : undefined;
     if (worker.status === 'done') return () => this.#check(run, task, number, worker);
     const over = worker.turns.length >= worker.maxTurns || (worker.budgetUsedMs ?? 0) >= (worker.budgetMs ?? Infinity)
@@ -884,13 +980,18 @@ export class LeadEngine {
     return next;
   }
 
+  #capped(run: LeadRun, task: LeadTask) {
+    const worker = this.#worker(task), raise = this.#raiseFor(run, task);
+    return { spentMicros: worker?.spentMicros ?? 0, capMicros: worker?.spendCapMicros ?? 0, ...(raise ? { raise } : {}) };
+  }
+
   #view(run: LeadRun): LeadRunView {
-    const working = run.tasks.reduce((sum, task) => sum + (task.state === 'running' && task.taskId ? this.#fleet.task(task.taskId)?.spentMicros ?? 0 : 0), 0);
     return {
       id: run.id, phase: run.phase, goal: run.goal, folder: run.pin.folder, commit: run.pin.commit, ...run.lead, models: structuredClone(run.models), preset: run.preset,
-      capMicros: run.capMicros, spentMicros: run.spent + working, parallel: run.parallel, turns: run.turns, minutes: run.minutes, full: run.full, createdAt: run.createdAt,
+      capMicros: run.capMicros, ...(run.workerCap ? { workerCapMicros: run.workerCap } : {}), spentMicros: this.#used(run), parallel: run.parallel, turns: run.turns, minutes: run.minutes, full: run.full, createdAt: run.createdAt,
       tasks: run.tasks.map((task, index) => ({ number: index + 1, name: task.name, scope: task.scope, after: [...task.after], state: task.state, attempt: task.attempt,
         role: task.role, model: task.model, ...(task.why ? { why: task.why } : {}), ...(task.switchTo === undefined ? {} : { switching: task.switchTo }), ...(task.raise === undefined ? {} : { raise: task.raise }),
+        ...(task.state === 'capped' ? { capped: this.#capped(run, task) } : {}),
         ...(task.note ? { note: task.note } : {}), ...(task.paths ? { paths: [...task.paths] } : {}), ...(task.state === 'running' && task.taskId ? { taskId: task.taskId } : {}) })),
       ...(run.phase === 'plan-review' && run.revision ? { revision: run.revision } : {}),
       ...(run.branch ? { branch: run.branch } : {}), ...(run.tip ? { candidate: run.tip } : {}), ...(run.problem ? { problem: run.problem } : {}),
@@ -931,11 +1032,12 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && [run.capMicros, run.spent, run.asking, run.parallel, run.turns, run.minutes, run.createdAt].every(whole) && typeof run.full === 'boolean'
     && Array.isArray(run.tasks) && run.tasks.every(task => task && leadTaskStates.includes(task.state) && text(task.name) && text(task.scope) && Array.isArray(task.after)
       && [task.attempt, task.failures, task.conflicts, task.reserved].every(whole) && optional(task.note, text) && optional(task.root, text)
-      && leadRoles.includes(task.role) && place(task.model) && optional(task.why, text) && optional(task.switchTo, place) && optional(task.raise, place) && optional(task.found, text)
+      && leadRoles.includes(task.role) && place(task.model) && optional(task.why, text) && optional(task.switchTo, place) && optional(task.raise, place) && optional(task.grant, whole) && optional(task.found, text)
       && optional(task.base, item => hash.test(String(item))) && optional(task.taskId, item => uuid.test(String(item)))
       && optional(task.paths, item => Array.isArray(item) && item.every(text)))
     && (!run.tasks.length || !draftPlanProblem({ goal: run.goal, tasks: run.tasks.map(({ name, scope, after }) => ({ name, scope, after })),
       parallel: run.parallel, turns: run.turns, minutes: run.minutes }, planLimits.parallel, true))
+    && optional(run.workerCap, whole) && optional(run.heard, whole)
     && optional(run.revision, item => uuid.test(String(item))) && optional(run.tip, item => hash.test(String(item)))
     && optional(run.branch, item => item === leadBranch(run.id)) && optional(run.problem, text)
     && optional(run.next, () => hash.test(run.next!.commit) && whole(run.next!.task) && run.next!.task >= 1 && run.next!.task <= run.tasks.length)

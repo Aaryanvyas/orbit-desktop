@@ -7,8 +7,9 @@ import { isLocalProvider, type ProviderKind, type WorkspaceChange } from './shar
  */
 export const leadPhases = ['planning', 'plan-review', 'running', 'interrupted', 'ready', 'failed', 'stopped', 'applied'] as const;
 export type LeadPhase = (typeof leadPhases)[number];
-export const leadTaskStates = ['waiting', 'asking', 'running', 'reviewing', 'done', 'unchanged', 'failed', 'skipped'] as const;
-/** asking: two attempts failed, and the next stronger model may cost more than the task has left. The owner decides. */
+export const leadTaskStates = ['waiting', 'asking', 'capped', 'running', 'reviewing', 'done', 'unchanged', 'failed', 'skipped'] as const;
+/** asking: two attempts failed, and the next stronger model may cost more than the task has left. The owner decides.
+ * capped: the task or the run is close to its cap. The owner raises it, picks another model or leaves the task out. */
 export type LeadTaskState = (typeof leadTaskStates)[number];
 export const leadActors = ['owner', 'phone', 'lead', 'orbit'] as const;
 export type LeadActor = (typeof leadActors)[number];
@@ -16,7 +17,7 @@ export type LeadActor = (typeof leadActors)[number];
 export const leadDecisions = ['goal-set', 'plan-drafted', 'plan-changes', 'plan-approved', 'plan-declined', 'worker-started', 'worker-failed',
   'worker-retry', 'result-accepted', 'result-rejected', 'result-unreviewed', 'conflict', 'edit-approved', 'question-answered',
   'task-skipped', 'interrupted', 'continued', 'stopped', 'budget-stop', 'candidate-ready', 'run-failed', 'applied',
-  'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined'] as const;
+  'autonomy-off', 'model-changed', 'model-raised', 'model-asked', 'raise-declined', 'cap-asked', 'cap-raised', 'task-stopped'] as const;
 export type LeadDecisionKind = (typeof leadDecisions)[number];
 
 /** Every decision in a run, whoever made it. The detail is the reason or the affected files, never a credential or prompt. */
@@ -33,6 +34,11 @@ export interface LeadPicks extends LeadModel { models: LeadModel[]; preset: Lead
 export const leadRoles = ['scout', 'build', 'test'] as const;
 /** scout: reads and reports, with no tool that can change a file. */
 export type LeadRole = (typeof leadRoles)[number];
+
+/** Amounts in millionths of a dollar. `runCapMicros` is present when continuing also raises the cap for the whole run. */
+export interface LeadRaise { addMicros: number; runCapMicros?: number }
+/** `raise` is absent when continuing would pass the most Orbit allows for one run. */
+export interface LeadCapped { spentMicros: number; capMicros: number; raise?: LeadRaise }
 
 export interface LeadTaskView {
   number: number;
@@ -52,6 +58,8 @@ export interface LeadTaskView {
   switching?: number;
   /** The stronger model the lead asks to use. Present only while asking. */
   raise?: number;
+  /** What the task has used, and what continuing would add. Present only while capped. */
+  capped?: LeadCapped;
   /** The Fleet task doing this work now, if any. */
   taskId?: string;
 }
@@ -70,6 +78,8 @@ export interface LeadRunView {
   models: (LeadModel & { price?: LeadPrice })[];
   preset: LeadPreset;
   capMicros: number;
+  /** The owner's own limit for each worker, inside the run's cap. */
+  workerCapMicros?: number;
   spentMicros: number;
   parallel: number;
   turns: number;
@@ -89,6 +99,8 @@ export interface LeadRunView {
 export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks> }
 
 export interface LeadStartInput { goal: string; folder: string; provider: ProviderKind; model: string; effort?: Effort; capUsd: number;
+  /** The most one worker may use before Orbit asks. Without it, workers share the run's cap. */
+  workerCapUsd?: number;
   /** Models the workers may use. Empty means the lead's own model. */
   models?: LeadModel[]; preset?: LeadPreset;
   /** The most a worker's model may cost per million output tokens. */
@@ -106,7 +118,7 @@ export interface LeadApplyReview {
   expires: number;
 }
 
-export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160 } as const;
+export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
 

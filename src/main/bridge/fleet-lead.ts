@@ -1,9 +1,9 @@
-import { leadActive, leadEstimate, leadPaid, type LeadDecision, type LeadPhase, type LeadRunView, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+import { leadActive, leadEstimate, leadPaid, type LeadCapped, type LeadRaise, type LeadDecision, type LeadPhase, type LeadRunView, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { presets } from '../../shared';
 import { phoneText } from './privacy';
 import { ProtocolError } from './protocol';
 
-export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue' | 'assign';
+export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue' | 'assign' | 'raise';
 
 /** What a phone may ask of the lead. There is no start, no apply and no Full autonomy switch here, by design. */
 export interface LeadBridge {
@@ -12,6 +12,8 @@ export interface LeadBridge {
   decline(revision: string, note?: string): Promise<void>;
   /** Choose a task's model from this run's list, or null to leave a task that asks for a stronger one as failed. */
   assign(revision: string | undefined, task: number, model: number | null): Promise<void>;
+  /** Let a capped task continue with exactly the amounts that were shown. */
+  raiseCap(task: number, raise: LeadRaise): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -36,7 +38,7 @@ export interface LeadPhoneView {
   /** The models this run may use for workers. Present only for a phone that can show each task's choice. */
   models?: { provider: string; model: string; effort?: string; free?: true }[];
   tasks: { number: number; name: string; scope: string; after: number[]; state: LeadTaskState; attempt: number;
-    role?: string; model?: number; why?: string; switching?: number; raise?: number;
+    role?: string; model?: number; why?: string; switching?: number; raise?: number; capped?: LeadCapped;
     /** A rough range for this worker. Absent when the price is unknown. */
     estimateUsd?: [low: number, high: number] }[];
   /** Present only while this exact plan can be approved from the phone. */
@@ -76,7 +78,7 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false): 
       const estimate = leadEstimate(run.models[task.model], run.turns);
       return { number: task.number, name: show(task.name, 200), scope: show(task.scope, 300), after: [...task.after], state: task.state, attempt: task.attempt,
         ...(picks ? { role: task.role, model: task.model, ...(task.why ? { why: show(task.why, 160) } : {}), ...(task.switching === undefined ? {} : { switching: task.switching }),
-          ...(task.raise === undefined ? {} : { raise: task.raise }), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
+          ...(task.raise === undefined ? {} : { raise: task.raise }), ...(task.capped ? { capped: task.capped } : {}), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
     }),
     log: [],
   };
@@ -92,7 +94,7 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false): 
 }
 
 /** Act on exactly the run, and for a decision exactly the plan, that the phone showed. */
-export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string; picks?: true; task?: number; model?: number | null }) {
+export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string; picks?: true; task?: number; model?: number | null; raise?: LeadRaise }) {
   const { run } = lead.status();
   if (!run || run.id !== input.run) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
   try {
@@ -101,6 +103,7 @@ export async function actOnLead(lead: LeadBridge, folder: string, input: { run: 
       return await lead.stop();
     }
     if (input.action === 'continue') return await lead.resume();
+    if (input.action === 'raise') return await lead.raiseCap(input.task!, input.raise!);
     const view = leadPhoneView(run, folder, input.picks || input.action === 'assign');
     if (input.action === 'assign' && run.phase !== 'plan-review') return await lead.assign(undefined, input.task!, input.model!);
     if (view.reviewOnPc) throw new ProtocolError('denied', 'Review this plan on the PC to see it in full.');

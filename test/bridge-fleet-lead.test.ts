@@ -42,7 +42,7 @@ beforeEach(async () => {
     tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, role: 'build', model: 0, note: 'private note', paths: ['src/a.md'], taskId: 'task-9' }],
     log: [{ seq: 1, at: 1, by: 'owner', kind: 'goal-set' }] };
   const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
-  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), resume: record('resume'), stop: record('stop') };
+  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), raiseCap: record('raiseCap'), resume: record('resume'), stop: record('stop') };
   const host = new PhoneHost({ name: () => 'Desktop', version: () => '1', allows: (path: string) => bridge.allows(path),
     fleet: { tasks: () => [], get lead() { return lead; } } } as unknown as HostDeps);
   bridge = new DeskBridge({ identity: generateKeyPair(), host, bind: '127.0.0.1', addresses: () => ['192.168.1.20'],
@@ -172,4 +172,18 @@ it('changes a model from the phone on the plan it showed, and later without one'
     expect(() => parse({ run: 'r', action: 'assign', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
   }
   expect(() => parse({ run: 'r', action: 'stop', task: 1 })).toThrow(ProtocolError);
+});
+
+it('raises a capped task only by the amounts the phone names', async () => {
+  await hello();
+  run = { ...run!, phase: 'running', revision: undefined,
+    tasks: [{ ...run!.tasks[0], state: 'capped', capped: { spentMicros: 90_000, capMicros: 100_000, raise: { addMicros: 100_000, runCapMicros: 2_500_000 } } }] };
+  const { run: view } = await phone.request<{ run?: LeadPhoneView }>('fleet.lead.get', { picks: true });
+  expect(view!.tasks[0].capped).toEqual(run.tasks[0].capped);
+  await act({ action: 'raise', task: 1, addMicros: 100_000, runCapMicros: 2_500_000 });
+  expect(calls).toEqual([['raiseCap', 1, { addMicros: 100_000, runCapMicros: 2_500_000 }]]);
+  for (const input of [{ task: 1 }, { addMicros: 1 }, { task: 1, addMicros: 1.5 }, { task: 1, addMicros: -1 }, { task: 1, addMicros: 1, runCapMicros: 2_000_000_000 }, { task: 1, addMicros: 1, model: 0 }]) {
+    expect(() => parse({ run: 'r', action: 'raise', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+  expect(() => parse({ run: 'r', action: 'continue', addMicros: 1 })).toThrow(ProtocolError);
 });

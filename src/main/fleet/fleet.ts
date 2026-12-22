@@ -228,11 +228,11 @@ export class Fleet {
     return task;
   }
 
-  pause(id: string) {
+  pause(id: string, note = 'Paused by the owner.') {
     const task = this.require(id);
     if (task.status !== 'queued' && task.status !== 'waiting-key' && task.status !== 'running') return;
     task.status = 'paused';
-    task.healthNote = 'Paused by the owner.';
+    task.healthNote = note;
     this.#controllers.get(id)?.abort(new PauseError('paused'));
     this.#save(task);
     this.#notify();
@@ -272,6 +272,15 @@ export class Fleet {
     if (task.readPage) this.#applyOutcome(task, { approval: pageReview(task) });
     this.#save(task);
     this.#notify();
+  }
+
+  /** Give a paused lead worker a higher cap and continue it. If it cannot continue, its cap stays as it was. */
+  extend(id: string, capMicros: number) {
+    const task = this.require(id);
+    const before = task.spendCapMicros;
+    if (!task.group?.lead || before === undefined || !(capMicros > before)) throw new Error('This task has no cap to raise.');
+    task.spendCapMicros = capMicros;
+    try { this.resume(id); } catch (error) { task.spendCapMicros = before; throw error; }
   }
 
   stop(id: string) {
