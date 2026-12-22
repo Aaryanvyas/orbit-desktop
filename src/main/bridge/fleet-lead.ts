@@ -140,7 +140,10 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false, r
   if (review && run.phase === 'ready') view.canReview = true;
   if (run.phase === 'ready' && run.check) view.check = run.check.state;
   if (run.problem) view.problem = show(withoutPaths(run.problem), 300);
-  view.log = run.log.slice(-phoneLogLimit).map(({ detail, ...entry }) => ({ ...entry, ...(detail ? { detail: show(withoutPaths(detail), 200) } : {}) }));
+  view.log = run.log.slice(-phoneLogLimit).map(({ detail, leaves, ...entry }) => {
+    const text = [detail && withoutPaths(detail).replace(/\.$/, leaves ? '' : '.'), leaves && 'This task no longer stays on the PC.'].filter(Boolean).join('. ');
+    return { ...entry, ...(text ? { detail: show(text, 200) } : {}) };
+  });
   return view;
 }
 

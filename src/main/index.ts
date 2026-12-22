@@ -2624,10 +2624,10 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
   channel('copy', text => clipboard.writeText(expectText(text, 1_000_000, true)), 'either');
   channel('proposeSave', async (value, format) => {
     const text = expectText(value, 1_000_000, true);
-    if (format !== 'code' && format !== 'markdown') throw new Error('Unknown export format.');
+    if (format !== 'code' && format !== 'markdown' && format !== 'run-record') throw new Error('Unknown export format.');
     if (!window || fixtureMode) return undefined;
     const result = await dialog.showSaveDialog(window, {
-      title: nativeText('Choose an export destination'), defaultPath: format === 'code' ? 'orbit-code.txt' : 'orbit-conversation.md',
+      title: nativeText('Choose an export destination'), defaultPath: { code: 'orbit-code.txt', markdown: 'orbit-conversation.md', 'run-record': 'orbit-run-record.md' }[format],
     });
     if (result.canceled || !result.filePath) return undefined;
     const id = randomUUID();

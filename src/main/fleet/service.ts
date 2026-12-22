@@ -633,7 +633,7 @@ export class FleetService {
     const rate = lead ? this.lead.rate(task.id) : undefined;
     const result = await streamChat(connection, secret, messages, request.signal,
       () => request.onProgress(), system, tools, () => request.onProgress(), undefined,
-      { change: () => {}, usage: value => { usage = value; } }).catch(error => {
+      { change: () => {}, usage: value => { usage = value; }, ...(lead ? { served: (name?: string) => this.lead.served(task.id, name) } : {}) }).catch(error => {
       // The provider already reported what this reply cost.
       if (usage) request.onCost?.(turnCostMicros(kind, usage, rate, runsElsewhere(kind, task.model)));
       throw error;
@@ -673,16 +673,16 @@ export class FleetService {
       if (!this.#pool.hasUsableKey(kind)) throw askError(new Error(`No enabled key for ${presets[kind].label}. Add a key for this provider in Keys.`), 0);
       await wait(500, undefined, { signal }).catch(error => { throw askError(error, 0); });
     }
-    let usage: ReplyUsage | undefined;
+    let usage: ReplyUsage | undefined, served: string | undefined;
     try {
       const { connection, secret } = await this.#connect(kind, model, lease?.key, effort);
       signal.throwIfAborted();
       sent = true;
       const result = await streamChat(connection, secret, messages.filter(item => item.role === 'user').map((item, index) => ({ id: 'lead-' + index, role: 'user', text: item.content })),
         signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
-        { change: () => {}, usage: value => { usage = value; } });
+        { change: () => {}, usage: value => { usage = value; }, served: name => { served = name; } });
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens ?? 0 });
-      return { text: result.content, ...costField(turnCostMicros(kind, usage, rate, runsElsewhere(kind, model))) };
+      return { text: result.content, ...(served ? { served } : {}), ...costField(turnCostMicros(kind, usage, rate, runsElsewhere(kind, model))) };
     } catch (error) {
       const { status, retryAfter } = (error ?? {}) as { status?: unknown; retryAfter?: unknown };
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'

@@ -558,7 +558,7 @@ export interface Orbit {
   switchMessage(threadId: string, messageId: string, offset: -1 | 1): Promise<Reply<Thread>>;
   remember(text: string): Promise<Reply<MemoryItem>>;
   copy(text: string): Promise<Reply<void>>;
-  proposeSave(text: string, format: 'code' | 'markdown'): Promise<Reply<{ id: string; path: string } | undefined>>;
+  proposeSave(text: string, format: 'code' | 'markdown' | 'run-record'): Promise<Reply<{ id: string; path: string } | undefined>>;
   /** Rebuilds the reviewed screenshot table from the saved chat and asks where to save it. */
   proposeScreenshotSave(threadId: string, answerId: string): Promise<Reply<{ id: string; path: string } | undefined>>;
   decideSave(id: string, approved: boolean): Promise<Reply<void>>;
