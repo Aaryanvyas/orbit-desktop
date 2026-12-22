@@ -1,6 +1,6 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { leadDecisions, leadPhases, type LeadClosing, type LeadRunView } from '../src/fleet-lead';
+import { leadDecisions, leadOutcomes, leadPhases, type LeadClosing, type LeadRunView } from '../src/fleet-lead';
 import { AutonomyBadge, ClosingQuestion, FullAutonomySetting, LeadPanel } from '../src/ui/fleet-lead';
 import { chooseLanguage } from '../src/ui/locale';
 
@@ -167,6 +167,16 @@ it('names the exact amounts before a capped task or the run may spend more', () 
   html = capped({ spentMicros: 900_000, capMicros: 1_000_000 });
   expect(html).toContain('can’t get a higher cap');
   expect(html).not.toContain('Allow US$');
+});
+
+it('shows how each worker on a task ended, with its commits, model and reason as plain text', () => {
+  const base = { worker: 'w', attempt: 1, model: 0, at: 1, base: 'b'.repeat(40) };
+  const attempts = leadOutcomes.map((outcome, index) => ({ ...base, worker: 'w' + index, outcome, ...(outcome === 'rejected' ? { fix: 2, reason: '<b>no title</b>' } : {}), ...(outcome === 'accepted' ? { commit: 'c'.repeat(40) } : {}) }));
+  const value = run({ phase: 'ready', branch: 'orbit/lead-1' });
+  value.tasks[0] = { ...value.tasks[0], state: 'done', attempts };
+  const html = render(value);
+  for (const text of ['Workers on this task: ' + leadOutcomes.length, 'Rejected in review', 'fix 2', '&lt;b&gt;no title&lt;/b&gt;', '<code>' + 'b'.repeat(12) + '</code> → <code>' + 'c'.repeat(12) + '</code>', 'Changed nothing']) expect(html).toContain(text);
+  expect(html.match(/Workers on this task/g)).toHaveLength(1);
 });
 
 it('lists what clearing a run deletes and what stays', () => {

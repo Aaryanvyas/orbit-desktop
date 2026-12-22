@@ -52,6 +52,27 @@ export interface LeadCheckView { state: 'running' | 'passed' | 'failed' | 'stopp
   /** Files this run changed that decide what the commands do, such as tests and build files. A pass is then partly the workers' own word. */
   touched?: string[] }
 
+/** How one worker's work ended. unreviewed: it joined the result without a usable review. entered and not-kept: a version in a race. */
+export const leadOutcomes = ['accepted', 'unreviewed', 'entered', 'not-kept', 'no-changes', 'rejected', 'conflict', 'handed-over', 'failed', 'stopped', 'interrupted'] as const;
+export type LeadOutcome = (typeof leadOutcomes)[number];
+/** The facts about one worker that ended. Every worker that began has exactly one. */
+export interface LeadAttempt {
+  /** The Fleet task that did the work. */
+  worker: string;
+  attempt: number;
+  /** The round of fixes after a review, from 1. */
+  fix?: number;
+  /** Position in the run's models. */
+  model: number;
+  at: number;
+  /** The commit the worker started from. */
+  base: string;
+  outcome: LeadOutcome;
+  /** The commit that holds this work in the result, or in a race the finished version. */
+  commit?: string;
+  reason?: string;
+}
+
 export interface LeadTaskView {
   number: number;
   name: string;
@@ -78,6 +99,8 @@ export interface LeadTaskView {
   entry?: { spentMicros: number; ms: number; files: number; check?: LeadCheckView };
   /** The finished result is being changed because the owner asked. If that fails, the result stays as it was. */
   again?: true;
+  /** Workers that ended, oldest first. */
+  attempts?: LeadAttempt[];
   /** The Fleet task doing this work now, if any. */
   taskId?: string;
 }
@@ -170,7 +193,7 @@ export const maxLeadRate = 10_000;
 export const validRate = (rate?: LeadPrice) => Boolean(rate && [rate.input, rate.output].every(item => Number.isFinite(item) && item >= 0 && item <= maxLeadRate));
 
 export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
-  tasks: 12, racers: 3, fixes: 2, findings: 5, sendBack: 1000, comment: 500, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
+  tasks: 12, racers: 3, fixes: 2, findings: 5, attempts: 20, sendBack: 1000, comment: 500, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
 

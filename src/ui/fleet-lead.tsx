@@ -3,7 +3,7 @@ import { standardPrice } from '../model-prices';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadOutcome, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
   type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
@@ -21,6 +21,11 @@ const taskStates = {
   waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, entered: en.fleet_lead_task_entered, done: en.fleet_lead_task_done,
   unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
 } as const satisfies Record<LeadTaskState, string>;
+
+const outcomes = {
+  accepted: en.fleet_lead_scores_accepted, unreviewed: en.fleet_lead_outcome_unreviewed, entered: en.fleet_lead_outcome_entered, 'not-kept': en.fleet_lead_outcome_not_kept, 'no-changes': en.fleet_lead_outcome_no_changes,
+  rejected: en.fleet_lead_outcome_rejected, conflict: en.fleet_lead_outcome_conflict, 'handed-over': en.fleet_lead_outcome_handed_over, failed: en.fleet_lead_outcome_failed, stopped: en.fleet_lead_outcome_stopped, interrupted: en.fleet_lead_outcome_interrupted,
+} as const satisfies Record<LeadOutcome, string>;
 
 const actors = {
   owner: en.fleet_lead_by_owner, phone: en.fleet_lead_by_phone, lead: en.fleet_lead_by_lead, orbit: en.fleet_lead_by_orbit,
@@ -80,6 +85,20 @@ function DecisionLog({ log }: { log: LeadDecision[] }) {
 }
 
 const modelName = ({ model, effort }: LeadModel) => plain(model) + (effort ? ' (' + uiText(effortNames[effort]) + ')' : '');
+
+/** What became of each worker on this task, with the exact commits. */
+function Attempts({ run, task }: { run: LeadRunView; task: LeadRunView['tasks'][number] }) {
+  if (!task.attempts?.length) return null;
+  return <details className="fleet-lead-attempts">
+    <summary>{uiText(en.fleet_lead_attempts, task.attempts.length)}</summary>
+    <ol>{task.attempts.map(item => <li key={item.worker}>
+      <strong>{uiText(outcomes[item.outcome])}</strong> · {uiText(en.fleet_lead_attempt, item.attempt)}{item.fix ? ', ' + uiText(en.fleet_lead_attempt_fix, item.fix) : ''} · <bdi>{modelName(run.models[item.model])}</bdi>
+      {' · '}<time dateTime={new Date(item.at).toISOString()}>{new Date(item.at).toLocaleTimeString(dateLocale())}</time>
+      <div className="fleet-note">{uiText(en.fleet_lead_attempt_from)} <code>{item.base.slice(0, 12)}</code>{item.commit && <> → <code>{item.commit.slice(0, 12)}</code></>}</div>
+      {item.reason && <div className="fleet-note"><bdi>{plain(item.reason)}</bdi></div>}
+    </li>)}</ol>
+  </details>;
+}
 
 /** Which model does a task, and what it may cost. The choice stays open until the work is finished. */
 function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunView['tasks'][number]; act: Act; busy: boolean }) {
@@ -191,6 +210,7 @@ function Tasks({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
         <TaskModel run={run} task={task} act={act} busy={busy}/>
         {!planned && <span>{uiText(taskStates[task.state])}{task.attempt > 1 ? ' · ' + uiText(en.fleet_lead_attempt, task.attempt) : ''}</span>}
         {task.note && <span className="fleet-note"><bdi>{plain(task.note)}</bdi></span>}
+        <Attempts run={run} task={task}/>
         {planned && own(task) && task.role !== 'scout' && run.models.length > 1 && <RacePicker run={run} task={task} act={act} busy={busy}/>}
         {task.race === task.number && choice(task.number) && <RaceChoice run={run} first={task.number} act={act} busy={busy}/>}
       </div>
