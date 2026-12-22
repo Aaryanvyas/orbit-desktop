@@ -14,6 +14,7 @@ Large batches are not unlimited: file sizes, memory, model support, context and 
 | Review and fix rounds | A model from another maker reviews each Fleet result, and a worker fixes what it finds. Send a finished task back with your note or a failed test's output. | [User guide](USER-GUIDE.md#reviews-and-fixes) |
 | Approve from your phone | With your permission on the PC, review every change of a finished Fleet run on a paired phone, then approve it or send it back. Off by default. | [User guide](USER-GUIDE.md#approve-finished-work-from-your-phone) |
 | Model scorecard | See each model's accepted results, races won, cost and time from your own runs. The lead uses them when it plans. | [User guide](USER-GUIDE.md#see-which-models-work-for-you) |
+| Run record | Save one readable file about a Fleet lead run: who decided what, which models answered, the checks and the cost, with recognized keys and paths hidden. | [User guide](USER-GUIDE.md#save-a-run-record) |
 | Phone steering | Watch a paired task, answer a question, send guidance or stop. | [Pairing guide](PAIRING.md) |
 | Snip to Ask | Enable a shortcut, choose a visible region, review it in Quick ask, then send deliberately. | [Windows live-check guide](LIVE-CHECKS.md) |
 | Screenshot results | Review receipts, timelines or notes; explicitly approve saving CSV or text. | [Photo guide](PHOTO-BATCHES.md) |

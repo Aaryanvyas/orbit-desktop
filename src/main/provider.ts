@@ -22,7 +22,7 @@ type Packet = { choices?: { finish_reason?: unknown; delta?: {
   reasoning?: unknown;
   tool_calls?: { index?: number; id?: string; function?: { name?: string; arguments?: string } }[];
   annotations?: unknown;
-}; message?: { annotations?: unknown } }[]; usage?: { total_tokens?: number }; error?: unknown };
+}; message?: { annotations?: unknown } }[]; usage?: { total_tokens?: number }; model?: unknown; error?: unknown };
 
 export function providerUrl(kind: ProviderKind, input: string): string {
   const parsed = new URL(kind === 'custom' ? input : presets[kind].url);
@@ -278,6 +278,7 @@ export async function consumeStream(body: ReadableStream<Uint8Array>, onDelta: (
       }
       throw new Error('The server reported an error during streaming.');
     }
+    if (typeof data.model === 'string' && data.model) meter.served = data.model;
     if (data.usage) meter.read(data.usage);
     const choice = data.choices?.[0];
     if (requireEnd === 'stop' && ((data.choices?.length ?? 0) > 1 || terminalPacket && choice)) {
@@ -405,7 +406,7 @@ export function recipientOf({ kind, url, model }: Connection) {
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,
-  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; relay?: boolean; noteLimit?: number; cache?: true }) {
+  wait?: { change: (waiting: boolean) => void; delayMs?: number; sources?: ReportSources; usage?: (value: ReplyUsage) => void; served?: (model: string | undefined) => void; relay?: boolean; noteLimit?: number; cache?: true }) {
   // A single turn is bounded even if the enclosing task has a much longer
   // budget. The caller's Stop, setup deadline or silent-reply watch can win first.
   signal = AbortSignal.any([signal, AbortSignal.timeout(15 * 60_000)]);
@@ -466,6 +467,7 @@ export async function streamChat(connection: Connection, key: string | undefined
       throw new Error('Review this connection again before requesting a cache.');
     if (connection.kind === 'codex') {
       const plan = await streamCodex(connection.model, turns, signal, progress(onDelta), system, tools);
+      wait?.served?.(undefined);
       wait?.usage?.({ total: plan.tokens });
       return plan;
     }
@@ -500,6 +502,7 @@ export async function streamChat(connection: Connection, key: string | undefined
         : native ? await consumeNativeStream(native, response.body, progress(onDelta), progress(onThinking), wait?.sources, meter, signal)
         : await consumeStream(response.body, progress(onDelta), progress(onThinking), wait?.noteLimit ? 'stop' : true, wait?.sources, meter, signal, relay);
       checkSignal(signal, connection.name);
+      wait?.served?.(meter.served);
       wait?.usage?.(meter.snapshot(connection));
       return connection.webSearch ? { ...result, calls: [] as ToolCall[] } : result;
     } catch (error) {

@@ -1,10 +1,7 @@
+import { hideSecrets } from '../../private-text';
+
 /** The phone never receives connection records. Also filter credentials pasted into task content. */
-export function phoneText(value: string) {
-  return value
-    .replace(/(?<![a-zA-Z0-9])(?:sk-|gsk_|AIza|gh[pousr]_|github_pat_|xox[baprs]-)[\w-]{12,}/g, '[hidden]')
-    .replace(/\b(bearer\s+|(?:api[_-]?key|auth[_-]?token|access[_-]?token|password|client[_-]?secret)["']?\s*[:=]\s*["']?)[^\s"',;]+/gi, '$1[hidden]')
-    .replace(/orbit-desk:1:[a-zA-Z0-9_-]+/g, '[pairing code]');
-}
+export const phoneText = hideSecrets;
 
 export function phoneJson(value: unknown) {
   return Buffer.from(JSON.stringify(value, (_field, part) => typeof part === 'string' ? phoneText(part) : part), 'utf8');

@@ -16,7 +16,7 @@ type Body = { model: string; messages: { role: string; content: string }[]; tool
 const requests: { url: string; authorization: string | null; key: string | null; body: Body }[] = [];
 
 function stream(delta: object) {
-  const packet = { choices: [{ delta }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } };
+  const packet = { model: 'served-by-fake', choices: [{ delta }], usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 } };
   return new Response('data: ' + JSON.stringify(packet) + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });
 }
 const call = (name: string, input: object) => stream({ tool_calls: [{ index: 0, id: 'call-1', function: { name, arguments: JSON.stringify(input) } }] });
@@ -88,6 +88,8 @@ it('runs a hosted model end to end with the pooled key and prices every request'
   const worker = requests.find(item => item.body.tools)!;
   expect(worker.body.tools!.map(tool => tool.function.name)).not.toContain('run_command');
   expect(requests[0].body.tools).toBeUndefined();
+  // The lead's requests and the workers both record the name the reply gave, next to the one that was asked for.
+  for (const kind of ['plan', 'work', 'review']) expect(run().costs!.find(item => item.kind === kind)).toMatchObject({ model: 'gpt-5-mini', served: ['served-by-fake'] });
   expect(run().spentMicros).toBeGreaterThan(0);
   expect(run().spentMicros).toBeLessThan(run().capMicros);
   expect(JSON.stringify(service.snapshot())).not.toContain('sk-test-');
