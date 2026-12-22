@@ -58,12 +58,15 @@ export function reviewShellCommand(source: string, workspace: string): ShellRevi
 }
 
 // Commands that reach the internet or another machine. Only a flag for the review card: it never allows or blocks.
+// Options can stand between a program and its command, such as `git -C app pull`. No option can be read two ways, so a long line stays quick.
+const options = String.raw`(?:(?:-c|--git-dir|--work-tree|--prefix|--dir|--cwd|--filter|-w|--workspace)\s+[^\s-]\S*\s+|-[\w-]+(?:=\S+)?\s+)*`;
 const networkUse = new RegExp([
   String.raw`\b(?:iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|curl(?:\.exe)?|wget|downloadstring|downloadfile)\b`,
-  String.raw`\bnet\.webclient\b|\bsystem\.net\.http\b`,
-  String.raw`\bgit\s+(?:clone|fetch|pull|push|ls-remote|submodule\s+update|remote\s+update)\b`,
-  String.raw`\b(?:npm|pnpm|yarn|bun)\s+(?:install|i|add|ci|update|upgrade|up|publish|dlx|create|x)\b|\b(?:npx|pnpx|bunx)\b`,
-  String.raw`\b(?:pip3?|pipx|uv)\s+(?:install|download|sync|add)\b|\bpython3?\s+-m\s+pip\s+install\b|\bpoetry\s+(?:install|add|update)\b`,
+  String.raw`\bnet\.(?:webclient|webrequest|sockets|http)\b`,
+  String.raw`\bgit\s+${options}(?:clone|fetch|pull|push|ls-remote|submodule\s+(?:update|add)|remote\s+(?:update|show))\b`,
+  String.raw`\b(?:npm|pnpm|yarn|bun|deno)\s+${options}(?:install|i|add|ci|update|upgrade|up|publish|dlx|create|init\s+\w+|x|exec|audit|outdated|view|info|login|whoami)\b|\b(?:npx|pnpx|bunx|corepack)\b|\byarn\s*(?:$|[;|&])`,
+  String.raw`\b(?:pip3?|pipx|uv)\s+(?:install|download|sync|add)\b|\buvx\b|\b(?:py|python3?)\s+-m\s+pip\s+(?:install|download)\b|\bpoetry\s+(?:install|add|update|publish)\b`,
+  String.raw`\b(?:gem|bundle|composer)\s+(?:install|update|require|push)\b|\bdocker\s+(?:pull|push|login|run|build|compose)\b|(?:^|[;|&]\s*)(?:aws|az|gcloud|kubectl|vercel|netlify|wrangler|rsync)\s`,
   String.raw`\bcargo\s+(?:install|fetch|update|add|publish)\b|\bgo\s+(?:get|install|mod\s+download)\b`,
   String.raw`\bdotnet\s+(?:restore|add\s+package|tool\s+install)\b|\bnuget\b|\b(?:install|save|find|update)-(?:module|package|script)\b`,
   String.raw`\b(?:winget|choco|scoop|gh|ssh|scp|sftp|ftp|telnet|tnc|test-netconnection|test-connection|nslookup|resolve-dnsname|ping)\b`,
