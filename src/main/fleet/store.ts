@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, readdir, rename, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { keyedConnections, type ProviderKind } from '../../shared';
-import { fleetApprovalFlags, fleetLimits, steerLimits, type FleetApproval, type FleetApprovalFlag, type FleetHealth, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
+import { fleetApprovalFlags, fleetLimits, steerLimits, type FleetApproval, type FleetApprovalFlag, type FleetHealth, type FleetHistoryWarning, type FleetTask, type FleetTaskStatus, type FleetTurn, type FleetWorktree, type FleetSchedule, type FleetScheduleRun, scheduleRepeats } from '../../fleet-types';
 import { pageProposal, pageReview } from '../page-scope';
 import type { PoolRecord } from './keys';
 import { interruptionNote, interruptionNudge } from './monitor';
@@ -51,23 +51,34 @@ export class FleetStore {
   }
 
   async loadTasks(): Promise<FleetTask[]> {
+    return (await this.loadTaskHistory()).tasks;
+  }
+
+  async loadTaskHistory(): Promise<{ tasks: FleetTask[]; warning?: FleetHistoryWarning }> {
     let names: string[];
     try {
       names = await readdir(join(this.#dir, 'tasks'));
-    } catch {
-      return [];
+    } catch (error) {
+      // No folder on first run is normal. Other read failures must not look like an empty Fleet.
+      return (error as NodeJS.ErrnoException).code === 'ENOENT'
+        ? { tasks: [] }
+        : { tasks: [], warning: { kind: 'unavailable' } };
     }
     const tasks: FleetTask[] = [];
+    let skipped = 0;
     for (const name of names) {
       if (!name.endsWith('.json')) continue;
       try {
         const task = sanitizeTask(JSON.parse(await readFile(join(this.#dir, 'tasks', name), 'utf8')));
         if (task) tasks.push(task);
+        else skipped++;
       } catch {
         // A damaged task file is skipped rather than blocking the rest of the fleet.
+        skipped++;
       }
     }
-    return tasks.sort((a, b) => a.createdAt - b.createdAt);
+    return { tasks: tasks.sort((a, b) => a.createdAt - b.createdAt),
+      ...(skipped ? { warning: { kind: 'skipped', count: skipped } } : {}) };
   }
 
   async interruptedGoal() {
