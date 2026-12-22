@@ -836,9 +836,9 @@ it('counts the plan, each worker, a fix and every review under the cap, by purpo
   await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
   await phase(env, 'ready');
   expect(env.run().costs).toEqual(expect.arrayContaining([
-    { kind: 'plan', provider: 'openai', model: 'gpt-5-mini', count: 1, micros: 1_000, unknown: 0, unknownMicros: 0 },
+    { kind: 'plan', provider: 'openai', model: 'gpt-5-mini', count: 1, micros: 1_000, unknown: 0, unknownMicros: 0, served: [''] },
     { kind: 'work', provider: 'openai', model: 'gpt-5-mini', count: 3, micros: 15_000, unknown: 0, unknownMicros: 0 },
-    { kind: 'review', provider: 'openai', model: 'gpt-5-mini', count: 3, micros: 3_000, unknown: 0, unknownMicros: 0 }]));
+    { kind: 'review', provider: 'openai', model: 'gpt-5-mini', count: 3, micros: 3_000, unknown: 0, unknownMicros: 0, served: [''] }]));
   expect(env.run().spentMicros).toBe(counted(env));
   expect(env.run()).not.toHaveProperty('unknownMicros');
   expect(env.run()).not.toHaveProperty('heldMicros');
@@ -975,6 +975,30 @@ it('counts a worker that started and then left Fleet, but not one that never sta
   expect(cost(env, 'work')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: held });
   expect(env.run().spentMicros).toBe(1_000 + held);
   expect(env.run()).not.toHaveProperty('heldMicros');
+}, 60_000);
+
+it('records who approved the plan and which model answered, also over a restart', async () => {
+  const env = await boot(async request => {
+    engine.served(request.task.id, 'gpt-5-mini-2025-08-07');
+    engine.served(request.task.id, undefined);
+    await write(request, 'new.md', 'x\n');
+  }, messages => isPlan(messages) ? { text: apart, costMicros: 1_000, served: 'gpt-5-mini\u202e' } : { text: accept, costMicros: 1_000 }, 'openai', () => 42);
+  const { engine } = env;
+  await engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  await phase(env, 'plan-review');
+  expect(env.run()).not.toHaveProperty('approval');
+  await engine.approve(env.run().revision, 'phone');
+  await phase(env, 'ready');
+  const check = (item: Env) => {
+    expect(item.run().approval).toEqual({ by: 'phone', at: 42 });
+    expect(cost(item, 'plan')!.served).toEqual(['gpt-5-mini']);
+    expect(cost(item, 'work')!.served).toEqual(['gpt-5-mini-2025-08-07', '']);
+    // Nothing is filled in from the model that was asked for.
+    expect(cost(item, 'review')!.served).toEqual(['']);
+  };
+  check(env);
+  await quit(env);
+  check(await boot(async () => {}, () => ({ text: accept }), 'openai'));
 }, 60_000);
 
 it('doesn’t send a request that clearly costs more than what is left', async () => {
@@ -1626,7 +1650,20 @@ it.each([false, true])('never moves a task off this PC without asking, or withou
   }
   await phase(env, 'ready');
   expect(used.at(-1)).toBe('A gpt-5-mini');
-  if (full) expect(env.run().log.find(entry => entry.kind === 'model-raised')?.detail).toContain('no longer stays on this PC');
+  const moved = env.run().log.find(entry => entry.kind === (full ? 'model-raised' : 'model-changed'));
+  expect(moved).toMatchObject({ leaves: true });
+  expect(moved!.detail).not.toContain('PC');
+  await quit(env);
+
+  // The first version of this wrote the sentence into the detail. Such a run still opens, with the text as it was.
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const entry = saved.run.log.find((item: { leaves?: true }) => item.leaves);
+  delete entry.leaves;
+  entry.detail += '. This task no longer stays on this PC.';
+  await writeFile(path, JSON.stringify(saved));
+  const next = await boot(async () => {}, () => ({ text: accept }), 'openai');
+  expect(next.run().log.find(item => item.seq === entry.seq)).toEqual(entry);
 }, 60_000);
 
 it('doesn’t start with one of Ollama’s cloud models as the lead or as a worker', async () => {

@@ -152,7 +152,11 @@ The cap covers the whole run, including the lead's own requests. You can also se
 
 In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
 
-**What this run cost** lists planning, workers, reviews, comparisons and answers by model. Reported costs and unknown ones stand in separate columns. A cost is unknown when a reply was cut off or came without usage: the provider may still bill it, so Orbit holds an amount for it and counts that toward the cap. That amount is Orbit's estimate, not a bill. The provider's own account page has the final figure.
+**What this run cost** lists planning, workers, reviews, comparisons and answers by model. Reported costs and unknown ones stand in separate columns. A cost is unknown when a reply was cut off or came without usage: the provider may still bill it, so Orbit holds an amount for it and counts that toward the cap. That amount is Orbit's estimate, not a bill. The provider's own account page has the final figure. **Answered by** shows the model name the provider sent back, which can be more exact than the one you chose, or **Not reported** when it sent none.
+
+### Save a run record
+
+**Save run record…** writes one Markdown file about the run: the goal, who started, approved and applied it, the models that were asked and that answered, the checks, the cost, whose account pays, and every decision with its time. It never contains command output, changed files or the project's folder. Orbit hides the keys, email addresses and file paths it recognizes. It can miss some, so read the file before you share it.
 
 ### Reviews and fixes
 

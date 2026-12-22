@@ -14,7 +14,7 @@ import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
 import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, remoteProblem, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
-import { addCost, readCosts, requestCost } from './lead-costs';
+import { addCost, addServed, readCosts, readServed, requestCost } from './lead-costs';
 import { checkoutSize, freeSpace, projectProblem, spaceProblem, spaceReserve } from './lead-ready';
 import { LeadScores } from './lead-scores';
 import { checkFiles, checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
@@ -22,7 +22,9 @@ import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges,
   stackCommit, type PreparedApply } from './lead-git';
 
 export interface LeadMessage { role: 'system' | 'user'; content: string }
-export interface LeadReply { text: string; costMicros?: number }
+export interface LeadReply { text: string; costMicros?: number;
+  /** The model the reply says it came from. */
+  served?: string }
 /** A failed request whose cost arrived anyway. */
 export interface LeadAskError extends Error { costMicros?: number }
 
@@ -64,6 +66,8 @@ interface LeadTask {
   micros: number; ms: number;
   /** Part of `micros` is held for a cost that never arrived. */
   unsure?: true;
+  /** The models this attempt's replies named, until it is settled. */
+  served?: string[];
   /** The number of the first task in the same race. The others follow after the plan's own tasks. */
   race?: number;
   /** The commit of a finished version that waits to be compared. */
@@ -90,7 +94,7 @@ interface LeadRun {
   /** The same total as `spent`, by purpose and model, with unknown costs apart. */
   costs?: LeadCost[];
   parallel: number; turns: number; minutes: number;
-  tasks: LeadTask[]; revision?: string; full: boolean;
+  tasks: LeadTask[]; revision?: string; approval?: { by: LeadActor; at: number }; full: boolean;
   workerCap?: number;
   /** Positions of the models on this PC that the lead should prefer for simple tasks. */
   local?: number[];
@@ -214,6 +218,12 @@ export class LeadEngine {
   rate(taskId: string) {
     const task = this.#run?.tasks.find(item => item.taskId === taskId);
     return task && this.#run!.models[task.model].rate;
+  }
+
+  /** A worker's reply arrived and named its model, or didn't. */
+  served(taskId: string, name?: string) {
+    const task = this.#run?.tasks.find(item => item.taskId === taskId);
+    if (task) task.served = addServed(task.served, name);
   }
 
   get active() { return Boolean(this.#run && leadActive(this.#run.phase)); }
@@ -373,6 +383,7 @@ export class LeadEngine {
   #draft(run: LeadRun, correction?: string) {
     run.phase = 'planning';
     run.revision = undefined;
+    run.approval = undefined;
     this.#planning = this.#plan(run, correction).catch(error => {
       // While Orbit closes, leave the phase as it is: the next start reports the interruption.
       if (!this.#disposed && this.#run === run && run.phase === 'planning') this.#end(run, 'failed', message(error));
@@ -427,6 +438,7 @@ export class LeadEngine {
     if (typeof revision !== 'string' || revision !== run.revision) throw new Error('The plan changed. Review the new plan first.');
     if (by === 'lead' && !run.full) throw new Error('Review this plan first.');
     run.phase = 'running';
+    run.approval = { by, at: this.#now() };
     this.#log(run, by, 'plan-approved');
     await this.#save();
     this.#options.changed();
@@ -490,7 +502,7 @@ export class LeadEngine {
         if (task.state === 'asking' || task.state === 'capped') task.state = 'waiting';
         if (run.phase === 'plan-review') run.revision = randomUUID();
       }
-      this.#log(run, by, 'model-changed', number as number, leadModelName(from, run.models) + ' → ' + leadModelName(next, run.models));
+      this.#log(run, by, 'model-changed', number as number, leadModelName(from, run.models) + ' → ' + leadModelName(next, run.models), leaves(from, next));
     }
     await this.#save();
     this.#options.changed();
@@ -1314,7 +1326,8 @@ export class LeadEngine {
     // A reply without a price is unknown too, also when it was the last one of a finished worker.
     const known = isLocalProvider(run.models[task.model].provider) || (finished && !worker?.spendUnpriced && !worker?.unknownReplies && Boolean(worker?.turns.every(turn => turn.status === 'done')));
     const unknown = known ? undefined : Math.max(0, task.reserved - spent);
-    this.#count(run, 'work', run.models[task.model], spent, unknown);
+    this.#count(run, 'work', run.models[task.model], spent, unknown, task.served);
+    task.served = undefined;
     task.micros += spent + (unknown ?? 0);
     if (!known) task.unsure = true;
     task.ms += Math.round(worker?.budgetUsedMs ?? 0);
@@ -1324,9 +1337,9 @@ export class LeadEngine {
   }
 
   /** Count one settled request or worker against the cap, and keep a cost that never arrived apart from a reported one. */
-  #count(run: LeadRun, kind: LeadCostKind, use: LeadModel, micros: number, unknown?: number) {
+  #count(run: LeadRun, kind: LeadCostKind, use: LeadModel, micros: number, unknown?: number, served?: string[]) {
     run.spent += micros + (unknown ?? 0);
-    if (run.costs) run.costs = addCost(run.costs, kind, use, micros, unknown);
+    if (run.costs) run.costs = addCost(run.costs, kind, use, micros, unknown, served);
   }
 
   /**
@@ -1367,15 +1380,15 @@ export class LeadEngine {
     if (next === undefined) { task.state = 'failed'; return; }
     const names = leadModelName(run.models[task.model], run.models) + ' → ' + leadModelName(run.models[next], run.models);
     const cost = leadEstimate(run.models[next], run.turns);
-    const leaves = isLocalProvider(run.models[task.model].provider) && !isLocalProvider(run.models[next].provider);
-    if (!run.full && (leaves || !cost || cost[1] > this.#share(run, task, next))) {
+    const away = leaves(run.models[task.model], run.models[next]);
+    if (!run.full && (away || !cost || cost[1] > this.#share(run, task, next))) {
       task.state = 'asking';
       task.raise = next;
       this.#log(run, 'lead', 'model-asked', number, names);
       return;
     }
     this.#use(task, next);
-    this.#log(run, 'lead', 'model-raised', number, names + (leaves ? '. This task no longer stays on this PC.' : ''));
+    this.#log(run, 'lead', 'model-raised', number, names, away);
   }
 
   async #check(run: LeadRun, task: LeadTask, number: number, worker: FleetTask) {
@@ -1556,7 +1569,7 @@ export class LeadEngine {
       throw error;
     }
     settled();
-    this.#count(run, kind, use, paid ? Math.ceil(reply.costMicros ?? 0) : 0, paid && reply.costMicros === undefined ? held : undefined);
+    this.#count(run, kind, use, paid ? Math.ceil(reply.costMicros ?? 0) : 0, paid && reply.costMicros === undefined ? held : undefined, addServed([], reply.served));
     if (paid && reply.costMicros === undefined) {
       const problem = 'This model reported no usage Orbit can price, so the spending cap can’t be kept.';
       if (!this.#disposed && this.#run === run && leadActive(run.phase)) this.#end(run, 'failed', problem);
@@ -1621,9 +1634,9 @@ export class LeadEngine {
     run.shown = run.tip;
   }
 
-  #log(run: LeadRun, by: LeadActor, kind: LeadDecisionKind, task?: number, detail?: string) {
+  #log(run: LeadRun, by: LeadActor, kind: LeadDecisionKind, task?: number, detail?: string, away?: boolean) {
     run.log = [...run.log, { seq: (run.log.at(-1)?.seq ?? 0) + 1, at: this.#now(), by, kind, ...(task ? { task } : {}),
-      ...(detail ? { detail: clean(detail) } : {}) }].slice(-leadLimits.log);
+      ...(detail ? { detail: clean(detail) } : {}), ...(away ? { leaves: true as const } : {}) }].slice(-leadLimits.log);
   }
 
   #save() {
@@ -1666,13 +1679,16 @@ export class LeadEngine {
         ...(task.state === 'capped' ? { capped: this.#capped(run, task) } : {}),
         ...(task.note ? { note: task.note } : {}), ...(task.paths ? { paths: [...task.paths] } : {}), ...(task.state === 'running' && task.taskId ? { taskId: task.taskId } : {}) })),
       ...(run.phase === 'plan-review' && run.revision ? { revision: run.revision } : {}),
-      ...(run.branch ? { branch: run.branch } : {}), ...(run.tip ? { candidate: run.tip } : {}), ...(run.problem ? { problem: run.problem } : {}),
+      ...(run.approval ? { approval: { ...run.approval } } : {}), ...(run.branch ? { branch: run.branch } : {}), ...(run.tip ? { candidate: run.tip } : {}), ...(run.problem ? { problem: run.problem } : {}),
       ...(run.phase === 'ready' || run.tasks.some(task => task.state === 'entered') ? { checks: { commands: [...this.#checks[run.pin.folder] ?? run.suggested ?? []], saved: run.pin.folder in this.#checks } } : {}),
       ...(run.check ? { check: checkView(run.check) } : {}),
       log: run.log.map(entry => ({ ...entry })),
     };
   }
 }
+
+/** The work moves from this PC to a provider. */
+const leaves = (from: LeadModel, to: LeadModel) => isLocalProvider(from.provider) && !isLocalProvider(to.provider);
 
 const newCheck = (commands: string[], at: number, branch: string, commit: string, tree: string, touched: string[]): SavedCheck =>
   ({ state: 'running', at, branch, commit, tree, ...(touched.length ? { touched } : {}), copy: randomUUID().slice(0, 8), steps: commands.map(command => ({ command, state: 'waiting' })) });
@@ -1741,11 +1757,15 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && optional(run.branch, item => item === leadBranch(run.id)) && optional(run.problem, text)
     && optional(run.next, () => hash.test(run.next!.commit) && whole(run.next!.task) && run.next!.task >= 1 && run.next!.task <= run.tasks.length)
     && Array.isArray(run.log) && run.log.length <= leadLimits.log && run.log.every(entry => entry && whole(entry.seq) && whole(entry.at)
-      && leadActors.includes(entry.by) && leadDecisions.includes(entry.kind) && optional(entry.task, whole) && optional(entry.detail, text));
+      && leadActors.includes(entry.by) && leadDecisions.includes(entry.kind) && optional(entry.task, whole) && optional(entry.detail, text) && optional(entry.leaves, item => item === true));
   if (!valid) return { full: false, picks, checks };
   if (run.open !== undefined) run.open = readCosts(run.open);
   if (run.costs !== undefined) { run.costs = readCosts(run.costs); if (!run.costs) delete run.costs; }
-  for (const task of run.tasks) if (task.unsure !== true) delete task.unsure;
+  for (const task of run.tasks) {
+    if (task.unsure !== true) delete task.unsure;
+    if (!readServed(task.served)) delete task.served;
+  }
+  if (!run.approval || !leadActors.includes(run.approval.by) || !whole(run.approval.at)) delete run.approval;
   // A damaged report only means the checks run again.
   for (const holder of [run, ...run.tasks]) if (!validCheck(holder.check)) delete holder.check;
   if (!commandList(run.suggested)) delete run.suggested;

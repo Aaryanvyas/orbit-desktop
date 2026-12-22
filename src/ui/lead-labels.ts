@@ -1,0 +1,46 @@
+import * as en from './locales/en';
+import type { LeadCheckStep, LeadCostKind, LeadDecision, LeadDecisionKind, LeadPhase, LeadPreset, LeadRole, LeadTaskState } from '../fleet-lead';
+import type { Effort } from '../preferences';
+
+export const phases = {
+  planning: en.fleet_lead_planning, 'plan-review': en.fleet_lead_plan_review, running: en.fleet_lead_running, interrupted: en.fleet_lead_interrupted,
+  ready: en.fleet_lead_ready, failed: en.fleet_lead_failed, stopped: en.fleet_lead_stopped, applied: en.fleet_lead_applied,
+} as const satisfies Record<LeadPhase, string>;
+
+export const taskStates = {
+  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, entered: en.fleet_lead_task_entered, done: en.fleet_lead_task_done,
+  unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
+} as const satisfies Record<LeadTaskState, string>;
+
+export const actors = {
+  owner: en.fleet_lead_by_owner, phone: en.fleet_lead_by_phone, lead: en.fleet_lead_by_lead, orbit: en.fleet_lead_by_orbit,
+} as const satisfies Record<LeadDecision['by'], string>;
+
+export const decisions = {
+  'goal-set': en.fleet_lead_log_goal_set, 'plan-drafted': en.fleet_lead_log_plan_drafted, 'plan-changes': en.fleet_lead_log_plan_changes,
+  'plan-approved': en.fleet_lead_log_plan_approved, 'plan-declined': en.fleet_lead_log_plan_declined, 'worker-started': en.fleet_lead_log_worker_started,
+  'worker-failed': en.fleet_lead_log_worker_failed, 'worker-retry': en.fleet_lead_log_worker_retry, 'result-accepted': en.fleet_lead_log_result_accepted,
+  'result-rejected': en.fleet_lead_log_result_rejected, 'result-unreviewed': en.fleet_lead_log_result_unreviewed, conflict: en.fleet_lead_log_conflict,
+  'edit-approved': en.fleet_lead_log_edit_approved, 'question-answered': en.fleet_lead_log_question_answered, 'task-skipped': en.fleet_lead_log_task_skipped,
+  interrupted: en.fleet_lead_log_interrupted, continued: en.fleet_lead_log_continued, stopped: en.fleet_lead_log_stopped,
+  'budget-stop': en.fleet_lead_log_budget_stop, 'candidate-ready': en.fleet_lead_log_candidate_ready, 'run-failed': en.fleet_lead_log_run_failed,
+  applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off, 'model-changed': en.fleet_lead_log_model_changed,
+  'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
+  'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
+  'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
+  'race-set': en.fleet_lead_log_race_set, 'race-off': en.fleet_lead_log_race_off, 'race-entered': en.fleet_lead_log_race_entered, 'race-kept': en.fleet_lead_log_race_kept,
+  'fix-started': en.fleet_lead_log_fix_started, 'sent-back': en.fleet_lead_log_sent_back, 'no-changes': en.fleet_lead_log_no_changes,
+} as const satisfies Record<LeadDecisionKind, string>;
+
+export const checkStates = {
+  waiting: en.fleet_lead_check_waiting, running: en.fleet_lead_check_running, passed: en.fleet_lead_check_passed, failed: en.fleet_lead_check_failed,
+  'timed-out': en.fleet_lead_check_timed_out, stopped: en.fleet_lead_check_stopped,
+} as const satisfies Record<LeadCheckStep['state'], string>;
+export const roles = { scout: en.fleet_lead_role_scout, build: en.fleet_lead_role_build, test: en.fleet_lead_role_test } as const satisfies Record<LeadRole, string>;
+export const presetNames = { cheapest: en.fleet_lead_preset_cheapest, balanced: en.fleet_lead_preset_balanced, best: en.fleet_lead_preset_best } as const satisfies Record<LeadPreset, string>;
+export const effortNames = { low: en.reasoning_low, medium: en.reasoning_medium, high: en.reasoning_high } as const satisfies Record<Effort, string>;
+
+export const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
+/** Money already spent. Less than a cent is still not nothing. */
+export const spent = (micros: number) => micros > 0 && micros < 10_000 ? (Math.max(micros, 100) / 1_000_000).toFixed(4) : usd(micros);
+export const costKinds = { plan: en.fleet_lead_cost_plan, work: en.fleet_lead_cost_work, review: en.fleet_lead_cost_review, compare: en.fleet_lead_cost_compare, answer: en.fleet_lead_cost_answer } as const satisfies Record<LeadCostKind, string>;

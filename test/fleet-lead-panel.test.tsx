@@ -145,6 +145,17 @@ it('keeps reported, unknown and reserved money apart, and never shows an unknown
   expect(render(value)).not.toMatch(/Reported|Unknown|Planning|Reviews|counted|set aside/);
 });
 
+it('says in the owner’s language that a task left this PC, and which model answered', async () => {
+  const value = run({ phase: 'running', log: [{ seq: 1, at: 1, by: 'lead', kind: 'model-raised', task: 1, detail: 'a → b', leaves: true }],
+    costs: [{ kind: 'plan', provider: 'openai', model: 'gpt-5-mini', count: 2, micros: 5, unknown: 0, unknownMicros: 0, served: ['gpt-5-mini-2025', ''] }] });
+  const html = render(value);
+  for (const text of ['This task no longer stays on this PC.', 'gpt-5-mini-2025, Not reported', 'Save run record…']) expect(html).toContain(text);
+  await language('zh-CN');
+  const chinese = render(value);
+  expect(chinese).toContain('此任务不再只在这台电脑上进行。');
+  expect(chinese).not.toMatch(/no longer stays|Not reported|Save run record|Answered by/);
+});
+
 it('has no English left over in Chinese', async () => {
   await language('zh-CN');
   const html = render(run({ phase: 'ready', branch: 'orbit/lead-1', log: leadDecisions.map((kind, index) => ({ seq: index + 1, at: 1, by: 'lead', kind })) }));
