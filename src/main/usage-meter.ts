@@ -1,5 +1,6 @@
 import { standardRate } from '../model-prices';
 import type { Connection, ReplyUsage } from '../shared';
+import { runsElsewhere } from './ollama-cloud';
 
 type Values = Record<string, unknown>;
 const object = (value: unknown): Values => value && typeof value === 'object' && !Array.isArray(value) ? value as Values : {};
@@ -73,6 +74,7 @@ export class UsageMeter {
         output * rates[2] + written * (rates[3] ?? 0)) / 1_000_000;
       if (hit && rates[0] > rates[1]) result.savedUsd = hit * (rates[0] - rates[1]) / 1_000_000;
     }
+    if (connection && result.credits === undefined && result.estimatedUsd === undefined && runsElsewhere(connection.kind, connection.model)) result.costUnknown = true;
     return result;
   }
 }

@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { isLocalProvider, requiresProviderKey, type Connection, type Message } from '../../shared';
 import type { DriveApps } from '../../drive-types';
-import { providerBinding, providerUrl } from '../provider';
+import { providerBinding, recipientOf } from '../provider';
 import { appAllowed } from './apps';
 import { screenTurn } from './context';
 import type { KeyReader } from './planner';
@@ -45,7 +45,7 @@ export async function answerWindow(connection: Connection, readKey: KeyReader, s
     return 'Choose an image-capable chat model without web search, then ask again.';
   signal.throwIfAborted();
   const recipient = connection.model.replace(/[\u0000-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g, '').slice(0, 100)
-    + ' at ' + new URL(providerUrl(connection.kind, connection.url)).origin;
+    + ' at ' + recipientOf(connection);
   if (!(await access.consent(recipient))) return 'Nothing was shared.';
   signal.throwIfAborted();
   const key = !isLocalProvider(connection.kind) && connection.keyMask

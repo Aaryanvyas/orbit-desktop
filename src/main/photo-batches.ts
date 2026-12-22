@@ -117,6 +117,7 @@ function totalUsage(parts: ReplyUsage[]) {
   // Savings exist only for parts that hit the cache; count them when the whole run was priced.
   const saved = parts.reduce((sum, part) => sum + (part.savedUsd ?? 0), 0);
   if (total.estimatedUsd !== undefined && saved > 0) total.savedUsd = saved;
+  if (parts.some(part => part.costUnknown)) total.costUnknown = true;
   return total;
 }
 

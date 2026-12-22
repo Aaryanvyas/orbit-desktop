@@ -523,10 +523,11 @@ export class Fleet {
     const charge = (cost: number | undefined) => {
       if (charged) return;
       charged = true;
-      const missing = task.spendCapMicros !== undefined && (cost === undefined || !Number.isFinite(cost));
+      // Without a cap, a reply that arrives after its turn was stopped changes nothing.
+      const missing = (cost === undefined || !Number.isFinite(cost)) && (task.spendCapMicros !== undefined || this.#controllers.get(task.id) === controller);
       // The cost of a stopped reply can still arrive later.
       if (missing !== unknown) task.unknownReplies = Math.max(0, (task.unknownReplies ?? 0) + (missing ? 1 : -1)) || undefined;
-      const changed = this.#chargeSpend(task, cost);
+      const changed = this.#chargeSpend(task, cost) || missing !== unknown;
       // A stopped turn may already have saved. A removed task must not be written back.
       if (changed && this.#controllers.get(task.id) !== controller && this.#tasks.get(task.id) === task) {
         this.#save(task);

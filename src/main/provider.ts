@@ -11,6 +11,7 @@ import { UsageMeter } from './usage-meter';
 import type { ReplyUsage } from '../shared';
 import { addSource, reportSources, type ReportSources } from './search-sources';
 import { presets, requiresWebSearch, webSearchProblem, maxDraftUploads, type Attachment, type Connection, type LocalProviderKind, type Message, type ProviderKind, type ToolCall } from '../shared';
+import { noteOllama, passedOn, runsElsewhere } from './ollama-cloud';
 import { photoModel, strictPhotoNotes } from '../photo-models';
 
 type ToolDefinition = { type: 'function'; function: { name: string; description: string; parameters: object } };
@@ -206,7 +207,12 @@ export async function probeLocalModels(kind: LocalProviderKind, fetcher = fetch,
   const payload = await readCatalog(response, signal);
   checkSignal(signal, presets[kind].label);
   if (kind === 'lmstudio' && Array.isArray(payload?.data)) return modelNames(payload.data.map(item => item?.id));
-  if (kind === 'ollama' && Array.isArray(payload?.models)) return modelNames(payload.models.map(item => item?.name ?? item?.model));
+  if (kind === 'ollama' && Array.isArray(payload?.models)) {
+    const names = modelNames(payload.models.map(item => item?.name ?? item?.model));
+    // A list without these fields says nothing, so only a clear answer is kept.
+    for (const item of payload.models) { const name = item?.name ?? item?.model; if (typeof name === 'string' && names.includes(name) && passedOn(item)) noteOllama(name, item); }
+    return names;
+  }
   throw new Error('The local server returned an unreadable model list. Check that the selected service is running.');
 }
 
@@ -390,6 +396,12 @@ export function reasoning(connection: Connection) {
     || kind === 'google' && /gemini-(2\.5|3)/i.test(model)
     || kind === 'custom' || kind === 'lmstudio' || kind === 'ollama') return { reasoning_effort: effort };
   return {};
+}
+
+/** Where a request ends up, for the owner to agree to. Ollama passes some models on, so its address alone would mislead. */
+export function recipientOf({ kind, url, model }: Connection) {
+  const { origin } = new URL(providerUrl(kind, url));
+  return runsElsewhere(kind, model) ? 'ollama.com (via ' + origin + ')' : origin;
 }
 
 export async function streamChat(connection: Connection, key: string | undefined, messages: Message[], signal: AbortSignal, onDelta: (text: string) => void, system?: string, tools?: ToolDefinition[], onThinking?: (text: string) => void, uploads?: UploadReader,

@@ -230,6 +230,8 @@ export interface ReplyUsage {
   credits?: number; estimatedUsd?: number;
   /** Estimated at the same standard rates: what the cached input would have cost at the full input price. */
   savedUsd?: number;
+  /** The model runs on someone's servers and nothing says what this reply cost. */
+  costUnknown?: true;
 }
 
 export type HistoryPreview = {
@@ -530,6 +532,8 @@ export interface Orbit {
   openKeyPage(kind: ProviderKind): Promise<Reply<void>>;
   onOllamaProgress(listener: (event: OllamaProgress) => void): () => void;
   probeLocal(kind: LocalProviderKind): Promise<Reply<string[]>>;
+  /** Whether Ollama passes this model's requests on to its own servers. */
+  cloudModel(model: string): Promise<Reply<boolean>>;
   testConnection(connection: Connection, key: string): Promise<Reply<string>>;
   dismissSetup(): Promise<Reply<void>>;
   cancelPhotoReview(token: string): Promise<Reply<void>>;

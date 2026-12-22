@@ -1905,6 +1905,7 @@ const catalog = {
   "This task failed twice. {0} is stronger, but it could use more than this task’s share of the cap.": "此任务已失败两次。{0} 更强，但可能超出此任务的费用份额。",
   "This task failed twice on this PC. {0} is stronger, but it isn’t on this PC: {1} would receive the task’s files, and it can cost money.": "此任务在本机上已失败两次。{0} 更强，但不在本机运行：{1} 会收到此任务的文件，并且可能产生费用。",
   "Use {0}": "使用 {0}",
+  "{0} runs on Ollama’s servers, not on this PC. What you send leaves this PC, and Orbit doesn’t know what it costs.": "{0} 在 Ollama 的服务器上运行，不在这台电脑上。你发送的内容会离开这台电脑，Orbit 也无法得知其费用。",
   "Leave it out": "不包含此任务",
   "For example: use the cheaper model for the tests": "例如：测试任务使用更便宜的模型",
   "{0} receives your goal, the folder names, the text files in each task’s folder and the changes made there.": "{0} 会收到你的目标、文件夹名称、每项任务文件夹中的文本文件，以及在其中所做的更改。",

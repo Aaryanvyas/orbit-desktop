@@ -1,4 +1,5 @@
 import * as en from './locales/en';
+import { CloudNote } from './cloud-note';
 import { asChoice, chooseLanguage, interfaceLanguage, interpolate, languageChoice, message as uiText, translatedIssue } from './locale';
 import { afterRelayEdit } from '../relay';
 import { useEffect, useRef, useState, type FormEvent, type UIEvent } from 'react';
@@ -267,6 +268,7 @@ export default function Settings({ data, voiceMissing, update, close, runSetup, 
                 <option value="" disabled>{uiText(en.choose_a_model)}</option>
                 {models.map(model => <option key={model} value={model}>{model}</option>)}
               </select></label>
+              <div className="wide"><CloudNote kind={edit.kind} model={edit.model}/></div>
             </> : <>
             <label>{uiText(en.model)}<input value={edit.model} aria-describedby={failed ? 'connection-notice' : undefined} list="available-models" placeholder={uiText(en.enter_a_model_id)} maxLength={256} onChange={event => setEdit({ ...edit, model: event.target.value })}/><datalist id="available-models">{models.map(model => <option key={model} value={model}/>)}</datalist></label>
             {edit.kind === 'codex' ? <p className="muted">{uiText(en.use_default_to_let_the_cli_choose_or_enter)}</p> : <label>{uiText(en.api_key)}<span className="muted">{requiresProviderKey(edit.kind) ? uiText(en.required) : uiText(en.optional)}</span><input type="password" name="provider-pass" autoComplete="off"

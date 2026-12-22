@@ -2,7 +2,7 @@ import { execFile } from 'node:child_process';
 import { join } from 'node:path';
 import type { DriveSetup } from '../../drive-types';
 import { isKeylessProvider, isLocalProvider, requiresProviderKey, type Connection } from '../../shared';
-import { providerUrl } from '../provider';
+import { recipientOf } from '../provider';
 
 function probeDesktop() {
   return new Promise<boolean>(resolve => {
@@ -19,7 +19,7 @@ export async function driveSetup(connection: Connection | undefined, check: bool
   if (!connection?.model.trim()) return { desktop, model: 'missing-model' };
   try {
     const recipient = isKeylessProvider(connection.kind) && !isLocalProvider(connection.kind) ? 'ChatGPT through your installed client'
-      : new URL(providerUrl(connection.kind, connection.url)).origin;
+      : recipientOf(connection);
     return { desktop, model: requiresProviderKey(connection.kind) && !connection.keyMask ? 'missing-key' : 'ready', recipient };
   } catch { return { desktop, model: 'invalid-destination' }; }
 }
