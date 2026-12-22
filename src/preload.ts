@@ -238,6 +238,7 @@ const orbit: Orbit = {
   fleetLeadKeep: task => ipcRenderer.invoke('orbit:fleetLeadKeep', task),
   fleetLeadCheckStop: () => ipcRenderer.invoke('orbit:fleetLeadCheckStop'),
   fleetLeadApply: id => ipcRenderer.invoke('orbit:fleetLeadApply', id),
+  fleetLeadForgetScores: () => ipcRenderer.invoke('orbit:fleetLeadForgetScores'),
   fleetLeadFull: (on, confirmed) => ipcRenderer.invoke('orbit:fleetLeadFull', on, confirmed),
   fleetPickWorkspace: purpose => ipcRenderer.invoke('orbit:fleetPickWorkspace', purpose),
   fleetConcurrency: value => ipcRenderer.invoke('orbit:fleetConcurrency', value),

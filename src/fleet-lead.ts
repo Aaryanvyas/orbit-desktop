@@ -111,7 +111,10 @@ export interface LeadRunView {
   createdAt: number;
 }
 
-export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks> }
+/** Totals for one model at one kind of task on this PC. `wins` counts the races where its version was kept. */
+export interface LeadScore extends LeadModel { role: LeadRole; accepted: number; failed: number; wins: number; races: number; spentMicros: number; ms: number }
+
+export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks>; scores?: LeadScore[] }
 
 export interface LeadStartInput { goal: string; folder: string; provider: ProviderKind; model: string; effort?: Effort; capUsd: number;
   /** The most one worker may use before Orbit asks. Without it, workers share the run's cap. */
@@ -139,7 +142,7 @@ export interface LeadApplyReview {
 }
 
 export const leadLimits = { turns: 20, minutes: 30, parallel: 2, log: 300, note: 1000, reviewMs: 5 * 60_000, models: 6, picks: 20, why: 160, capAsk: 0.85,
-  tasks: 12, racers: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
+  tasks: 12, racers: 3, scores: 60, scoreFrom: 3, checks: 8, checkMs: 20 * 60_000, checkOutput: 4000 } as const;
 
 export const leadActive = (phase: LeadPhase) => phase === 'planning' || phase === 'plan-review' || phase === 'running' || phase === 'interrupted';
 

@@ -786,6 +786,40 @@ it('does the task again on top when another task changed the same file while the
   expect(git('show', env.run().branch + ':src/notes.md')).toBe('first line\nB gpt-5-mini\nA gpt-5-mini');
 }, 60_000);
 
+it('remembers how models did, tells the planner once there is enough, and forgets on request', async () => {
+  let reject = true;
+  const env = await boot(versions, messages => ({ text: isPlan(messages) ? raced({ race: [2] }) : isReview(messages) && messages[1].content.includes('+by gpt') && reject ? '{"accept":false,"reason":"No."}' : accept, costMicros: 10 }), 'openai');
+  const score = (model: string) => env.engine.status().scores?.find(item => item.model === model && item.role === 'build');
+  const once = async () => {
+    env.engine.picked(root);
+    await begin(env, hosted({ models: [mini, local] }));
+    await until(() => env.run().phase === 'ready' || states(env).filter(state => state === 'entered').length === 2);
+    if (env.run().phase !== 'ready') { await env.engine.keep(3, 'owner'); await phase(env, 'ready'); }
+    await env.engine.dismiss();
+  };
+  await once();
+  // Both tries of the hosted model were refused. The other version was the only one left, so nobody won a race.
+  expect(score('gpt-5-mini')).toMatchObject({ accepted: 1, failed: 2, races: 0, spentMicros: 15_000 });
+  expect(score('google/gemma-3-12b')).toMatchObject({ accepted: 1, failed: 0, races: 0 });
+  expect(env.asked[0][0].content).not.toContain('Earlier results');
+  reject = false;
+  const before = env.asked.length;
+  await once();
+  expect(env.asked[before][0].content).toContain('Earlier results here: build: 1 of 3 results accepted, about US$0.015 for each');
+  expect(env.asked[before][0].content.match(/Earlier results here/g)).toHaveLength(1);
+  expect([score('gpt-5-mini'), score('google/gemma-3-12b')]).toMatchObject([{ races: 1, wins: 0 }, { races: 1, wins: 1 }]);
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  expect(JSON.stringify(JSON.parse(saved).scores)).not.toMatch(/receipt|Receipts/i);
+  await quit(env);
+  const next = await boot(versions, racing, 'openai');
+  expect(next.engine.status().scores).toHaveLength(2);
+  await next.engine.start(input(hosted({ models: [mini, local] })));
+  await phase(next, 'plan-review');
+  expect(next.run().log.at(-1)).toMatchObject({ kind: 'plan-drafted', detail: 'Saw earlier results on this PC for gpt-5-mini.' });
+  await next.engine.forgetScores();
+  expect(next.engine.status().scores).toBeUndefined();
+}, 120_000);
+
 it('refuses a plan with an unlisted model and models that cannot do the work', async () => {
   const env = await boot(async () => {}, () => ({ text: plan({ name: 'A', folder: 'src', model: 3 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 10 }), 'openai');
   const start = (patch: Partial<LeadStartInput>) => env.engine.start(input(hosted(patch)));

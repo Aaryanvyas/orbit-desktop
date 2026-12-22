@@ -3,7 +3,7 @@ import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
 import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
-  type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadStatus, type LeadTaskState } from '../fleet-lead';
+  type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
@@ -405,6 +405,26 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   </>;
 }
 
+/** Totals from earlier runs, so the owner can see what the lead sees. */
+function Scores({ scores, act, busy }: { scores: LeadScore[]; act: Act; busy: boolean }) {
+  const each = (item: LeadScore, value: string) => item.accepted ? value : '–';
+  return <details className="fleet-options fleet-lead-scores">
+    <summary>{uiText(en.fleet_lead_scores)}<span>{scores.length}</span></summary>
+    <p className="fleet-note">{uiText(en.fleet_lead_scores_help, leadLimits.scoreFrom)}</p>
+    <div className="table-wrap" tabIndex={0} role="region" aria-label={uiText(en.fleet_lead_scores)}><table>
+      <thead><tr>{([en.model, en.fleet_lead_scores_role, en.fleet_lead_scores_accepted, en.fleet_lead_scores_races, en.fleet_lead_scores_cost, en.fleet_lead_scores_time] as const).map(name => <th key={name} scope="col">{uiText(name)}</th>)}</tr></thead>
+      <tbody>{[...scores].sort((a, b) => a.role.localeCompare(b.role) || b.accepted - a.accepted).map((item, index) => <tr key={index}>
+        <th scope="row"><bdi>{modelName(item)}</bdi></th><td>{uiText(roles[item.role])}</td>
+        <td>{uiText(en.fleet_lead_scores_of, item.accepted, item.accepted + item.failed)}</td>
+        <td>{item.races ? uiText(en.fleet_lead_scores_of, item.wins, item.races) : '–'}</td>
+        <td>{each(item, isLocalProvider(item.provider) ? uiText(en.fleet_lead_cost_free) : 'US$' + (item.spentMicros / Math.max(1, item.accepted) / 1_000_000).toFixed(3))}</td>
+        <td>{each(item, time(item.ms / Math.max(1, item.accepted)))}</td>
+      </tr>)}</tbody>
+    </table></div>
+    <div className="fleet-row-actions"><button type="button" className="secondary" disabled={busy} onClick={() => void act(() => window.orbit.fleetLeadForgetScores())}>{uiText(en.fleet_lead_scores_reset)}</button></div>
+  </details>;
+}
+
 /** One goal from plan to candidate branch, with every decision on view. */
 export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatus; keys: FleetKey[]; stale: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -430,7 +450,8 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
       <h2 id={title}>{uiText(en.fleet_lead_title)}</h2><p>{uiText(en.fleet_lead_help)}</p>
     </div></div>
     {problem && <p className="error" role="alert">{problem}</p>}
-    {!run ? <StartForm keys={keys} act={act} busy={blocked} full={Boolean(status?.full)} picks={status?.picks}/> : <>
+    {!run ? <><StartForm keys={keys} act={act} busy={blocked} full={Boolean(status?.full)} picks={status?.picks}/>
+      {status?.scores && <Scores scores={status.scores} act={act} busy={blocked}/>}</> : <>
       <div className="fleet-plan-summary">
         <strong><bdi>{run.goal}</bdi></strong>
         <span className="fleet-folder-path">{run.folder}</span>

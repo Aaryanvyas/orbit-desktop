@@ -204,5 +204,6 @@ it('sends a worker’s reasoning level and still offers the project’s models a
   expect([...sent(false)]).toEqual(['gpt-5-mini high']);
   expect([...sent(true)]).toEqual(['gpt-5-nano low']);
   await service.lead.dismiss();
-  expect(service.snapshot().lead).toEqual({ full: false, picks: { [root]: { provider: 'openai', model: 'gpt-5-mini', effort: 'high', models, preset: 'cheapest' } } });
+  expect(service.snapshot().lead).toEqual({ full: false, picks: { [root]: { provider: 'openai', model: 'gpt-5-mini', effort: 'high', models, preset: 'cheapest' } },
+    scores: [expect.objectContaining({ ...models[0], role: 'build', accepted: 2, failed: 0 })] });
 }, 60_000);
