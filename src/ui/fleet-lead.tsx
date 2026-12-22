@@ -17,7 +17,7 @@ const phases = {
 } as const satisfies Record<LeadPhase, string>;
 
 const taskStates = {
-  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, done: en.fleet_lead_task_done,
+  waiting: en.fleet_lead_task_waiting, asking: en.fleet_lead_task_asking, capped: en.fleet_lead_task_capped, running: en.fleet_lead_task_running, reviewing: en.fleet_lead_task_reviewing, done: en.fleet_lead_task_done,
   unchanged: en.fleet_lead_task_unchanged, failed: en.fleet_lead_task_failed, skipped: en.fleet_lead_task_skipped,
 } as const satisfies Record<LeadTaskState, string>;
 
@@ -35,6 +35,7 @@ const decisions = {
   'budget-stop': en.fleet_lead_log_budget_stop, 'candidate-ready': en.fleet_lead_log_candidate_ready, 'run-failed': en.fleet_lead_log_run_failed,
   applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off, 'model-changed': en.fleet_lead_log_model_changed,
   'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
+  'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
 } as const satisfies Record<LeadDecisionKind, string>;
 
 const roles = { scout: en.fleet_lead_role_scout, build: en.fleet_lead_role_build, test: en.fleet_lead_role_test } as const satisfies Record<LeadRole, string>;
@@ -70,7 +71,8 @@ const modelName = ({ model, effort }: LeadModel) => plain(model) + (effort ? ' (
 function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunView['tasks'][number]; act: Act; busy: boolean }) {
   const use = run.models[task.model];
   const cost = leadEstimate(use, run.turns);
-  const open = task.state === 'waiting' || task.state === 'running';
+  const open = task.state === 'waiting' || task.state === 'running' || task.state === 'capped';
+  const more = task.capped?.raise;
   const active = run.phase === 'plan-review' || run.phase === 'running' || run.phase === 'interrupted';
   const assign = (model: number | null) => void act(() => window.orbit.fleetLeadAssign(run.revision, task.number, model));
   return <>
@@ -80,6 +82,16 @@ function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunVi
       </select> : <bdi>{modelName(use)}</bdi>} · {!cost ? uiText(en.fleet_lead_cost_unknown) : !cost[1] ? uiText(en.fleet_lead_cost_free) : uiText(en.fleet_lead_cost_range, usd(cost[0]), usd(cost[1]))}</span>
     {task.why && <span className="fleet-note"><bdi>{plain(task.why)}</bdi></span>}
     {task.switching !== undefined && <span className="fleet-note"><span role="status">{uiText(en.fleet_lead_switching, modelName(run.models[task.switching]))}</span></span>}
+    {active && task.capped && <div className="fleet-warning">
+      <p>{task.capped.capMicros ? uiText(en.fleet_lead_capped, usd(task.capped.spentMicros), usd(task.capped.capMicros), usd(run.spentMicros), usd(run.capMicros))
+        : uiText(en.fleet_lead_capped_start, usd(run.spentMicros), usd(run.capMicros))}{run.models.length > 1 && ' ' + uiText(en.fleet_lead_capped_model)}</p>
+      {!more && <p>{uiText(en.fleet_lead_capped_most)}</p>}
+      <div className="fleet-row-actions">
+        <button className="secondary" disabled={busy} onClick={() => assign(null)}>{uiText(en.fleet_lead_raise_leave)}</button>
+        {more && <button className="primary" disabled={busy} onClick={() => void act(() => window.orbit.fleetLeadRaise(task.number, more))}>{more.runCapMicros
+          ? uiText(en.fleet_lead_capped_add_run, usd(more.addMicros), usd(more.runCapMicros)) : uiText(en.fleet_lead_capped_add, usd(more.addMicros))}</button>}
+      </div>
+    </div>}
     {active && task.raise !== undefined && <div className="fleet-warning">
       <p>{uiText(en.fleet_lead_raise, modelName(run.models[task.raise]))}</p>
       <div className="fleet-row-actions">
@@ -194,6 +206,7 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   const [chosen, setChosen] = useState<ProviderKind>();
   const [model, setModel] = useState('');
   const [cap, setCap] = useState('');
+  const [workerCap, setWorkerCap] = useState('');
   const [effort, setEffort] = useState<Effort>();
   const [models, setModels] = useState<LeadModel[]>([]);
   const [preset, setPreset] = useState<LeadPreset>('balanced');
@@ -219,8 +232,9 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   // A model on this PC costs nothing, so its cap only has to be valid.
   const capUsd = local ? 1 : Number(cap);
   const capWrong = !local && Boolean(cap.trim()) && !(capUsd >= fleetLimits.minSpendCapUsd && capUsd <= fleetLimits.maxSpendCapUsd);
+  const workerCapWrong = !local && Boolean(workerCap.trim()) && !(Number(workerCap) >= fleetLimits.minSpendCapUsd && Number(workerCap) <= capUsd);
   const ceilingWrong = Boolean(ceiling.trim()) && !(Number(ceiling) > 0);
-  const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && !ceilingWrong && (local || cap.trim()) && !capWrong;
+  const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && !ceilingWrong && (local || cap.trim()) && !capWrong && !workerCapWrong;
   return <>
     <div className="fleet-form">
       <label className="fleet-wide">{uiText(en.goal)}<input maxLength={planLimits.goal} value={goal} placeholder={uiText(en.export_selected_receipts_as_a_csv)} onChange={event => setGoal(event.target.value)}/></label>
@@ -239,8 +253,11 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
       <label>{uiText(en.reasoning_effort)}<EffortSelect label={uiText(en.reasoning_effort)} value={effort} onChange={setEffort}/></label>
       {!local && <label>{uiText(en.fleet_lead_cap)}<input type="number" min={fleetLimits.minSpendCapUsd} max={fleetLimits.maxSpendCapUsd} step="0.01" value={cap}
         aria-invalid={capWrong} onChange={event => setCap(event.target.value)}/></label>}
+      {!local && <label>{uiText(en.fleet_lead_worker_cap)}<input type="number" min={fleetLimits.minSpendCapUsd} step="0.01" value={workerCap}
+        aria-invalid={workerCapWrong} onChange={event => setWorkerCap(event.target.value)}/></label>}
     </div>
     {capWrong && <p className="error" role="alert">{uiText(en.fleet_spend_cap_problem, fleetLimits.minSpendCapUsd, fleetLimits.maxSpendCapUsd)}</p>}
+    {workerCapWrong && <p className="error" role="alert">{uiText(en.fleet_lead_worker_cap_problem, fleetLimits.minSpendCapUsd)}</p>}
     <details className="fleet-options fleet-lead-workers" open={models.length > 0 || undefined}>
       <summary>{uiText(en.fleet_lead_workers)}<span>{models.length || ''}</span></summary>
       <p className="fleet-note">{uiText(en.fleet_lead_workers_help)}</p>
@@ -265,7 +282,7 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
       <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[kind].label)}</p>)}
     {full && <p className="fleet-warning">{uiText(en.fleet_lead_start_full)}</p>}
     <div className="fleet-row-actions">
-      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, provider, model, capUsd, ...(effort ? { effort } : {}),
+      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, provider, model, capUsd, ...(!local && workerCap.trim() ? { workerCapUsd: Number(workerCap) } : {}), ...(effort ? { effort } : {}),
         ...(models.length ? { models, preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
     </div>
   </>;

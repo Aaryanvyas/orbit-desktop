@@ -6,6 +6,15 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
+/** Makes saving the run take this long, like a busy disk. */
+const disk = vi.hoisted(() => ({ delay: 0 }));
+vi.mock('node:fs/promises', async original => {
+  const real = await original<typeof import('node:fs/promises')>();
+  return { ...real, rename: async (from: string, to: string) => {
+    if (disk.delay && String(to).endsWith('fleet-lead.json')) await new Promise(done => setTimeout(done, disk.delay));
+    return real.rename(from, to);
+  } };
+});
 import { leadLimits, type LeadModel, type LeadStartInput } from '../src/fleet-lead';
 import { Fleet, type TurnRequest, type TurnResult } from '../src/main/fleet/fleet';
 import { KeyPool, fingerprintOf } from '../src/main/fleet/keys';
@@ -80,6 +89,7 @@ beforeEach(async () => {
   git('commit', '--quiet', '-m', 'First column');
 });
 afterEach(async () => {
+  disk.delay = 0;
   for (const env of open.splice(0)) { await quit(env as Env).catch(() => undefined); }
   await rm(directory, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
 });
@@ -275,10 +285,115 @@ it('keeps the whole run under its cap and starts no worker without room for one'
   await env.engine.dismiss();
 
   await begin(env, { provider: 'openai', capUsd: 0.02 });
-  await phase(env, 'failed').catch(() => undefined);
-  expect(env.run().phase).toBe('failed');
-  expect(kinds(env)).toContain('budget-stop');
+  await until(() => states(env).every(state => state === 'capped'));
   expect(caps).toHaveLength(2);
+  expect(env.run().tasks[0].capped).toMatchObject({ spentMicros: 0, capMicros: 0 });
+  // Nothing starts until the owner agrees, and leaving both tasks out ends the run without spending more.
+  await env.engine.assign(undefined, 1, null, 'owner');
+  await env.engine.assign(undefined, 2, null, 'phone');
+  await until(() => env.run().phase === 'failed');
+  expect(caps).toHaveLength(2);
+  expect(env.run().spentMicros).toBe(1_000);
+}, 60_000);
+
+it('ends a task without room in the cap by itself in Full autonomy', async () => {
+  const env = await boot(async () => {}, messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await env.engine.setFull(true, true);
+  await env.engine.start(input({ provider: 'openai', capUsd: 0.02 }));
+  await until(() => env.run().phase === 'failed');
+  expect(kinds(env)).toContain('budget-stop');
+  expect(kinds(env)).not.toContain('cap-asked');
+}, 60_000);
+
+/** One worker that spends a set amount per reply and finishes on its last one. The other finishes at once. */
+const spender = (cost: number, replies: number) => {
+  let turn = 0;
+  const seen: { cap: number; model: string; goal: string }[] = [];
+  return { seen, work: async (request: TurnRequest) => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    seen.push({ cap: request.task.spendCapMicros!, model: request.task.model, goal: request.task.goal });
+    await write(request, 'a' + ++turn + '.md', 'x\n');
+    return turn < replies ? { text: 'Part ' + turn + ' is written.', costMicros: cost } : { costMicros: cost };
+  } };
+};
+const pair = (messages: LeadMessage[]) => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 });
+
+it('asks before a worker uses up its cap and continues the same worker with exactly what was agreed', async () => {
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  expect(seen).toHaveLength(1);
+  const { capped } = env.run().tasks[0];
+  expect(capped).toEqual({ spentMicros: 90_000, capMicros: 100_000, raise: { addMicros: 100_000 } });
+  await expect(env.engine.raiseCap(1, { addMicros: 50_000 }, 'phone')).rejects.toThrow(/amounts changed/);
+  await expect(env.engine.raiseCap(2, capped!.raise, 'phone')).rejects.toThrow(/isn’t waiting/);
+  await env.engine.raiseCap(1, capped!.raise, 'phone');
+  await phase(env, 'ready');
+  expect(seen.map(item => item.cap)).toEqual([100_000, 200_000]);
+  expect(env.run()).toMatchObject({ capMicros: 2_000_000, tasks: [{ state: 'done', attempt: 1 }, { state: 'done' }] });
+  expect(env.run().log.find(entry => entry.kind === 'cap-raised')).toMatchObject({ by: 'phone', task: 1 });
+}, 60_000);
+
+it('still asks when a reply ends before the start of its worker is saved', async () => {
+  disk.delay = 300;
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  expect(seen).toHaveLength(1);
+  expect(kinds(env).filter(kind => kind === 'cap-asked')).toHaveLength(1);
+}, 60_000);
+
+it('asks when the whole run nears its cap, and only raises that cap by the amount shown', async () => {
+  const { seen, work } = spender(60_000, 5);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 0.2 }));
+  const waits = (replies: number) => until(() => states(env)[0] === 'capped' && states(env)[1] === 'done' && seen.length === replies);
+  await waits(1);
+  // The first raise still fits inside the run's cap, so that cap isn't part of the question.
+  expect(env.run().tasks[0].capped!.raise).not.toHaveProperty('runCapMicros');
+  await env.engine.raiseCap(1, env.run().tasks[0].capped!.raise, 'owner');
+  expect(env.run().capMicros).toBe(200_000);
+  await waits(2);
+  const before = env.run();
+  const { raise } = before.tasks[0].capped!;
+  expect(raise!.runCapMicros).toBeGreaterThan(before.capMicros);
+  await expect(env.engine.raiseCap(1, { addMicros: raise!.addMicros }, 'owner')).rejects.toThrow(/amounts changed/);
+  expect(env.run().capMicros).toBe(200_000);
+  await env.engine.raiseCap(1, raise, 'owner');
+  expect(env.run().capMicros).toBe(raise!.runCapMicros);
+  await until(() => seen.length > 2);
+  await env.engine.stop('owner');
+  expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
+}, 60_000);
+
+it('lets a capped worker hand over to a cheaper model with what it had left', async () => {
+  const { seen, work } = spender(90_000, 2);
+  const env = await boot(work, messages => messages[0].content.startsWith('You lead') ? { text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 2 }), costMicros: 10 }
+    : { text: accept, costMicros: 10 }, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1, models: [strong, local] }));
+  await until(() => states(env)[0] === 'capped');
+  await expect(env.engine.assign(undefined, 1, 0, 'owner')).rejects.toThrow(/different model/);
+  await env.engine.assign(undefined, 1, 1, 'owner');
+  await phase(env, 'ready');
+  expect(seen.map(item => item.model)).toEqual(['gpt-5.5', 'google/gemma-3-12b']);
+  expect(seen[1].goal).toContain('Part 1 is written.');
+  expect(git('diff', '--name-only', 'main', env.run().branch!).split('\n')).toEqual(['src/a1.md', 'src/a2.md', 'test/new.md']);
+}, 60_000);
+
+it('counts a capped worker in full when Orbit closes, and starts it again only after Continue', async () => {
+  const { work } = spender(90_000, 2);
+  const env = await boot(work, pair, 'openai');
+  await begin(env, hosted({ capUsd: 2, workerCapUsd: 0.1 }));
+  await until(() => states(env)[0] === 'capped' && states(env)[1] === 'done');
+  const { spentMicros } = env.run();
+  await quit(env);
+  const next = await boot(async request => write(request, 'new.md', 'x\n'), pair, 'openai');
+  expect(next.run()).toMatchObject({ phase: 'interrupted', workerCapMicros: 100_000, tasks: [{ state: 'waiting' }, { state: 'done' }] });
+  expect(next.run().spentMicros).toBeGreaterThan(spentMicros);
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
 }, 60_000);
 
 it('ends a paid run whose model reports no price', async () => {

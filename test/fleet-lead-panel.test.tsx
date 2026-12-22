@@ -89,3 +89,16 @@ it('shows each task’s model, reason and cost before approval, and lets the own
   await language('zh-CN');
   expect(render({ ...mixed, phase: 'running', tasks: [{ ...mixed.tasks[0], state: 'asking', raise: 1, switching: 0 }] })).not.toMatch(/Cost|Free|Builder|stronger|Leave|Moves/);
 });
+
+it('names the exact amounts before a capped task or the run may spend more', () => {
+  const capped = (value: LeadRunView['tasks'][number]['capped']) => render(run({ phase: 'running', spentMicros: 1_800_000, tasks: [{ ...run().tasks[0], state: 'capped', capped: value }] }));
+  let html = capped({ spentMicros: 900_000, capMicros: 1_000_000, raise: { addMicros: 1_000_000, runCapMicros: 3_300_000 } });
+  expect(html).toContain('This task has used US$0.90 of its US$1.00. The run has used US$1.80 of US$2.00.');
+  expect(html).toContain('Allow US$1.00 more and raise the run’s cap to US$3.30');
+  html = capped({ spentMicros: 0, capMicros: 0, raise: { addMicros: 500_000 } });
+  expect(html).toContain('Too little of the cap is left to start this task.');
+  expect(html).toContain('>Allow US$0.50 more<');
+  html = capped({ spentMicros: 900_000, capMicros: 1_000_000 });
+  expect(html).toContain('can’t get a higher cap');
+  expect(html).not.toContain('Allow US$');
+});

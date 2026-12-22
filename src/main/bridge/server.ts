@@ -594,8 +594,8 @@ export class DeskBridge {
         return host.leadRun(path => this.leadFolder(path), request.picks);
       case 'fleet.lead.act': {
         if (!host.actOnLead) throw new ProtocolError('unsupported', 'Update Orbit on the PC to use the Fleet lead.');
-        const { run, action, revision, note, picks, task, model } = request;
-        await host.actOnLead({ run, action, revision, note, picks, task, model }, path => this.leadFolder(path));
+        const { run, action, revision, note, picks, task, model, raise } = request;
+        await host.actOnLead({ run, action, revision, note, picks, task, model, raise }, path => this.leadFolder(path));
         if (action === 'approve' || action === 'decline') this.log({ event: action === 'approve' ? 'approved' : 'rejected', device: session.device!.id });
         return {};
       }

@@ -636,6 +636,8 @@ export interface Orbit {
   fleetLeadAct(action: 'approve' | 'decline' | 'continue' | 'stop' | 'dismiss', revision?: string, note?: string): Promise<Reply<void>>;
   /** Choose a task's model by its place in the run's list. Null leaves a task that asks for a stronger model as failed. */
   fleetLeadAssign(revision: string | undefined, task: number, model: number | null): Promise<Reply<void>>;
+  /** Let a capped task continue with the amounts that were shown. */
+  fleetLeadRaise(task: number, raise: import('./fleet-lead').LeadRaise): Promise<Reply<void>>;
   /** What applying the candidate would change. Nothing changes yet. */
   fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
   /** Asks once more in a native prompt. False means the owner cancelled. */

@@ -1348,6 +1348,7 @@ async function startBridge() {
         approve: revision => requireFleet().lead.approve(revision, 'phone'),
         decline: (revision, note) => requireFleet().lead.decline(revision, 'phone', note),
         assign: (revision, task, model) => requireFleet().lead.assign(revision, task, model, 'phone'),
+        raiseCap: (task, raise) => requireFleet().lead.raiseCap(task, raise, 'phone'),
         resume: () => requireFleet().lead.resume('phone'),
         stop: () => requireFleet().lead.stop('phone'),
       },
@@ -2536,6 +2537,7 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     throw new Error('Unknown plan action.');
   });
   channel('fleetLeadAssign', (revision, task, model) => { onPc(); return requireFleet().lead.assign(revision, task, model, 'owner'); });
+  channel('fleetLeadRaise', (task, raise) => { onPc(); return requireFleet().lead.raiseCap(task, raise, 'owner'); });
   channel('fleetLeadReview', () => { onPc(); return requireFleet().lead.review(); });
   // Both the click and the native prompt happen here. The phone bridge has no route to either.
   channel('fleetLeadApply', id => {
