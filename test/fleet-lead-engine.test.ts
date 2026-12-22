@@ -27,6 +27,8 @@ import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/
 let directory: string, root: string, data: string;
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const open: { engine: LeadEngine; fleet: Fleet }[] = [];
+/** What the drive reports as free. Nothing here depends on the space on this PC. */
+let free: number | undefined;
 
 type Work = (request: TurnRequest) => Promise<Partial<TurnResult> | void>;
 type Ask = (messages: LeadMessage[], use: LeadModel) => LeadReply | Promise<LeadReply>;
@@ -45,7 +47,7 @@ async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lms
   const approve = vi.fn();
   // Nothing here asks a program that happens to run on this PC.
   const known = leadFacts(async () => { throw new Error('offline'); });
-  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
+  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), free: async () => free, ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
     ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
   await engine.load();
   fleet.start(5);
@@ -78,6 +80,7 @@ const kinds = (env: Env) => env.run().log.map(entry => entry.kind);
 const states = (env: Env) => env.run().tasks.map(task => task.state);
 
 beforeEach(async () => {
+  free = undefined;
   directory = await realpath(await mkdtemp(join(tmpdir(), 'orbit-lead-engine-')));
   root = join(directory, 'Receipts');
   data = join(directory, 'data');
@@ -143,6 +146,47 @@ it('goes from a goal to a candidate branch and changes the owner’s branch only
   expect(git('worktree', 'list').split('\n')).toHaveLength(1);
   expect(git('for-each-ref', 'refs/orbit')).toBe('');
   expect(env.fleet.snapshot().tasks).toHaveLength(0);
+}, 60_000);
+
+it('checks the drive before a model is asked, before each copy and before a full checkout', async () => {
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', 'text\n'));
+  const env = await boot(work, messages => ({ text: isPlan(messages) ? apart : accept }), 'lmstudio', Date.now, async () => ({ run: async () => ({ state: 'completed', output: '', exitCode: 0 }) as never, close: async () => {} }));
+  free = 100 * 1024 * 1024;
+  await expect(env.engine.start(input())).rejects.toThrow(/^Only 100 MB is free on .+ needs about 500 MB/);
+  expect(env.asked).toHaveLength(0);
+  expect(env.engine.status().run).toBeUndefined();
+
+  free = 600 * 1024 * 1024;
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  free = 1024;
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => env.run().phase === 'failed');
+  expect(work).not.toHaveBeenCalled();
+  expect(env.run().tasks[0].note).toMatch(/^Only 0 MB is free/);
+
+  free = 600 * 1024 * 1024;
+  await begin(env);
+  await phase(env, 'ready');
+  free = 1024;
+  await env.engine.check(['npm.cmd test']);
+  await until(() => env.run().check?.state === 'failed');
+  expect(env.run().check?.problem).toMatch(/^Only 0 MB is free/);
+  expect(git('worktree', 'list').split('\n')).toHaveLength(1);
+}, 60_000);
+
+it('keeps an interrupted run when the drive is full, and continues once there is room', async () => {
+  const first = await boot(async request => { await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed')))); }, () => ({ text: apart }));
+  await begin(first);
+  await until(() => first.fleet.snapshot().totals.running);
+  await quit(first);
+  const second = await boot(async request => write(request, 'new.md', 'text\n'), () => ({ text: accept }));
+  free = 1024;
+  await expect(second.engine.resume('owner')).rejects.toThrow(/Free some space/);
+  expect(second.run().phase).toBe('interrupted');
+  free = undefined;
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
 }, 60_000);
 
 it('retries a worker that fails halfway and never keeps its half-finished files', async () => {

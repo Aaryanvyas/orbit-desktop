@@ -14,6 +14,7 @@ import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
 import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, remoteProblem, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
+import { checkoutSize, freeSpace, projectProblem, spaceProblem, spaceReserve } from './lead-ready';
 import { LeadScores } from './lead-scores';
 import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
 import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges, fileLine, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
@@ -34,6 +35,8 @@ export interface LeadEngineOptions {
   approve: (taskId: string, approvalId: string) => void;
   /** Opens a folder for the owner's own build and test commands. */
   checks?: (directory: string) => Promise<CheckRunner>;
+  /** Free bytes on the drive that holds a folder. */
+  free?: typeof freeSpace;
   changed: () => void;
   onError?: (error: unknown) => void;
   now?: () => number;
@@ -304,6 +307,8 @@ export class LeadEngine {
     if (workerCap && workerCap > capMicros) throw new Error('The cap for one worker can’t be higher than the cap for the run.');
     this.#starting = true;
     try {
+      // Before anything is sent to a model: a run that can't make its copies would only waste the plan.
+      await this.#room(folder);
       const models: PricedModel[] = [], local: number[] = [];
       for (const use of allowed) {
         const facts = await this.#facts(use);
@@ -321,7 +326,10 @@ export class LeadEngine {
       const facts = await this.#facts(chosen), remote = remoteProblem(chosen, facts);
       if (remote) throw new Error(remote);
       const { price: _known, ...lead } = pricedModel(chosen, facts);
-      const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 });
+      const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 }).catch(async error => {
+        const why = await projectProblem(folder);
+        throw why ? new Error(why) : error;
+      });
       const previous = this.#run;
       if (previous) await this.#cleanUp(previous);
       if (this.#disposed) throw new Error('Orbit is closing.');
@@ -339,6 +347,12 @@ export class LeadEngine {
       this.#options.changed();
       return run.id;
     } finally { this.#starting = false; }
+  }
+
+  /** Worker copies live in Orbit's data folder, and Git keeps their results in the project. */
+  async #room(folder: string, need?: number) {
+    const problem = await spaceProblem([this.#options.directory, folder], need, this.#options.free);
+    if (problem) throw new Error(problem);
   }
 
   #draft(run: LeadRun, correction?: string) {
@@ -687,6 +701,7 @@ export class LeadEngine {
     const run = this.#at('interrupted');
     if (by === 'lead' && !run.full) throw new Error('Continue this run yourself.');
     await openPinned(run.pin);
+    await this.#room(run.pin.folder);
     const ours = await this.#recoverTip(run);
     if (this.#run !== run || run.phase !== 'interrupted') throw new Error('This run is no longer waiting.');
     if (!ours) {
@@ -937,6 +952,7 @@ export class LeadEngine {
     let passed = false;
     try {
       signal.throwIfAborted();
+      await this.#room(run.pin.folder, spaceReserve + await checkoutSize(run.pin.folder, check.commit));
       await openCheckCopy(run.pin.folder, check.commit, root);
       signal.throwIfAborted();
       runner = await open(root);
@@ -1110,6 +1126,7 @@ export class LeadEngine {
     const reason = task.note, old = task.root, taskId = randomUUID();
     Object.assign(task, { reserved: share, attempt: task.attempt + 1, state: 'running', base, taskId, paths: undefined, note: undefined, root: undefined });
     await openPinned(run.pin);
+    await this.#room(run.pin.folder);
     const copies = this.#copies(run);
     await mkdir(copies, { recursive: true, mode: 0o700 });
     if (old) {
