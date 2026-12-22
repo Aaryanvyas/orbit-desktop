@@ -19,7 +19,7 @@ import { matchesPageReview, pageProposal } from '../page-scope';
 import type { PageReader } from '../read-page';
 import { clearSandbox } from '../sandbox';
 import { Workspace } from '../workspace';
-import { costField, turnCostMicros } from './spend';
+import { costField, refused, turnCostMicros } from './spend';
 import { checkCloud, runsElsewhere } from '../ollama-cloud';
 import { GoalReview } from './goal-review';
 import { draftGoalPlan } from './goal-planner';
@@ -68,6 +68,10 @@ export interface SavedKeys {
 }
 
 const secretName = (keyId: string) => 'fleet-' + keyId;
+/** A new error each time: requests stopped together share one, and a cost on it would count for all of them. */
+const askError = (error: unknown, costMicros: number): LeadAskError =>
+  Object.assign(new Error(error instanceof Error ? error.message : 'The request failed.', { cause: error }), { costMicros });
+
 /** The longest one lead request may take, including the wait for a free key. */
 const leadRequestMs = 5 * 60_000;
 
@@ -664,15 +668,16 @@ export class FleetService {
   /** One request for the lead, with no tools. It takes a key from the same pool, so it follows the same limits as the workers. */
   async #askLead({ provider: kind, model, effort, rate }: LeadModel, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(leadRequestMs)]);
-    let lease: Lease | undefined;
+    let lease: Lease | undefined, sent = false;
     while (!isLocalProvider(kind) && !(lease = this.#pool.lease(kind))) {
-      if (!this.#pool.hasUsableKey(kind)) throw new Error(`No enabled key for ${presets[kind].label}. Add a key for this provider in Keys.`);
-      await wait(500, undefined, { signal });
+      if (!this.#pool.hasUsableKey(kind)) throw askError(new Error(`No enabled key for ${presets[kind].label}. Add a key for this provider in Keys.`), 0);
+      await wait(500, undefined, { signal }).catch(error => { throw askError(error, 0); });
     }
     let usage: ReplyUsage | undefined, served: string | undefined;
     try {
       const { connection, secret } = await this.#connect(kind, model, lease?.key, effort);
       signal.throwIfAborted();
+      sent = true;
       const result = await streamChat(connection, secret, messages.filter(item => item.role === 'user').map((item, index) => ({ id: 'lead-' + index, role: 'user', text: item.content })),
         signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
         { change: () => {}, usage: value => { usage = value; }, served: name => { served = name; } });
@@ -683,9 +688,9 @@ export class FleetService {
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'
         ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#now()) : { kind: 'failed' });
       // The provider may have reported the cost before the request failed or was stopped.
-      const costMicros = usage && turnCostMicros(kind, usage, rate, runsElsewhere(kind, model));
-      if (costMicros !== undefined && error instanceof Error) (error as LeadAskError).costMicros = costMicros;
-      throw error;
+      // A request that never left, or that the provider refused, has no bill. The workers go by the same rule.
+      const costMicros = usage ? turnCostMicros(kind, usage, rate, runsElsewhere(kind, model)) : sent && !refused(error) ? undefined : 0;
+      throw costMicros === undefined ? error : askError(error, costMicros);
     }
   }
 
