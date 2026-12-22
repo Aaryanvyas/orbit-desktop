@@ -24,14 +24,14 @@ Connect directly to a [supported OpenAI model](docs/PHOTO-BATCHES.md#capability-
 
 ## Why Orbit Desktop
 
-- **Fleet planner:** turn a goal into reviewed tasks in separate worktrees. [See Fleet](docs/screenshots/showcase/fleet.png).
-- [Steer a task](docs/PAIRING.md) from a paired Android phone. Review changes on your PC.
+- **Fleet lead:** give one goal, approve the plan, and workers do it in separate copies. The result waits on its own branch until you apply it. [Try it free with a local model](docs/GETTING-STARTED.md#try-a-fleet-goal-for-free) · [See Fleet](docs/screenshots/showcase/fleet.png).
+- [Steer a task](docs/PAIRING.md) from a paired Android phone. This needs a newer Android build than the 1.1.0 release.
 - **Snip to Ask and screenshot results:** choose a region and ask about it, or turn batches into CSV, timelines and notes. [See a snip](docs/screenshots/showcase/snip.png) · [Feature guide](docs/FEATURES.md).
 
 ## Download · Windows x64
 
 - Download the installer from the latest release when available. For the current build, sign in to GitHub, open the latest successful [Windows package](https://github.com/orcaonmars/orbit-desktop/actions/workflows/windows-package.yml) run on `main`, download and extract **Orbit-Windows-x64** and run **Orbit-Setup**.
-- If Windows shows “Windows protected your PC”, choose **More info → Run anyway** only for a trusted installer from this repo’s Releases after matching its SHA-256 to `SHA256SUMS.txt`. Never ignore malware or tampering alerts.
+- The installer isn’t signed yet, so Windows may show “Windows protected your PC”. Choose **More info → Run anyway** only if you got it from this repo and its SHA-256 matches the `SHA256SUMS.txt` next to it. Never ignore malware or tampering alerts, and don’t turn off Windows protection to install it.
 - **From source:** With Node.js 24 and npm 11, extract the [source ZIP](https://github.com/orcaonmars/orbit-desktop/archive/refs/heads/main.zip) and run `npm ci --ignore-scripts && npm run build && npm start` in Command Prompt from the project folder.
 
 [Documentation](docs/README.md) · [Feature guide](docs/FEATURES.md) · [Contribute](CONTRIBUTING.md) · [Security](SECURITY.md)

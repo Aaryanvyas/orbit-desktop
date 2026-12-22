@@ -21,8 +21,13 @@ The Android 1.1.0 release is for chat and photos. The older Python companion is 
 
 Under **Phone → Network and task access**, turn on **Allow fleet access** only
 if you want to steer Fleet. Starting tasks can spend the PC’s provider balance.
-Use **Add a folder** only for projects you want to share. Approve Fleet changes
-and each file listing or preview on the PC.
+Use **Add a folder** only for projects you want to share. Approve a task's file
+changes and each file listing or preview on the PC.
+
+For a Fleet lead run, the phone can approve or change the plan, raise a cap, answer
+and stop. It can't start a run. **Allow approving candidates from my paired phone** is
+a separate setting, off by default. It lets the phone
+[review and apply finished work](USER-GUIDE.md#approve-finished-work-from-your-phone).
 
 Away from home, use your own Tailscale network on both devices and enable
 **Also accept phones on my Tailscale network** on the PC before creating a fresh
