@@ -11,11 +11,13 @@ import type { LeadModel } from '../../fleet-lead';
 import { sandboxedChecks } from './lead-check';
 import { LeadEngine, type LeadMessage, type LeadReply } from './lead-engine';
 import { FleetStore } from './store';
-import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
+import { WorkerPorts } from './runtime';
+import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, runtimeRules, type FleetBrowser } from './steps';
 import { browseNote } from '../browse';
 import { FleetBrowsers } from './browser-lifetime';
 import { matchesPageReview, pageProposal } from '../page-scope';
 import type { PageReader } from '../read-page';
+import { clearSandbox } from '../sandbox';
 import { Workspace } from '../workspace';
 import { costField, turnCostMicros } from './spend';
 import { GoalReview } from './goal-review';
@@ -104,6 +106,7 @@ export class FleetService {
   #checking?: Promise<void>;
   readonly #starting = new Map<string, Promise<void>>();
   readonly #closing = new Set<string>();
+  readonly #ports = new WorkerPorts();
   readonly #now: () => number;
 
   constructor(options: FleetServiceOptions) {
@@ -126,7 +129,7 @@ export class FleetService {
     });
     this.goalReview = new GoalReview(() => availableForGoal(this.#fleet), () => probeLocalModels('lmstudio'), this.#now);
     this.#goalRun = new GoalRun(this.#fleet, this.#userData, id => this.#store.markGoal(id), this.#onChange);
-    this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now, checks: sandboxedChecks(this.#userData),
+    this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now, checks: sandboxedChecks(this.#userData, () => this.#port('lead-check')),
       approve: (id, approvalId) => this.approve(id, approvalId, true),
       ask: (use, messages, signal) => this.#askLead(use, messages, signal) });
     this.#fleet.subscribe(() => {
@@ -506,6 +509,7 @@ export class FleetService {
     const copy = task.worktree;
     return this.#closeTask(id, async () => {
       const result = await finishWorktree(copy, task.title, mode);
+      this.#clearCopy(task);
       this.#fleet.closeWorktree(id, mode === 'keep'
         ? `Work kept on branch ${result.branch}${result.committed ? ', with the last changes committed' : ''}. The separate copy was removed.`
         : 'The separate copy and its branch were discarded.');
@@ -559,7 +563,10 @@ export class FleetService {
     const task = this.#fleet.require(id);
     if (task.status === 'running' || task.status === 'queued' || task.status === 'waiting-key') this.#fleet.stop(id);
     return this.#closeTask(id, async () => {
-      if (task.worktree) await finishWorktree(task.worktree, task.title, 'keep');
+      if (task.worktree) {
+        await finishWorktree(task.worktree, task.title, 'keep');
+        this.#clearCopy(task);
+      }
       if (task.group && task.group.id === this.#goalRun.status?.id) this.#goalRun.edits.forget(id);
       await this.#fleet.remove(id);
     });
@@ -610,7 +617,7 @@ export class FleetService {
     const native = allowed.length > 0 && connection.toolProtocol === 'native';
     const tools = native ? toolDefinitions('act', 5, browser ? [browseTool, browserActionTool] : []).filter(tool => allowed.some(name => name === tool.function.name)) : undefined;
     const rules = native ? ['Call one tool per turn. Wait for the result before continuing.'] : fleetRules(task, Boolean(browser));
-    const system = [request.system, ...rules, ...(browser ? [browseNote] : [])].join('\n\n');
+    const system = [request.system, ...rules, ...runtimeRules(task), ...(browser ? [browseNote] : [])].join('\n\n');
     let usage: ReplyUsage | undefined;
     const result = await streamChat(connection, secret, messages, request.signal,
       () => request.onProgress(), system, tools, () => request.onProgress(), undefined,
@@ -724,7 +731,22 @@ export class FleetService {
     // Bind before the checkpoint write. A later Settings change invalidates this exact browser instance.
     const browser = approval.kind === 'browse_page' || approval.kind === 'browser_action' ? this.#browsers.forTask(task) : undefined;
     this.#fleet.runApprovedStep(id, signal => executeApproval(snapshot, approval, this.#userData, signal, browser,
-      task.group && !task.group.lead ? change => this.#goalRun.edits.record(task, change) : undefined));
+      task.group && !task.group.lead ? change => this.#goalRun.edits.record(task, change) : undefined, () => this.#port(id)));
+  }
+
+  /** A task keeps its port until it ends. The lead's checks run one at a time, so they share one. */
+  #port(id: string) {
+    return this.#ports.port(id, other => {
+      if (other === 'lead-check') return true;
+      const status = this.#fleet.task(other)?.status;
+      return Boolean(status && status !== 'done' && status !== 'stopped');
+    });
+  }
+
+  /** Packages and caches of a finished copy can be large, and nothing else uses them. */
+  #clearCopy(task: FleetTask) {
+    this.#ports.release(task.id);
+    if (task.workspaceId) void clearSandbox(this.#userData, task.workspaceId).catch(this.#onError);
   }
 
   /** Key counters are saved along with other work. Unreadable saved keys must not hold that work back. */

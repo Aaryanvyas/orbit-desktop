@@ -19,8 +19,8 @@ const strict = (command: string) => ['$Error.Clear(); try { & {', command,
   "if (-not $global:LASTEXITCODE -and @($Error | Where-Object { $_.FullyQualifiedErrorId -notlike 'NativeCommand*' }).Count) { $global:LASTEXITCODE = 1 }"].join('\n');
 
 /** Orbit's command sandbox: writes stay in this copy and a temporary folder, and no key or token is in the environment. */
-export const sandboxedChecks = (userData: string) => async (directory: string): Promise<CheckRunner> => {
-  const sandbox = await prepareSandbox(userData, directory);
+export const sandboxedChecks = (userData: string, port: () => Promise<number | undefined>) => async (directory: string): Promise<CheckRunner> => {
+  const sandbox = { ...await prepareSandbox(userData, directory), copy: true, port: await port() };
   return {
     // Test programs report failures last, so read far more than is kept.
     run: (command, signal) => runShellCommand(directory, strict(command), signal, () => {}, leadLimits.checkMs, 4 * 1024 * 1024, sandbox),

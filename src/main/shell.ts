@@ -35,6 +35,8 @@ const riskRules: Rule[] = [
 
 function outsideWorkspace(source: string, workspace: string, api = path.win32) {
   if (/(?:^|[\s'"(=,])\.\.(?:[\\/]|['"\s)]|$)/.test(source)) return true;
+  // A worker's own port is the one variable its commands may read.
+  source = source.replace(/\$env:PORT\b(?!\s*=)/gi, '0');
   if (/\$env:|\$home\b|%[a-z_]+%|(?:^|[\s'"(])~(?:[\\/]|$)/i.test(source)) return true;
   if (/(?:^|[\s'"(=,])\\\\[^\s\\]/.test(source)) return true;
   const root = api.resolve(workspace);
