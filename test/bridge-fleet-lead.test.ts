@@ -189,6 +189,9 @@ it('keeps local paths out of problems, decisions and refusals', async () => {
   expect(view.log[2]).toEqual({ seq: 3, at: 3, by: 'lead', kind: 'model-raised', task: 1, detail: 'local → hosted. This task no longer stays on the PC.' });
   lead!.resume = async () => { throw new Error(`Cannot read ${folder}`); };
   await expect(act({ action: 'continue' })).rejects.toMatchObject({ code: 'denied', message: 'See the PC for details.' });
+  const twice = 'Orbit closed before a paid request was finished, and sending it again may be billed a second time. Continue this run in Orbit on the PC.';
+  lead!.resume = async () => { throw new Error(twice); };
+  await expect(act({ action: 'continue' })).rejects.toMatchObject({ code: 'denied', message: twice });
   lead!.resume = async () => { throw new Error('Your branch moved.'); };
   await expect(act({ action: 'continue' })).rejects.toMatchObject({ message: 'Your branch moved.' });
 });
