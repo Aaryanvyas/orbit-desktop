@@ -164,7 +164,7 @@ it.runIf(process.platform === 'win32')('tests the combined result in the command
 it.runIf(process.platform === 'win32')('counts PowerShell’s own errors as failures, but not a program’s warnings', async () => {
   const folder = join(directory, 'copy');
   await mkdir(folder);
-  const runner = await sandboxedChecks(data)(folder);
+  const runner = await sandboxedChecks(data, async () => undefined)(folder);
   const commands = ['no-such-program --version', 'Get-Content missing.txt', 'cmd /c "echo only a warning 1>&2"', 'cmd /c "exit 3"'];
   const results = [];
   for (const command of commands) results.push(await runner.run(command, new AbortController().signal));
