@@ -39,6 +39,7 @@ const decisions = {
   'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
   'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
   'race-set': en.fleet_lead_log_race_set, 'race-off': en.fleet_lead_log_race_off, 'race-entered': en.fleet_lead_log_race_entered, 'race-kept': en.fleet_lead_log_race_kept,
+  'fix-started': en.fleet_lead_log_fix_started, 'sent-back': en.fleet_lead_log_sent_back,
 } as const satisfies Record<LeadDecisionKind, string>;
 
 const checkStates = {
@@ -262,6 +263,33 @@ function Checks({ run, act, busy, started }: { run: LeadRunView; act: Act; busy:
   </CheckForm>;
 }
 
+/** One more change to a finished result. */
+function SendBack({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
+  const tasks = run.tasks.filter(task => task.role !== 'scout' && !task.race && ['done', 'unchanged', 'failed'].includes(task.state));
+  const failed = run.check?.state === 'failed' ? run.check.steps.find(step => step.state === 'failed' || step.state === 'timed-out') : undefined;
+  // The folder a failing command names is the likeliest place for the fix.
+  const guess = tasks.find(task => failed?.output?.replaceAll('\\', '/').includes(task.scope + '/')) ?? tasks[0];
+  const [chosen, setChosen] = useState<number>();
+  const [note, setNote] = useState('');
+  const [output, setOutput] = useState(true);
+  const id = useId();
+  const number = chosen ?? guess?.number;
+  if (number === undefined) return null;
+  return <details className="fleet-options fleet-lead-send-back" open={Boolean(failed) || undefined}>
+    <summary>{uiText(en.fleet_lead_send_back_title)}</summary>
+    <p className="fleet-note" id={id}>{uiText(en.fleet_lead_send_back_help)}</p>
+    <div className="fleet-form">
+      <label className="fleet-wide">{uiText(en.fleet_lead_send_back_task)}<select value={number} onChange={event => setChosen(Number(event.target.value))}>
+        {tasks.map(task => <option key={task.number} value={task.number}>{task.number + '. ' + plain(task.name)}</option>)}
+      </select></label>
+      <label className="fleet-wide">{uiText(en.fleet_lead_send_back_note)}<textarea rows={3} maxLength={leadLimits.sendBack} value={note} aria-describedby={id} onChange={event => setNote(event.target.value)}/></label>
+    </div>
+    {failed && <label className="checkbox"><input type="checkbox" checked={output} onChange={event => setOutput(event.target.checked)}/>{uiText(en.fleet_lead_send_back_output)}</label>}
+    <div className="fleet-row-actions"><button type="button" className="secondary" disabled={busy || run.check?.state === 'running' || !(note.trim() || (failed && output))}
+      onClick={() => void act(() => window.orbit.fleetLeadSendBack(number, note, Boolean(failed && output)))}>{uiText(en.fleet_lead_send_back)}</button></div>
+  </details>;
+}
+
 /** The last review before the owner's branch changes. Opening it changes nothing. */
 function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
   const [review, setReview] = useState<LeadApplyReview>();
@@ -294,6 +322,7 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
     <p>{uiText(en.fleet_lead_branch)} <code>{run.branch}</code></p>
     <p className="fleet-note">{uiText(en.fleet_lead_untouched)}</p>
     <Checks run={run} act={act} busy={busy} started={() => setReview(undefined)}/>
+    <SendBack key={run.check?.at} run={run} act={act} busy={busy}/>
     {cancelled && <p className="fleet-note" role="status">{uiText(en.fleet_lead_not_applied)}</p>}
     {!review ? <div className="fleet-row-actions">
       <button className="primary" disabled={busy || run.check?.state === 'running'} onClick={() => void open()}>{uiText(en.fleet_lead_review)}</button>

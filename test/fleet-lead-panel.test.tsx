@@ -89,6 +89,17 @@ it('shows how models did, with nothing to divide by when none was accepted', asy
   expect(show().replace(/<[^>]*>/g, ' ')).not.toMatch(/Accepted|Races|Reset|Role/);
 });
 
+it('offers a change to a finished task and picks the one the failed output names', () => {
+  const task = (number: number, scope: string) => ({ number, name: 'Task ' + scope, scope, after: [], state: 'done' as const, attempt: 1, role: 'build' as const, model: 0 });
+  const ready = run({ phase: 'ready', branch: 'orbit/lead-1', tasks: [task(1, 'src'), task(2, 'test')],
+    check: { state: 'failed' as const, at: 1, branch: 'main', commit: 'b'.repeat(40), steps: [{ command: 'npm test', state: 'failed' as const, output: 'test\\total.js failed' }] } });
+  const html = render(ready);
+  expect(html).toContain('Ask for a change');
+  expect(html).toContain('<option value="2" selected="">2. Task test</option>');
+  expect(html).toContain('Include the end of the failed command’s output');
+  expect(render({ ...ready, check: undefined })).not.toContain('Include the end');
+});
+
 it('shows the checks as a clear report and offers Stop only while they run', async () => {
   const ready = (patch: Partial<LeadRunView>) => render(run({ phase: 'ready', branch: 'orbit/lead-1', checks: { commands: ['npm.cmd ci', 'npm.cmd run test'], saved: true }, ...patch }));
   let html = ready({});

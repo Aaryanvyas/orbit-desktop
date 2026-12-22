@@ -48,6 +48,11 @@ export async function readRef(folder: string, ref: string) {
   return value && oid.test(value) ? value : undefined;
 }
 
+/** Whether a branch is open in the project or one of its worktrees. Moving it then would make those files look changed. */
+export async function branchOpen(folder: string, branch: string) {
+  return (await projectGit(folder)(['worktree', 'list', '--porcelain'])).split('\n').includes('branch refs/heads/' + branch);
+}
+
 /** Move a ref only from the value this run last wrote. An empty old value means it must not exist yet. */
 export async function moveRef(folder: string, ref: string, next: string, previous = '') {
   await projectGit(folder)(['update-ref', '--no-deref', ref, next, previous]);

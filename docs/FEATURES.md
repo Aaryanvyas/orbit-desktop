@@ -10,6 +10,7 @@ Large batches are not unlimited: file sizes, memory, model support, context and 
 | Combined test before applying | Run your build and test commands on a Fleet run's finished work combined with your current branch, in a separate copy. A failure blocks applying it. | [User guide](USER-GUIDE.md#test-the-result-before-you-apply-it) |
 | Workers that don't collide | Each task gets its own port, and each separate copy its own packages, caches and temporary files. | [User guide](USER-GUIDE.md#separate-copies) |
 | Model races | Let 2 or 3 models do the same task, compare changes, checks, cost and time side by side, and keep one version. | [User guide](USER-GUIDE.md#race-models-on-one-task) |
+| Review and fix rounds | A model from another maker reviews each Fleet result, and a worker fixes what it finds. Send a finished task back with your note or a failed test's output. | [User guide](USER-GUIDE.md#reviews-and-fixes) |
 | Model scorecard | See each model's accepted results, races won, cost and time from your own runs. The lead uses them when it plans. | [User guide](USER-GUIDE.md#see-which-models-work-for-you) |
 | Phone steering | Watch a paired task, answer a question, send guidance or stop. | [Pairing guide](PAIRING.md) |
 | Snip to Ask | Enable a shortcut, choose a visible region, review it in Quick ask, then send deliberately. | [Windows live-check guide](LIVE-CHECKS.md) |
