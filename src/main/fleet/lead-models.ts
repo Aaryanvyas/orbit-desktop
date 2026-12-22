@@ -6,7 +6,9 @@ import { standardPrice } from '../../model-prices';
 /** What is known about a model. An absent value means unknown, never a yes or a no. */
 export interface LeadFacts { price?: LeadPrice; tools?: boolean; context?: number;
   /** The context a model on this PC runs with now, which can be far below what it supports. */
-  loaded?: number }
+  loaded?: number;
+  /** A local server passes this model's requests on to a hosted one. */
+  remote?: true }
 export type PricedModel = LeadModel & { price?: LeadPrice };
 
 /** A worker carries its instructions, file text and results, so a smaller window cannot finish a task. */
@@ -38,8 +40,15 @@ export function pricedModel({ rate, ...use }: LeadModel, facts: LeadFacts): Pric
   return { ...use, rate, price: rate };
 }
 
+/** Ollama can list models that run on its own servers. They are neither private to this PC nor free, so they can't count as local. */
+export function remoteProblem({ provider, model }: LeadModel, facts: LeadFacts) {
+  if (facts.remote || (provider === 'ollama' && /[:-]cloud$/i.test(model))) return model + ' runs on Ollama’s servers, not on this PC, and Orbit can’t price it. Choose a model that is downloaded to this PC.';
+}
+
 /** Why a model cannot do a worker's job, or nothing when no problem is known. */
 export function leadModelProblem(use: LeadModel, facts: LeadFacts) {
+  const remote = remoteProblem(use, facts);
+  if (remote) return remote;
   if (noTools.test(use.model) || facts.tools === false) return use.model + ' can’t use tools, so it can’t work on files. Remove it from the workers’ models.';
   if (requiresWebSearch(use.provider, use.model)) return use.model + ' always searches the web, which workers can’t do. Remove it from the workers’ models.';
   if (facts.context !== undefined && facts.context < minContext) return use.model + ' can’t hold enough text for a task. Remove it from the workers’ models.';
@@ -141,7 +150,7 @@ const amount = (value: unknown) => {
 };
 
 const size = (value: unknown) => typeof value === 'number' && value > 0 ? value : undefined;
-interface OllamaModel { capabilities?: unknown; model_info?: Record<string, unknown> }
+interface OllamaModel { remote_host?: unknown; remote_model?: unknown; capabilities?: unknown; model_info?: Record<string, unknown> }
 interface LmModel { key?: string; variants?: string[]; max_context_length?: unknown; capabilities?: { trained_for_tool_use?: unknown }; loaded_instances?: { id?: string; config?: { context_length?: unknown } }[] }
 
 /** What Ollama or LM Studio says about its own model. The request stays on this PC. */
@@ -157,8 +166,8 @@ async function localFacts({ provider, model }: LeadModel, fetcher: typeof fetch)
     const [about, running] = await Promise.all([read<OllamaModel>('http://127.0.0.1:11434/api/show', { model }),
       read<{ models?: { name?: string; context_length?: unknown }[] }>('http://127.0.0.1:11434/api/ps').catch(() => undefined)]);
     const names = [model, model + ':latest'];
-    return facts(Array.isArray(about.capabilities) ? about.capabilities.includes('tools') : undefined, about.model_info?.[about.model_info['general.architecture'] + '.context_length'],
-      running?.models?.find(item => names.includes(item.name!))?.context_length);
+    return { ...facts(Array.isArray(about.capabilities) ? about.capabilities.includes('tools') : undefined, about.model_info?.[about.model_info['general.architecture'] + '.context_length'],
+      running?.models?.find(item => names.includes(item.name!))?.context_length), ...(about.remote_host || about.remote_model ? { remote: true as const } : {}) };
   }
   const { models } = await read<{ models: LmModel[] }>('http://127.0.0.1:1234/api/v1/models');
   const about = models.find(item => item.key === model || item.variants?.includes(model) || item.loaded_instances?.some(copy => copy.id === model));

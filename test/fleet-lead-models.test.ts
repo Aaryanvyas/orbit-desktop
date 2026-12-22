@@ -69,6 +69,17 @@ it('asks Ollama and LM Studio about their own models', async () => {
   expect(await leadFacts(async () => { throw new Error('not running'); })(ollama)).toEqual({});
 });
 
+it('doesn’t take one of Ollama’s cloud models for a model on this PC', async () => {
+  const facts = leadFacts((async (url: string) => url.endsWith('/api/show')
+    ? Response.json({ capabilities: ['tools'], remote_model: 'big-model', remote_host: 'https://ollama.com:443', model_info: {} }) : Response.json({ models: [] })) as unknown as typeof fetch);
+  const renamed = { provider: 'ollama' as const, model: 'my-model' };
+  expect(await facts(renamed)).toEqual({ tools: true, remote: true });
+  expect(leadModelProblem(renamed, await facts(renamed))).toMatch(/Ollama’s servers/);
+  // The name is enough when Ollama can't be asked.
+  for (const model of ['gpt-oss:120b-cloud', 'glm-4.6:cloud']) expect(leadModelProblem({ provider: 'ollama', model }, {}), model).toMatch(/Ollama’s servers/);
+  for (const model of ['qwen3', 'cloud-notes:7b']) expect(leadModelProblem({ provider: 'ollama', model }, {}), model).toBeUndefined();
+});
+
 it('prefers a model on this PC only when it is known to do the job', () => {
   const local = { provider: 'ollama' as const, model: 'qwen3' };
   expect(localReady(local, { tools: true, context: 262_144 })).toBe(true);
