@@ -160,7 +160,7 @@ A second model reads each result before it joins the others, from a different ma
 
 If Orbit closes while a finished result is being reviewed, **Continue** reviews it again instead of paying a worker to redo it. A worker that was still busy starts again from the accepted work.
 
-If a paid request from the lead was not finished when Orbit closed, such as a review, the run names it and warns that sending it again may be billed a second time. Orbit sends it again only after you choose **Continue** on the PC, also in Full autonomy. Models on your own PC don't need this.
+If a paid request was under way when Orbit closed, such as a review or a worker's reply, the run names it and warns that sending it again may be billed a second time. Orbit sends it again only after you choose **Continue** on the PC, also in Full autonomy. One **Continue** covers the whole list. A worker that was between replies or waiting for you is not on it, but it still starts its task again. Models on your own PC don't need this.
 
 When the run is finished you can still open **Ask for a change**, pick a task and write what to do. If your build or tests failed, Orbit offers to include the end of that output. The worker starts from the finished result, its change is reviewed like any other, and the run's cap still counts. If it fails or you stop it, the finished result stays as it was. Run your checks again afterwards.
 

@@ -89,7 +89,7 @@ interface LeadRun {
   lead: LeadModel; models: PricedModel[]; preset: LeadPreset; capMicros: number; spent: number; asking: number;
   /** Paid requests under way, saved so a crash can count each one as unknown. Each holds its part of `asking`. */
   open?: LeadCost[];
-  /** Paid requests sent by a step that has not finished, whether or not a reply came. After a restart the owner decides if they are sent again. */
+  /** Paid requests of the lead or a worker whose result isn't saved yet, whether or not a reply came. After a restart the owner decides if they are sent again. */
   sent?: LeadUnfinished[];
   /** The same total as `spent`, by purpose and model, with unknown costs apart. */
   costs?: LeadCost[];
@@ -198,6 +198,7 @@ export class LeadEngine {
   readonly #scores = new LeadScores();
   #checkStop?: AbortController;
   #checking?: Promise<void>;
+  readonly #marks = new Set<Promise<void>>();
 
   constructor(options: LeadEngineOptions) {
     this.#options = options;
@@ -206,6 +207,43 @@ export class LeadEngine {
     this.#facts = options.facts ?? leadFacts();
     this.#path = join(options.directory, file);
     this.#fleet.subscribe(() => this.#pump());
+    this.#fleet.leadTurns = {
+      before: worker => {
+        const next = this.#sending(worker);
+        this.#marks.add(next);
+        return next.finally(() => this.#marks.delete(next));
+      },
+      after: worker => this.#replied(worker),
+    };
+  }
+
+  /** Save that a paid worker's request starts. After a restart nothing else could tell that it may have been billed. */
+  async #sending(worker: FleetTask) {
+    const run = this.#run, number = run ? run.tasks.findIndex(task => task.taskId === worker.id) + 1 : 0;
+    if (!run || !number || !this.#live(run)) throw new Error('This run is not waiting.');
+    const { provider, model, effort } = run.models[run.tasks[number - 1].model];
+    if (isLocalProvider(provider)) return;
+    const call: LeadUnfinished = { kind: 'work', provider, model, ...(effort ? { effort } : {}), task: number };
+    run.sent = [...run.sent?.filter(item => item.task !== number) ?? [], call];
+    try {
+      await this.#save();
+      if (!this.#live(run)) throw new Error('Orbit is closing.');
+    } catch (error) {
+      // It was never sent.
+      run.sent = run.sent?.filter(item => item !== call);
+      await this.#save().catch(() => undefined);
+      throw error;
+    }
+  }
+
+  /** The reply is in. A finished worker stays on the list until its work is saved as finished. */
+  #replied(worker: FleetTask) {
+    const run = this.#run, number = run ? run.tasks.findIndex(task => task.taskId === worker.id) + 1 : 0;
+    if (!run?.sent || !number || this.#disposed || worker.status === 'done') return;
+    const left = run.sent.filter(item => item.kind !== 'work' || item.task !== number);
+    if (left.length === run.sent.length) return;
+    run.sent = left;
+    void this.#save().catch(error => this.#options.onError?.(error));
   }
 
   status(): LeadStatus {
@@ -257,11 +295,15 @@ export class LeadEngine {
     } else if (run.phase === 'running') {
       run.phase = 'interrupted';
       this.#log(run, 'orbit', 'interrupted');
+      // This worker had finished and was paid for. Its files are still in its copy, so only the review runs again.
+      const finished = (task: LeadTask) => task.state === 'reviewing' && task.role !== 'scout' && Boolean(task.root && task.base);
       // A step can save its outcome before it ends. Only one that would really run again counts.
-      run.sent = run.sent?.filter(({ kind, task }) => kind === 'compare' || run.tasks[task! - 1]?.state === (kind === 'review' ? 'reviewing' : 'running'));
+      run.sent = run.sent?.filter(({ kind, task: number }) => {
+        const task = run.tasks[number! - 1];
+        return kind === 'compare' || (kind === 'work' ? !finished(task) && (task.state === 'running' || task.state === 'reviewing') : task?.state === (kind === 'review' ? 'reviewing' : 'running'));
+      });
       for (const task of run.tasks) {
-        // This worker had finished and was paid for. Its files are still in its copy, so only the review runs again.
-        if (task.state === 'reviewing' && task.role !== 'scout' && task.root && task.base) continue;
+        if (finished(task)) continue;
         if (task.state !== 'running' && task.state !== 'reviewing' && !(task.state === 'capped' && task.taskId)) continue;
         if (task.reserved) this.#settle(run, task, this.#worker(task), false);
         this.#record(task, 'interrupted');
@@ -1081,6 +1123,7 @@ export class LeadEngine {
     this.#disposed = true;
     this.#controller.abort(new Error('Orbit is closing.'));
     await this.#settled();
+    await Promise.allSettled(this.#marks);
     await this.#writes;
   }
 
@@ -1155,7 +1198,7 @@ export class LeadEngine {
     }).then(async () => {
       if (run.phase === 'failed' || run.phase === 'ready') await this.#publish(run).catch(error => { if (run.phase === 'ready') run.problem ??= message(error); });
       // While Orbit closes, the step was cut short and its requests stay on the list.
-      if (!this.#disposed) run.sent = run.sent?.filter(item => item.task !== number);
+      if (!this.#disposed) run.sent = run.sent?.filter(item => item.task !== number || (item.kind === 'work' && this.#working(run, number)));
       await this.#save();
     }).catch(error => this.#options.onError?.(error)).finally(() => {
       this.#ops.delete(number);
@@ -1163,6 +1206,12 @@ export class LeadEngine {
       this.#pump();
     });
     this.#ops.set(number, op);
+  }
+
+  /** Whether this task's worker has a reply under way, or finished without that being saved yet. */
+  #working(run: LeadRun, number: number) {
+    const task = run.tasks[number - 1], worker = task?.state === 'running' ? this.#worker(task) : undefined;
+    return Boolean(worker && (worker.status === 'done' || this.#fleet.inFlight(worker.id)));
   }
 
   /** A step failed on this PC, not in the worker. Finished work is reviewed again, and a worker that never began starts again. Neither uses up an attempt. */

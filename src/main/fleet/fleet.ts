@@ -44,6 +44,9 @@ async function waitForTurn(turn: Promise<TurnResult>, task: FleetTask, signal: A
   finally { signal.removeEventListener('abort', cancel); }
 }
 
+/** Lets the Fleet lead write down a worker's request before it is sent, and what became of it. Before it is written, nothing is sent. */
+export interface LeadTurns { before(task: FleetTask): Promise<void>; after(task: FleetTask): void }
+
 export interface FleetOptions {
   pool: KeyPool;
   runTurn: TurnRunner;
@@ -149,6 +152,7 @@ export class Fleet {
   readonly #budgetMarks = new Map<string, number>();
   /** Each task's recent steps, and whether it was already told to stop repeating them. Kept in memory only. */
   readonly #steps = new Map<string, { marks: StepMark[]; warned: number }>();
+  leadTurns?: LeadTurns;
   #concurrency: number;
   #timer?: ReturnType<typeof setInterval>;
 
@@ -519,7 +523,8 @@ export class Fleet {
     const keyLabel = typeof source === 'string' ? presets[source].label : source.key.label;
     const guidance = task.guidance ?? [];
     const sent = guidance.length ? guidanceNote(guidance) + '\n\n' + nudge : nudge;
-    let charged = false, unknown = false;
+    const written = task.group?.lead ? this.leadTurns : undefined;
+    let charged = false, unknown = false, asked = false;
     const charge = (cost: number | undefined) => {
       if (charged) return;
       charged = true;
@@ -535,7 +540,7 @@ export class Fleet {
       }
     };
     try {
-      const turn = this.#runTurn({
+      const send = () => { asked = true; return this.#runTurn({
         task,
         key: lease?.key,
         system: systemPrompt(task),
@@ -546,7 +551,8 @@ export class Fleet {
         },
         beforeEffect: () => this.#beforeEffect(task, controller),
         onCost: charge,
-      }).then(value => { charge(value.costMicros); return value; });
+      }); };
+      const turn = (written ? written.before(task).then(() => { signal.throwIfAborted(); return send(); }) : send()).then(value => { charge(value.costMicros); return value; });
       const result = await waitForTurn(turn, task, signal);
       signal.throwIfAborted();
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens });
@@ -573,7 +579,7 @@ export class Fleet {
       if (task.status !== 'done' && task.status !== 'stopped' && !task.approval && task.question === undefined) this.#pauseForSpend(task);
     } catch (error) {
       // A refused request has a status and no reply. Anything else that broke off may still be billed.
-      if (!charged && task.spendCapMicros !== undefined && lease && typeof (error as { status?: unknown } | null)?.status !== 'number') {
+      if (asked && !charged && task.spendCapMicros !== undefined && lease && typeof (error as { status?: unknown } | null)?.status !== 'number') {
         unknown = true;
         task.unknownReplies = (task.unknownReplies ?? 0) + 1;
       }
@@ -591,6 +597,7 @@ export class Fleet {
       }
       delete task.effectInFlight;
       this.#save(task);
+      written?.after(task);
     }
   }
 

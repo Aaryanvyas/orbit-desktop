@@ -992,6 +992,111 @@ it('continues by itself in Full autonomy when the interrupted review was local a
   expect(next.asked).toHaveLength(2);
 }, 60_000);
 
+it.each([['a crash', true], ['a crash', false], ['a quit', true], ['a reply that came too late', true]] as const)('starts two paid workers cut off by %s again only after one Continue on the PC, with Full autonomy %s', async (how, full) => {
+  const release: (() => void)[] = [];
+  const env = await boot(async request => {
+    await write(request, 'new.md', 'x\n');
+    await new Promise<void>((resolve, reject) => {
+      release.push(resolve);
+      if (how !== 'a reply that came too late') request.signal.addEventListener('abort', () => reject(request.signal.reason));
+    });
+  }, messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  if (full) await env.engine.setFull(true, true);
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  if (!full) { await phase(env, 'plan-review'); await env.engine.approve(env.run().revision, 'owner'); }
+  await until(() => release.length === 2);
+  const cut = await readFile(saveFile(), 'utf8');
+  // Both were on disk before either was sent.
+  expect(JSON.parse(cut).run.sent).toHaveLength(2);
+  const closing = env.engine.dispose();
+  if (how === 'a reply that came too late') for (const done of release) done();
+  await closing;
+  env.fleet.dispose();
+  await env.fleet.drain();
+  if (how === 'a crash') await writeFile(saveFile(), cut);
+
+  let calls = 0, next!: Env;
+  const again: Work = async request => { calls++; await write(request, 'new.md', 'x\n'); };
+  for (let restart = 0; restart < 2; restart++) {
+    if (next) await quit(next);
+    next = await boot(again, () => ({ text: accept, costMicros: 1_000 }), 'openai');
+    expect(next.run().phase).toBe('interrupted');
+    expect(next.run().unfinished!.map(item => [item.kind, item.model, item.task]).sort()).toEqual([['work', 'gpt-5-mini', 1], ['work', 'gpt-5-mini', 2]]);
+    await expect(next.engine.resume('phone')).rejects.toThrow(/billed a second time.*on the PC/);
+    await expect(next.engine.resume('owner')).rejects.toThrow(/billed a second time/);
+    await new Promise(resolve => setTimeout(resolve, 60));
+    expect([calls, next.asked.length]).toEqual([0, 0]);
+    // Both are unknown, and counted once however often Orbit starts.
+    expect(cost(next, 'work')).toMatchObject({ count: 2, unknown: 2 });
+    expect(next.run().spentMicros).toBe(counted(next));
+  }
+  await next.engine.resume('owner', true);
+  await phase(next, 'ready');
+  expect(calls).toBe(2);
+  expect(cost(next, 'work')).toMatchObject({ count: 4, unknown: 2 });
+  expect(next.run().spentMicros).toBe(counted(next));
+}, 60_000);
+
+it.each(['between replies', 'not started yet', 'waiting on a question'])('doesn’t ask about a paid worker that was %s', async how => {
+  const asks = how === 'waiting on a question';
+  let ticks: { mockRestore(): void } | undefined;
+  const hold = () => { ticks = vi.spyOn(env.fleet, 'tick').mockImplementation(() => {}); };
+  const env: Env = await boot(async () => { if (how === 'between replies') hold(); return asks ? { text: 'Part one.', question: 'Which name?' } : { text: 'Part one.\nSTATUS: CONTINUE' }; },
+    messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept, costMicros: 1_000 }), 'openai');
+  await env.engine.setFull(!asks, true);
+  if (how === 'not started yet') hold();
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  if (asks) { await phase(env, 'plan-review'); await env.engine.approve(env.run().revision, 'owner'); }
+  await until(() => { const worker = env.fleet.snapshot().tasks[0]; return worker && !env.fleet.inFlight(worker.id) && (how === 'not started yet' || worker.turns.length === 1); });
+  await until(async () => { const { run } = JSON.parse(await readFile(saveFile(), 'utf8')); return run.tasks[0].state === 'running' && !run.sent?.length; });
+  const cut = await readFile(saveFile(), 'utf8');
+  await quit(env);
+  ticks?.mockRestore();
+  expect(JSON.parse(await readFile(saveFile(), 'utf8')).run.sent ?? []).toEqual([]);
+  await writeFile(saveFile(), cut);
+  const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept, costMicros: 1_000 }), 'openai');
+  expect(next.run()).not.toHaveProperty('unfinished');
+  if (asks) await next.engine.resume('phone');
+  await phase(next, 'ready');
+}, 60_000);
+
+it('doesn’t ask about a local worker, and writes nothing down for it', async () => {
+  let started = 0;
+  const env = await boot(async request => { started++; await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason))); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await env.engine.setFull(true, true);
+  await env.engine.start(input());
+  await until(() => started === 2);
+  const cut = await readFile(saveFile(), 'utf8');
+  expect(JSON.parse(cut).run.sent ?? []).toEqual([]);
+  await quit(env);
+  await writeFile(saveFile(), cut);
+  const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept }));
+  await phase(next, 'ready');
+}, 60_000);
+
+it('doesn’t send a paid worker’s request that could not be written down first', async () => {
+  let calls = 0;
+  const env = await boot(async request => { calls++; await write(request, 'new.md', 'x\n'); }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept, costMicros: 1_000 }), 'openai');
+  const tick = env.fleet.tick.bind(env.fleet);
+  const ticks = vi.spyOn(env.fleet, 'tick').mockImplementation(() => {});
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => env.fleet.snapshot().tasks.length === 1);
+  await until(async () => JSON.parse(await readFile(saveFile(), 'utf8')).run.tasks[0].state === 'running');
+  disk.held = () => true;
+  tick();
+  const { id } = env.fleet.snapshot().tasks[0];
+  await until(() => !env.fleet.inFlight(id));
+  expect(calls).toBe(0);
+  expect(env.fleet.task(id)).toMatchObject({ status: 'queued' });
+  expect(env.fleet.task(id)).not.toHaveProperty('unknownReplies');
+  disk.held = () => false;
+  // Skip the wait before the next try.
+  delete env.fleet.task(id)!.retryAt;
+  ticks.mockRestore();
+  await phase(env, 'ready');
+  expect(calls).toBe(2);
+}, 60_000);
+
 it('waits for the owner after a paid comparison or answer was cut short, and names no step that had finished', async () => {
   let finish: (() => void) | undefined, hold = 'You compare versions';
   const ask: Ask = async messages => {

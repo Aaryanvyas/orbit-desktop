@@ -299,7 +299,7 @@ hidden or shortened. Otherwise `reviewOnPc: true` says to review it on the PC. S
 that was on screen. A changed plan returns `denied`, and an earlier or unshared run returns `not-found`.
 Declining with a note asks for a new plan; without one it ends the run.
 
-`continue` returns `denied` when Orbit closed before a paid request of the lead was finished, because sending
+`continue` returns `denied` when Orbit closed before a paid request of the lead or a worker was finished, because sending
 it again may be billed a second time. Show the message: the owner continues that run on the PC. The
 `interrupted` decision in `log` names the requests in its `detail`. No field changed for this.
 
