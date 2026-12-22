@@ -87,6 +87,7 @@ export interface CreateTaskInput {
   goal: string;
   provider: ProviderKind | 'any';
   model: string;
+  effort?: FleetTask['effort'];
   maxTurns?: number;
   workspace?: string;
   workspaceId?: string;
@@ -198,6 +199,7 @@ export class Fleet {
       goal,
       provider: input.provider,
       model: input.model.trim(),
+      ...(input.effort ? { effort: input.effort } : {}),
       ...(input.workspace ? { workspace: input.workspace, workspaceId: input.workspaceId } : {}),
       ...(input.workspace && input.worktree ? { worktree: input.worktree } : {}),
       autonomy: input.autonomy ?? 'review',

@@ -1,0 +1,138 @@
+import { efforts } from '../../preferences';
+import { leadPresets, leadRoles, leadLimits, type LeadModel, type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole } from '../../fleet-lead';
+import { isLocalProvider, keyedConnections, requiresWebSearch } from '../../shared';
+import { standardPrice } from '../usage-meter';
+
+/** What is known about a model. An absent value means unknown, never a yes or a no. */
+export interface LeadFacts { price?: LeadPrice; tools?: boolean; context?: number }
+export type PricedModel = LeadModel & { price?: LeadPrice };
+
+/** A worker carries its instructions, file text and results, so a smaller window cannot finish a task. */
+const minContext = 32_000;
+const noTools = /embed|whisper|tts|transcri|dall-e|gpt-image|imagen|(?:^|\/)veo|sora|moderation|rerank|realtime/i;
+
+export const sameModel = (a: LeadModel, b: LeadModel) => a.provider === b.provider && a.model === b.model && a.effort === b.effort;
+export const leadModelName = ({ model, effort }: LeadModel) => model + (effort ? ' (' + effort + ')' : '');
+
+/** Reads one model choice strictly. Only the named fields are kept. */
+export function readLeadModel(value: unknown): LeadModel {
+  const { provider, model, effort } = (value ?? {}) as Partial<LeadModel>;
+  if (!isLocalProvider(provider!) && !(keyedConnections as readonly unknown[]).includes(provider)) throw new Error('Choose a provider for this run.');
+  // Orbit has no prices for a custom server, so its cap could not hold.
+  if (provider === 'custom') throw new Error('Orbit can’t price a custom server, so it can’t keep a spending cap. Choose another provider.');
+  if (typeof model !== 'string' || !model.trim() || model.length > 256 || /[\p{Cc}\p{Bidi_Control}]/u.test(model)) throw new Error('Enter the model name for this run.');
+  if (effort !== undefined && !efforts.includes(effort)) throw new Error('Choose a reasoning level.');
+  return { provider: provider!, model: model.trim(), ...(effort ? { effort } : {}) };
+}
+
+/** Why a model cannot do a worker's job, or nothing when no problem is known. */
+export function leadModelProblem(use: LeadModel, facts: LeadFacts) {
+  if (noTools.test(use.model) || facts.tools === false) return use.model + ' can’t use tools, so it can’t work on files. Remove it from the workers’ models.';
+  if (requiresWebSearch(use.provider, use.model)) return use.model + ' always searches the web, which workers can’t do. Remove it from the workers’ models.';
+  if (facts.context !== undefined && facts.context < minContext) return use.model + ' can’t hold enough text for a task. Remove it from the workers’ models.';
+}
+
+const families: [RegExp, string][] = [
+  [/claude/, 'anthropic'], [/gemini|gemma/, 'google'], [/gpt|codex|(?:^|\/)o[134](?:-|$)/, 'openai'], [/grok/, 'xai'], [/llama/, 'meta'],
+  [/mi[sx]tral|codestral|devstral|magistral|ministral/, 'mistral'], [/deepseek/, 'deepseek'], [/qwen|qwq/, 'qwen'], [/glm/, 'zhipu'], [/kimi|moonshot/, 'moonshot'],
+];
+
+/** Who made a model, whichever provider serves it. A name with two makers, such as a distilled model, counts as the first match. */
+export function modelFamily({ provider, model }: LeadModel) {
+  const name = model.toLowerCase();
+  return families.find(([pattern]) => pattern.test(name))?.[1] ?? (name.includes('/') ? name.split('/')[0] : provider + ':' + (/^[a-z]+/.exec(name)?.[0] ?? name));
+}
+
+/** Price stands in for strength. A model on this PC ranks lowest, and a hosted model with no known price has no rank. */
+function strength({ provider, price }: PricedModel) { return isLocalProvider(provider) ? 0 : price?.output; }
+const effortRank = ({ effort }: LeadModel) => effort ? efforts.indexOf(effort) + 1 : 0;
+
+/** The closest stronger model in the list, by position. */
+export function strongerModel(models: PricedModel[], from: number): number | undefined {
+  const now = strength(models[from]);
+  if (now === undefined) return;
+  return models.map((item, index) => ({ index, rank: strength(item), effort: effortRank(item) }))
+    .filter((item): item is typeof item & { rank: number } => item.rank !== undefined
+      && (item.rank > now || (item.rank === now && models[item.index].model === models[from].model && item.effort > effortRank(models[from]))))
+    .sort((a, b) => a.rank - b.rank || a.effort - b.effort)[0]?.index;
+}
+
+/** A result is checked by a different maker's model whenever the run allows one. The lead goes first, then the strongest other choice. */
+export function reviewerFor(lead: LeadModel, models: PricedModel[], builder: LeadModel): LeadModel | undefined {
+  const other = (item: LeadModel) => modelFamily(item) !== modelFamily(builder);
+  if (other(lead)) return lead;
+  return models.filter(other).sort((a, b) => (strength(b) ?? 0) - (strength(a) ?? 0))[0];
+}
+
+const presetRules: Record<LeadPreset, string> = {
+  cheapest: 'Give each task the cheapest model that can still do it.',
+  balanced: 'Give easy tasks a cheap model and hard tasks a strong one.',
+  best: 'Give each task the strongest model, unless it is trivial.',
+};
+
+/** The part of the planner's instructions about models. The names come from the owner's list. */
+export function modelRules(models: PricedModel[], preset: LeadPreset) {
+  return [
+    'Give each task a role: "scout" only reads and reports to the tasks that wait for it, "build" changes files, "test" writes or fixes tests.',
+    ...(models.length > 1 ? ['Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model, use that one.', 'Models:',
+      ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
+        : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown'))] : []),
+  ];
+}
+
+export interface LeadPick { role: LeadRole; model: number; why?: string }
+
+/** The plan's picks, in task order. A missing or unknown model is refused, never replaced with a guess. */
+export function readPicks(text: string, models: PricedModel[]): LeadPick[] {
+  const { tasks } = JSON.parse(text.slice(text.indexOf('{'), text.lastIndexOf('}') + 1)) as { tasks: Record<string, unknown>[] };
+  return tasks.map(({ role = 'build', model, why }, index) => {
+    if (!leadRoles.includes(role as LeadRole)) throw new Error('The model’s plan didn’t fit: task ' + (index + 1) + ' has an unknown role.');
+    if (models.length === 1) return { role: role as LeadRole, model: 0 };
+    if (!Number.isInteger(model) || !models[(model as number) - 1]) throw new Error('The model’s plan didn’t fit: task ' + (index + 1) + ' needs a model number from the list.');
+    const reason = typeof why === 'string' ? why.replace(/[\p{Cc}\p{Bidi_Control}]+/gu, ' ').trim().slice(0, leadLimits.why) : '';
+    return { role: role as LeadRole, model: (model as number) - 1, ...(reason ? { why: reason } : {}) };
+  });
+}
+
+/** Saved choices per project. One damaged entry is dropped without losing the others. */
+export function readSavedPicks(value: unknown): Record<string, LeadPicks> {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  return Object.fromEntries(Object.entries(value).slice(-leadLimits.picks).flatMap(([folder, item]) => {
+    try {
+      const { models, preset, maxOutputUsd } = item as LeadPicks;
+      if (!Array.isArray(models) || models.length > leadLimits.models || !leadPresets.includes(preset)) return [];
+      return [[folder, { ...readLeadModel(item), models: models.map(readLeadModel), preset,
+        ...(typeof maxOutputUsd === 'number' && maxOutputUsd > 0 ? { maxOutputUsd } : {}) }]];
+    } catch { return []; }
+  }));
+}
+
+const catalog = 'https://openrouter.ai/api/v1/models';
+const amount = (value: unknown) => {
+  const usd = typeof value === 'string' && value ? Number(value) * 1_000_000 : NaN;
+  return Number.isFinite(usd) && usd >= 0 ? Math.round(usd * 10_000) / 10_000 : undefined;
+};
+
+/** Facts from Orbit's own price table, plus OpenRouter's public model list. The request carries no key and no project data. */
+export function leadFacts(fetcher: typeof fetch = fetch) {
+  let list: Promise<Map<string, LeadFacts>> | undefined;
+  const load = async () => {
+    const response = await fetcher(catalog, { signal: AbortSignal.timeout(8000), redirect: 'error' });
+    if (!response.ok) throw new Error('No model list.');
+    const { data } = await response.json() as { data: { id: string; context_length?: unknown; supported_parameters?: unknown; pricing?: { prompt?: unknown; completion?: unknown } }[] };
+    return new Map(data.map(item => {
+      const input = amount(item.pricing?.prompt), output = amount(item.pricing?.completion);
+      return [item.id, { ...(input !== undefined && output !== undefined ? { price: { input, output } } : {}),
+        ...(Array.isArray(item.supported_parameters) ? { tools: item.supported_parameters.includes('tools') } : {}),
+        ...(typeof item.context_length === 'number' ? { context: item.context_length } : {}) }] as const;
+    }));
+  };
+  return async ({ provider, model }: LeadModel): Promise<LeadFacts> => {
+    if (provider !== 'openrouter') {
+      const price = isLocalProvider(provider) ? undefined : standardPrice(provider, model);
+      return price ? { price } : {};
+    }
+    list ??= load();
+    try { return (await list).get(model) ?? {}; } catch { list = undefined; return {}; }
+  };
+}

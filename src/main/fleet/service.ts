@@ -7,6 +7,7 @@ import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../p
 import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { classifyStatus, KeyPool, fingerprintOf, parseKeyLines, type Lease, type PoolRecord } from './keys';
+import type { LeadModel } from '../../fleet-lead';
 import { LeadEngine, type LeadMessage, type LeadReply } from './lead-engine';
 import { FleetStore } from './store';
 import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
@@ -126,7 +127,7 @@ export class FleetService {
     this.#goalRun = new GoalRun(this.#fleet, this.#userData, id => this.#store.markGoal(id), this.#onChange);
     this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now,
       approve: (id, approvalId) => this.approve(id, approvalId, true),
-      ask: (provider, model, messages, signal) => this.#askLead(provider, model, messages, signal) });
+      ask: (use, messages, signal) => this.#askLead(use, messages, signal) });
     this.#fleet.subscribe(() => {
       this.#browsers.releaseEnded(id => this.#fleet.task(id));
       for (const id of this.#pages.keys()) {
@@ -182,7 +183,7 @@ export class FleetService {
     const checkedPlanPreview = this.goalReview.checkedPlanPreview();
     const lead = this.lead.status();
     return { ...snapshot, ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}),
-      ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run ? { lead } : {}), schedules: structuredClone(this.#schedules),
+      ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run || lead.picks ? { lead } : {}), schedules: structuredClone(this.#schedules),
       ...(savedKeys.length ? { savedKeys } : {}) };
   }
 
@@ -588,7 +589,7 @@ export class FleetService {
       : task.provider !== 'lmstudio' || key || task.autonomy !== 'review'))) throw new Error('Check this plan on the PC.');
     const kind = isKeylessProvider(task.provider) ? task.provider : key?.provider;
     if (!kind) throw new Error('Choose a provider for this task.');
-    const { connection, secret } = await this.#connect(kind, task.model, key);
+    const { connection, secret } = await this.#connect(kind, task.model, key, task.effort);
     request.signal.throwIfAborted();
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
     if (task.readPage) {
@@ -628,13 +629,14 @@ export class FleetService {
     return { ...step, text: step.text ?? text, tokens: result.tokens ?? 0, ...costField(costMicros) };
   }
 
-  async #connect(kind: ProviderKind, model: string, key?: Lease['key']) {
+  async #connect(kind: ProviderKind, model: string, key?: Lease['key'], effort?: Connection['effort']) {
     const connection: Connection = {
       id: 'fleet-' + (key?.id ?? kind),
       kind,
       name: presets[kind].label,
       url: key?.baseUrl ?? presets[kind].url,
       model,
+      ...(effort ? { effort } : {}),
       toolProtocol: kind === 'custom' ? 'text' : 'native',
     };
     const secret = !key || isKeylessProvider(kind) ? undefined
@@ -644,7 +646,7 @@ export class FleetService {
   }
 
   /** One request for the lead, with no tools. It takes a key from the same pool, so it follows the same limits as the workers. */
-  async #askLead(kind: ProviderKind, model: string, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
+  async #askLead({ provider: kind, model, effort }: LeadModel, messages: LeadMessage[], stop: AbortSignal): Promise<LeadReply> {
     const signal = AbortSignal.any([stop, AbortSignal.timeout(leadRequestMs)]);
     let lease: Lease | undefined;
     while (!isLocalProvider(kind) && !(lease = this.#pool.lease(kind))) {
@@ -652,7 +654,7 @@ export class FleetService {
       await wait(500, undefined, { signal });
     }
     try {
-      const { connection, secret } = await this.#connect(kind, model, lease?.key);
+      const { connection, secret } = await this.#connect(kind, model, lease?.key, effort);
       signal.throwIfAborted();
       let usage: ReplyUsage | undefined;
       const result = await streamChat(connection, secret, messages.filter(item => item.role === 'user').map((item, index) => ({ id: 'lead-' + index, role: 'user', text: item.content })),

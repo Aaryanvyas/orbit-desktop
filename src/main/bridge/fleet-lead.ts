@@ -1,15 +1,17 @@
-import { leadActive, type LeadDecision, type LeadPhase, type LeadRunView, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
-import { isLocalProvider, presets } from '../../shared';
+import { leadActive, leadEstimate, leadPaid, type LeadDecision, type LeadPhase, type LeadRunView, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+import { presets } from '../../shared';
 import { phoneText } from './privacy';
 import { ProtocolError } from './protocol';
 
-export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue';
+export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue' | 'assign';
 
 /** What a phone may ask of the lead. There is no start, no apply and no Full autonomy switch here, by design. */
 export interface LeadBridge {
   status(): LeadStatus;
   approve(revision: string): Promise<void>;
   decline(revision: string, note?: string): Promise<void>;
+  /** Choose a task's model from this run's list, or null to leave a task that asks for a stronger one as failed. */
+  assign(revision: string | undefined, task: number, model: number | null): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<void>;
 }
@@ -31,7 +33,12 @@ export interface LeadPhoneView {
   turns: number;
   minutes: number;
   full: boolean;
-  tasks: { number: number; name: string; scope: string; after: number[]; state: LeadTaskState; attempt: number }[];
+  /** The models this run may use for workers. Present only for a phone that can show each task's choice. */
+  models?: { provider: string; model: string; effort?: string; free?: true }[];
+  tasks: { number: number; name: string; scope: string; after: number[]; state: LeadTaskState; attempt: number;
+    role?: string; model?: number; why?: string; switching?: number; raise?: number;
+    /** A rough range for this worker. Absent when the price is unknown. */
+    estimateUsd?: [low: number, high: number] }[];
   /** Present only while this exact plan can be approved from the phone. */
   revision?: string;
   /** The plan waits for review, but part of it was hidden or shortened here, so only the PC can approve it. */
@@ -48,8 +55,12 @@ function withoutPaths(value: string) {
   return /(?:^|[\s'"(])(?:[a-z]:[\\/]|\\\\|\/(?!\s|$))/i.test(value) ? 'See the PC for details.' : value;
 }
 
-export function leadPhoneView(run: LeadRunView, folder: string): LeadPhoneView {
-  let whole = true;
+/** `picks` says the phone shows each task's model. Without it, a plan that uses other models than the lead's can only be approved on the PC. */
+export function leadPhoneView(run: LeadRunView, folder: string, picks = false): LeadPhoneView {
+  let whole = picks || run.tasks.every(task => {
+    const use = run.models[task.model];
+    return use.provider === run.provider && use.model === run.model && use.effort === run.effort;
+  });
   const show = (value: string, limit: number) => {
     const text = phoneText(value).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').slice(0, limit);
     if (text !== value) whole = false;
@@ -57,9 +68,16 @@ export function leadPhoneView(run: LeadRunView, folder: string): LeadPhoneView {
   };
   const view: LeadPhoneView = {
     run: run.id, phase: run.phase, goal: show(run.goal, 1000), folder, commit: run.commit.slice(0, 12), provider: presets[run.provider].label, model: show(run.model, 256),
-    ...(isLocalProvider(run.provider) ? {} : { capUsd: run.capMicros / 1_000_000, spentUsd: run.spentMicros / 1_000_000 }),
+    ...(!leadPaid(run) ? {} : { capUsd: run.capMicros / 1_000_000, spentUsd: run.spentMicros / 1_000_000 }),
     parallel: run.parallel, turns: run.turns, minutes: run.minutes, full: run.full,
-    tasks: run.tasks.map(task => ({ number: task.number, name: show(task.name, 200), scope: show(task.scope, 300), after: [...task.after], state: task.state, attempt: task.attempt })),
+    ...(picks ? { models: run.models.map(item => ({ provider: presets[item.provider].label, model: show(item.model, 256), ...(item.effort ? { effort: item.effort } : {}),
+      ...(leadEstimate(item, 1)?.[1] === 0 ? { free: true as const } : {}) })) } : {}),
+    tasks: run.tasks.map(task => {
+      const estimate = leadEstimate(run.models[task.model], run.turns);
+      return { number: task.number, name: show(task.name, 200), scope: show(task.scope, 300), after: [...task.after], state: task.state, attempt: task.attempt,
+        ...(picks ? { role: task.role, model: task.model, ...(task.why ? { why: show(task.why, 160) } : {}), ...(task.switching === undefined ? {} : { switching: task.switching }),
+          ...(task.raise === undefined ? {} : { raise: task.raise }), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
+    }),
     log: [],
   };
   // Decided before the log and problem text: only what the approval covers has to be complete.
@@ -74,7 +92,7 @@ export function leadPhoneView(run: LeadRunView, folder: string): LeadPhoneView {
 }
 
 /** Act on exactly the run, and for a decision exactly the plan, that the phone showed. */
-export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string }) {
+export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string; picks?: true; task?: number; model?: number | null }) {
   const { run } = lead.status();
   if (!run || run.id !== input.run) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
   try {
@@ -83,9 +101,11 @@ export async function actOnLead(lead: LeadBridge, folder: string, input: { run: 
       return await lead.stop();
     }
     if (input.action === 'continue') return await lead.resume();
-    const view = leadPhoneView(run, folder);
+    const view = leadPhoneView(run, folder, input.picks || input.action === 'assign');
+    if (input.action === 'assign' && run.phase !== 'plan-review') return await lead.assign(undefined, input.task!, input.model!);
     if (view.reviewOnPc) throw new ProtocolError('denied', 'Review this plan on the PC to see it in full.');
     if (!view.revision || view.revision !== input.revision) throw new ProtocolError('denied', 'The plan changed. Review the new plan first.');
+    if (input.action === 'assign') return await lead.assign(view.revision, input.task!, input.model!);
     return await (input.action === 'approve' ? lead.approve(view.revision) : lead.decline(view.revision, input.note));
   } catch (error) {
     if (error instanceof ProtocolError) throw error;

@@ -228,6 +228,7 @@ const orbit: Orbit = {
   fleetGoalEdit: id => ipcRenderer.invoke('orbit:fleetGoalEdit', id),
   fleetLeadStart: input => ipcRenderer.invoke('orbit:fleetLeadStart', input),
   fleetLeadAct: (action, revision, note) => ipcRenderer.invoke('orbit:fleetLeadAct', action, revision, note),
+  fleetLeadAssign: (revision, task, model) => ipcRenderer.invoke('orbit:fleetLeadAssign', revision, task, model),
   fleetLeadReview: () => ipcRenderer.invoke('orbit:fleetLeadReview'),
   fleetLeadApply: id => ipcRenderer.invoke('orbit:fleetLeadApply', id),
   fleetLeadFull: (on, confirmed) => ipcRenderer.invoke('orbit:fleetLeadFull', on, confirmed),

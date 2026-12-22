@@ -272,10 +272,10 @@ export class PhoneHost implements DeskHost {
   hasLead() { return Boolean(this.deps.fleet?.lead); }
 
   /** The lead's run, only when its project is a folder this phone may use with Fleet. Otherwise it looks the same as no run. */
-  leadRun(label: (path: string) => string | undefined): { run?: LeadPhoneView } {
+  leadRun(label: (path: string) => string | undefined, picks?: boolean): { run?: LeadPhoneView } {
     const run = this.lead().status().run;
     const folder = run && label(run.folder);
-    return run && folder !== undefined ? { run: leadPhoneView(run, folder) } : {};
+    return run && folder !== undefined ? { run: leadPhoneView(run, folder, picks) } : {};
   }
 
   async actOnLead(input: Parameters<typeof actOnLead>[2], label: (path: string) => string | undefined) {

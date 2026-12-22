@@ -42,7 +42,7 @@ export interface DeskHost {
   answerFleet(task: string, text: string, revision?: string): void;
   hasLead?(): boolean;
   /** `label` names a project folder only while it is shared for Fleet. */
-  leadRun?(label: (path: string) => string | undefined): { run?: LeadPhoneView };
+  leadRun?(label: (path: string) => string | undefined, picks?: boolean): { run?: LeadPhoneView };
   actOnLead?(input: Omit<Extract<Request, { type: 'fleet.lead.act' }>, 'id' | 'type'>, label: (path: string) => string | undefined): Promise<void>;
 }
 
@@ -510,7 +510,7 @@ export class DeskBridge {
     switch (request.type) {
       case 'hello':
         if (request.protocol !== protocolVersion) throw new ProtocolError('unsupported', 'Update Orbit on this phone or PC so both speak the same version.');
-        return { protocol: protocolVersion, fleetReadPage: true, ...(host.hasLead?.() ? { fleetLead: true } : {}), ...(this.#files ? { fileReview: true } : {}),
+        return { protocol: protocolVersion, fleetReadPage: true, ...(host.hasLead?.() ? { fleetLead: true, fleetLeadPicks: true } : {}), ...(this.#files ? { fileReview: true } : {}),
           ...(this.#fixtureTimeline && this.leadTimelineScope(session, this.#fixtureTimeline.source) ? { fleetLeadTimeline: true } : {}),
           desk: { name: host.name(), version: host.version() }, device: { id: session.device!.id, name: session.device!.name }, folders: this.folders() };
       case 'ping': return {};
@@ -591,11 +591,11 @@ export class DeskBridge {
       }
       case 'fleet.lead.get':
         if (!host.leadRun) throw new ProtocolError('unsupported', 'Update Orbit on the PC to use the Fleet lead.');
-        return host.leadRun(path => this.leadFolder(path));
+        return host.leadRun(path => this.leadFolder(path), request.picks);
       case 'fleet.lead.act': {
         if (!host.actOnLead) throw new ProtocolError('unsupported', 'Update Orbit on the PC to use the Fleet lead.');
-        const { run, action, revision, note } = request;
-        await host.actOnLead({ run, action, revision, note }, path => this.leadFolder(path));
+        const { run, action, revision, note, picks, task, model } = request;
+        await host.actOnLead({ run, action, revision, note, picks, task, model }, path => this.leadFolder(path));
         if (action === 'approve' || action === 'decline') this.log({ event: action === 'approve' ? 'approved' : 'rejected', device: session.device!.id });
         return {};
       }

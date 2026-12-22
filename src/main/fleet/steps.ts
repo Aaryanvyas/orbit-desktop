@@ -43,6 +43,7 @@ const browseNames: ToolName[] = ['ask_user', 'finish'];
 
 /** The tools a task may use: workspace tools with a folder, and the browser when the owner let it open web pages. */
 export function fleetToolNames(task: Pick<FleetTask, 'workspace' | 'group'>, browsing: boolean): string[] {
+  if (task.group?.readOnly) return task.workspace && !browsing ? ['list_files', 'read_file', 'search_files', 'ask_user', 'finish'] : [];
   if (task.group) return task.workspace && !browsing
     ? ['list_files', 'read_file', 'search_files', 'write_file', 'edit_file', 'ask_user', 'finish'] : [];
   const names: string[] = task.workspace ? [...fleetTools] : browsing ? [...browseNames] : [];
