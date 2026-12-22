@@ -168,6 +168,8 @@ export class LeadEngine {
   readonly #ops = new Map<number, Promise<void>>();
   /** When each waiting edit may be tried again. Approved ones are never tried twice. */
   readonly #approvals = new Map<string, number>();
+  /** Workers that did start. One can be gone from Fleet and still have cost something. */
+  readonly #hired = new Set<string>();
   /** Turns of stopped workers that may still be writing. Their copies stay until these end. */
   readonly #ending = new Set<Promise<void>>();
   #run?: LeadRun;
@@ -1101,7 +1103,7 @@ export class LeadEngine {
 
   /** A step failed on this PC, not in the worker. Finished work is reviewed again, and a worker that never began starts again. Neither uses up an attempt. */
   async #trip(run: LeadRun, task: LeadTask, number: number, why: string) {
-    const finished = (task.state === 'reviewing' && Boolean(task.root)) || task.state === 'entered', unstarted = task.state === 'running' && !this.#worker(task);
+    const finished = (task.state === 'reviewing' && Boolean(task.root)) || task.state === 'entered', unstarted = task.state === 'running' && !this.#hired.has(task.taskId!);
     if (!finished && !unstarted) return this.#fail(run, task, number, why);
     if (unstarted) {
       // Nothing was sent, so its share of the cap is free again.
@@ -1220,6 +1222,7 @@ export class LeadEngine {
     });
     // Only a worker that exists ends the count. Clearing it any earlier would let a refused start repeat forever.
     task.trips = undefined;
+    this.#hired.add(task.taskId!);
   }
 
   /** What a running worker needs next, or nothing while it is still working or waiting for the owner. */
@@ -1282,11 +1285,14 @@ export class LeadEngine {
     if (run.costs) run.costs = addCost(run.costs, kind, use, micros, unknown);
   }
 
-  /** Give back what an attempt held. If its worker did start, count what it used first: only a reply that is still under way is unknown. */
+  /**
+   * Give back what an attempt held. If its worker did start, count what it used first: only a reply that is still under way is
+   * unknown. When that worker is no longer in Fleet, nobody can tell what it used, so everything it held counts.
+   */
   #release(run: LeadRun, task: LeadTask) {
     if (!task.reserved) return;
     const worker = this.#worker(task);
-    if (worker) this.#settle(run, task, worker, !this.#fleet.inFlight(worker.id));
+    if (this.#hired.has(task.taskId!)) this.#settle(run, task, worker, Boolean(worker && !this.#fleet.inFlight(worker.id)));
     task.reserved = 0;
   }
 

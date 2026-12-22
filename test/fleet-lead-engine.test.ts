@@ -860,6 +860,7 @@ it('spends nothing on a worker that never started', async () => {
   vi.spyOn(env.fleet, 'create').mockImplementation(() => { throw new Error('No room.'); });
   await env.engine.approve(env.run().revision, 'owner');
   await until(() => env.run().phase === 'failed');
+  expect(env.fleet.create).toHaveBeenCalledTimes(6);
   expect(cost(env, 'work')).toBeUndefined();
   expect(env.run().spentMicros).toBe(1_000);
 }, 60_000);
@@ -881,6 +882,55 @@ it('counts a request that was under way when Orbit closed as unknown, under the 
   const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept, costMicros: 1_000 }), 'openai');
   expect(next.run().costs!.find(item => item.kind === 'review')).toMatchObject({ provider: 'anthropic', count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 });
   expect(next.run().spentMicros).toBe(counted(next));
+}, 60_000);
+
+it('counts a finished worker once when Orbit closes during its review, and keeps its cost marked unknown', async () => {
+  let asked = false;
+  const chain = plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] });
+  // A's last reply arrives without a price, so what it cost is partly unknown.
+  const first = await boot(async request => { await write(request, 'new.md', 'a\n'); return { costMicros: undefined }; }, messages => {
+    if (isPlan(messages)) return { text: chain, costMicros: 1_000 };
+    asked = true;
+    return new Promise(() => {});
+  }, 'openai');
+  await begin(first, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => asked);
+  const work = cost(first, 'work')!;
+  expect(work).toMatchObject({ count: 1, micros: 0, unknown: 1 });
+  expect(work.unknownMicros).toBeGreaterThan(0);
+  const saved = async () => JSON.parse(await readFile(join(data, 'fleet-lead.json'), 'utf8')).run;
+  const [before] = (await saved()).tasks;
+  expect(before).toMatchObject({ state: 'reviewing', reserved: 0, micros: work.unknownMicros, unsure: true });
+  // The PC lost power, so the next start has only the disk.
+  open.pop();
+  first.fleet.dispose();
+
+  const next = await boot(async request => write(request, 'new.md', 'b\n'), () => ({ text: accept, costMicros: 1_000 }), 'openai');
+  // Only the review that was cut off is new, and its cost is unknown.
+  expect(cost(next, 'work')).toEqual(work);
+  expect(cost(next, 'review')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 });
+  expect(next.run().spentMicros).toBe(1_000 + work.unknownMicros + 100_000);
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
+  // A is reviewed again but not counted again. B is the one new worker.
+  expect(cost(next, 'work')).toMatchObject({ count: 2, micros: 5_000, unknown: 1, unknownMicros: work.unknownMicros });
+  expect(cost(next, 'review')).toMatchObject({ count: 3, micros: 2_000, unknown: 1, unknownMicros: 100_000 });
+  expect(next.run().spentMicros).toBe(counted(next));
+  expect((await saved()).tasks[0]).toMatchObject({ state: 'done', reserved: 0, micros: before.micros, unsure: true });
+}, 60_000);
+
+it('counts a worker that started and then left Fleet, but not one that never started', async () => {
+  let busy = 0;
+  const env = await boot(async () => { busy++; await new Promise(() => {}); }, () => ({ text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }), costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => busy === 1);
+  const held = env.run().heldMicros!;
+  expect(held).toBeGreaterThan(0);
+  vi.spyOn(env.fleet, 'task').mockReturnValue(undefined);
+  await env.engine.stop('owner');
+  expect(cost(env, 'work')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: held });
+  expect(env.run().spentMicros).toBe(1_000 + held);
+  expect(env.run()).not.toHaveProperty('heldMicros');
 }, 60_000);
 
 it('doesn’t send a request that clearly costs more than what is left', async () => {
