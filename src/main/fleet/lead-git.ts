@@ -170,7 +170,10 @@ export async function prepareApply(pin: LeadPin, candidate: string): Promise<Pre
   const ours = await changedPaths(pin.folder, pin.commit, candidate);
   let to = candidate;
   if (from !== pin.commit) {
-    const shared = await clashes(pin.folder, pin.commit, from, ours.map(path => ({ path })));
+    // A file that already has the finished text, such as after a squash merge by hand, is no clash.
+    const differs = new Set(await changedPaths(pin.folder, from, candidate));
+    if (ours.every(path => !differs.has(path))) return 'applied';
+    const shared = await clashes(pin.folder, pin.commit, from, ours.filter(path => differs.has(path)).map(path => ({ path })));
     if (shared.length) throw new Error('Your branch changed the same files since the plan was reviewed: ' + shared.slice(0, 5).join(', ')
       + (shared.length > 5 ? ' and ' + (shared.length - 5) + ' more' : '') + '. Merge the candidate branch yourself, or start a new run.');
     to = await withIndex(pin.folder, async index => {
@@ -183,7 +186,9 @@ export async function prepareApply(pin: LeadPin, candidate: string): Promise<Pre
       return (await index(['commit-tree', tree, '-p', from, '-p', candidate, '-m', 'Apply reviewed Fleet work'])).trim();
     });
   }
-  const files = await fileChanges(pin.folder, from, to, ours);
+  const paths = await changedPaths(pin.folder, from, to);
+  if (!paths.length) throw new Error('The finished work leaves every file as it was, so there is nothing to apply.');
+  const files = await fileChanges(pin.folder, from, to, paths);
   const tree = (await git(['rev-parse', '--verify', to + '^{tree}'])).trim();
   return { branch, from, to, tree, moved: from !== pin.commit, files };
 }

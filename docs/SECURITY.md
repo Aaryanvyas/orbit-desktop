@@ -21,5 +21,6 @@ confirm each input. Moving the mouse pauses input. Use Stop to end the task.
 
 Pair only after checking the PC fingerprint. One-time codes expire after five minutes. The connection
 is authenticated and encrypted. You choose which task folders to share and can revoke a phone at
-any time. Phone approvals need a complete command or file preview. Risky commands need a second
+any time. Applying a finished Fleet run from the phone is a separate setting, off by default.
+Phone approvals need a complete command or file preview. Risky commands need a second
 confirmation. Browser input, Drive and external tools require desktop review.

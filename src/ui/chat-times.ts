@@ -6,9 +6,11 @@ import type { Thread } from '../shared';
 export function chatTime(at: number, now = Date.now()) {
   const date = new Date(at);
   const clock = date.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' });
-  const day = (value: Date) => value.toDateString();
-  if (day(date) === day(new Date(now))) return uiText(en.calendar_copy_0, clock);
-  if (day(date) === day(new Date(now - 86_400_000))) return uiText(en.calendar_copy_1, clock);
+  const day = date.toDateString();
+  const referenceDay = new Date(now);
+  if (day === referenceDay.toDateString()) return uiText(en.calendar_copy_0, clock);
+  referenceDay.setDate(referenceDay.getDate() - 1);
+  if (day === referenceDay.toDateString()) return uiText(en.calendar_copy_1, clock);
   if (now - at >= 0 && now - at < 6 * 86_400_000) return date.toLocaleDateString(dateLocale(), { weekday: 'short' }) + ' ' + clock;
   return date.toLocaleDateString(dateLocale(), { day: 'numeric', month: 'short', year: 'numeric' }) + ', ' + clock;
 }

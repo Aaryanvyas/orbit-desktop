@@ -246,6 +246,62 @@ it('keeps finished work for another review when the worker for its fix cannot st
   expect(git('show', env.run().branch + ':src/new.md')).toBe('fixed');
 }, 60_000);
 
+it('keeps workers in one folder apart while one of them retries its start', async () => {
+  let active = 0, most = 0;
+  const env = await boot(async request => {
+    most = Math.max(most, ++active);
+    await new Promise(resolve => setTimeout(resolve, 100));
+    await write(request, request.task.title + '.md', 'text\n');
+    active--;
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'src' }) : accept }));
+  const create = env.fleet.create.bind(env.fleet);
+  const started: string[] = [];
+  let refused = 0;
+  vi.spyOn(env.fleet, 'create').mockImplementation(task => { if (++refused <= 2) throw new Error('Fleet refused this worker.'); started.push(task.title!); return create(task); });
+  await begin(env);
+  await phase(env, 'ready');
+  // A starts at its third try, and B is neither held up for good nor started beside it.
+  expect([started, states(env), most]).toEqual([['A', 'B'], ['done', 'done'], 1]);
+}, 60_000);
+
+it('lets the other worker in the folder go on when one can never start', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'src' }) : accept }));
+  const create = env.fleet.create.bind(env.fleet);
+  vi.spyOn(env.fleet, 'create').mockImplementation(task => { if (task.title === 'A') throw new Error('Fleet refused this worker.'); return create(task); });
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done']);
+}, 60_000);
+
+it('treats a result reviewed again after a restart like any other: no changes, and work built on an older version', async () => {
+  const goal = plan({ name: 'Schema', folder: 'src' }, { name: 'Reader', folder: 'test', after: [1] }, { name: 'Silent', folder: 'docs', after: [2] });
+  const first = await boot(async request => { if (request.task.title !== 'Silent') await write(request, 'new.md', request.task.goal.includes('Add a currency') ? 'currency\n' : 'text\n'); }, messages => ({ text: isPlan(messages) ? goal : accept }));
+  await begin(first);
+  await phase(first, 'ready');
+  await first.engine.sendBack(1, 'Add a currency.', false, 'owner');
+  await until(() => first.run().tasks[0].state === 'running');
+  await phase(first, 'ready');
+  expect(await first.engine.review()).toMatchObject({ open: [{ task: 2, outdatedBy: 1 }, { task: 3, state: 'unchanged' }] });
+  await quit(first);
+
+  // Put the last two steps back to the moment before their reviews ended.
+  const path = join(data, 'fleet-lead.json');
+  const saved = JSON.parse(await readFile(path, 'utf8'));
+  const copy = join(data, 'copy');
+  git('worktree', 'add', '--quiet', '--detach', copy, saved.run.tip);
+  Object.assign(saved.run, { phase: 'running', branch: undefined, shown: undefined });
+  Object.assign(saved.run.tasks[2], { state: 'reviewing', root: copy, base: saved.run.tip });
+  await writeFile(path, JSON.stringify(saved));
+  const work = vi.fn(async () => {});
+  const second = await boot(work, () => ({ text: accept }));
+  git('update-ref', '-d', 'refs/heads/orbit/lead-' + saved.run.id.slice(0, 8));
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
+  expect(work).not.toHaveBeenCalled();
+  expect(second.run().log.at(-2)).toMatchObject({ kind: 'no-changes', task: 3 });
+  expect(await second.engine.review()).toMatchObject({ open: [{ task: 2, outdatedBy: 1 }, { task: 3, state: 'unchanged' }] });
+}, 60_000);
+
 it('ends when no worker can ever start on a fix', async () => {
   const env = await boot(async request => write(request, 'new.md', 'first\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : '{"accept":false,"reason":"No title."}' }));
   const create = env.fleet.create.bind(env.fleet);
@@ -383,28 +439,72 @@ it('keeps an interrupted run whose project cannot be read at startup, and contin
   expect(states(second)).toEqual(['done', 'done']);
 }, 60_000);
 
-it('redoes the later of two workers that edit the same file, on top of the first', async () => {
+it('runs two workers that share a folder one after the other, so neither is paid for twice', async () => {
   const seen: string[] = [];
-  let both = 0;
-  let meet = () => {};
-  const met = new Promise<void>(resolve => { meet = resolve; });
   const env = await boot(async request => {
     const path = join(request.task.workspace!, 'notes.md');
     const text = await readFile(path, 'utf8');
     seen.push(text);
-    if (++both === 2) meet();
-    await met;
     await writeFile(path, text + request.task.title + '\n');
   }, messages => ({ text: isPlan(messages) ? plan({ name: 'First edit', folder: 'src' }, { name: 'Second edit', folder: 'src' }) : accept }));
   await begin(env);
   await phase(env, 'ready');
-  expect(kinds(env).filter(kind => kind === 'conflict')).toHaveLength(1);
+  expect(kinds(env)).not.toContain('conflict');
   expect(states(env)).toEqual(['done', 'done']);
-  expect(seen).toHaveLength(3);
-  expect(seen.slice(0, 2)).toEqual(['first line\n', 'first line\n']);
-  const lines = git('show', env.run().branch + ':src/notes.md').split('\n');
-  expect(lines[0]).toBe('first line');
-  expect(lines.slice(1).sort()).toEqual(['First edit', 'Second edit']);
+  expect(seen).toEqual(['first line\n', 'first line\nFirst edit\n']);
+  expect(git('show', env.run().branch + ':src/notes.md')).toBe('first line\nFirst edit\nSecond edit');
+}, 60_000);
+
+it('does not count a worker that changed nothing as finished work', async () => {
+  const env = await boot(async request => { if (request.task.title.startsWith('Add')) await write(request, 'new.md', 'column\n'); }, messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['done', 'unchanged']);
+  expect(env.run().log.find(entry => entry.task === 2 && entry.kind === 'result-accepted')).toBeUndefined();
+  expect(kinds(env)).toContain('no-changes');
+  expect(env.run().log.at(-1)).toMatchObject({ kind: 'candidate-ready', detail: expect.stringMatching(/^1\/2 /) });
+  const review = await env.engine.review() as { id: string; open: unknown[] };
+  const open = [{ task: 2, name: 'Cover the receipt column', state: 'unchanged' }];
+  expect(review.open).toEqual(open);
+  const confirm = vi.fn(async () => false);
+  await env.engine.apply(review.id, confirm);
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'off', open);
+}, 60_000);
+
+it('says which finished tasks were built on a version that changed later', async () => {
+  let schema = 0;
+  const env = await boot(async request => write(request, 'new.md', request.task.title.startsWith('Schema') ? 'schema ' + ++schema + '\n' : 'text\n'), messages => ({ text: isPlan(messages)
+    ? plan({ name: 'Schema', folder: 'src' }, { name: 'Reader', folder: 'test', after: [1] }, { name: 'Guide', folder: 'docs', after: [2] }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(await env.engine.review()).toMatchObject({ open: [] });
+  await env.engine.sendBack(1, 'Add a currency.', false, 'owner');
+  await phase(env, 'ready');
+  expect(await env.engine.review()).toMatchObject({ open: [{ task: 2, state: 'done', outdatedBy: 1 }, { task: 3, state: 'done', outdatedBy: 1 }] });
+  await quit(env);
+  const next = await boot(async request => write(request, 'new.md', 'checked\n'), () => ({ text: accept }));
+  await next.engine.sendBack(2, 'Read the currency too.', false, 'owner');
+  await phase(next, 'ready');
+  expect(await next.engine.review()).toMatchObject({ open: [{ task: 3, outdatedBy: 2 }] });
+}, 60_000);
+
+it('has nothing to apply when the work cancels itself out, and sees work the owner merged by hand', async () => {
+  const env = await boot(async request => write(request, 'notes.md', request.task.title === 'Change it' ? 'other\n' : 'first line\n'), messages => ({ text: isPlan(messages)
+    ? plan({ name: 'Change it', folder: 'src' }, { name: 'Put it back', folder: 'src', after: [1] }) : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  await expect(env.engine.review()).rejects.toThrow(/nothing to apply/);
+  await env.engine.dismiss();
+
+  await begin(env);
+  await phase(env, 'ready');
+  await env.engine.dismiss();
+  const again = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(again);
+  await phase(again, 'ready');
+  git('merge', '--squash', '--quiet', again.run().branch!);
+  git('commit', '--quiet', '-m', 'Squashed by hand');
+  expect(await again.engine.review()).toBe('applied');
 }, 60_000);
 
 it('sends a rejected result back with the reason and marks a missing review instead of calling it accepted', async () => {
@@ -800,7 +900,7 @@ it('tests the exact combined result and blocks applying it until the checks pass
   const ready = await env.engine.review() as { id: string; tested: string };
   expect(ready.tested).toBe('passed');
   expect(await env.engine.apply(ready.id, confirm)).toBe(true);
-  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed');
+  expect(confirm).toHaveBeenCalledWith(expect.anything(), 'passed', []);
   expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
 }, 120_000);
 
@@ -1211,6 +1311,36 @@ it.each([[100, false], [2, false], [2, true]])('after two failures with a US$%s 
   expect(kinds(env)).toContain('model-raised');
   expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
 }, 60_000);
+
+it.each([false, true])('never moves a task off this PC without asking, or without saying so in Full autonomy (%s)', async full => {
+  const used: string[] = [];
+  const env = await boot(async request => {
+    used.push(request.task.title + ' ' + request.task.model);
+    if (request.task.model === local.model) return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 2 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  if (full) await env.engine.setFull(true, true);
+  // The cap has plenty of room, so only the move itself is in question.
+  await env.engine.start(input(hosted({ capUsd: 100, models: [mini, local] })));
+  if (!full) { await phase(env, 'plan-review'); await env.engine.approve(env.run().revision, 'owner'); }
+  if (!full) {
+    await until(() => env.run().tasks[0].state === 'asking' && env.run().tasks[1].state === 'done');
+    expect(env.run().tasks[0]).toMatchObject({ model: 1, raise: 0 });
+    expect(used).not.toContain('A gpt-5-mini');
+    await env.engine.assign(undefined, 1, 0, 'owner');
+  }
+  await phase(env, 'ready');
+  expect(used.at(-1)).toBe('A gpt-5-mini');
+  if (full) expect(env.run().log.find(entry => entry.kind === 'model-raised')?.detail).toContain('no longer stays on this PC');
+}, 60_000);
+
+it('doesn’t start with one of Ollama’s cloud models as the lead or as a worker', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  const cloud: LeadModel = { provider: 'ollama', model: 'gpt-oss:120b-cloud' };
+  await expect(env.engine.start(input({ ...cloud, models: [local] }))).rejects.toThrow(/Ollama’s servers/);
+  await expect(env.engine.start(input({ models: [cloud] }))).rejects.toThrow(/Ollama’s servers/);
+  expect(env.asked).toHaveLength(0);
+});
 
 it('leaves a task out when the owner declines the stronger model', async () => {
   const env = await boot(async request => {

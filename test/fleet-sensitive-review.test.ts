@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import type { FleetTask } from '../src/fleet-types';
-import { runStep } from '../src/main/fleet/steps';
+import { executeApproval, runStep } from '../src/main/fleet/steps';
 import { sanitizeTask } from '../src/main/fleet/store';
 import { usesNetwork } from '../src/main/shell';
 
@@ -60,12 +60,21 @@ describe('Fleet sensitive edits in automatic mode', () => {
 
 describe('Fleet network commands', () => {
   it.each(['npm install left-pad', 'git pull', 'curl.exe -o x.zip https://example.com/x.zip', 'Invoke-WebRequest example.com',
-    'pip install requests', 'npx vitest', 'winget install Git.Git'])('flags %s', command => {
+    'pip install requests', 'npx vitest', 'winget install Git.Git',
+    'git -C app pull', 'git -c color.ui=never --no-pager fetch', 'npm --prefix web install', 'npm -g i typescript', 'npm exec vite', 'yarn', 'yarn; echo done',
+    'npm init vite', 'corepack enable', 'uvx ruff', 'bundle install', 'docker pull alpine', 'aws s3 ls', 'Get-Date; kubectl get pods'])('flags %s', command => {
     expect(usesNetwork(command)).toBe(true);
   });
 
-  it.each(['npm test', 'git status', 'npm run build', 'Get-ChildItem src', 'git diff --stat'])('leaves %s unflagged', command => {
+  it.each(['npm test', 'git status', 'npm run build', 'Get-ChildItem src', 'git diff --stat',
+    'git -C app status', 'git --no-pager log', 'npm --prefix web test', 'npm init -y', 'yarn test', 'npm run info', 'Get-Content az.txt'])('leaves %s unflagged', command => {
     expect(usesNetwork(command)).toBe(false);
+  });
+
+  it('stays quick on a long line of options', () => {
+    const started = performance.now();
+    for (const line of ['git ' + '-a '.repeat(260), 'git ' + '--a '.repeat(190), 'npm ' + '-c y '.repeat(150), 'git ' + '-c '.repeat(260)]) expect(usesNetwork(line)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1000);
   });
 
   it('marks the approval card for a network command and not for a local one', async () => {
@@ -75,6 +84,23 @@ describe('Fleet network commands', () => {
     const local = await step(autoTask(), block('run_command', { command: 'npm test' }));
     expect(local.approval?.kind).toBe('run_command');
     expect(local.approval?.flags).toBeUndefined();
+  });
+});
+
+describe('a changed file or command after review', () => {
+  it('needs a new review when the file changed meanwhile', async () => {
+    const task = autoTask();
+    const { approval } = await step(task, block('edit_file', { path: 'package.json', find: 'demo', replace: 'demo2' }));
+    await writeFile(join(root, 'package.json'), '{"name":"demo","private":true}\n');
+    await expect(executeApproval(task, approval!, userData, new AbortController().signal)).rejects.toThrow(/changed after review/);
+    expect(await readFile(join(root, 'package.json'), 'utf8')).toBe('{"name":"demo","private":true}\n');
+  });
+
+  it('never runs a command that differs from the one on the card', async () => {
+    const task = autoTask();
+    const { approval } = await step(task, block('run_command', { command: 'npm install left-pad' }));
+    const swapped = { ...approval!, params: { command: 'npm install other-pad' } };
+    await expect(executeApproval(task, swapped, userData, new AbortController().signal)).rejects.toThrow(/new review/);
   });
 });
 

@@ -239,6 +239,9 @@ it('asks for the final apply in a native prompt that defaults to Cancel', async 
   show.mockResolvedValueOnce({ response: 0 });
   expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);
   expect(show).toHaveBeenLastCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('has not been tested') }));
+  show.mockResolvedValueOnce({ response: 0 });
+  await leadApplyDialog(() => owner, show)(review, 'off', [{ task: 2, name: 'Cover it', state: 'unchanged' }]);
+  expect(show).toHaveBeenLastCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('Unfinished or out-of-date tasks: 2') }));
   state.focused = false;
   show.mockClear();
   expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);

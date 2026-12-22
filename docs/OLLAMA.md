@@ -11,6 +11,9 @@
 4. Choose **Test connection**. When a short reply appears, select **Start chatting**
    in setup or **Save connection** in Settings.
 
+Models with names ending in `cloud` run on Ollama's servers. Your messages leave this PC,
+and Ollama's own limits or charges apply.
+
 Try a text question first. The recommended model is for text, not the
 [large-photo demo](PHOTO-BATCHES.md).
 

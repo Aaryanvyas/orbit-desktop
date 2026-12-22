@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
 import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
 import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadDecision,
-  type LeadDecisionKind, type LeadModel, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+  type LeadDecisionKind, type LeadModel, type LeadOpenTask, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
 import { Workspace } from '../workspace';
 import type { Fleet } from './fleet';
@@ -12,7 +12,7 @@ import { materializePinnedScope } from './goal-copy';
 import { changes, type Change } from './goal-merge';
 import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
-import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, reviewerFor, sameModel, strongerModel,
+import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, remoteProblem, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
 import { LeadScores } from './lead-scores';
 import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
@@ -67,6 +67,8 @@ interface LeadTask {
   fixes?: number;
   /** What the owner wants changed in the finished result. */
   fix?: string;
+  /** The task this one built on that changed after this one was finished. */
+  outdatedBy?: number;
 }
 
 /** `tree` is what was tested, whatever commit holds it. `copy` names a checkout that still has to be removed. */
@@ -110,6 +112,8 @@ const terminal = (state: LeadTaskState) => state === 'done' || state === 'unchan
 /** One of the plan's own tasks, not another model's version of one. */
 const planned = (task: LeadTask, index: number) => task.race === undefined || task.race === index + 1;
 const passed = (state: LeadTaskState) => state === 'done' || state === 'unchanged';
+/** Whether one folder holds the other, or both are the same. */
+const overlap = (a: string, b: string) => { const [x, y] = [a, b].map(path => path.normalize().toLowerCase() + '/'); return x.startsWith(y) || y.startsWith(x); };
 const passedOrFailed = (state: LeadTaskState) => passed(state) || state === 'failed';
 
 export function leadPlannerPrompt(goal: string, folders: string[], correction?: string, models: PricedModel[] = [], preset: LeadPreset = 'balanced', note?: (use: LeadModel) => string, local?: number[]): LeadMessage[] {
@@ -314,7 +318,9 @@ export class LeadEngine {
         models.push(pricedModel(use, facts));
       }
       if (localFirst && !local.length) throw new Error('No model on this PC passed the check. It must be running in Ollama or LM Studio, support tools and have a context of at least 32,000 tokens. Change that, or turn off “Use local models where possible”.');
-      const { price: _known, ...lead } = pricedModel(chosen, await this.#facts(chosen));
+      const facts = await this.#facts(chosen), remote = remoteProblem(chosen, facts);
+      if (remote) throw new Error(remote);
+      const { price: _known, ...lead } = pricedModel(chosen, facts);
       const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 });
       const previous = this.#run;
       if (previous) await this.#cleanUp(previous);
@@ -766,7 +772,13 @@ export class LeadEngine {
     if (prepared === 'applied') return prepared;
     this.#review = { id: randomUUID(), expires: this.#now() + leadLimits.reviewMs, prepared, run: run.id };
     const { branch, from, to, moved, files, tree } = prepared;
-    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree) };
+    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree), open: this.#open(run) };
+  }
+
+  /** Planned work that isn't in the result as planned. A worker that changed nothing may be right, but it isn't finished work. */
+  #open(run: LeadRun): LeadOpenTask[] {
+    return run.tasks.flatMap((task, index) => planned(task, index) && task.role !== 'scout' && (task.state !== 'done' || task.outdatedBy !== undefined)
+      ? [{ task: index + 1, name: task.name, state: task.state, ...(task.outdatedBy === undefined ? {} : { outdatedBy: task.outdatedBy }) }] : []);
   }
 
   async #prepared(run: LeadRun) {
@@ -959,7 +971,7 @@ export class LeadEngine {
    * Change the owner's branch. On this PC `confirm` is a native prompt, asked fresh every time. A paired phone can stand in
    * for it only while the owner's own setting allows that. No mode or lead decision ever can.
    */
-  async apply(id: unknown, confirm: (review: PreparedApply, tested: 'passed' | 'off') => Promise<boolean>, by: 'owner' | 'phone' = 'owner') {
+  async apply(id: unknown, confirm: (review: PreparedApply, tested: 'passed' | 'off', open: LeadOpenTask[]) => Promise<boolean>, by: 'owner' | 'phone' = 'owner') {
     const run = this.#at('ready');
     if (this.#applying) throw new Error('Already applying.');
     const review = this.#review;
@@ -971,7 +983,7 @@ export class LeadEngine {
     if (tested === 'needed') throw new Error('Your checks haven’t passed on this exact result. Run them, or turn them off for this project.');
     this.#applying = true;
     try {
-      if (!await confirm(review.prepared, tested)) return false;
+      if (!await confirm(review.prepared, tested, this.#open(run))) return false;
       if (!current()) throw new Error('Review the changes again before applying them.');
       await fastForward(run.pin, review.prepared);
       run.phase = 'applied';
@@ -1031,7 +1043,7 @@ export class LeadEngine {
         if (needs.some(state => state === 'failed' || state === 'skipped')) {
           task.state = 'skipped';
           this.#log(run, 'orbit', 'task-skipped', number);
-        } else if (needs.every(passed) && working < run.parallel) {
+        } else if (needs.every(passed) && working < run.parallel && !this.#shared(run, task)) {
           working++;
           const { attempt } = task;
           // An attempt counts once its worker exists.
@@ -1045,6 +1057,12 @@ export class LeadEngine {
       if (next) this.#operate(run, index + 1, next);
     }
     if (!this.#ops.size && run.tasks.every(task => terminal(task.state))) this.#operate(run, 0, () => this.#finish(run));
+  }
+
+  /** Two workers in the same files would each miss the other's change, and the later one would have to be paid for twice. Versions in a race never meet. */
+  #shared(run: LeadRun, task: LeadTask) {
+    return task.role !== 'scout' && run.tasks.some((other, index) => other !== task && other.role !== 'scout' && (task.race === undefined || other.race !== task.race)
+      && (other.state === 'running' || other.state === 'reviewing' || (other.state === 'waiting' && this.#ops.has(index + 1))) && overlap(other.scope, task.scope));
   }
 
   #operate(run: LeadRun, number: number, work: () => Promise<void>) {
@@ -1255,20 +1273,24 @@ export class LeadEngine {
     else if (task.failures > 1) this.#raise(run, task, number);
   }
 
-  /** Two failures move the task to the next stronger model the owner allowed. If that could pass its share of the cap, the owner decides. */
+  /**
+   * Two failures move the task to the next stronger model the owner allowed. If that could pass its share of the cap, or would
+   * send work that was planned for this PC to a provider, the owner decides.
+   */
   #raise(run: LeadRun, task: LeadTask, number: number) {
     const next = strongerModel(run.models, task.model);
     if (next === undefined) { task.state = 'failed'; return; }
     const names = leadModelName(run.models[task.model], run.models) + ' → ' + leadModelName(run.models[next], run.models);
     const cost = leadEstimate(run.models[next], run.turns);
-    if (!run.full && (!cost || cost[1] > this.#share(run, task, next))) {
+    const leaves = isLocalProvider(run.models[task.model].provider) && !isLocalProvider(run.models[next].provider);
+    if (!run.full && (leaves || !cost || cost[1] > this.#share(run, task, next))) {
       task.state = 'asking';
       task.raise = next;
       this.#log(run, 'lead', 'model-asked', number, names);
       return;
     }
     this.#use(task, next);
-    this.#log(run, 'lead', 'model-raised', number, names);
+    this.#log(run, 'lead', 'model-raised', number, names + (leaves ? '. This task no longer stays on this PC.' : ''));
   }
 
   async #check(run: LeadRun, task: LeadTask, number: number, worker: FleetTask) {
@@ -1291,9 +1313,10 @@ export class LeadEngine {
     if (!list.length && task.race) return this.#fail(run, task, number, 'This model made no changes.', false);
     if (!list.length) {
       task.state = 'unchanged';
-      if (task.role === 'scout') score({ accepted: 1 });
-      if (task.role === 'scout') task.found = clean((worker?.turns.at(-1)?.text ?? '').replace(/STATUS: DONE\s*$/, ''), 1500);
-      this.#log(run, 'lead', 'result-accepted', number, task.role === 'scout' ? 'Reported to the next workers.' : 'No changes.');
+      if (task.role !== 'scout') return this.#log(run, 'orbit', 'no-changes', number);
+      score({ accepted: 1 });
+      task.found = clean((worker?.turns.at(-1)?.text ?? '').replace(/STATUS: DONE\s*$/, ''), 1500);
+      this.#log(run, 'lead', 'result-accepted', number, 'Reported to the next workers.');
       return;
     }
     const base = task.base!;
@@ -1456,7 +1479,7 @@ export class LeadEngine {
     if (run.again) this.#closeAgain(run);
     run.phase = 'ready';
     const tasks = run.tasks.filter(planned);
-    this.#log(run, 'orbit', 'candidate-ready', undefined, tasks.filter(task => passed(task.state)).length + '/' + tasks.length + ' ' + run.branch);
+    this.#log(run, 'orbit', 'candidate-ready', undefined, tasks.filter(task => task.state === 'done' || (task.role === 'scout' && passed(task.state))).length + '/' + tasks.length + ' ' + run.branch);
   }
 
   /** One task of a finished run is over again. Whatever happened to it, the earlier result is still part of the candidate. */
@@ -1472,6 +1495,13 @@ export class LeadEngine {
       task.paths = [...new Set([...paths, ...task.paths ?? []])].slice(0, 50);
       // The old report is about files that are different now.
       run.check = undefined;
+      task.outdatedBy = undefined;
+      const after = new Set([number]);
+      for (const [index, other] of run.tasks.entries()) {
+        if (!planned(other, index) || !other.after.some(item => after.has(item))) continue;
+        after.add(index + 1);
+        if (other.state === 'done') other.outdatedBy = number;
+      }
     }
     task.fix = undefined;
   }
@@ -1602,7 +1632,7 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && [run.capMicros, run.spent, run.asking, run.parallel, run.turns, run.minutes, run.createdAt].every(whole) && typeof run.full === 'boolean'
     && Array.isArray(run.tasks) && run.tasks.every(task => task && leadTaskStates.includes(task.state) && text(task.name) && text(task.scope) && Array.isArray(task.after)
       && [task.attempt, task.failures, task.conflicts, task.reserved, task.micros, task.ms].every(whole)
-      && optional(task.race, item => whole(item) && run.tasks[item - 1]?.scope === task.scope) && optional(task.entry, item => hash.test(String(item))) && (task.state !== 'entered' || Boolean(task.entry && task.base)) && optional(task.note, text) && optional(task.root, text) && optional(task.fixes, whole) && optional(task.trips, whole) && optional(task.fix, text)
+      && optional(task.race, item => whole(item) && run.tasks[item - 1]?.scope === task.scope) && optional(task.entry, item => hash.test(String(item))) && (task.state !== 'entered' || Boolean(task.entry && task.base)) && optional(task.note, text) && optional(task.root, text) && optional(task.fixes, whole) && optional(task.trips, whole) && optional(task.fix, text) && optional(task.outdatedBy, whole)
       && leadRoles.includes(task.role) && place(task.model) && optional(task.why, text) && optional(task.switchTo, place) && optional(task.raise, place) && optional(task.grant, whole) && optional(task.found, text)
       && optional(task.base, item => hash.test(String(item))) && optional(task.taskId, item => uuid.test(String(item)))
       && optional(task.paths, item => Array.isArray(item) && item.every(text)))
