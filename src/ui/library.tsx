@@ -207,6 +207,9 @@ export function Phone({ close, onHealth }: { close: () => void; onHealth?: (valu
       <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.fleetAccess)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ fleetAccess: event.target.checked }))}/>{uiText(en.allow_fleet_access)}</label>
       <p className="muted font-note">{uiText(en.paired_phones_can_control_text_tasks_and_tasks_in)}</p></div>
+      <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.approveResults)} disabled={busy || !status || (!status.fleetAccess && !status.approveResults)}
+        onChange={event => void act(() => window.orbit.phoneSettings({ approveResults: event.target.checked }))}/>{uiText(en.phone_approve_results)}</label>
+      <p className="muted font-note">{uiText(en.phone_approve_results_help)}</p></div>
       <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={Boolean(status?.tailnet)} disabled={busy || !status}
         onChange={event => void act(() => window.orbit.phoneSettings({ tailnet: event.target.checked }))}/>{uiText(en.also_accept_phones_on_my_tailscale_network)}</label>
       <p className="muted font-note">{uiText(en.off_by_default_with_it_on_phones_signed_in)}</p></div>

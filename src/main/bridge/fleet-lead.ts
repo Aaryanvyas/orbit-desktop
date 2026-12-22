@@ -1,11 +1,11 @@
-import { leadActive, leadEstimate, leadPaid, type LeadCapped, type LeadRaise, type LeadDecision, type LeadPhase, type LeadRunView, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
-import { presets } from '../../shared';
+import { leadActive, leadEstimate, leadPaid, type LeadCapped, type LeadCheckView, type LeadRaise, type LeadDecision, type LeadPhase, type LeadRunView, type LeadApplyReview, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+import { presets, type WorkspaceChange } from '../../shared';
 import { phoneText } from './privacy';
 import { ProtocolError } from './protocol';
 
-export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue' | 'assign' | 'raise';
+export type LeadPhoneAction = 'approve' | 'decline' | 'stop' | 'continue' | 'assign' | 'raise' | 'apply' | 'send-back';
 
-/** What a phone may ask of the lead. There is no start, no apply and no Full autonomy switch here, by design. */
+/** What a phone may ask of the lead. There is no start and no Full autonomy switch here, by design. */
 export interface LeadBridge {
   status(): LeadStatus;
   approve(revision: string): Promise<void>;
@@ -16,6 +16,48 @@ export interface LeadBridge {
   raiseCap(task: number, raise: LeadRaise): Promise<void>;
   resume(): Promise<void>;
   stop(): Promise<void>;
+  /** The next four work only while the owner's setting lets a phone approve finished work. */
+  review(): Promise<LeadApplyReview | 'applied'>;
+  /** `allowed` is asked again right before the branch changes. */
+  apply(review: string, allowed: () => boolean): Promise<boolean>;
+  sendBack(task: number, note: string, output: boolean): Promise<void>;
+  comment(file: string, line: number | undefined, note: string): Promise<void>;
+}
+
+/** Everything an approval covers, in one reply. `review` is present only when nothing in it was hidden, shortened or untested against the owner's checks. */
+export interface LeadPhoneReview {
+  run: string;
+  review?: string;
+  expires: number;
+  branch: string;
+  from: string;
+  to: string;
+  moved: boolean;
+  tested: LeadApplyReview['tested'];
+  files: { path: string; patch?: string }[];
+  /** Part of the change can't be shown here, so only the PC can approve it. */
+  applyOnPc?: true;
+}
+
+const patchLimit = 60_000, reviewLimit = 600_000, fileLimit = 200;
+// Characters that can make a line look like something else.
+const misleading = /[^\P{Cc}\n\r\t]|\p{Bidi_Control}/u;
+
+export function leadPhoneReview(run: string, review: LeadApplyReview, patch: (change: WorkspaceChange) => string | undefined): LeadPhoneReview {
+  let size = 0, whole = review.files.length <= fileLimit;
+  const files = review.files.slice(0, fileLimit).map(({ path, change }) => {
+    const text = change && patch(change);
+    const shown = phoneText(path).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').slice(0, 300);
+    // A change without a hunk, such as a new empty file, has nothing to read here.
+    if (shown === path && text?.includes('\n@@ ') && text.length <= patchLimit && size + text.length <= reviewLimit && phoneText(text) === text && !misleading.test(text)) {
+      size += text.length;
+      return { path, patch: text };
+    }
+    whole = false;
+    return { path: shown };
+  });
+  return { run, ...(whole && review.tested !== 'needed' ? { review: review.id } : {}), expires: review.expires, branch: phoneText(review.branch).slice(0, 200), from: review.from.slice(0, 12), to: review.to.slice(0, 12),
+    moved: review.moved, tested: review.tested, files, ...(whole ? {} : { applyOnPc: true as const }) };
 }
 
 /** One run as a phone sees it. The project's path, keys and results stay on the PC. */
@@ -46,6 +88,10 @@ export interface LeadPhoneView {
   /** The plan waits for review, but part of it was hidden or shortened here, so only the PC can approve it. */
   reviewOnPc?: true;
   branch?: string;
+  /** This phone may review, approve and send back the finished work. */
+  canReview?: true;
+  /** The owner's last build and test run on the PC. */
+  check?: LeadCheckView['state'];
   problem?: string;
   log: { seq: number; at: number; by: LeadDecision['by']; kind: LeadDecision['kind']; task?: number; detail?: string }[];
 }
@@ -58,7 +104,7 @@ function withoutPaths(value: string) {
 }
 
 /** `picks` says the phone shows each task's model. Without it, a plan that uses other models than the lead's can only be approved on the PC. */
-export function leadPhoneView(run: LeadRunView, folder: string, picks = false): LeadPhoneView {
+export function leadPhoneView(run: LeadRunView, folder: string, picks = false, review = false): LeadPhoneView {
   let whole = picks || run.tasks.every(task => {
     const use = run.models[task.model];
     return use.provider === run.provider && use.model === run.model && use.effort === run.effort;
@@ -88,19 +134,30 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false): 
     if (complete) view.revision = run.revision; else view.reviewOnPc = true;
   }
   if (run.branch) view.branch = run.branch;
+  if (review && run.phase === 'ready') view.canReview = true;
+  if (run.phase === 'ready' && run.check) view.check = run.check.state;
   if (run.problem) view.problem = show(withoutPaths(run.problem), 300);
   view.log = run.log.slice(-phoneLogLimit).map(({ detail, ...entry }) => ({ ...entry, ...(detail ? { detail: show(withoutPaths(detail), 200) } : {}) }));
   return view;
 }
 
+export const reviewOff = 'Turn on approving from the phone in Orbit on the PC first.';
+
 /** Act on exactly the run, and for a decision exactly the plan, that the phone showed. */
-export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string; picks?: true; task?: number; model?: number | null; raise?: LeadRaise }) {
+export async function actOnLead(lead: LeadBridge, folder: string, input: { run: string; action: LeadPhoneAction; revision?: string; note?: string; picks?: true; task?: number; model?: number | null; raise?: LeadRaise;
+  review?: string; file?: string; line?: number; output?: true }, allowed: () => boolean = () => false) {
   const { run } = lead.status();
   if (!run || run.id !== input.run) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
   try {
     if (input.action === 'stop') {
       if (!leadActive(run.phase)) throw new ProtocolError('denied', 'This run has already ended.');
       return await lead.stop();
+    }
+    if (input.action === 'apply' || input.action === 'send-back') {
+      if (!allowed()) throw new ProtocolError('denied', reviewOff);
+      if (input.action === 'send-back') return await (input.file === undefined ? lead.sendBack(input.task!, input.note!, input.output === true) : lead.comment(input.file, input.line, input.note!));
+      if (!await lead.apply(input.review!, allowed)) throw new ProtocolError('denied', reviewOff);
+      return;
     }
     if (input.action === 'continue') return await lead.resume();
     if (input.action === 'raise') return await lead.raiseCap(input.task!, input.raise!);

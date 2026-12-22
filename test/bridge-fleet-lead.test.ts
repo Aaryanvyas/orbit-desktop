@@ -3,13 +3,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { DeskClient } from '../src/main/bridge/client';
-import type { LeadBridge, LeadPhoneView } from '../src/main/bridge/fleet-lead';
+import type { LeadBridge, LeadPhoneReview, LeadPhoneView } from '../src/main/bridge/fleet-lead';
 import { PhoneHost, type HostDeps } from '../src/main/bridge/host';
 import { generateKeyPair } from '../src/main/bridge/noise';
 import { decodeQr, parseRequest, ProtocolError } from '../src/main/bridge/protocol';
 import { defaultBridgeConfig, DeskBridge } from '../src/main/bridge/server';
 import { Workspace } from '../src/main/workspace';
-import type { LeadRunView } from '../src/fleet-lead';
+import type { LeadApplyReview, LeadRunView } from '../src/fleet-lead';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
 
@@ -30,6 +30,7 @@ it('needs the exact plan for a decision and takes nothing extra', () => {
 let data: string, folder: string, shared: string, workspace: Workspace, bridge: DeskBridge, phone: DeskClient, run: LeadRunView | undefined;
 let calls: unknown[][];
 let lead: LeadBridge | undefined;
+let review: LeadApplyReview, beforeApply: () => void;
 
 beforeEach(async () => {
   data = await mkdtemp(join(tmpdir(), 'orbit-bridge-lead-'));
@@ -42,7 +43,10 @@ beforeEach(async () => {
     tasks: [{ number: 1, name: 'Add the column', scope: 'src', after: [], state: 'waiting', attempt: 0, role: 'build', model: 0, note: 'private note', paths: ['src/a.md'], taskId: 'task-9' }],
     log: [{ seq: 1, at: 1, by: 'owner', kind: 'goal-set' }] };
   const record = (name: string) => async (...args: unknown[]) => { calls.push([name, ...args]); };
-  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), raiseCap: record('raiseCap'), resume: record('resume'), stop: record('stop') };
+  lead = { status: () => ({ full: false, run }), approve: record('approve'), decline: record('decline'), assign: record('assign'), raiseCap: record('raiseCap'), resume: record('resume'), stop: record('stop'),
+    review: async () => review, apply: async (id, allowed) => { beforeApply(); if (!allowed()) return false; calls.push(['apply', id]); return true; }, sendBack: record('sendBack'), comment: record('comment') };
+  review = { id: 'review-1', branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, tested: 'passed', expires: 5, files: [{ path: 'src/a.md', change: { path: 'src/a.md', before: 'one\n', after: 'one\ntwo\n' } }] };
+  beforeApply = () => undefined;
   const host = new PhoneHost({ name: () => 'Desktop', version: () => '1', allows: (path: string) => bridge.allows(path),
     fleet: { tasks: () => [], get lead() { return lead; } } } as unknown as HostDeps);
   bridge = new DeskBridge({ identity: generateKeyPair(), host, bind: '127.0.0.1', addresses: () => ['192.168.1.20'],
@@ -69,6 +73,71 @@ it('shows the plan without the path, worker notes or task ids, and approves exac
   for (const hidden of [data, JSON.stringify(folder).slice(1, -1), 'private note', 'task-9', 'src/a.md']) expect(JSON.stringify(view)).not.toContain(hidden);
   await act({ action: 'approve', revision: 'plan-1' });
   expect(calls).toEqual([['approve', 'plan-1']]);
+});
+
+it('takes one exact shape for approving a result and sending work back', () => {
+  expect(parse({ run: 'r', action: 'apply', review: 'v' })).toEqual({ id: 1, type: 'fleet.lead.act', run: 'r', action: 'apply', review: 'v' });
+  expect(parse({ run: 'r', action: 'send-back', task: 2, note: 'Add a total', output: true })).toMatchObject({ task: 2, note: 'Add a total', output: true });
+  expect(parse({ run: 'r', action: 'send-back', file: 'src/a.md', line: 3, note: 'Why?' })).toMatchObject({ file: 'src/a.md', line: 3 });
+  for (const input of [{ action: 'apply', review: 'v', note: 'x' }, { action: 'apply', review: 'v', confirmed: true }, { action: 'send-back', note: 'x' }, { action: 'send-back', task: 1 },
+    { action: 'send-back', task: 1, file: 'a', note: 'x' }, { action: 'send-back', file: 'a', line: 0, note: 'x' }, { action: 'send-back', file: 'a', output: true, note: 'x' },
+    { action: 'send-back', task: 1, output: false, note: 'x' }, { action: 'send-back', task: 1, note: 'x'.repeat(501) }]) {
+    expect(() => parse({ run: 'r', ...input }), JSON.stringify(input)).toThrow(ProtocolError);
+  }
+});
+
+const read = () => phone.request<LeadPhoneReview>('fleet.lead.review', { run: 'run-1' });
+const finished = () => { run = { ...run!, phase: 'ready', revision: undefined, branch: 'orbit/lead-1' }; };
+
+it('shows and approves finished work only while the owner allows it', async () => {
+  finished();
+  await hello();
+  expect(bridge.status().approveResults).toBe(false);
+  expect(await get()).not.toHaveProperty('canReview');
+  await expect(read()).rejects.toMatchObject({ code: 'denied' });
+  for (const input of [{ action: 'apply', review: 'review-1' }, { action: 'send-back', task: 1, note: 'x' }, { action: 'send-back', file: 'src/a.md', note: 'x' }]) {
+    await expect(act(input), JSON.stringify(input)).rejects.toMatchObject({ code: 'denied' });
+  }
+  expect(calls).toEqual([]);
+
+  await bridge.update({ approveResults: true });
+  expect(await get()).toMatchObject({ canReview: true });
+  expect(await read()).toEqual({ run: 'run-1', review: 'review-1', expires: 5, branch: 'main', from: 'a'.repeat(12), to: 'b'.repeat(12), moved: false, tested: 'passed',
+    files: [{ path: 'src/a.md', patch: expect.stringContaining('+two') }] });
+  await act({ action: 'send-back', file: 'src/a.md', line: 2, note: 'Say three.' });
+  await act({ action: 'send-back', task: 1, note: 'Again', output: true });
+  // Turned off while the PC prepares to change the branch.
+  beforeApply = () => { void bridge.update({ approveResults: false }); };
+  await expect(act({ action: 'apply', review: 'review-1' })).rejects.toMatchObject({ code: 'denied' });
+  beforeApply = () => undefined;
+  await bridge.update({ approveResults: true });
+  await act({ action: 'apply', review: 'review-1' });
+  expect(calls).toEqual([['comment', 'src/a.md', 2, 'Say three.'], ['sendBack', 1, 'Again', true], ['apply', 'review-1']]);
+
+  // Without the shared folder there is no run to review.
+  await bridge.removeFolder(shared);
+  await expect(read()).rejects.toMatchObject({ code: 'not-found' });
+  await expect(act({ action: 'apply', review: 'review-1' })).rejects.toMatchObject({ code: 'not-found' });
+});
+
+it('leaves a result for the PC when the phone can’t show all of it or the checks haven’t passed', async () => {
+  finished();
+  await hello();
+  await bridge.update({ approveResults: true });
+  const file = review.files[0];
+  const text = (after: string) => ({ path: 'src/b.md', change: { path: 'src/b.md', before: null, after } });
+  for (const other of [{ path: 'logo.png' }, text('password = hunter2secret\n'), text('safe \u202e txt\n'), text('x'.repeat(70_000) + '\n'), text('')]) {
+    review = { ...review, files: [file, other] };
+    const shown = await read();
+    expect(shown).toMatchObject({ applyOnPc: true, files: [{ patch: expect.any(String) }, { path: other.path }] });
+    expect(shown.files[1]).not.toHaveProperty('patch');
+    expect(shown).not.toHaveProperty('review');
+  }
+  review = { ...review, files: [file], tested: 'needed' };
+  const untested = await read();
+  expect(untested).toMatchObject({ tested: 'needed', files: [{ patch: expect.any(String) }] });
+  expect(untested).not.toHaveProperty('review');
+  expect(untested).not.toHaveProperty('applyOnPc');
 });
 
 it('refuses a stale plan or an earlier run', async () => {

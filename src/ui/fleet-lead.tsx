@@ -290,10 +290,33 @@ function SendBack({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolea
   </details>;
 }
 
+/** A line number that starts a comment. The file's own Comment button does the same from the keyboard. */
+function LineNumber({ line, pick }: { line: number; pick: () => void }) {
+  return <button type="button" className="diff-line-number diff-line-pick" tabIndex={-1} aria-label={uiText(en.fleet_lead_comment_line, line)} title={uiText(en.fleet_lead_comment_line, line)} onClick={pick}>{line}</button>;
+}
+
+/** A note on one changed file, on one line or as a whole. */
+function LineComment({ path, at, open, close, act, busy }: { path: string; at?: number; open: () => void; close?: () => void; act: Act; busy: boolean }) {
+  const [line, setLine] = useState(at ? String(at) : '');
+  const [note, setNote] = useState('');
+  const help = useId();
+  if (!close) return <div className="fleet-row-actions fleet-lead-comment"><button type="button" className="secondary" disabled={busy} aria-label={uiText(en.fleet_lead_comment) + ': ' + path} onClick={open}>{uiText(en.fleet_lead_comment)}</button></div>;
+  const number = line.trim() ? Number(line) : undefined;
+  const wrong = number !== undefined && !(Number.isInteger(number) && number > 0);
+  return <div className="fleet-form fleet-lead-comment">
+    <p className="fleet-note fleet-wide" id={help}>{uiText(en.fleet_lead_comment_help)}</p>
+    <label>{uiText(en.fleet_lead_comment_number)}<input type="number" min="1" step="1" value={line} aria-invalid={wrong} onChange={event => setLine(event.target.value)}/></label>
+    <label className="fleet-wide">{uiText(en.fleet_lead_comment_note)}<textarea rows={2} autoFocus maxLength={leadLimits.comment} value={note} aria-describedby={help} onChange={event => setNote(event.target.value)}/></label>
+    <div className="fleet-row-actions fleet-wide"><button type="button" className="secondary" onClick={close}>{uiText(en.cancel)}</button>
+      <button type="button" className="secondary" disabled={busy || wrong || !note.trim()} onClick={() => void act(() => window.orbit.fleetLeadComment(path, number, note))}>{uiText(en.fleet_lead_send_back)}</button></div>
+  </div>;
+}
+
 /** The last review before the owner's branch changes. Opening it changes nothing. */
 function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
   const [review, setReview] = useState<LeadApplyReview>();
   const [cancelled, setCancelled] = useState(false);
+  const [comment, setComment] = useState<{ path: string; line?: number }>();
   useEffect(() => {
     if (!review) return;
     const timer = setTimeout(() => setReview(undefined), Math.max(0, review.expires - Date.now()));
@@ -329,7 +352,9 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
     </div> : <>
       <p>{uiText(en.fleet_lead_review_into, review.files.length, review.branch)} <code>{review.from.slice(0, 12)}</code> → <code>{review.to.slice(0, 12)}</code></p>
       {review.moved && <p className="fleet-note">{uiText(en.fleet_lead_moved)}</p>}
-      <ChangePreview changes={review.files.flatMap(file => file.change ?? [])}/>
+      <ChangePreview changes={review.files.flatMap(file => file.change ?? [])} mark={(path, line) => <LineNumber line={line} pick={() => setComment({ path, line })}/>}
+        footer={path => <LineComment key={comment?.path === path ? comment.line ?? 'file' : 'closed'} path={path} at={comment?.line} act={act} busy={busy}
+          open={() => setComment({ path })} close={comment?.path === path ? () => setComment(undefined) : undefined}/>}/>
       {hidden.length > 0 && <div className="fleet-warning"><p>{uiText(en.fleet_lead_no_preview)}</p><ul>{hidden.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul></div>}
       <p className={review.tested === 'needed' ? 'fleet-warning' : 'fleet-note'}>{uiText(testResults[review.tested])}</p>
       <div className="fleet-row-actions">

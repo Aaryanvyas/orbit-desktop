@@ -284,6 +284,7 @@ shared with `fleet: true`. A shared parent folder isn't enough.
 | Request | Fields | Result |
 |---|---|---|
 | `fleet.lead.get` | `picks?: true`, only when `hello` has `fleetLeadPicks` | `{ run? }`. No `run` means there is none, or its project isn't shared. |
+| `fleet.lead.review` | `run` (id) | The finished work with every change. See below. |
 | `fleet.lead.act` | `run` (id), `action`: `approve`, `decline`, `stop` or `continue`; `revision` (required for `approve` and `decline`, refused otherwise); `note?` (up to 500 characters, `decline` only) | `{}` |
 
 `run` has `run` (id), `phase` (`planning`, `plan-review`, `running`, `interrupted`, `ready`, `failed`,
@@ -320,6 +321,20 @@ send `action: "raise"` with `task` and exactly those amounts. If continuing woul
 { "id": 14, "type": "fleet.lead.act", "run": "0b0e", "action": "approve", "revision": "5a1c" }
 ```
 
-After a disconnect, read the run again. Never resend an action automatically. Local paths, worker notes
-and changes stay on the PC. A phone can't start a run, apply its result, approve a sensitive edit or turn
-on Full autonomy.
+A finished run (`ready`) has `check` (`running`, `passed`, `failed` or `stopped`) once the owner ran the
+project's checks. It has `canReview: true` only while the owner allows approving candidates from a paired
+phone, which is off by default. Then `fleet.lead.review` with `run` returns `branch` (the owner's current
+one), `from` and `to` (12 characters), `moved`, `tested` (`passed`, `needed` or `off`), `expires`, and
+`files`, each with `path` and a unified diff in `patch`. If the result is already in the branch, the reply is
+`{ "applied": true }`.
+
+`review` in that reply names the exact result. It is missing when `tested` is `needed`, and when a file was
+hidden, too large or not text, which also sets `applyOnPc: true`. Show every file, then send
+`action: "apply"` with `review`. It works once, until `expires`. Read a new review after `denied`.
+
+To send work back, use `action: "send-back"` with a `note` (up to 500 characters) and either `task`, with
+`output: true` to include the end of a failed check, or `file` with an optional `line` in the new file.
+
+After a disconnect, read the run again. Never resend an action automatically. Local paths and worker notes
+stay on the PC, and so do changes while `canReview` is missing. A phone can't start a run, approve a
+sensitive edit or turn on Full autonomy.

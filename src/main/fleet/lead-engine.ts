@@ -16,7 +16,7 @@ import { leadFacts, leadModelName, leadModelProblem, modelRules, pricedModel, re
   type LeadFacts, type PricedModel } from './lead-models';
 import { LeadScores } from './lead-scores';
 import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
-import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
+import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges, fileLine, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
   stackCommit, type PreparedApply } from './lead-git';
 
 export interface LeadMessage { role: 'system' | 'user'; content: string }
@@ -809,6 +809,21 @@ export class LeadEngine {
     this.#pump();
   }
 
+  /** A comment on one changed file goes to the task that last changed it. */
+  async comment(file: unknown, line: unknown, note: unknown, by: LeadActor) {
+    const run = this.#at('ready');
+    if (typeof file !== 'string' || !file || file.length > 300) throw new Error('Choose a changed file.');
+    if (line !== undefined && (!whole(line) || line < 1)) throw new Error('Choose a line in this file.');
+    if (typeof note !== 'string' || !note.trim() || note.length > leadLimits.comment) throw new Error('Write a comment, in up to ' + leadLimits.comment + ' characters.');
+    // Newest first: the last task to change a file knows it best.
+    const own = run.tasks.map((task, index) => ({ task, number: index + 1 })).reverse().filter(({ task }) => task.role !== 'scout' && task.race === undefined && passedOrFailed(task.state));
+    const { number } = own.find(({ task }) => task.paths?.includes(file)) ?? own.find(({ task }) => file.startsWith(task.scope + '/')) ?? {};
+    if (!number || !run.tip) throw new Error('No task in this run changed that file.');
+    const code = line === undefined ? undefined : await fileLine(run.pin.folder, run.tip, file, line);
+    if (line !== undefined && code === undefined) throw new Error('Choose a line in this file.');
+    await this.sendBack(number, 'In ' + file + (line === undefined ? '' : ', line ' + line + ' (' + clean(code!, 120) + ')') + ': ' + note.trim(), false, by);
+  }
+
   /** Whether the owner's commands passed on exactly these files. A new commit on the owner's branch makes a different result. */
   #tested(run: LeadRun, tree: string): LeadApplyReview['tested'] {
     const commands = this.#checks[run.pin.folder];
@@ -930,10 +945,10 @@ export class LeadEngine {
   }
 
   /**
-   * Change the owner's branch. `confirm` is a native prompt on this PC, asked fresh every time. No mode, phone request or
-   * lead decision can stand in for it.
+   * Change the owner's branch. On this PC `confirm` is a native prompt, asked fresh every time. A paired phone can stand in
+   * for it only while the owner's own setting allows that. No mode or lead decision ever can.
    */
-  async apply(id: unknown, confirm: (review: PreparedApply, tested: 'passed' | 'off') => Promise<boolean>) {
+  async apply(id: unknown, confirm: (review: PreparedApply, tested: 'passed' | 'off') => Promise<boolean>, by: 'owner' | 'phone' = 'owner') {
     const run = this.#at('ready');
     if (this.#applying) throw new Error('Already applying.');
     const review = this.#review;
@@ -949,7 +964,7 @@ export class LeadEngine {
       if (!current()) throw new Error('Review the changes again before applying them.');
       await fastForward(run.pin, review.prepared);
       run.phase = 'applied';
-      this.#log(run, 'owner', 'applied', undefined, review.prepared.branch + ' ' + review.prepared.to.slice(0, 12));
+      this.#log(run, by, 'applied', undefined, review.prepared.branch + ' ' + review.prepared.to.slice(0, 12));
       await this.#save();
       return true;
     } finally {

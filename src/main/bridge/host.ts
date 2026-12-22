@@ -6,7 +6,7 @@ import { currentPlan, planRevision, type StreamEvent, type Thread, type ToolStep
 import { fleetQuestionLimit, ProtocolError, type FleetAction, type FleetStartInput, type FleetTaskView, type MessageView, type StepView, type TaskEvent, type TaskSnapshot, type TaskSummary } from './protocol';
 import type { BridgeFolder, DeskHost } from './server';
 import type { SharedFleetStart } from './protocol';
-import { actOnLead, leadPhoneView, type LeadBridge, type LeadPhoneView } from './fleet-lead';
+import { actOnLead, leadPhoneReview, leadPhoneView, reviewOff, type LeadBridge, type LeadPhoneReview, type LeadPhoneView } from './fleet-lead';
 import type { FleetFolderGrant } from '../fleet/service';
 
 /** The parts of the app the phone host needs. index.ts supplies them; tests supply fakes. */
@@ -272,18 +272,31 @@ export class PhoneHost implements DeskHost {
   hasLead() { return Boolean(this.deps.fleet?.lead); }
 
   /** The lead's run, only when its project is a folder this phone may use with Fleet. Otherwise it looks the same as no run. */
-  leadRun(label: (path: string) => string | undefined, picks?: boolean): { run?: LeadPhoneView } {
+  leadRun(label: (path: string) => string | undefined, picks?: boolean, review?: boolean): { run?: LeadPhoneView } {
     const run = this.lead().status().run;
     const folder = run && label(run.folder);
-    return run && folder !== undefined ? { run: leadPhoneView(run, folder, picks) } : {};
+    return run && folder !== undefined ? { run: leadPhoneView(run, folder, picks, review) } : {};
   }
 
-  async actOnLead(input: Parameters<typeof actOnLead>[2], label: (path: string) => string | undefined) {
+  /** The finished work with every change, for a phone the owner lets approve it. */
+  async reviewLead(id: string, label: (path: string) => string | undefined, allowed: () => boolean): Promise<LeadPhoneReview | { applied: true }> {
+    const lead = this.lead();
+    const { run } = lead.status();
+    if (!run || run.id !== id || label(run.folder) === undefined) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
+    if (!allowed()) throw new ProtocolError('denied', reviewOff);
+    let review: Awaited<ReturnType<LeadBridge['review']>>;
+    // The lead's reasons can name files or Git errors. They are on the PC's own screen.
+    try { review = await lead.review(); } catch { throw new ProtocolError('denied', 'Orbit can’t prepare this review right now. Open it on the PC.'); }
+    if (!allowed()) throw new ProtocolError('denied', reviewOff);
+    return review === 'applied' ? { applied: true } : leadPhoneReview(run.id, review, phonePatch);
+  }
+
+  async actOnLead(input: Parameters<typeof actOnLead>[2], label: (path: string) => string | undefined, allowed?: () => boolean) {
     const lead = this.lead();
     const run = lead.status().run;
     const folder = run && label(run.folder);
     if (folder === undefined) throw new ProtocolError('not-found', 'This run is no longer on the PC.');
-    await actOnLead(lead, folder, input);
+    await actOnLead(lead, folder, input, allowed && (() => allowed() && label(run!.folder) !== undefined));
   }
 
   private lead() {
