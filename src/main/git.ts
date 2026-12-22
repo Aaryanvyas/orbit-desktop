@@ -57,16 +57,19 @@ export function parseStatus(output: string, prefix: string): GitChange[] {
     if (entry.length < 4) continue;
     const x = entry[0], y = entry[1];
     const path = entry.slice(3);
-    const from = x === 'R' || x === 'C' ? parts[++i] : undefined;
+    // Git can report a rename in either column. After `git add -N` it is in the second one.
+    const from = [x, y].some(code => code === 'R' || code === 'C') ? parts[++i] : undefined;
     if (!path.startsWith(prefix)) continue;
     const local = path.slice(prefix.length);
+    const source = from?.startsWith(prefix) ? from.slice(prefix.length) : undefined;
     const conflicted = x === 'U' || y === 'U' || (x === 'A' && y === 'A') || (x === 'D' && y === 'D');
     const state: GitChange['state'] = conflicted ? 'conflicted' : x === '?' ? 'untracked'
       : states[y !== ' ' ? y : x] ?? states[x] ?? 'modified';
     changes.push({
       path: local, state,
-      ...(from !== undefined && from.startsWith(prefix) ? { from: from.slice(prefix.length) } : {}),
-      ...(local.split('/').some(isSecret) ? { secret: true } : {}),
+      ...(source !== undefined ? { from: source } : {}),
+      // A renamed secrets file still holds what it held, and its diff shows the old text.
+      ...([local, source ?? ''].some(name => name.split('/').some(isSecret)) ? { secret: true } : {}),
     });
   }
   return changes.sort((a, b) => a.path.localeCompare(b.path));
