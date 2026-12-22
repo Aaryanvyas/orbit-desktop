@@ -42,7 +42,18 @@ export type LeadRole = (typeof leadRoles)[number];
 /** Amounts in millionths of a dollar. `runCapMicros` is present when continuing also raises the cap for the whole run. */
 export interface LeadRaise { addMicros: number; runCapMicros?: number }
 /** `raise` is absent when continuing would pass the most Orbit allows for one run. */
-export interface LeadCapped { spentMicros: number; capMicros: number; raise?: LeadRaise }
+export interface LeadCapped { spentMicros: number; capMicros: number; raise?: LeadRaise;
+  /** Replies that ended without a cost, so the task may have used more than `spentMicros`. */
+  unknown?: number }
+
+/** What a run pays for: the lead's own requests by purpose, and the workers. */
+export const leadCostKinds = ['plan', 'work', 'review', 'compare', 'answer'] as const;
+export type LeadCostKind = (typeof leadCostKinds)[number];
+/**
+ * What one model was used for. `micros` is the reported cost. `unknown` counts requests or workers whose cost never fully
+ * arrived, and `unknownMicros` is what the cap holds for them. That amount is a limit, not a bill.
+ */
+export interface LeadCost { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; count: number; micros: number; unknown: number; unknownMicros: number }
 
 export const leadCheckStates = ['waiting', 'running', 'passed', 'failed', 'timed-out', 'stopped'] as const;
 /** One command. The output is its end only, and stays on this PC. */
@@ -95,8 +106,8 @@ export interface LeadTaskView {
   capped?: LeadCapped;
   /** In a race, the number of the first task that does this same work. The others use different models, and one version is kept. */
   race?: number;
-  /** What this model's version took. Present while a race waits for a choice. */
-  entry?: { spentMicros: number; ms: number; files: number; check?: LeadCheckView };
+  /** What this model's version took. `unknown` means part of its cost never arrived. Present while a race waits for a choice. */
+  entry?: { spentMicros: number; unknown?: true; ms: number; files: number; check?: LeadCheckView };
   /** The finished result is being changed because the owner asked. If that fails, the result stays as it was. */
   again?: true;
   /** Workers that ended, oldest first. */
@@ -121,7 +132,14 @@ export interface LeadRunView {
   capMicros: number;
   /** The owner's own limit for each worker, inside the run's cap. */
   workerCapMicros?: number;
+  /** Everything counted against the cap so far: reported costs, and what is held for unknown ones. */
   spentMicros: number;
+  /** The part of `spentMicros` whose real cost is unknown. */
+  unknownMicros?: number;
+  /** Set aside for work that is under way, and not spent yet. */
+  heldMicros?: number;
+  /** Absent for a run that an older version of Orbit saved. */
+  costs?: LeadCost[];
   parallel: number;
   turns: number;
   minutes: number;
@@ -140,8 +158,8 @@ export interface LeadRunView {
   createdAt: number;
 }
 
-/** Totals for one model at one kind of task on this PC. `wins` counts the races where its version was kept. */
-export interface LeadScore extends LeadModel { role: LeadRole; accepted: number; failed: number; wins: number; races: number; spentMicros: number; ms: number }
+/** Totals for one model at one kind of task on this PC. `wins` counts the races where its version was kept, `unknown` the times its cost never fully arrived. */
+export interface LeadScore extends LeadModel { role: LeadRole; accepted: number; failed: number; wins: number; races: number; spentMicros: number; ms: number; unknown?: number }
 
 export interface LeadStatus { full: boolean; run?: LeadRunView; picks?: Record<string, LeadPicks>; scores?: LeadScore[] }
 

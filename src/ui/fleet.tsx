@@ -64,7 +64,8 @@ export function spendCapProblem(value: string): string | undefined {
 
 function spendLine(task: FleetTask): string {
   const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
-  if (task.spendCapMicros !== undefined) return uiText(en.fleet_spent_of_cap, usd(task.spentMicros ?? 0), usd(task.spendCapMicros));
+  if (task.spendCapMicros !== undefined) return uiText(en.fleet_spent_of_cap, usd(task.spentMicros ?? 0), usd(task.spendCapMicros))
+    + (task.unknownReplies ? uiText(en.fleet_spent_unknown, task.unknownReplies) : '');
   return task.spentMicros ? uiText(en.fleet_spent, usd(task.spentMicros)) : '';
 }
 

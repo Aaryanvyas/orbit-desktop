@@ -127,7 +127,7 @@ export function leadPhoneView(run: LeadRunView, folder: string, picks = false, r
       const estimate = leadEstimate(run.models[task.model], run.turns);
       return { number: task.number, name: show(task.name, 200), scope: show(task.scope, 300), after: [...task.after], state: task.state, attempt: task.attempt,
         ...(picks ? { role: task.role, model: task.model, ...(task.race ? { race: task.race, why: 'Several models do this task. One version is kept.' } : task.why ? { why: show(task.why, 160) } : {}), ...(task.switching === undefined ? {} : { switching: task.switching }),
-          ...(task.raise === undefined ? {} : { raise: task.raise }), ...(task.capped ? { capped: task.capped } : {}), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
+          ...(task.raise === undefined ? {} : { raise: task.raise }), ...(task.capped ? { capped: { spentMicros: task.capped.spentMicros, capMicros: task.capped.capMicros, ...(task.capped.raise ? { raise: task.capped.raise } : {}) } } : {}), ...(estimate ? { estimateUsd: [estimate[0] / 1_000_000, estimate[1] / 1_000_000] as [number, number] } : {}) } : {}) };
     }),
     log: [],
   };

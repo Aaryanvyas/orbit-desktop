@@ -131,6 +131,20 @@ it('starts with the setting off and no dialog open', () => {
   expect(html).not.toContain('alertdialog');
 });
 
+it('keeps reported, unknown and reserved money apart, and never shows an unknown cost as zero', async () => {
+  const use = { provider: 'openai' as const, model: 'gpt-5-mini' };
+  const value = run({ phase: 'running', spentMicros: 152_500, unknownMicros: 100_000, heldMicros: 400_000, costs: [
+    { kind: 'plan', ...use, count: 1, micros: 2_500, unknown: 0, unknownMicros: 0 }, { kind: 'work', ...use, count: 2, micros: 50_000, unknown: 0, unknownMicros: 0 },
+    { kind: 'review', ...use, count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 }, { kind: 'work', provider: 'lmstudio', model: 'local/reader-7b', count: 1, micros: 0, unknown: 0, unknownMicros: 0 }] });
+  const html = render(value);
+  for (const text of ['US$0.15 of US$2.00 counted, of which US$0.10 is held for unknown costs', 'US$0.40 is set aside', 'US$0.0025', '1, counted as US$0.10', 'Free on this PC', 'whoever approved the plan']) expect(html).toContain(text);
+  expect(html).not.toContain('US$0.00<');
+  expect(html).not.toContain('spent');
+  expect(render(run({ spentMicros: 900 }))).toContain('US$0.0009 of US$2.00 spent');
+  await language('zh-CN');
+  expect(render(value)).not.toMatch(/Reported|Unknown|Planning|Reviews|counted|set aside/);
+});
+
 it('has no English left over in Chinese', async () => {
   await language('zh-CN');
   const html = render(run({ phase: 'ready', branch: 'orbit/lead-1', log: leadDecisions.map((kind, index) => ({ seq: index + 1, at: 1, by: 'lead', kind })) }));

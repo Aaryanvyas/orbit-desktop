@@ -827,6 +827,192 @@ it('ends a paid run whose model reports no price', async () => {
   expect(env.fleet.snapshot().tasks).toHaveLength(0);
 }, 60_000);
 
+const cost = (env: Env, kind: string) => env.run().costs!.find(item => item.kind === kind);
+const counted = (env: Env) => env.run().costs!.reduce((sum, item) => sum + item.micros + item.unknownMicros, 0);
+
+it('counts the plan, each worker, a fix and every review under the cap, by purpose', async () => {
+  let reviews = 0;
+  const env = await boot(async request => write(request, 'new.md', 'x\n'), messages => ({
+    text: isPlan(messages) ? apart : isReview(messages) && ++reviews === 1 ? '{"accept":false,"reason":"No.","findings":["src/new.md: more"]}' : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await phase(env, 'ready');
+  expect(env.run().costs).toEqual(expect.arrayContaining([
+    { kind: 'plan', provider: 'openai', model: 'gpt-5-mini', count: 1, micros: 1_000, unknown: 0, unknownMicros: 0 },
+    { kind: 'work', provider: 'openai', model: 'gpt-5-mini', count: 3, micros: 15_000, unknown: 0, unknownMicros: 0 },
+    { kind: 'review', provider: 'openai', model: 'gpt-5-mini', count: 3, micros: 3_000, unknown: 0, unknownMicros: 0 }]));
+  expect(env.run().spentMicros).toBe(counted(env));
+  expect(env.run()).not.toHaveProperty('unknownMicros');
+  expect(env.run()).not.toHaveProperty('heldMicros');
+}, 60_000);
+
+it('keeps a request without a cost apart from what was reported, also over a restart', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'x\n'), messages => {
+    if (isPlan(messages)) return { text: apart, costMicros: 1_000 };
+    if (messages[1].content.includes('Add the receipt')) throw new Error('The connection was lost.');
+    return { text: accept, costMicros: 1_000 };
+  }, 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await phase(env, 'ready');
+  expect(cost(env, 'review')).toMatchObject({ count: 2, micros: 1_000, unknown: 1, unknownMicros: 100_000 });
+  expect(env.run()).toMatchObject({ unknownMicros: 100_000, spentMicros: 1_000 + 10_000 + 101_000 });
+  const before = env.run().costs;
+  await quit(env);
+  const next = await boot(async () => {}, () => ({ text: accept }), 'openai');
+  expect(next.run().costs).toEqual(before);
+  expect(next.run().unknownMicros).toBe(100_000);
+}, 60_000);
+
+it('uses the cost a failed request did report, even above what was set aside for it', async () => {
+  const env = await boot(async () => {}, () => { throw Object.assign(new Error('Cut off.'), { costMicros: 300_000 }); }, 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  await until(() => env.run().phase === 'failed');
+  expect(cost(env, 'plan')).toMatchObject({ count: 1, micros: 300_000, unknown: 0 });
+  expect(env.run().spentMicros).toBe(300_000);
+});
+
+it('doesn’t read a finished worker whose last reply had no price as free', async () => {
+  const env = await boot(async request => { await write(request, 'new.md', 'x\n'); return request.task.title.startsWith('Add') ? { costMicros: undefined } : {}; },
+    messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await phase(env, 'ready');
+  expect(cost(env, 'work')).toMatchObject({ count: 2, micros: 5_000, unknown: 1 });
+  expect(cost(env, 'work')!.unknownMicros).toBeGreaterThan(100_000);
+  expect(env.run().spentMicros).toBe(counted(env));
+  expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
+}, 60_000);
+
+it('gives back what a stopped run had set aside, and holds only a reply that was under way', async () => {
+  let started = 0;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Cover')) { started++; await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(request.signal.reason))); }
+    return { text: 'Part one.', question: 'Which name?' };
+  }, messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => started && env.fleet.snapshot().tasks.some(task => task.question));
+  expect(env.run().heldMicros).toBeGreaterThan(300_000);
+  await env.engine.stop('owner');
+  // One worker waited for an answer, so its whole cost is known. The other was cut off.
+  expect(cost(env, 'work')).toMatchObject({ count: 2, micros: 5_000, unknown: 1 });
+  expect(env.run()).not.toHaveProperty('heldMicros');
+  expect(env.run().spentMicros).toBe(counted(env));
+  expect(env.run().spentMicros).toBeLessThan(500_000);
+}, 60_000);
+
+it('spends nothing on a worker that never started', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'x\n'), messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  await phase(env, 'plan-review');
+  vi.spyOn(env.fleet, 'create').mockImplementation(() => { throw new Error('No room.'); });
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => env.run().phase === 'failed');
+  expect(env.fleet.create).toHaveBeenCalledTimes(6);
+  expect(cost(env, 'work')).toBeUndefined();
+  expect(env.run().spentMicros).toBe(1_000);
+}, 60_000);
+
+it('counts a request that was under way when Orbit closed as unknown, under the model that got it', async () => {
+  let release = () => {};
+  const env = await boot(async request => write(request, 'new.md', 'x\n'), async (messages, use) => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1, after: [1] }), costMicros: 1_000 };
+    if (use.model === claude.model) await new Promise<void>(resolve => { release = resolve; });
+    return { text: accept, costMicros: 1_000 };
+  }, 'openai');
+  await begin(env, hosted({ capUsd: 1, models: [mini, claude] }));
+  await until(() => env.asked.length === 2 && env.run().heldMicros);
+  await until(async () => JSON.parse(await readFile(join(data, 'fleet-lead.json'), 'utf8')).run.open?.length);
+  const saved = await readFile(join(data, 'fleet-lead.json'), 'utf8');
+  release();
+  await quit(env);
+  await writeFile(join(data, 'fleet-lead.json'), saved);
+  const next = await boot(async request => write(request, 'new.md', 'x\n'), () => ({ text: accept, costMicros: 1_000 }), 'openai');
+  expect(next.run().costs!.find(item => item.kind === 'review')).toMatchObject({ provider: 'anthropic', count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 });
+  expect(next.run().spentMicros).toBe(counted(next));
+}, 60_000);
+
+it('counts a finished worker once when Orbit closes during its review, and keeps its cost marked unknown', async () => {
+  let asked = false;
+  const chain = plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] });
+  // A's last reply arrives without a price, so what it cost is partly unknown.
+  const first = await boot(async request => { await write(request, 'new.md', 'a\n'); return { costMicros: undefined }; }, messages => {
+    if (isPlan(messages)) return { text: chain, costMicros: 1_000 };
+    asked = true;
+    return new Promise(() => {});
+  }, 'openai');
+  await begin(first, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => asked);
+  const work = cost(first, 'work')!;
+  expect(work).toMatchObject({ count: 1, micros: 0, unknown: 1 });
+  expect(work.unknownMicros).toBeGreaterThan(0);
+  const saved = async () => JSON.parse(await readFile(join(data, 'fleet-lead.json'), 'utf8')).run;
+  const [before] = (await saved()).tasks;
+  expect(before).toMatchObject({ state: 'reviewing', reserved: 0, micros: work.unknownMicros, unsure: true });
+  // The PC lost power, so the next start has only the disk.
+  open.pop();
+  first.fleet.dispose();
+
+  const next = await boot(async request => write(request, 'new.md', 'b\n'), () => ({ text: accept, costMicros: 1_000 }), 'openai');
+  // Only the review that was cut off is new, and its cost is unknown.
+  expect(cost(next, 'work')).toEqual(work);
+  expect(cost(next, 'review')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 });
+  expect(next.run().spentMicros).toBe(1_000 + work.unknownMicros + 100_000);
+  await next.engine.resume('owner');
+  await phase(next, 'ready');
+  // A is reviewed again but not counted again. B is the one new worker.
+  expect(cost(next, 'work')).toMatchObject({ count: 2, micros: 5_000, unknown: 1, unknownMicros: work.unknownMicros });
+  expect(cost(next, 'review')).toMatchObject({ count: 3, micros: 2_000, unknown: 1, unknownMicros: 100_000 });
+  expect(next.run().spentMicros).toBe(counted(next));
+  expect((await saved()).tasks[0]).toMatchObject({ state: 'done', reserved: 0, micros: before.micros, unsure: true });
+}, 60_000);
+
+it('counts a worker that started and then left Fleet, but not one that never started', async () => {
+  let busy = 0;
+  const env = await boot(async () => { busy++; await new Promise(() => {}); }, () => ({ text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }), costMicros: 1_000 }), 'openai');
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 1 });
+  await until(() => busy === 1);
+  const held = env.run().heldMicros!;
+  expect(held).toBeGreaterThan(0);
+  vi.spyOn(env.fleet, 'task').mockReturnValue(undefined);
+  await env.engine.stop('owner');
+  expect(cost(env, 'work')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: held });
+  expect(env.run().spentMicros).toBe(1_000 + held);
+  expect(env.run()).not.toHaveProperty('heldMicros');
+}, 60_000);
+
+it('doesn’t send a request that clearly costs more than what is left', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'x'.repeat(20_000) + '\n'), messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5.5', capUsd: 0.02 }));
+  await until(() => env.run().phase === 'plan-review' || env.run().phase === 'failed');
+  expect(env.run().phase).toBe('plan-review');
+  await env.engine.stop('owner');
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5.5', capUsd: 0.01 }));
+  await until(() => env.run().phase === 'failed');
+  expect(env.run().problem).toMatch(/Too little of the spending cap/);
+  expect(env.run().spentMicros).toBe(0);
+  expect(env.asked).toHaveLength(1);
+}, 60_000);
+
+it.each([false, true])('stops a worker whose replies keep breaking off before their possible cost uses up its cap (Full autonomy %s)', async full => {
+  let calls = 0;
+  const env = await boot(async request => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    if (++calls % 2) throw new Error('The connection was lost.');
+    return { text: 'Still going, step ' + calls, costMicros: 100 };
+  }, pair, 'openai');
+  if (full) await env.engine.setFull(true, true);
+  // One full reply on this model could cost up to US$0.03.
+  await env.engine.start(input(hosted({ capUsd: 5, workerCapUsd: 0.01, models: [mini] })));
+  if (!full) { await phase(env, 'plan-review'); await env.engine.approve(env.run().revision, 'owner'); }
+  if (!full) {
+    await until(() => env.run().tasks[0].state === 'capped');
+    expect(calls).toBe(1);
+    expect(env.run().tasks[0].capped).toMatchObject({ spentMicros: 0, unknown: 1 });
+    return;
+  }
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done']);
+  expect(cost(env, 'work')!.unknown).toBeGreaterThanOrEqual(2);
+}, 60_000);
+
 it('lists rejected and stopped work before clearing a run, and removes only this run’s own copies', async () => {
   const mine = join(directory, 'mine');
   git('worktree', 'add', '--quiet', '-b', 'mine', mine);
@@ -1121,6 +1307,7 @@ it('starts empty with Full autonomy off when the saved run is damaged', async ()
 
 const mini: LeadModel = { provider: 'openai', model: 'gpt-5-mini' };
 const strong: LeadModel = { provider: 'openai', model: 'gpt-5.5' };
+const claude: LeadModel = { provider: 'anthropic', model: 'claude-sonnet-5-5' };
 const local: LeadModel = { provider: 'lmstudio', model: 'google/gemma-3-12b' };
 const hosted = (patch: Partial<LeadStartInput> = {}) => ({ provider: 'openai' as const, model: 'gpt-5-mini', capUsd: 5, ...patch });
 

@@ -3,7 +3,7 @@ import { standardPrice } from '../model-prices';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadOutcome, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadCostKind, type LeadOutcome, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
   type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
@@ -62,6 +62,9 @@ const presetNames = { cheapest: en.fleet_lead_preset_cheapest, balanced: en.flee
 const effortNames = { low: en.reasoning_low, medium: en.reasoning_medium, high: en.reasoning_high } as const satisfies Record<Effort, string>;
 
 const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
+/** Money already spent. Less than a cent is still not nothing. */
+const spent = (micros: number) => micros > 0 && micros < 10_000 ? (Math.max(micros, 100) / 1_000_000).toFixed(4) : usd(micros);
+const costKinds = { plan: en.fleet_lead_cost_plan, work: en.fleet_lead_cost_work, review: en.fleet_lead_cost_review, compare: en.fleet_lead_cost_compare, answer: en.fleet_lead_cost_answer } as const satisfies Record<LeadCostKind, string>;
 // Text from a model is never rendered as Markdown, a link or a control.
 const plain = (text: string) => text.replace(/[\p{Bidi_Control}\p{Cc}]/gu, ' ');
 
@@ -117,8 +120,9 @@ function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunVi
     {task.why && !task.race && <span className="fleet-note"><bdi>{plain(task.why)}</bdi></span>}
     {task.switching !== undefined && <span className="fleet-note"><span role="status">{uiText(en.fleet_lead_switching, modelName(run.models[task.switching]))}</span></span>}
     {active && task.capped && <div className="fleet-warning">
-      <p>{task.capped.capMicros ? uiText(en.fleet_lead_capped, usd(task.capped.spentMicros), usd(task.capped.capMicros), usd(run.spentMicros), usd(run.capMicros))
-        : uiText(en.fleet_lead_capped_start, usd(run.spentMicros), usd(run.capMicros))}{run.models.length > 1 && !task.race && ' ' + uiText(en.fleet_lead_capped_model)}</p>
+      <p>{task.capped.capMicros ? uiText(en.fleet_lead_capped, spent(task.capped.spentMicros), usd(task.capped.capMicros), spent(run.spentMicros), usd(run.capMicros))
+        : uiText(en.fleet_lead_capped_start, spent(run.spentMicros), usd(run.capMicros))}{run.models.length > 1 && !task.race && ' ' + uiText(en.fleet_lead_capped_model)}</p>
+      {task.capped.unknown && <p>{uiText(en.fleet_lead_capped_unknown, task.capped.unknown)}</p>}
       {!more && <p>{uiText(en.fleet_lead_capped_most)}</p>}
       <div className="fleet-row-actions">
         <button className="secondary" disabled={busy} onClick={() => assign(null)}>{uiText(en.fleet_lead_raise_leave)}</button>
@@ -174,7 +178,7 @@ function RaceChoice({ run, first, act, busy }: { run: LeadRunView; first: number
       const hidden = entry?.files.filter(file => !file.change) ?? [];
       return <li key={task.number}>
         <strong><bdi>{modelName(run.models[task.model])}</bdi></strong>
-        <span className="fleet-note">{uiText(en.fleet_lead_race_entry, usd(task.entry!.spentMicros), time(task.entry!.ms), task.entry!.files)}</span>
+        <span className="fleet-note">{uiText(en.fleet_lead_race_entry, spent(task.entry!.spentMicros), time(task.entry!.ms), task.entry!.files)}{task.entry!.unknown && ' · ' + uiText(en.fleet_lead_race_unknown)}</span>
         {task.entry!.check && <CheckReport check={task.entry!.check} failed={en.fleet_lead_race_check_failed}/>}
         {entry && <details><summary>{uiText(en.fleet_lead_race_compare)}</summary>
           <ChangePreview changes={entry.files.flatMap(file => file.change ?? [])}/>
@@ -193,6 +197,26 @@ function PlanCost({ run }: { run: LeadRunView }) {
   const costs = run.tasks.map(task => leadEstimate(run.models[task.model], run.turns));
   const total = (index: 0 | 1) => usd(costs.reduce((sum, cost) => sum + (cost?.[index] ?? 0), 0));
   return <p className="fleet-note">{costs.every(Boolean) ? uiText(en.fleet_lead_cost_total, total(0), total(1), usd(run.capMicros)) : uiText(en.fleet_lead_cost_partial, usd(run.capMicros))}</p>;
+}
+
+/** Who did what for how much. Reported and unknown costs stay in separate columns, so neither looks like the other. */
+function RunCost({ run }: { run: LeadRunView }) {
+  const { costs, unknownMicros = 0, heldMicros = 0 } = run;
+  if (!leadPaid(run) || !costs?.length) return null;
+  return <details className="fleet-options fleet-lead-scores">
+    <summary>{uiText(en.fleet_lead_costs)}<span>US${spent(run.spentMicros)}</span></summary>
+    <p className="fleet-note">{uiText(en.fleet_lead_costs_help)}</p>
+    {unknownMicros > 0 && <p className="fleet-note">{uiText(en.fleet_lead_costs_unknown, spent(unknownMicros))}</p>}
+    {heldMicros > 0 && <p className="fleet-note">{uiText(en.fleet_lead_costs_held, usd(heldMicros))}</p>}
+    <div className="table-wrap" tabIndex={0} role="region" aria-label={uiText(en.fleet_lead_costs)}><table>
+      <thead><tr>{([en.fleet_lead_costs_for, en.model, en.fleet_lead_costs_count, en.fleet_lead_costs_reported, en.l10n_unknown] as const).map(name => <th key={name} scope="col">{uiText(name)}</th>)}</tr></thead>
+      <tbody>{costs.map((item, index) => <tr key={index}>
+        <th scope="row">{uiText(costKinds[item.kind])}</th><td>{presets[item.provider].label} · <bdi>{modelName(item)}</bdi></td><td>{item.count}</td>
+        <td>{isLocalProvider(item.provider) ? uiText(en.fleet_lead_cost_free) : item.count === item.unknown && !item.micros ? '–' : 'US$' + spent(item.micros)}</td>
+        <td>{item.unknown ? uiText(en.fleet_lead_costs_up_to, item.unknown, spent(item.unknownMicros)) : '–'}</td>
+      </tr>)}</tbody>
+    </table></div>
+  </details>;
 }
 
 function Tasks({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
@@ -537,7 +561,7 @@ function Scores({ scores, act, busy }: { scores: LeadScore[]; act: Act; busy: bo
         <th scope="row"><bdi>{modelName(item)}</bdi></th><td>{uiText(roles[item.role])}</td>
         <td>{uiText(en.fleet_lead_scores_of, item.accepted, item.accepted + item.failed)}</td>
         <td>{item.races ? uiText(en.fleet_lead_scores_of, item.wins, item.races) : '–'}</td>
-        <td>{each(item, isLocalProvider(item.provider) ? uiText(en.fleet_lead_cost_free) : 'US$' + (item.spentMicros / Math.max(1, item.accepted) / 1_000_000).toFixed(3))}</td>
+        <td>{each(item, isLocalProvider(item.provider) ? uiText(en.fleet_lead_cost_free) : (item.unknown ? '≥ ' : '') + 'US$' + (item.spentMicros / Math.max(1, item.accepted) / 1_000_000).toFixed(3))}</td>
         <td>{each(item, time(item.ms / Math.max(1, item.accepted)))}</td>
       </tr>)}</tbody>
     </table></div>
@@ -611,7 +635,7 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
         <p role="status">{uiText(phases[run.phase])}</p>
         {run.problem && <p className="error">{run.problem}</p>}
         <p className="fleet-note">{presets[run.provider].label} · {modelName(run)}{!leadPaid(run) ? ' · ' + uiText(en.fleet_lead_free)
-          : uiText(en.fleet_spent_of_cap, usd(run.spentMicros), usd(run.capMicros))} · {uiText(en.fleet_lead_limits, run.parallel, run.turns, run.minutes)}</p>
+          : uiText(run.unknownMicros ? en.fleet_lead_counted_of_cap : en.fleet_spent_of_cap, spent(run.spentMicros), usd(run.capMicros), spent(run.unknownMicros ?? 0))} · {uiText(en.fleet_lead_limits, run.parallel, run.turns, run.minutes)}</p>
         <p className="fleet-note">{uiText(en.fleet_lead_from)} <code>{run.commit.slice(0, 12)}</code></p>
       </div>
       {run.tasks.length > 0 && <Tasks run={run} act={act} busy={blocked}/>}
@@ -624,6 +648,7 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
         {leadActive(run.phase) && run.phase !== 'plan-review' && <button className="secondary" onClick={() => void act(() => window.orbit.fleetLeadAct('stop'))}>{uiText(en.stop_plan)}</button>}
         {!leadActive(run.phase) && <ClearRun key={run.id + run.phase} run={run} act={act} busy={blocked}/>}
       </div>
+      <RunCost run={run}/>
       <DecisionLog log={run.log}/>
     </>}
   </section>;
