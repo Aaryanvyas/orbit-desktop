@@ -108,7 +108,8 @@ function TaskModel({ run, task, act, busy }: { run: LeadRunView; task: LeadRunVi
       </div>
     </div>}
     {active && task.raise !== undefined && <div className="fleet-warning">
-      <p>{uiText(en.fleet_lead_raise, modelName(run.models[task.raise]))}</p>
+      <p>{isLocalProvider(use.provider) && !isLocalProvider(run.models[task.raise].provider)
+        ? uiText(en.fleet_lead_raise_hosted, modelName(run.models[task.raise]), presets[run.models[task.raise].provider].label) : uiText(en.fleet_lead_raise, modelName(run.models[task.raise]))}</p>
       <div className="fleet-row-actions">
         <button className="secondary" disabled={busy} onClick={() => assign(null)}>{uiText(en.fleet_lead_raise_leave)}</button>
         <button className="primary" disabled={busy} onClick={() => assign(task.raise!)}>{uiText(en.fleet_lead_raise_use, modelName(run.models[task.raise]))}</button>

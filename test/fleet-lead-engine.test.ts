@@ -1057,6 +1057,36 @@ it.each([[100, false], [2, false], [2, true]])('after two failures with a US$%s 
   expect(env.run().spentMicros).toBeLessThanOrEqual(env.run().capMicros);
 }, 60_000);
 
+it.each([false, true])('never moves a task off this PC without asking, or without saying so in Full autonomy (%s)', async full => {
+  const used: string[] = [];
+  const env = await boot(async request => {
+    used.push(request.task.title + ' ' + request.task.model);
+    if (request.task.model === local.model) return { text: '', tokens: 0 };
+    await write(request, 'new.md', 'x\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 2 }, { name: 'B', folder: 'test', model: 1 }) : accept, costMicros: 10 }), 'openai');
+  if (full) await env.engine.setFull(true, true);
+  // The cap has plenty of room, so only the move itself is in question.
+  await env.engine.start(input(hosted({ capUsd: 100, models: [mini, local] })));
+  if (!full) { await phase(env, 'plan-review'); await env.engine.approve(env.run().revision, 'owner'); }
+  if (!full) {
+    await until(() => env.run().tasks[0].state === 'asking' && env.run().tasks[1].state === 'done');
+    expect(env.run().tasks[0]).toMatchObject({ model: 1, raise: 0 });
+    expect(used).not.toContain('A gpt-5-mini');
+    await env.engine.assign(undefined, 1, 0, 'owner');
+  }
+  await phase(env, 'ready');
+  expect(used.at(-1)).toBe('A gpt-5-mini');
+  if (full) expect(env.run().log.find(entry => entry.kind === 'model-raised')?.detail).toContain('no longer stays on this PC');
+}, 60_000);
+
+it('doesn’t start with one of Ollama’s cloud models as the lead or as a worker', async () => {
+  const env = await boot(async () => {}, () => ({ text: apart }));
+  const cloud: LeadModel = { provider: 'ollama', model: 'gpt-oss:120b-cloud' };
+  await expect(env.engine.start(input({ ...cloud, models: [local] }))).rejects.toThrow(/Ollama’s servers/);
+  await expect(env.engine.start(input({ models: [cloud] }))).rejects.toThrow(/Ollama’s servers/);
+  expect(env.asked).toHaveLength(0);
+});
+
 it('leaves a task out when the owner declines the stronger model', async () => {
   const env = await boot(async request => {
     if (request.task.title === 'A') return { text: '', tokens: 0 };

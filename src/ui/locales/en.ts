@@ -1879,6 +1879,7 @@ export const fleet_lead_cost_range = "About US${0} to US${1}";
 export const fleet_lead_cost_total = "Rough cost of all tasks: US${0} to US${1}. The run stops at US${2}.";
 export const fleet_lead_cost_partial = "Some of these models have no known price, so there is no total. The run stops at US${0}.";
 export const fleet_lead_raise = "This task failed twice. {0} is stronger, but it could use more than this task’s share of the cap.";
+export const fleet_lead_raise_hosted = "This task failed twice on this PC. {0} is stronger, but it isn’t on this PC: {1} would receive the task’s files, and it can cost money.";
 export const fleet_lead_raise_use = "Use {0}";
 export const fleet_lead_raise_leave = "Leave it out";
 export const fleet_lead_changes_hint = "For example: use the cheaper model for the tests";

@@ -117,16 +117,16 @@ In the **Fleet lead** tab, open **Worker models** to list up to six models the w
 
 - Change any task's model on the plan, or write what you want, such as “use the cheaper model for the tests”, and ask for a new plan.
 - Change the model of a task that is already working. The new model takes over in the same copy when the current reply ends.
-- After two failures, a task moves to the next stronger model on your list. If that could use more than the task's share of the cap, Orbit asks you first. In Full autonomy it goes on, and the cap still holds.
+- After two failures, a task moves to the next stronger model on your list. If that could use more than the task's share of the cap, Orbit asks you first. It also asks before a task that was given to a model on this PC moves to a hosted one. In Full autonomy it goes on, the log says so, and the cap still holds.
 - A model from a different maker checks each result when your list has one. Every provider on the list can receive task files or changes.
 
 Costs are estimates from standard prices, and a model without a known price says so. If you list an OpenRouter model, Orbit reads OpenRouter's public model list for prices and abilities. That request contains no key or project data.
 
 ### Use free models on your PC first
 
-When the list has both a hosted model and one from Ollama or LM Studio, tick **Use local models where possible**. The lead then gives scouting, tests and documentation to the local ones, unless you ask for another model. If a local model fails a task twice, the task moves to a stronger model as usual.
+When the list has both a hosted model and one from Ollama or LM Studio, tick **Use local models where possible**. The lead then gives scouting, tests and documentation to the local ones, unless you ask for another model. If a local model fails a task twice, Orbit asks before a hosted model takes over, because that provider then receives the task's files.
 
-Orbit asks Ollama or LM Studio about each local model when you start. It counts only if it supports tools and has a context of at least 32,000 tokens. Ollama often runs with less: raise the context length in its settings. If no local model passes, Orbit says so and the run doesn't start.
+Orbit asks Ollama or LM Studio about each local model when you start. It counts only if it supports tools and has a context of at least 32,000 tokens. Ollama often runs with less: raise the context length in its settings. If no local model passes, Orbit says so and the run doesn't start. Ollama's cloud models, with names ending in `cloud`, run on Ollama's servers, so a lead run doesn't accept them.
 
 ### Race models on one task
 

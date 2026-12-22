@@ -12,7 +12,7 @@ import { materializePinnedScope } from './goal-copy';
 import { changes, type Change } from './goal-merge';
 import { readPlannerReply } from './goal-planner';
 import { pinProject } from './goal-review';
-import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, reviewerFor, sameModel, strongerModel,
+import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, remoteProblem, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
 import { LeadScores } from './lead-scores';
 import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
@@ -308,7 +308,9 @@ export class LeadEngine {
         models.push(pricedModel(use, facts));
       }
       if (localFirst && !local.length) throw new Error('No model on this PC passed the check. It must be running in Ollama or LM Studio, support tools and have a context of at least 32,000 tokens. Change that, or turn off “Use local models where possible”.');
-      const { price: _known, ...lead } = pricedModel(chosen, await this.#facts(chosen));
+      const facts = await this.#facts(chosen), remote = remoteProblem(chosen, facts);
+      if (remote) throw new Error(remote);
+      const { price: _known, ...lead } = pricedModel(chosen, facts);
       const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 });
       const previous = this.#run;
       if (previous) await this.#cleanUp(previous);
@@ -1228,20 +1230,24 @@ export class LeadEngine {
     else if (task.failures > 1) this.#raise(run, task, number);
   }
 
-  /** Two failures move the task to the next stronger model the owner allowed. If that could pass its share of the cap, the owner decides. */
+  /**
+   * Two failures move the task to the next stronger model the owner allowed. If that could pass its share of the cap, or would
+   * send work that was planned for this PC to a provider, the owner decides.
+   */
   #raise(run: LeadRun, task: LeadTask, number: number) {
     const next = strongerModel(run.models, task.model);
     if (next === undefined) { task.state = 'failed'; return; }
     const names = leadModelName(run.models[task.model], run.models) + ' → ' + leadModelName(run.models[next], run.models);
     const cost = leadEstimate(run.models[next], run.turns);
-    if (!run.full && (!cost || cost[1] > this.#share(run, task, next))) {
+    const leaves = isLocalProvider(run.models[task.model].provider) && !isLocalProvider(run.models[next].provider);
+    if (!run.full && (leaves || !cost || cost[1] > this.#share(run, task, next))) {
       task.state = 'asking';
       task.raise = next;
       this.#log(run, 'lead', 'model-asked', number, names);
       return;
     }
     this.#use(task, next);
-    this.#log(run, 'lead', 'model-raised', number, names);
+    this.#log(run, 'lead', 'model-raised', number, names + (leaves ? '. This task no longer stays on this PC.' : ''));
   }
 
   async #check(run: LeadRun, task: LeadTask, number: number, worker: FleetTask) {

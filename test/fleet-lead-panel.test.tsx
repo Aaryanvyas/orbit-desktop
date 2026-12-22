@@ -140,8 +140,9 @@ it('shows each task’s model, reason and cost before approval, and lets the own
   expect(html).toContain('Cost unknown');
   expect(html).toContain('no known price');
   html = render({ ...mixed, phase: 'running', tasks: [{ ...mixed.tasks[1], number: 1, state: 'asking', raise: 1 }] });
-  expect(html).toContain('This task failed twice. gpt-5-mini (High) is stronger');
+  expect(html).toContain('This task failed twice on this PC. gpt-5-mini (High) is stronger');
   expect(html).toContain('Leave it out');
+  expect(html).toContain('OpenAI would receive the task’s files');
   expect(render({ ...mixed, phase: 'ready', branch: 'orbit/lead-1' })).not.toContain('<select');
   await language('zh-CN');
   expect(render({ ...mixed, phase: 'running', tasks: [{ ...mixed.tasks[0], state: 'asking', raise: 1, switching: 0 }] })).not.toMatch(/Cost|Free|Builder|stronger|Leave|Moves/);

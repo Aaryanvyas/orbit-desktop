@@ -1879,6 +1879,7 @@ const catalog = {
   "Rough cost of all tasks: US${0} to US${1}. The run stops at US${2}.": "所有任务的大致费用：US${0} 至 US${1}。达到 US${2} 时停止运行。",
   "Some of these models have no known price, so there is no total. The run stops at US${0}.": "其中一些模型的价格未知，因此没有总计。达到 US${0} 时停止运行。",
   "This task failed twice. {0} is stronger, but it could use more than this task’s share of the cap.": "此任务已失败两次。{0} 更强，但可能超出此任务的费用份额。",
+  "This task failed twice on this PC. {0} is stronger, but it isn’t on this PC: {1} would receive the task’s files, and it can cost money.": "此任务在本机上已失败两次。{0} 更强，但不在本机运行：{1} 会收到此任务的文件，并且可能产生费用。",
   "Use {0}": "使用 {0}",
   "Leave it out": "不包含此任务",
   "For example: use the cheaper model for the tests": "例如：测试任务使用更便宜的模型",
