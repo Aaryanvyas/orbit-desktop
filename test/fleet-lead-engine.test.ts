@@ -279,14 +279,14 @@ it('keeps the whole run under its cap and starts no worker without room for one'
   const caps: number[] = [];
   const env = await boot(async request => { caps.push(request.task.spendCapMicros!); await write(request, 'new.md', 'x\n'); },
     messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
-  await begin(env, { provider: 'openai', capUsd: 0.3 });
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 0.3 });
   await phase(env, 'ready');
   expect(caps.reduce((sum, cap) => sum + cap, 0)).toBeLessThan(300_000);
   // One plan, two workers and two reviews, at the reported cost.
   expect(env.run().spentMicros).toBe(1_000 + 2 * 5_000 + 2 * 1_000);
   await env.engine.dismiss();
 
-  await begin(env, { provider: 'openai', capUsd: 0.02 });
+  await begin(env, { provider: 'openai', model: 'gpt-5-mini', capUsd: 0.02 });
   await until(() => states(env).every(state => state === 'capped'));
   expect(caps).toHaveLength(2);
   expect(env.run().tasks[0].capped).toMatchObject({ spentMicros: 0, capMicros: 0 });
@@ -301,7 +301,7 @@ it('keeps the whole run under its cap and starts no worker without room for one'
 it('ends a task without room in the cap by itself in Full autonomy', async () => {
   const env = await boot(async () => {}, messages => ({ text: isPlan(messages) ? apart : accept, costMicros: 1_000 }), 'openai');
   await env.engine.setFull(true, true);
-  await env.engine.start(input({ provider: 'openai', capUsd: 0.02 }));
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 0.02 }));
   await until(() => env.run().phase === 'failed');
   expect(kinds(env)).toContain('budget-stop');
   expect(kinds(env)).not.toContain('cap-asked');
@@ -400,7 +400,7 @@ it('counts a capped worker in full when Orbit closes, and starts it again only a
 
 it('ends a paid run whose model reports no price', async () => {
   const env = await boot(async () => {}, () => ({ text: apart }), 'openai');
-  await env.engine.start(input({ provider: 'openai' }));
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini' }));
   await until(() => env.run().phase === 'failed');
   expect(env.run().problem).toMatch(/no usage Orbit can price/);
   expect(env.fleet.snapshot().tasks).toHaveLength(0);
@@ -827,6 +827,11 @@ it('refuses a plan with an unlisted model and models that cannot do the work', a
   await expect(start({ models: [mini, mini] })).rejects.toThrow(/once/);
   await expect(start({ models: [strong], maxOutputUsd: 5 })).rejects.toThrow(/price ceiling/);
   await expect(start({ models: [{ provider: 'openai', model: 'unheard-of' }], maxOutputUsd: 5 })).rejects.toThrow(/doesn’t know the price/);
+  // Without a price the cap could not hold, so nothing starts. The owner's own price settles it.
+  await expect(start({ models: [mini, { provider: 'mistral', model: 'devstral' }] })).rejects.toThrow(/Enter its prices/);
+  await expect(start({ model: 'unheard-of', models: [mini] })).rejects.toThrow(/Enter its prices/);
+  await expect(start({ models: [{ provider: 'mistral', model: 'devstral', rate: { input: 1, output: NaN } }] })).rejects.toThrow(/both prices/);
+  await expect(start({ models: [{ provider: 'mistral', model: 'devstral', rate: { input: 1, output: 9 } }], maxOutputUsd: 5 })).rejects.toThrow(/price ceiling/);
   await expect(start({ models: [{ provider: 'custom', model: 'x' }] })).rejects.toThrow(/custom server/);
   await start({ models: [mini, strong] });
   await until(() => env.run().phase === 'failed');

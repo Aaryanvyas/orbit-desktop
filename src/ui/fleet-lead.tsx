@@ -1,9 +1,10 @@
 import * as en from './locales/en';
+import { standardPrice } from '../model-prices';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
-  type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
+import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+  type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
@@ -325,6 +326,7 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
   const [cap, setCap] = useState('');
   const [workerCap, setWorkerCap] = useState('');
   const [effort, setEffort] = useState<Effort>();
+  const [rate, setRate] = useState<LeadPrice>();
   const [models, setModels] = useState<LeadModel[]>([]);
   const [preset, setPreset] = useState<LeadPreset>('balanced');
   const [ceiling, setCeiling] = useState('');
@@ -342,16 +344,26 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
     setChosen(saved.provider);
     setModel(saved.model);
     setEffort(saved.effort);
+    setRate(saved.rate);
     setModels(saved.models.filter(item => kinds.includes(item.provider)));
     setPreset(saved.preset);
     setCeiling(saved.maxOutputUsd ? String(saved.maxOutputUsd) : '');
   }
+  const lead: LeadModel = { provider, model, effort, rate };
+  /** A price belongs to the model, so one entry covers every place it is used. */
+  function setPrice(use: LeadModel, value: LeadPrice) {
+    const same = (item: LeadModel) => item.provider === use.provider && item.model.trim() === use.model.trim();
+    if (same(lead)) setRate(value);
+    setModels(models.map(item => same(item) ? { ...item, rate: value } : item));
+  }
+  /** Only what the run needs. A price typed for a model Orbit can price itself is left out. */
+  const sent = ({ provider, model, effort, rate }: LeadModel): LeadModel => ({ provider, model, ...(effort ? { effort } : {}), ...(rate && unpriced({ provider, model }) ? { rate } : {}) });
   // A model on this PC costs nothing, so its cap only has to be valid.
   const capUsd = local ? 1 : Number(cap);
   const capWrong = !local && Boolean(cap.trim()) && !(capUsd >= fleetLimits.minSpendCapUsd && capUsd <= fleetLimits.maxSpendCapUsd);
   const workerCapWrong = !local && Boolean(workerCap.trim()) && !(Number(workerCap) >= fleetLimits.minSpendCapUsd && Number(workerCap) <= capUsd);
   const ceilingWrong = Boolean(ceiling.trim()) && !(Number(ceiling) > 0);
-  const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && !ceilingWrong && (local || cap.trim()) && !capWrong && !workerCapWrong;
+  const ready = goal.trim() && folder && model.trim() && models.every(item => item.model.trim()) && [lead, ...models].every(item => !unpriced(item) || validRate(item.rate)) && !ceilingWrong && (local || cap.trim()) && !capWrong && !workerCapWrong;
   return <>
     <div className="fleet-form">
       <label className="fleet-wide">{uiText(en.goal)}<input maxLength={planLimits.goal} value={goal} placeholder={uiText(en.export_selected_receipts_as_a_csv)} onChange={event => setGoal(event.target.value)}/></label>
@@ -363,31 +375,33 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
         })}>{uiText(folder ? en.change_folder : en.choose_folder)}</button>
         <span className="fleet-folder-path">{folder || uiText(en.local_git_project)}</span>
       </div>
-      <label>{uiText(en.provider)}<select value={provider} onChange={event => setChosen(event.target.value as ProviderKind)}>
+      <label>{uiText(en.provider)}<select value={provider} onChange={event => { setChosen(event.target.value as ProviderKind); setRate(undefined); }}>
         {kinds.map(kind => <option key={kind} value={kind}>{presets[kind].label}</option>)}
       </select></label>
-      <label>{uiText(en.model)}<input maxLength={256} value={model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => setModel(event.target.value)}/></label>
+      <label>{uiText(en.model)}<input maxLength={256} value={model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => { setModel(event.target.value); setRate(undefined); }}/></label>
       <label>{uiText(en.reasoning_effort)}<EffortSelect label={uiText(en.reasoning_effort)} value={effort} onChange={setEffort}/></label>
       {!local && <label>{uiText(en.fleet_lead_cap)}<input type="number" min={fleetLimits.minSpendCapUsd} max={fleetLimits.maxSpendCapUsd} step="0.01" value={cap}
         aria-invalid={capWrong} onChange={event => setCap(event.target.value)}/></label>}
       {!local && <label>{uiText(en.fleet_lead_worker_cap)}<input type="number" min={fleetLimits.minSpendCapUsd} step="0.01" value={workerCap}
         aria-invalid={workerCapWrong} onChange={event => setWorkerCap(event.target.value)}/></label>}
     </div>
+    {unpriced(lead) && <RateFields use={lead} change={value => setPrice(lead, value)}/>}
     {capWrong && <p className="error" role="alert">{uiText(en.fleet_spend_cap_problem, fleetLimits.minSpendCapUsd, fleetLimits.maxSpendCapUsd)}</p>}
     {workerCapWrong && <p className="error" role="alert">{uiText(en.fleet_lead_worker_cap_problem, fleetLimits.minSpendCapUsd)}</p>}
     <details className="fleet-options fleet-lead-workers" open={models.length > 0 || undefined}>
       <summary>{uiText(en.fleet_lead_workers)}<span>{models.length || ''}</span></summary>
       <p className="fleet-note">{uiText(en.fleet_lead_workers_help)}</p>
       <ul>{models.map((item, index) => <li key={index}>
-        <select aria-label={uiText(en.fleet_lead_worker_provider, index + 1)} value={item.provider} onChange={event => change(index, { provider: event.target.value as ProviderKind })}>
+        <select aria-label={uiText(en.fleet_lead_worker_provider, index + 1)} value={item.provider} onChange={event => change(index, { provider: event.target.value as ProviderKind, rate: undefined })}>
           {kinds.map(kind => <option key={kind} value={kind}>{presets[kind].label}</option>)}
         </select>
-        <input aria-label={uiText(en.fleet_lead_worker_name, index + 1)} maxLength={256} value={item.model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => change(index, { model: event.target.value })}/>
+        <input aria-label={uiText(en.fleet_lead_worker_name, index + 1)} maxLength={256} value={item.model} spellCheck={false} placeholder={uiText(en.model_name_as_your_provider_lists_it)} onChange={event => change(index, { model: event.target.value, rate: undefined })}/>
         <EffortSelect label={uiText(en.fleet_lead_worker_effort, index + 1)} value={item.effort} onChange={value => change(index, { effort: value })}/>
         <button type="button" className="secondary" aria-label={uiText(en.fleet_lead_worker_remove, index + 1)} onClick={() => setModels(models.filter((_, place) => place !== index))}>{uiText(en.remove)}</button>
+        {unpriced(item) && <RateFields use={item} change={value => setPrice(item, value)}/>}
       </li>)}</ul>
       <div className="fleet-row-actions"><button type="button" className="secondary" disabled={models.length >= leadLimits.models}
-        onClick={() => setModels([...models, { provider, model: models.length ? '' : model }])}>{uiText(en.fleet_lead_worker_add)}</button></div>
+        onClick={() => setModels([...models, models.length ? { provider, model: '' } : { provider, model, rate }])}>{uiText(en.fleet_lead_worker_add)}</button></div>
       {models.length > 0 && <div className="fleet-form">
         <label>{uiText(en.fleet_lead_preset)}<select value={preset} onChange={event => setPreset(event.target.value as LeadPreset)}>
           {leadPresets.map(item => <option key={item} value={item}>{uiText(presetNames[item])}</option>)}
@@ -399,10 +413,24 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
       <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[kind].label)}</p>)}
     {full && <p className="fleet-warning">{uiText(en.fleet_lead_start_full)}</p>}
     <div className="fleet-row-actions">
-      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, provider, model, capUsd, ...(!local && workerCap.trim() ? { workerCapUsd: Number(workerCap) } : {}), ...(effort ? { effort } : {}),
-        ...(models.length ? { models, preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
+      <button className="primary" disabled={busy || !ready} onClick={() => void act(() => window.orbit.fleetLeadStart({ goal, folder, ...sent(lead), capUsd, ...(!local && workerCap.trim() ? { workerCapUsd: Number(workerCap) } : {}),
+        ...(models.length ? { models: models.map(sent), preset, ...(ceiling.trim() ? { maxOutputUsd: Number(ceiling) } : {}) } : {}) }))}>{uiText(en.fleet_lead_start)}</button>
     </div>
   </>;
+}
+
+/** Orbit has no price for this model and its provider doesn't report one, so the cap needs the owner's. */
+const unpriced = ({ provider, model }: LeadModel) => !isLocalProvider(provider) && provider !== 'openrouter' && Boolean(model.trim()) && !standardPrice(provider, model.trim());
+
+function RateFields({ use, change }: { use: LeadModel; change(rate: LeadPrice): void }) {
+  const rate = use.rate ?? { input: NaN, output: NaN };
+  const field = (name: keyof LeadPrice, label: string) => <label>{label}<input type="number" min="0" max={maxLeadRate} step="any" required value={Number.isNaN(rate[name]) ? '' : rate[name]}
+    onChange={event => change({ ...rate, [name]: event.target.value.trim() ? Number(event.target.value) : NaN })}/></label>;
+  return <div className="fleet-lead-rate">
+    <p className="fleet-note">{uiText(en.fleet_lead_rate_help)}</p>
+    {field('input', uiText(en.fleet_lead_rate_input, plain(use.model)))}
+    {field('output', uiText(en.fleet_lead_rate_output, plain(use.model)))}
+  </div>;
 }
 
 /** Totals from earlier runs, so the owner can see what the lead sees. */
