@@ -164,6 +164,10 @@ When the run is finished you can still open **Ask for a change**, pick a task an
 
 You can also comment while you review the changes. Click a line number in the new file, or choose **Comment** under it. The task that changed the file gets your note.
 
+### What became of each worker
+
+Open **Workers on this task** under a task to see every worker that worked on it: the model, the commit it started from, how it ended and why. Accepted work shows the commit that holds it. Orbit keeps the last 20 for each task until you clear the run. Costs are listed for the run, not here.
+
 ### Unfinished work in a result
 
 A run can finish even when a task failed, was left out or changed nothing. **Review changes** and the Windows prompt name those tasks, so you can ask for a change or apply the rest. They also name a task that was finished before another task it builds on changed.

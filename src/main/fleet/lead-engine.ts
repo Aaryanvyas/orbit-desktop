@@ -3,8 +3,8 @@ import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
 import { join, resolve, sep } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
 import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
-import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadCost, type LeadCostKind, type LeadDecision, type LeadClosing,
-  type LeadDecisionKind, type LeadModel, type LeadOpenTask, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
+import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadOutcomes, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadAttempt, type LeadCheckView, type LeadClosing, type LeadCost, type LeadCostKind, type LeadDecision,
+  type LeadDecisionKind, type LeadModel, type LeadOpenTask, type LeadOutcome, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
 import { Workspace } from '../workspace';
 import type { Fleet } from './fleet';
@@ -75,6 +75,8 @@ interface LeadTask {
   fixes?: number;
   /** What the owner wants changed in the finished result. */
   fix?: string;
+  /** One entry for each worker that ended, oldest first. */
+  attempts?: LeadAttempt[];
   /** The task this one built on that changed after this one was finished. */
   outdatedBy?: number;
 }
@@ -98,7 +100,7 @@ interface LeadRun {
   heard?: number;
   tip?: string;
   /** Written before the ref moves, so a crash in between is told apart from someone else moving it. */
-  next?: { commit: string; task: number };
+  next?: { commit: string; task: number; outcome?: 'accepted' | 'unreviewed'; reason?: string };
   branch?: string; problem?: string; log: LeadDecision[]; createdAt: number;
   /** The commit Orbit last put on the branch. It moves only from there. */
   shown?: string;
@@ -258,6 +260,7 @@ export class LeadEngine {
         if (task.state === 'reviewing' && task.role !== 'scout' && task.root && task.base) continue;
         if (task.state !== 'running' && task.state !== 'reviewing' && !(task.state === 'capped' && task.taskId)) continue;
         if (task.reserved) this.#settle(run, task, this.#worker(task), false);
+        this.#record(task, 'interrupted');
         this.#reset(task);
       }
     }
@@ -283,6 +286,7 @@ export class LeadEngine {
     if (run.next && actual === run.next.commit) {
       run.tip = actual;
       const task = run.tasks[run.next.task - 1];
+      this.#record(task, run.next.outcome ?? 'unreviewed', run.next.reason, actual);
       task.state = 'done';
       task.note = undefined;
       if (task.race) this.#endRace(run, run.next.task);
@@ -465,6 +469,7 @@ export class LeadEngine {
       if (task.state === 'capped') {
         run.heard = run.capMicros;
         this.#settle(run, task, this.#worker(task), true);
+        this.#record(task, 'stopped');
         this.#stopWorker(task);
       }
       task.state = 'failed';
@@ -588,6 +593,7 @@ export class LeadEngine {
   #endRace(run: LeadRun, first: number) {
     for (const { task, number } of this.#racers(run, first)) {
       if (number !== first && !terminal(task.state)) {
+        this.#record(task, 'not-kept', undefined, task.entry);
         task.state = 'skipped';
         task.note = 'Another model’s version was kept.';
       }
@@ -760,6 +766,7 @@ export class LeadEngine {
       this.#release(run, task);
       this.#stopWorker(task);
       if (terminal(task.state)) continue;
+      this.#record(task, 'stopped');
       task.state = 'skipped';
     }
     // A finished run that was open for one more change is still finished.
@@ -1227,6 +1234,7 @@ export class LeadEngine {
     await this.#fleet.drainTask(worker.id);
     const list = await changes(task);
     if (!this.#live(run)) return;
+    this.#record(task, 'handed-over');
     this.#use(task, task.switchTo ?? task.model);
     const share = this.#share(run, task, task.model);
     task.taskId = undefined;
@@ -1273,7 +1281,7 @@ export class LeadEngine {
   #inspect(run: LeadRun, task: LeadTask, number: number): (() => Promise<void>) | undefined {
     const worker = task.taskId ? this.#fleet.task(task.taskId) : undefined;
     if (!worker || worker.status === 'stopped') {
-      return async () => { this.#settle(run, task, worker); this.#fail(run, task, number, 'The worker was stopped.', false); };
+      return async () => { this.#settle(run, task, worker); this.#fail(run, task, number, 'The worker was stopped.', false, 'stopped'); };
     }
     if (task.switchTo !== undefined && worker.status !== 'done' && worker.status !== 'running') return () => this.#switch(run, task, number, worker);
     if (worker.approval) {
@@ -1347,7 +1355,20 @@ export class LeadEngine {
     if (task.switchTo !== undefined) this.#use(task, task.switchTo);
   }
 
-  #fail(run: LeadRun, task: LeadTask, number: number, why: string, retry = true) {
+  /** Write down how a worker ended. A worker has one entry, so a later and more final outcome replaces the earlier one. */
+  #record(task: LeadTask, outcome: LeadOutcome, reason?: string, commit?: string) {
+    const { taskId: worker, base } = task;
+    if (!worker || !base) return;
+    const list = task.attempts ?? [];
+    // The reviewer's no is the real reason, not the retry or stop it led to.
+    if ((outcome === 'failed' || outcome === 'stopped') && list.some(item => item.worker === worker && item.outcome === 'rejected')) return;
+    const note = reason && clean(reason, 500);
+    task.attempts = [...list.filter(item => item.worker !== worker), { worker, attempt: task.attempt, ...(task.fixes ? { fix: task.fixes } : {}), model: task.model, at: this.#now(), base, outcome,
+      ...(commit ? { commit } : {}), ...(note ? { reason: note } : {}) }].slice(-leadLimits.attempts);
+  }
+
+  #fail(run: LeadRun, task: LeadTask, number: number, why: string, retry = true, outcome: 'failed' | 'stopped' = 'failed') {
+    this.#record(task, outcome, why);
     this.#release(run, task);
     this.#stopWorker(task);
     this.#reset(task);
@@ -1388,7 +1409,10 @@ export class LeadEngine {
 
   /** Review what a finished worker left in its copy. After a restart the copy is all that is left of the worker. */
   async #examine(run: LeadRun, task: LeadTask, number: number, worker?: FleetTask) {
-    if (!worker && !await lstat(task.root!).catch(() => undefined)) return this.#reset(task);
+    if (!worker && !await lstat(task.root!).catch(() => undefined)) {
+      this.#record(task, 'interrupted', 'Its copy is gone.');
+      return this.#reset(task);
+    }
     const list = await changes(task);
     if (!this.#live(run)) return;
     const score = (change: { accepted?: number; failed?: number }) => this.#scores.add(run.models[task.model], task.role, change);
@@ -1398,6 +1422,7 @@ export class LeadEngine {
     if (!list.length && task.race) return this.#fail(run, task, number, 'This model made no changes.', false);
     if (!list.length) {
       task.state = 'unchanged';
+      this.#record(task, task.role === 'scout' ? 'accepted' : 'no-changes');
       if (task.role !== 'scout') return this.#log(run, 'orbit', 'no-changes', number);
       score({ accepted: 1 });
       task.found = clean((worker?.turns.at(-1)?.text ?? '').replace(/STATUS: DONE\s*$/, ''), 1500);
@@ -1413,7 +1438,9 @@ export class LeadEngine {
     // An unreviewed result counts neither way.
     if (verdict) score(verdict.accept ? { accepted: 1 } : { failed: 1 });
     if (verdict && !verdict.accept) {
-      this.#log(run, 'lead', 'result-rejected', number, [verdict.reason, ...verdict.findings ?? []].filter(Boolean).join(' • '));
+      const why = [verdict.reason, ...verdict.findings ?? []].filter(Boolean).join(' • ');
+      this.#record(task, 'rejected', why);
+      this.#log(run, 'lead', 'result-rejected', number, why);
       // Versions in a race are compared as each model made them.
       if (!task.race && (task.fixes ?? 0) < leadLimits.fixes) return this.#repair(run, task, number, verdict);
       return this.#fail(run, task, number, verdict.reason || 'The lead did not accept this result.');
@@ -1422,6 +1449,7 @@ export class LeadEngine {
       // The version is a commit now, so its copy can go. It joins the candidate only if it is kept.
       task.entry = own;
       task.state = 'entered';
+      this.#record(task, 'entered', verdict?.reason, own);
       this.#log(run, 'orbit', 'race-entered', number, [leadModelName(run.models[task.model], run.models), verdict?.reason].filter(Boolean).join('. '));
       return this.#dropCopy(run, task);
     }
@@ -1435,6 +1463,7 @@ export class LeadEngine {
     if (!workspace) return this.#fail(run, task, number, reason || 'The lead did not accept this result.');
     const share = this.#share(run, task, task.model);
     task.note = clean(reason, 500) || undefined;
+    const before = task.taskId;
     task.taskId = undefined;
     if (this.#short(run, task, number, share)) return;
     task.fixes = (task.fixes ?? 0) + 1;
@@ -1447,7 +1476,7 @@ export class LeadEngine {
         ...(findings?.length ? findings : [reason || 'The change does not finish the task.']).map(item => '- ' + item)]);
     } catch (error) {
       // No worker began, so the finished work goes back to its review.
-      if (this.#live(run)) Object.assign(task, { state: 'reviewing', reserved: 0, taskId: undefined });
+      if (this.#live(run)) Object.assign(task, { state: 'reviewing', reserved: 0, taskId: before });
       throw error;
     }
   }
@@ -1467,6 +1496,7 @@ export class LeadEngine {
       if (!this.#live(run)) return;
       if (shared.length) {
         // Never merge two workers' edits to one file. The later one starts again on top of the accepted work.
+        this.#record(task, 'conflict', shared.slice(0, 10).join(', '));
         this.#reset(task);
         task.conflicts++;
         task.note = clean('Another worker already changed ' + shared.slice(0, 5).join(', ') + '. Make your change on top of that version and keep both.', 500);
@@ -1477,11 +1507,15 @@ export class LeadEngine {
       // A kept version gets a new commit, named after the plan's task instead of its place in the race.
       const commit = tip === base && !task.race ? own : await stackCommit(folder, tip, list, title);
       if (!this.#live(run)) return;
-      run.next = { commit, task: number };
+      // The owner or lead chose a race version by comparing it, so its own review reason stays with it.
+      const outcome = verdict || task.race ? 'accepted' as const : 'unreviewed' as const;
+      const reason = verdict?.reason ?? (task.race ? task.attempts?.at(-1)?.reason : undefined);
+      run.next = { commit, task: number, outcome, ...(reason ? { reason: clean(reason, 500) } : {}) };
       await this.#save();
       await moveRef(folder, leadRef(run.id), commit, run.tip);
       run.tip = commit;
       run.next = undefined;
+      this.#record(task, outcome, reason, commit);
       // Stop may have ended the run while the ref moved. The accepted work still counts.
       task.state = 'done';
       if (!task.race) this.#log(run, 'lead', verdict ? 'result-accepted' : 'result-unreviewed', number, verdict?.reason);
@@ -1664,7 +1698,7 @@ export class LeadEngine {
         ...(task.race === undefined ? {} : { race: task.race }), ...(task.state === 'entered' ? { entry: { spentMicros: task.micros, ...(task.unsure ? { unknown: true as const } : {}), ms: task.ms, files: task.paths?.length ?? 0, ...(task.check ? { check: checkView(task.check) } : {}) } } : {}),
         ...(run.again?.task === index + 1 ? { again: true as const } : {}),
         ...(task.state === 'capped' ? { capped: this.#capped(run, task) } : {}),
-        ...(task.note ? { note: task.note } : {}), ...(task.paths ? { paths: [...task.paths] } : {}), ...(task.state === 'running' && task.taskId ? { taskId: task.taskId } : {}) })),
+        ...(task.note ? { note: task.note } : {}), ...(task.paths ? { paths: [...task.paths] } : {}), ...(task.attempts ? { attempts: structuredClone(task.attempts) } : {}), ...(task.state === 'running' && task.taskId ? { taskId: task.taskId } : {}) })),
       ...(run.phase === 'plan-review' && run.revision ? { revision: run.revision } : {}),
       ...(run.branch ? { branch: run.branch } : {}), ...(run.tip ? { candidate: run.tip } : {}), ...(run.problem ? { problem: run.problem } : {}),
       ...(run.phase === 'ready' || run.tasks.some(task => task.state === 'entered') ? { checks: { commands: [...this.#checks[run.pin.folder] ?? run.suggested ?? []], saved: run.pin.folder in this.#checks } } : {}),
@@ -1699,6 +1733,9 @@ function validCheck(check?: SavedCheck) {
     && Array.isArray(check.steps) && check.steps.length > 0 && commandList(check.steps.map(step => step?.command))
     && check.steps.every(step => leadCheckStates.includes(step.state) && optional(step.ms, whole) && optional(step.exitCode, Number.isInteger) && optional(step.output, text));
 }
+
+const validAttempts = (list: unknown, models: number) => Array.isArray(list) && list.length <= leadLimits.attempts && (list as LeadAttempt[]).every(item => item && uuid.test(item.worker) && whole(item.attempt)
+  && optional(item.fix, whole) && whole(item.model) && item.model < models && whole(item.at) && hash.test(item.base) && leadOutcomes.includes(item.outcome) && optional(item.commit, value => hash.test(String(value))) && optional(item.reason, text));
 
 /** A saved run is used only if every field is one this version writes. Anything else starts empty with Full autonomy off. */
 export function parseSaved(value: unknown): { full: boolean; picks: Record<string, LeadPicks>; checks: Record<string, string[]>; run?: LeadRun } | undefined {
@@ -1739,7 +1776,7 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
     && optional(run.shown, item => hash.test(String(item))) && optional(run.again, () => run.tasks[run.again!.task - 1] && passedOrFailed(run.again!.state) && Boolean(run.tip && run.branch)
       && Array.isArray(run.again!.paths) && run.again!.paths.every(text))
     && optional(run.branch, item => item === leadBranch(run.id)) && optional(run.problem, text)
-    && optional(run.next, () => hash.test(run.next!.commit) && whole(run.next!.task) && run.next!.task >= 1 && run.next!.task <= run.tasks.length)
+    && optional(run.next, () => hash.test(run.next!.commit) && whole(run.next!.task) && run.next!.task >= 1 && run.next!.task <= run.tasks.length && optional(run.next!.outcome, item => item === 'accepted' || item === 'unreviewed') && optional(run.next!.reason, text))
     && Array.isArray(run.log) && run.log.length <= leadLimits.log && run.log.every(entry => entry && whole(entry.seq) && whole(entry.at)
       && leadActors.includes(entry.by) && leadDecisions.includes(entry.kind) && optional(entry.task, whole) && optional(entry.detail, text));
   if (!valid) return { full: false, picks, checks };
@@ -1748,6 +1785,7 @@ export function parseSaved(value: unknown): { full: boolean; picks: Record<strin
   for (const task of run.tasks) if (task.unsure !== true) delete task.unsure;
   // A damaged report only means the checks run again.
   for (const holder of [run, ...run.tasks]) if (!validCheck(holder.check)) delete holder.check;
+  for (const task of run.tasks) if (!validAttempts(task.attempts, run.models.length)) delete task.attempts;
   if (!commandList(run.suggested)) delete run.suggested;
   return { full, picks, checks, run };
 }
