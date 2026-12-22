@@ -1893,6 +1893,7 @@ export const fleet_lead_role_test = "Tester";
 export const fleet_lead_task_model = "Model for task {0}";
 export const fleet_lead_switching = "Moves to {0} after its current reply";
 export const fleet_lead_cost_free = "Free on this PC";
+export const cloud_model_note = "{0} runs on Ollama’s servers, not on this PC. What you send leaves this PC, and Orbit doesn’t know what it costs.";
 export const fleet_lead_cost_unknown = "Cost unknown";
 export const fleet_lead_cost_range = "About US${0} to US${1}";
 export const fleet_lead_cost_total = "Rough cost of all tasks: US${0} to US${1}. The run stops at US${2}.";

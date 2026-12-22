@@ -24,7 +24,6 @@ import { siblingsOf, treeOf } from '../tree';
 import type { ContinuitySettings, CreateChatOptions, Message, Project, ProjectColor, Reply } from '../shared';
 import { defaultContinuity, maxDraftUploads, maxQueued, searchConfirmation, searchInputIssue, type SendOptions } from '../shared';
 import { SearchAnswer } from './search-answer';
-import { ChatUsage } from './chat-usage';
 import { followUps } from '../follow-up';
 import { FollowUpChips, followUpText } from './follow-up-chips';
 import { screenshotResult } from '../screenshot-results';
@@ -95,6 +94,7 @@ const ChangesPanel = lazy(() => import('./changes-panel').then(({ ChangesPanel }
 const Library = lazy(() => import('./library').then(({ Library }) => ({ default: Library })));
 const Phone = lazy(() => import('./library').then(({ Phone }) => ({ default: Phone })));
 const Settings = lazy(() => import('./settings'));
+const ChatUsage = lazy(() => import('./chat-usage').then(({ ChatUsage }) => ({ default: ChatUsage })));
 const PhotoBatches = lazy(() => import('./photo-batch-review'));
 const ScreenshotPresets = lazy(() => import('./screenshot-review').then(({ ScreenshotPresets }) => ({ default: ScreenshotPresets })));
 const ScreenshotReview = lazy(() => import('./screenshot-review').then(({ ScreenshotReview }) => ({ default: ScreenshotReview })));
@@ -1749,7 +1749,7 @@ function App() {
                   <div className="message-actions" aria-hidden="true"/>
                 </div>
               </div> : null}</>}
-              {!visiblePending && !approval && <ChatUsage messages={visibleMessages}/>}
+              {!visiblePending && !approval && <Suspense fallback={null}><ChatUsage messages={visibleMessages}/></Suspense>}
               {thread?.steps?.filter(step => step.status === 'blocked').map(step => <section key={step.id} className="approval blocked"><div className="section-label"><StepStatus state="blocked"/><div><h2>{step.name === 'run_command' ? uiText(en.command_blocked) : uiText(en.tool_blocked)}</h2><p>{step.output}</p></div></div>{step.params.command && <pre className="command-console">{step.params.command}</pre>}</section>)}
               {thread?.steps?.filter(step => step.checkpoint).map(step => <details key={step.id} className="tool-output"><summary>{step.output}</summary><button className="secondary" disabled={Boolean(approval) || visiblePending} onClick={() => void restore(step.id)}>{uiText(en.restore_to_before_this_step)}</button></details>)}
               {planReady && <section className="approval plan-start" aria-labelledby="review-plan-title"><div><p className="review-step" role="status">{uiText(en.plan_ready)}</p><h2 id="review-plan-title">{uiText(en.ready_to_start)}</h2><p className="muted">{uiText(en.act_follows_the_permissions_in_task_controls)}</p></div><button className="primary" onClick={() => void startAct()}>{uiText(en.start)}</button></section>}

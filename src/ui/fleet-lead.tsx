@@ -7,6 +7,7 @@ import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid,
   type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
+import { isCloudModel } from '../cloud-model';
 import { isLocalProvider, keyedConnections, presets, type ProviderKind, type Reply } from '../shared';
 import { ChangePreview } from './diff';
 import { keepDialogFocus } from './keyboard';
@@ -525,7 +526,10 @@ function StartForm({ keys, act, busy, full, picks }: { keys: FleetKey[]; act: Ac
       {models.length > 0 && <div className="settings-toggle"><label className="checkbox"><input type="checkbox" checked={mixed && localFirst} disabled={!mixed} aria-describedby={localHelp} onChange={event => setLocalFirst(event.target.checked)}/>{uiText(en.fleet_lead_local)}</label>
         <p className="fleet-note" id={localHelp}>{uiText(en.fleet_lead_local_help)}</p></div>}
     </details>
-    {[...new Set([provider, ...models.map(item => item.provider)])].map(kind =>
+    {/* A lead run refuses these models at the start, so nothing here may call them free or local before that. */}
+    {[{ provider, model }, ...models].filter(item => isCloudModel(item.provider, item.model)).map((item, index) =>
+      <p className="fleet-warning" key={index}>{uiText(en.cloud_model_note, item.model.trim())}</p>)}
+    {[...new Set([{ provider, model }, ...models].filter(item => !isCloudModel(item.provider, item.model)).map(item => item.provider))].map(kind =>
       <p className="fleet-note" key={kind}>{uiText(isLocalProvider(kind) ? en.fleet_lead_start_local : en.fleet_lead_start_help, presets[kind].label)}</p>)}
     {full && <p className="fleet-warning">{uiText(en.fleet_lead_start_full)}</p>}
     <div className="fleet-row-actions">
