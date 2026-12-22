@@ -633,11 +633,14 @@ export interface Orbit {
   fleetGoalEdit(id: string): Promise<Reply<WorkspaceChange>>;
   /** Start a lead run. The folder must be the one last chosen with fleetPickWorkspace('lead'). */
   fleetLeadStart(input: import('./fleet-lead').LeadStartInput): Promise<Reply<string>>;
+  /** Dismiss takes the id of the run from fleetLeadClosing as `revision`. */
   fleetLeadAct(action: 'approve' | 'decline' | 'continue' | 'stop' | 'dismiss', revision?: string, note?: string): Promise<Reply<void>>;
   /** Choose a task's model by its place in the run's list. Null leaves a task that asks for a stronger model as failed. */
   fleetLeadAssign(revision: string | undefined, task: number, model: number | null): Promise<Reply<void>>;
   /** Let a capped task continue with the amounts that were shown. */
   fleetLeadRaise(task: number, raise: import('./fleet-lead').LeadRaise): Promise<Reply<void>>;
+  /** What clearing this run would delete and keep. Nothing is deleted yet. */
+  fleetLeadClosing(): Promise<Reply<import('./fleet-lead').LeadClosing>>;
   /** What applying the candidate would change. Nothing changes yet. */
   fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
   /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
