@@ -27,16 +27,6 @@ it('shows the whole plan, its limits and what the provider will read before appr
   expect(html).not.toContain('Review changes');
 });
 
-it('lists what clearing a run deletes and what stays', () => {
-  const show = (closing: LeadClosing) => renderToStaticMarkup(<ClosingQuestion closing={closing} busy={false} cancel={() => {}} confirm={() => {}}/>);
-  const copy = { task: 2, name: 'Reader', state: 'failed' as const, root: 'C:\\Orbit\\copy\\test' };
-  const html = show({ run: 'run', branch: 'orbit/lead-1', copies: [{ ...copy, files: ['test/new.md'], more: 3 }] });
-  for (const text of ['2. <bdi>Reader</bdi>', 'C:\\Orbit\\copy\\test', 'test/new.md', 'and 3 more files', 'stays on this branch', 'orbit/lead-1', 'Cancel', 'Delete copies and clear']) expect(html).toContain(text);
-  const other = show({ run: 'run', copies: [copy] });
-  expect(other).toContain('can’t list the changed files');
-  expect(other).toContain('no branch with accepted work');
-});
-
 it('offers the final review only for a finished candidate and says the branch is unchanged', () => {
   const html = render(run({ phase: 'ready', revision: undefined, branch: 'orbit/lead-12345678', candidate: 'b'.repeat(40) }));
   expect(html).toContain('orbit/lead-12345678');
@@ -169,4 +159,14 @@ it('names the exact amounts before a capped task or the run may spend more', () 
   html = capped({ spentMicros: 900_000, capMicros: 1_000_000 });
   expect(html).toContain('can’t get a higher cap');
   expect(html).not.toContain('Allow US$');
+});
+
+it('lists what clearing a run deletes and what stays', () => {
+  const show = (closing: LeadClosing) => renderToStaticMarkup(<ClosingQuestion closing={closing} busy={false} cancel={() => {}} confirm={() => {}}/>);
+  const copy = { task: 2, name: 'Reader', state: 'failed' as const, root: 'C:\\Orbit\\copy\\test' };
+  const html = show({ run: 'run', branch: 'orbit/lead-1', copies: [{ ...copy, files: ['test/new.md'], more: 3 }] });
+  for (const text of ['2. <bdi>Reader</bdi>', 'C:\\Orbit\\copy\\test', 'test/new.md', 'and 3 more files', 'stays on this branch', 'orbit/lead-1', 'Cancel', 'Delete copies and clear']) expect(html).toContain(text);
+  const other = show({ run: 'run', copies: [copy] });
+  expect(other).toContain('can’t list the changed files');
+  expect(other).toContain('no branch with accepted work');
 });
