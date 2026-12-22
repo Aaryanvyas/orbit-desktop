@@ -1,6 +1,6 @@
 import { expect, it, vi } from 'vitest';
 import type { FleetTask } from '../src/fleet-types';
-import { leadModelName, leadFacts, leadModelProblem, modelFamily, readSavedPicks, reviewerFor, strongerModel } from '../src/main/fleet/lead-models';
+import { leadModelName, leadFacts, leadModelProblem, localReady, modelRules, modelFamily, readSavedPicks, reviewerFor, strongerModel } from '../src/main/fleet/lead-models';
 import { fleetToolNames } from '../src/main/fleet/steps';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
@@ -51,8 +51,37 @@ it('reads OpenRouter’s public list once, without a key, and treats a failure a
   expect(await leadFacts(async () => { throw new Error('offline'); })(router('x/chat'))).toEqual({});
 });
 
+it('asks Ollama and LM Studio about their own models', async () => {
+  const seen: string[] = [];
+  const facts = leadFacts((async (url: string, init?: RequestInit) => {
+    seen.push(url + (init?.body ?? ''));
+    if (url.endsWith('/api/show')) return Response.json({ capabilities: ['completion', 'tools'], model_info: { 'general.architecture': 'qwen3', 'qwen3.context_length': 262_144 } });
+    if (url.endsWith('/api/ps')) return Response.json({ models: [{ name: 'qwen3:latest', context_length: 4096 }] });
+    return Response.json({ models: [{ key: 'google/gemma', max_context_length: 131_072, capabilities: { trained_for_tool_use: true }, loaded_instances: [] },
+      { key: 'old/chat', max_context_length: 65_536, capabilities: { trained_for_tool_use: false }, loaded_instances: [{ id: 'old/chat', config: { context_length: 40_000 } }] }] });
+  }) as unknown as typeof fetch);
+  const ollama = { provider: 'ollama' as const, model: 'qwen3' }, studio = (model: string) => ({ provider: 'lmstudio' as const, model });
+  expect(await facts(ollama)).toEqual({ tools: true, context: 262_144, loaded: 4096 });
+  expect(await facts(studio('google/gemma'))).toEqual({ tools: true, context: 131_072 });
+  expect(await facts(studio('old/chat'))).toEqual({ context: 65_536, loaded: 40_000 });
+  expect(await facts(studio('missing'))).toEqual({});
+  expect(seen.every(item => item.startsWith('http://127.0.0.1:'))).toBe(true);
+  expect(await leadFacts(async () => { throw new Error('not running'); })(ollama)).toEqual({});
+});
+
+it('prefers a model on this PC only when it is known to do the job', () => {
+  const local = { provider: 'ollama' as const, model: 'qwen3' };
+  expect(localReady(local, { tools: true, context: 262_144 })).toBe(true);
+  expect(localReady(local, { tools: true })).toBe(true);
+  for (const facts of [{}, { context: 262_144 }, { tools: false, context: 262_144 }, { tools: true, context: 262_144, loaded: 4096 }, { tools: true, context: 8192 }]) expect(localReady(local, facts), JSON.stringify(facts)).toBe(false);
+  expect(localReady(openai('gpt-5-mini'), { tools: true, context: 262_144 })).toBe(false);
+  const rules = (...positions: number[]) => modelRules([openai('a', 10), local, { provider: 'lmstudio', model: 'b' }], 'best', undefined, positions).join('\n');
+  expect(rules(1, 2)).toContain('documentation to model 2 or 3.');
+  expect(rules()).not.toContain('used where possible');
+});
+
 it('keeps good saved choices when one is damaged', () => {
-  const good = { provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'lmstudio', model: 'a' }], preset: 'best' };
+  const good = { provider: 'openai', model: 'gpt-5-mini', models: [{ provider: 'lmstudio', model: 'a' }], preset: 'best', localFirst: true };
   expect(readSavedPicks({ a: good, b: { ...good, preset: 'odd' }, c: null, d: { ...good, provider: 'custom' } })).toEqual({ a: good });
   expect(readSavedPicks([])).toEqual({});
 });

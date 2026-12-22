@@ -34,7 +34,7 @@ export interface LeadPrice { input: number; output: number }
 export const leadPresets = ['cheapest', 'balanced', 'best'] as const;
 export type LeadPreset = (typeof leadPresets)[number];
 /** The models chosen for a project, offered again the next time. */
-export interface LeadPicks extends LeadModel { models: LeadModel[]; preset: LeadPreset; maxOutputUsd?: number }
+export interface LeadPicks extends LeadModel { models: LeadModel[]; preset: LeadPreset; maxOutputUsd?: number; localFirst?: true }
 export const leadRoles = ['scout', 'build', 'test'] as const;
 /** scout: reads and reports, with no tool that can change a file. */
 export type LeadRole = (typeof leadRoles)[number];
@@ -125,6 +125,8 @@ export interface LeadStartInput extends LeadModel { goal: string; folder: string
   workerCapUsd?: number;
   /** Models the workers may use. Empty means the lead's own model. */
   models?: LeadModel[]; preset?: LeadPreset;
+  /** Prefer the listed models on this PC for scouting, tests and documentation. */
+  localFirst?: boolean;
   /** The most a worker's model may cost per million output tokens. */
   maxOutputUsd?: number }
 

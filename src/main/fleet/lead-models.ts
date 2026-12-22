@@ -4,7 +4,9 @@ import { isLocalProvider, keyedConnections, presets, requiresWebSearch } from '.
 import { standardPrice } from '../../model-prices';
 
 /** What is known about a model. An absent value means unknown, never a yes or a no. */
-export interface LeadFacts { price?: LeadPrice; tools?: boolean; context?: number }
+export interface LeadFacts { price?: LeadPrice; tools?: boolean; context?: number;
+  /** The context a model on this PC runs with now, which can be far below what it supports. */
+  loaded?: number }
 export type PricedModel = LeadModel & { price?: LeadPrice };
 
 /** A worker carries its instructions, file text and results, so a smaller window cannot finish a task. */
@@ -42,6 +44,10 @@ export function leadModelProblem(use: LeadModel, facts: LeadFacts) {
   if (requiresWebSearch(use.provider, use.model)) return use.model + ' always searches the web, which workers can’t do. Remove it from the workers’ models.';
   if (facts.context !== undefined && facts.context < minContext) return use.model + ' can’t hold enough text for a task. Remove it from the workers’ models.';
 }
+
+/** Whether a model on this PC is known to do a worker's job. Unknown tool support doesn't count. */
+export const localReady = ({ provider }: LeadModel, { tools, loaded, context = minContext }: LeadFacts) =>
+  isLocalProvider(provider) && tools === true && (loaded ?? context) >= minContext;
 
 const families: [RegExp, string][] = [
   [/claude/, 'anthropic'], [/gemini|gemma/, 'google'], [/gpt|codex|(?:^|\/)o[134](?:-|$)/, 'openai'], [/grok/, 'xai'], [/llama/, 'meta'],
@@ -82,11 +88,13 @@ const presetRules: Record<LeadPreset, string> = {
 };
 
 /** The part of the planner's instructions about models. The names come from the owner's list. */
-export function modelRules(models: PricedModel[], preset: LeadPreset, note: (use: LeadModel) => string = () => '') {
+export function modelRules(models: PricedModel[], preset: LeadPreset, note: (use: LeadModel) => string = () => '', local: number[] = []) {
   return [
     'Give each task a role: "scout" only reads and reports to the tasks that wait for it, "build" changes files, "test" writes or fixes tests.',
     ...(models.length > 1 ? ['Only when the owner asks to race or compare models on a task, add "race" with the numbers of the 1 or 2 other models, such as "race":[2].',
-      'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model or a provider, use that one.', 'Models:',
+      'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model or a provider, use that one.',
+      ...(local.length ? ['The owner wants free models on this PC used where possible. Give "scout" tasks, "test" tasks and tasks that only write documentation to model ' + local.map(item => item + 1).join(' or ')
+        + '. Use another model for one of those only when it is clearly too hard, and say so in the reason.'] : []), 'Models:',
       ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - from ' + presets[item.provider].label + ', ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
         : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown')
         + (note(item) ? '. Earlier results here: ' + note(item) : '')),
@@ -118,10 +126,10 @@ export function readSavedPicks(value: unknown): Record<string, LeadPicks> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   return Object.fromEntries(Object.entries(value).slice(-leadLimits.picks).flatMap(([folder, item]) => {
     try {
-      const { models, preset, maxOutputUsd } = item as LeadPicks;
+      const { models, preset, maxOutputUsd, localFirst } = item as LeadPicks;
       if (!Array.isArray(models) || models.length > leadLimits.models || !leadPresets.includes(preset)) return [];
       return [[folder, { ...readLeadModel(item), models: models.map(readLeadModel), preset,
-        ...(typeof maxOutputUsd === 'number' && maxOutputUsd > 0 ? { maxOutputUsd } : {}) }]];
+        ...(typeof maxOutputUsd === 'number' && maxOutputUsd > 0 ? { maxOutputUsd } : {}), ...(localFirst === true ? { localFirst } : {}) }]];
     } catch { return []; }
   }));
 }
@@ -131,6 +139,33 @@ const amount = (value: unknown) => {
   const usd = typeof value === 'string' && value ? Number(value) * 1_000_000 : NaN;
   return Number.isFinite(usd) && usd >= 0 ? Math.round(usd * 10_000) / 10_000 : undefined;
 };
+
+const size = (value: unknown) => typeof value === 'number' && value > 0 ? value : undefined;
+interface OllamaModel { capabilities?: unknown; model_info?: Record<string, unknown> }
+interface LmModel { key?: string; variants?: string[]; max_context_length?: unknown; capabilities?: { trained_for_tool_use?: unknown }; loaded_instances?: { id?: string; config?: { context_length?: unknown } }[] }
+
+/** What Ollama or LM Studio says about its own model. The request stays on this PC. */
+async function localFacts({ provider, model }: LeadModel, fetcher: typeof fetch): Promise<LeadFacts> {
+  const read = async <T>(url: string, body?: object) => {
+    const response = await fetcher(url, { ...(body ? { method: 'POST', body: JSON.stringify(body) } : {}), signal: AbortSignal.timeout(3000), redirect: 'error' });
+    if (!response.ok) throw new Error('No model details.');
+    return await response.json() as T;
+  };
+  const facts = (tools: boolean | undefined, context: unknown, loaded: unknown): LeadFacts => ({ ...(tools === undefined ? {} : { tools }),
+    ...(size(context) ? { context: size(context) } : {}), ...(size(loaded) ? { loaded: size(loaded) } : {}) });
+  if (provider === 'ollama') {
+    const [about, running] = await Promise.all([read<OllamaModel>('http://127.0.0.1:11434/api/show', { model }),
+      read<{ models?: { name?: string; context_length?: unknown }[] }>('http://127.0.0.1:11434/api/ps').catch(() => undefined)]);
+    const names = [model, model + ':latest'];
+    return facts(Array.isArray(about.capabilities) ? about.capabilities.includes('tools') : undefined, about.model_info?.[about.model_info['general.architecture'] + '.context_length'],
+      running?.models?.find(item => names.includes(item.name!))?.context_length);
+  }
+  const { models } = await read<{ models: LmModel[] }>('http://127.0.0.1:1234/api/v1/models');
+  const about = models.find(item => item.key === model || item.variants?.includes(model) || item.loaded_instances?.some(copy => copy.id === model));
+  const copies = about?.loaded_instances ?? [];
+  // LM Studio lets any model try tools, so a model that wasn't trained for them is unknown here, not refused.
+  return facts(about?.capabilities?.trained_for_tool_use === true || undefined, about?.max_context_length, (copies.find(copy => copy.id === model) ?? copies[0])?.config?.context_length);
+}
 
 /** Facts from Orbit's own price table, plus OpenRouter's public model list. The request carries no key and no project data. */
 export function leadFacts(fetcher: typeof fetch = fetch) {
@@ -148,7 +183,8 @@ export function leadFacts(fetcher: typeof fetch = fetch) {
   };
   return async ({ provider, model }: LeadModel): Promise<LeadFacts> => {
     if (provider !== 'openrouter') {
-      const price = isLocalProvider(provider) ? undefined : standardPrice(provider, model);
+      if (isLocalProvider(provider)) return localFacts({ provider, model }, fetcher).catch(() => ({}));
+      const price = standardPrice(provider, model);
       return price ? { price } : {};
     }
     list ??= load();

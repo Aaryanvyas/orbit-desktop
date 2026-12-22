@@ -122,6 +122,12 @@ In the **Fleet lead** tab, open **Worker models** to list up to six models the w
 
 Costs are estimates from standard prices, and a model without a known price says so. If you list an OpenRouter model, Orbit reads OpenRouter's public model list for prices and abilities. That request contains no key or project data.
 
+### Use free models on your PC first
+
+When the list has both a hosted model and one from Ollama or LM Studio, tick **Use local models where possible**. The lead then gives scouting, tests and documentation to the local ones, unless you ask for another model. If a local model fails a task twice, the task moves to a stronger model as usual.
+
+Orbit asks Ollama or LM Studio about each local model when you start. It counts only if it supports tools and has a context of at least 32,000 tokens. Ollama often runs with less: raise the context length in its settings. If no local model passes, Orbit says so and the run doesn't start.
+
 ### Race models on one task
 
 When a run may use two or more models, open **Race this task** on the plan and tick one or two more. You can also ask for it in words when you request a new plan. Each model does the task in its own copy, and every version counts toward the run's cap.
