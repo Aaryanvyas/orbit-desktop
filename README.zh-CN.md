@@ -24,14 +24,14 @@
 
 ## 为什么选 Orbit Desktop
 
-- **Fleet 计划：** 把目标拆成可审核的任务，在独立工作副本中运行。[查看 Fleet](docs/screenshots/showcase/fleet.png)。
-- 从配对的 Android 手机[指挥任务](docs/PAIRING.md)，在电脑上审核改动。
+- **Fleet 负责人：** 给出一个目标并批准计划，执行者会在独立副本中完成。结果放在单独的分支上，由你决定是否应用。[用本地模型免费试用（英文）](docs/GETTING-STARTED.md#try-a-fleet-goal-for-free) · [查看 Fleet](docs/screenshots/showcase/fleet.png)。
+- 从配对的 Android 手机[指挥任务](docs/PAIRING.md)。需要比 1.1.0 正式版更新的 Android 构建。
 - **截屏提问与截图整理：** 选择区域后直接提问；批量截图可整理成 CSV、时间线和笔记。[截屏示例](docs/screenshots/showcase/snip.png) · [功能说明（英文）](docs/FEATURES.md)。
 
 ## 安装到 Windows x64
 
 - 正式发布后可从最新版下载安装包。要体验当前版本，请登录 GitHub，打开 `main` 分支上最近一次成功的 [Windows package](https://github.com/orcaonmars/orbit-desktop/actions/workflows/windows-package.yml) 构建，下载并解压 **Orbit-Windows-x64**，运行 **Orbit-Setup**。
-- 如果 Windows 提示“Windows 已保护你的电脑”，只有在确认安装包来自本仓库的 Releases、来源可信，且 SHA-256 与 `SHA256SUMS.txt` 一致后，才能选择“更多信息 → 仍要运行”。切勿忽略恶意软件或文件被篡改的警告。
+- 安装包尚未签名，Windows 可能会提示“Windows 已保护你的电脑”。只有在安装包来自本仓库，且 SHA-256 与同一下载中的 `SHA256SUMS.txt` 一致时，才选择“更多信息 → 仍要运行”。切勿忽略恶意软件或文件被篡改的警告，也不要为了安装而关闭 Windows 的保护功能。
 - **从源码运行：** 安装 Node.js 24 和 npm 11，解压[源码包](https://github.com/orcaonmars/orbit-desktop/archive/refs/heads/main.zip)，在项目目录打开命令提示符，运行 `npm ci --ignore-scripts && npm run build && npm start`。
 
 [使用文档（英文）](docs/README.md) · [功能说明（英文）](docs/FEATURES.md) · [参与贡献](CONTRIBUTING.md) · [安全说明](SECURITY.md)
