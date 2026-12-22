@@ -146,7 +146,9 @@ export async function commitChanges(folder: string, from: string, to: string): P
   return list;
 }
 
-export interface PreparedApply { branch: string; from: string; to: string; tree: string; moved: boolean; files: { path: string; change?: WorkspaceChange }[] }
+export interface PreparedApply { branch: string; from: string; to: string; tree: string; moved: boolean; files: { path: string; change?: WorkspaceChange }[];
+  /** Files in this result that the owner's checks rely on. Filled in for the review. */
+  touched?: string[] }
 
 const isAncestor = (git: ReturnType<typeof projectGit>, older: string, newer: string) =>
   git(['merge-base', '--is-ancestor', older, newer]).then(() => true, () => false);

@@ -326,7 +326,9 @@ project's checks. It has `canReview: true` only while the owner allows approving
 phone, which is off by default. Then `fleet.lead.review` with `run` returns `branch` (the owner's current
 one), `from` and `to` (12 characters), `moved`, `tested` (`passed`, `needed` or `off`), `expires`, and
 `files`, each with `path` and a unified diff in `patch`. If the result is already in the branch, the reply is
-`{ "applied": true }`.
+`{ "applied": true }`. `touched` is present when the run also changed files that the project's checks rely on,
+such as tests and build files. It lists up to 50 paths. Show them next to a `passed` result: it is then partly
+the workers' own word. It never withholds `review`.
 
 `review` in that reply names the exact result. It is missing when `tested` is `needed`, and when a file was
 hidden, too large or not text, which also sets `applyOnPc: true`. Show every file, then send

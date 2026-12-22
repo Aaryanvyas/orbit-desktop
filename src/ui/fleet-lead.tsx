@@ -244,10 +244,17 @@ function PlanDecision({ run, act, busy }: { run: LeadRunView; act: Act; busy: bo
   </>;
 }
 
+/** So a passed check isn't read as proof from outside the run. */
+function CheckTouched({ files }: { files?: string[] }) {
+  if (!files?.length) return null;
+  return <div className="fleet-warning"><p>{uiText(en.fleet_lead_checks_touched)}</p><ul>{files.map(path => <li key={path}><code>{plain(path)}</code></li>)}</ul></div>;
+}
+
 function CheckReport({ check, failed = en.fleet_lead_checks_failed }: { check: LeadCheckView; failed?: Parameters<typeof uiText>[0] }) {
   return <>
     <p role="status" className={check.state === 'failed' ? 'error' : undefined}>{uiText(check.state === 'failed' ? failed : checkResults[check.state])}</p>
     {check.problem && <p className="error"><bdi>{plain(check.problem)}</bdi></p>}
+    {check.state === 'passed' && <CheckTouched files={check.touched}/>}
     <ol className="fleet-lead-steps">{check.steps.map((step, index) => <li key={index} data-state={step.state}>
       <code>{plain(step.command)}</code>
       <span>{uiText(checkStates[step.state])}{step.ms !== undefined && ' · ' + uiText(en.fleet_lead_check_seconds, (step.ms / 1000).toFixed(1))}
@@ -383,6 +390,7 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
         footer={path => <LineComment key={comment?.path === path ? comment.line ?? 'file' : 'closed'} path={path} at={comment?.line} act={act} busy={busy}
           open={() => setComment({ path })} close={comment?.path === path ? () => setComment(undefined) : undefined}/>}/>
       {hidden.length > 0 && <div className="fleet-warning"><p>{uiText(en.fleet_lead_no_preview)}</p><ul>{hidden.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul></div>}
+      {review.tested !== 'off' && <CheckTouched files={review.touched}/>}
       <p className={review.tested === 'needed' ? 'fleet-warning' : 'fleet-note'}>{uiText(testResults[review.tested])}</p>
       <div className="fleet-row-actions">
         <button className="secondary" disabled={busy} onClick={() => setReview(undefined)}>{uiText(en.cancel)}</button>

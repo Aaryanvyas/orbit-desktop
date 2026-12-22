@@ -1,6 +1,7 @@
 import { rm } from 'node:fs/promises';
 import { leadLimits, type LeadCheckStep } from '../../fleet-lead';
 import { gitIn } from '../git';
+import { criticalEditReason } from './edit-review-policy';
 import { prepareSandbox } from '../sandbox';
 import { reviewTaskCommand, runShellCommand, type ShellResult } from '../shell';
 import { projectGit } from './goal-review';
@@ -40,6 +41,26 @@ export function readChecks(value: unknown, folder: string): string[] {
     if (blocked || risks?.length) throw new Error('Orbit can’t use “' + command.slice(0, 80) + '” as a check. ' + (blocked || risks?.join('. ')));
   }
   return commands;
+}
+
+const testFolders = new Set(['test', 'tests', '__tests__', '__mocks__', '__snapshots__', '__fixtures__', 'spec', 'specs', 'e2e', 'fixtures', 'testdata', 'androidtest', 'cypress', 'playwright']);
+const testFile = /(?:^|[._-])(?:test|tests|spec)\.[a-z0-9]+$|^test_.*\.py$|^conftest\.py$|(?:Test|Tests|Spec|IT)\.(?:java|kt|kts|cs|swift|scala|groovy)$|\.snap$|^(?:pytest\.ini|tox\.ini|phpunit\.xml(?:\.dist)?|vitest\.workspace\.[cm]?[jt]s|jest\.setup\.[cm]?[jt]s|\.mocharc(?:\..+)?|\.eslintrc(?:\..+)?|biome\.jsonc?)$/;
+
+/**
+ * The changed files that decide what the owner's commands do: tests, build and package files, and scripts the commands name.
+ * It goes by names and may miss one, so an empty list is not proof that the checks are independent.
+ */
+export async function checkFiles(folder: string, commit: string, commands: string[], changed: string[]) {
+  let named = commands.join('\n');
+  try {
+    const { scripts } = JSON.parse(await projectGit(folder)(['cat-file', 'blob', commit + ':package.json'])) as { scripts?: Record<string, unknown> };
+    named += '\n' + Object.values(scripts ?? {}).filter(item => typeof item === 'string').join('\n');
+  } catch { /* No package file, or one this can't read. */ }
+  named = named.replaceAll('\\', '/');
+  return changed.filter(path => {
+    const parts = path.split('/'), name = parts.pop()!;
+    return criticalEditReason(path) !== undefined || testFile.test(name) || parts.some(part => testFolders.has(part.toLowerCase())) || named.includes(path);
+  });
 }
 
 /** Usual build and test commands for the files at the project's root. A suggestion: the owner reads it and starts it. */

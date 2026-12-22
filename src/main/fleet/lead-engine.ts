@@ -15,8 +15,9 @@ import { pinProject } from './goal-review';
 import { leadFacts, leadModelName, leadModelProblem, localReady, modelRules, pricedModel, readLeadModel, readPicks, readSavedPicks, remoteProblem, reviewerFor, sameModel, strongerModel,
   type LeadFacts, type PricedModel } from './lead-models';
 import { addCost, readCosts, requestCost } from './lead-costs';
+import { checkoutSize, freeSpace, projectProblem, spaceProblem, spaceReserve } from './lead-ready';
 import { LeadScores } from './lead-scores';
-import { checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
+import { checkFiles, checkOutput, openCheckCopy, readChecks, removeCheckCopy, runChecks, suggestChecks, type CheckRunner } from './lead-check';
 import { branchOpen, changedPaths, clashes, commitChanges, dropRef, fileChanges, fileLine, fastForward, leadBranch, leadFolders, leadRef, moveRef, openPinned, patchText, prepareApply, readRef, removeCopy,
   stackCommit, type PreparedApply } from './lead-git';
 
@@ -37,6 +38,8 @@ export interface LeadEngineOptions {
   approve: (taskId: string, approvalId: string) => void;
   /** Opens a folder for the owner's own build and test commands. */
   checks?: (directory: string) => Promise<CheckRunner>;
+  /** Free bytes on the drive that holds a folder. */
+  free?: typeof freeSpace;
   changed: () => void;
   onError?: (error: unknown) => void;
   now?: () => number;
@@ -319,6 +322,8 @@ export class LeadEngine {
     if (workerCap && workerCap > capMicros) throw new Error('The cap for one worker can’t be higher than the cap for the run.');
     this.#starting = true;
     try {
+      // Before anything is sent to a model: a run that can't make its copies would only waste the plan.
+      await this.#room(folder);
       const models: PricedModel[] = [], local: number[] = [];
       for (const use of allowed) {
         const facts = await this.#facts(use);
@@ -336,7 +341,10 @@ export class LeadEngine {
       const facts = await this.#facts(chosen), remote = remoteProblem(chosen, facts);
       if (remote) throw new Error(remote);
       const { price: _known, ...lead } = pricedModel(chosen, facts);
-      const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 });
+      const pin = await pinProject({ goal, folder, tasks: [], parallel: 1, turns: 1, minutes: 6 }).catch(async error => {
+        const why = await projectProblem(folder);
+        throw why ? new Error(why) : error;
+      });
       const previous = this.#run;
       if (previous) await this.#cleanUp(previous);
       if (this.#disposed) throw new Error('Orbit is closing.');
@@ -354,6 +362,12 @@ export class LeadEngine {
       this.#options.changed();
       return run.id;
     } finally { this.#starting = false; }
+  }
+
+  /** Worker copies live in Orbit's data folder, and Git keeps their results in the project. */
+  async #room(folder: string, need?: number) {
+    const problem = await spaceProblem([this.#options.directory, folder], need, this.#options.free);
+    if (problem) throw new Error(problem);
   }
 
   #draft(run: LeadRun, correction?: string) {
@@ -707,6 +721,7 @@ export class LeadEngine {
     const run = this.#at('interrupted');
     if (by === 'lead' && !run.full) throw new Error('Continue this run yourself.');
     await openPinned(run.pin);
+    await this.#room(run.pin.folder);
     const ours = await this.#recoverTip(run);
     if (this.#run !== run || run.phase !== 'interrupted') throw new Error('This run is no longer waiting.');
     if (!ours) {
@@ -791,7 +806,10 @@ export class LeadEngine {
     if (prepared === 'applied') return prepared;
     this.#review = { id: randomUUID(), expires: this.#now() + leadLimits.reviewMs, prepared, run: run.id };
     const { branch, from, to, moved, files, tree } = prepared;
-    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree), open: this.#open(run) };
+    const commands = this.#checks[run.pin.folder];
+    const touched = prepared.touched = commands ? await checkFiles(run.pin.folder, to, commands, files.map(file => file.path)) : [];
+    if (this.#run !== run || run.phase !== 'ready' || this.#review?.prepared !== prepared) throw new Error('This run changed. Review it again.');
+    return { id: this.#review.id, expires: this.#review.expires, branch, from, to, moved, files, tested: this.#tested(run, tree), touched, open: this.#open(run) };
   }
 
   /** Planned work that isn't in the result as planned. A worker that changed nothing may be right, but it isn't finished work. */
@@ -888,7 +906,9 @@ export class LeadEngine {
     if (!commands.length) { run.check = undefined; return this.#saved(); }
     await this.#startChecks(run, async () => {
       const prepared = await this.#prepared(run);
-      return prepared === 'applied' ? [] : [run.check = newCheck(commands, this.#now(), prepared.branch, prepared.to, prepared.tree)];
+      if (prepared === 'applied') return [];
+      const touched = await checkFiles(run.pin.folder, prepared.to, commands, prepared.files.map(file => file.path));
+      return [run.check = newCheck(commands, this.#now(), prepared.branch, prepared.to, prepared.tree, touched)];
     });
   }
 
@@ -903,7 +923,7 @@ export class LeadEngine {
     await this.#startChecks(run, async () => {
       const git = await openPinned(run.pin);
       return Promise.all(entries.map(async ({ task }) => task.check = newCheck(commands, this.#now(), leadModelName(run.models[task.model], run.models), task.entry!,
-        (await git(['rev-parse', '--verify', task.entry! + '^{tree}'])).trim())));
+        (await git(['rev-parse', '--verify', task.entry! + '^{tree}'])).trim(), await checkFiles(run.pin.folder, task.entry!, commands, await changedPaths(run.pin.folder, task.base!, task.entry!)))));
     });
   }
 
@@ -956,6 +976,7 @@ export class LeadEngine {
     let passed = false;
     try {
       signal.throwIfAborted();
+      await this.#room(run.pin.folder, spaceReserve + await checkoutSize(run.pin.folder, check.commit));
       await openCheckCopy(run.pin.folder, check.commit, root);
       signal.throwIfAborted();
       runner = await open(root);
@@ -1129,6 +1150,7 @@ export class LeadEngine {
     const reason = task.note, old = task.root, taskId = randomUUID();
     Object.assign(task, { reserved: share, attempt: task.attempt + 1, state: 'running', base, taskId, paths: undefined, note: undefined, root: undefined });
     await openPinned(run.pin);
+    await this.#room(run.pin.folder);
     const copies = this.#copies(run);
     await mkdir(copies, { recursive: true, mode: 0o700 });
     if (old) {
@@ -1630,11 +1652,11 @@ export class LeadEngine {
   }
 }
 
-const newCheck = (commands: string[], at: number, branch: string, commit: string, tree: string): SavedCheck =>
-  ({ state: 'running', at, branch, commit, tree, copy: randomUUID().slice(0, 8), steps: commands.map(command => ({ command, state: 'waiting' })) });
+const newCheck = (commands: string[], at: number, branch: string, commit: string, tree: string, touched: string[]): SavedCheck =>
+  ({ state: 'running', at, branch, commit, tree, ...(touched.length ? { touched } : {}), copy: randomUUID().slice(0, 8), steps: commands.map(command => ({ command, state: 'waiting' })) });
 
-const checkView = ({ state, at, branch, commit, steps, problem }: SavedCheck): LeadCheckView =>
-  ({ state, at, branch, commit, steps: steps.map(step => ({ ...step })), ...(problem ? { problem } : {}) });
+const checkView = ({ state, at, branch, commit, steps, problem, touched }: SavedCheck): LeadCheckView =>
+  ({ state, at, branch, commit, ...(touched ? { touched: [...touched] } : {}), steps: steps.map(step => ({ ...step })), ...(problem ? { problem } : {}) });
 
 const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
 const hash = /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/;
@@ -1651,7 +1673,7 @@ function readSavedChecks(value: unknown): Record<string, string[]> {
 
 function validCheck(check?: SavedCheck) {
   return check && typeof check === 'object' && ['running', 'passed', 'failed', 'stopped'].includes(check.state) && whole(check.at) && text(check.branch) && hash.test(check.commit) && hash.test(check.tree)
-    && optional(check.copy, item => /^[0-9a-f]{8}$/.test(String(item))) && optional(check.problem, text)
+    && optional(check.copy, item => /^[0-9a-f]{8}$/.test(String(item))) && optional(check.problem, text) && optional(check.touched, item => Array.isArray(item) && item.every(text))
     && Array.isArray(check.steps) && check.steps.length > 0 && commandList(check.steps.map(step => step?.command))
     && check.steps.every(step => leadCheckStates.includes(step.state) && optional(step.ms, whole) && optional(step.exitCode, Number.isInteger) && optional(step.output, text));
 }

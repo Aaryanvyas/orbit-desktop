@@ -59,7 +59,9 @@ export const leadCheckStates = ['waiting', 'running', 'passed', 'failed', 'timed
 /** One command. The output is its end only, and stays on this PC. */
 export interface LeadCheckStep { command: string; state: (typeof leadCheckStates)[number]; ms?: number; exitCode?: number; output?: string }
 /** The owner's build and test commands, run on the exact result that applying would produce. */
-export interface LeadCheckView { state: 'running' | 'passed' | 'failed' | 'stopped'; at: number; branch: string; commit: string; steps: LeadCheckStep[]; problem?: string }
+export interface LeadCheckView { state: 'running' | 'passed' | 'failed' | 'stopped'; at: number; branch: string; commit: string; steps: LeadCheckStep[]; problem?: string;
+  /** Files this run changed that decide what the commands do, such as tests and build files. A pass is then partly the workers' own word. */
+  touched?: string[] }
 
 export interface LeadTaskView {
   number: number;
@@ -165,6 +167,8 @@ export interface LeadApplyReview {
   files: { path: string; change?: WorkspaceChange }[];
   /** needed: this project has checks, and they have not passed on this exact result. off: it has none. */
   tested: 'passed' | 'needed' | 'off';
+  /** Files this run changed that the owner's checks rely on. Empty when none were found, or there are no checks. */
+  touched: string[];
   /** Empty when every task of the plan is in this result. */
   open: LeadOpenTask[];
   expires: number;

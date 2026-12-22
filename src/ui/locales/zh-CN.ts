@@ -1814,6 +1814,7 @@ const catalog = {
   "Not every task is in this result as planned. Check these before you apply:": "并非每个任务都按计划包含在这个结果中。应用前请检查：",
   "Finished before task {0} changed": "在任务 {0} 更改之前完成",
   "got no changes from a worker that said it was finished": "执行者表示已完成，但没有任何更改",
+  "This work also changed files that decide what your checks do. Read these changes yourself before you rely on a pass:": "这项成果还更改了决定检查内容的文件。在相信检查通过之前，请先亲自查看这些更改：",
   "Finished with no changes": "已完成，没有更改",
   "Not included": "未纳入",
   "after {0}": "在 {0} 之后",

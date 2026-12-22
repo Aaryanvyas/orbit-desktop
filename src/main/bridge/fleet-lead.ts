@@ -35,6 +35,8 @@ export interface LeadPhoneReview {
   moved: boolean;
   tested: LeadApplyReview['tested'];
   files: { path: string; patch?: string }[];
+  /** Files in this change that the owner's checks rely on, up to 50. Present only when there are some. An older phone ignores it. */
+  touched?: string[];
   /** Part of the change can't be shown here, so only the PC can approve it. */
   applyOnPc?: true;
 }
@@ -58,7 +60,7 @@ export function leadPhoneReview(run: string, review: LeadApplyReview, patch: (ch
     return { path: shown };
   });
   return { run, ...(whole && review.tested !== 'needed' ? { review: review.id } : {}), expires: review.expires, branch: phoneText(review.branch).slice(0, 200), from: review.from.slice(0, 12), to: review.to.slice(0, 12),
-    moved: review.moved, tested: review.tested, files, ...(whole ? {} : { applyOnPc: true as const }) };
+    moved: review.moved, tested: review.tested, files, ...(review.touched.length ? { touched: review.touched.slice(0, 50).map(path => phoneText(path).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').slice(0, 300)) } : {}), ...(whole ? {} : { applyOnPc: true as const }) };
 }
 
 /** One run as a phone sees it. The project's path, keys and results stay on the PC. */

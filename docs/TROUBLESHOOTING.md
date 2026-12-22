@@ -8,6 +8,7 @@
 | Photo batch unavailable | Use an image-capable model and check the batch requirements. Reduce the batch before retrying. |
 | Paired PC unavailable | Keep the PC reachable, confirm both apps support the same pairing protocol, and review a fresh pairing rather than reusing an expired code. |
 | Installer blocked | It isn't signed yet. Check that it came from this repository and matches `SHA256SUMS.txt`. If your PC's policy blocks unsigned apps, ask its administrator or [run from source](../README.md#download--windows-x64). Don't turn off Windows protection, and never bypass a malware or tampering warning. |
+| Fleet lead says there isn't enough free space | Free some space on the drive it names. Orbit keeps about 500 MB free for the workers' copies, and more for testing the combined result of a large project. It checks before it asks a model. Finished work is kept. |
 | Fleet lead plan fails | Use a project folder with at least one commit, and folders of up to 128 files and 4 MB. A larger model follows the plan format more reliably. |
 | No local model passes the check | Start Ollama or LM Studio, pick a model that supports tools and raise its context to at least 32,000 tokens. |
 | Fleet task waits | Open its card. It may need your answer, an approval, a higher cap or a working key. |

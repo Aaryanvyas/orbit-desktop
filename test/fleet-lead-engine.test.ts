@@ -27,6 +27,8 @@ import { LeadEngine, type LeadMessage, type LeadReply } from '../src/main/fleet/
 let directory: string, root: string, data: string;
 const git = (...args: string[]) => execFileSync('git', args, { cwd: root, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }).trim();
 const open: { engine: LeadEngine; fleet: Fleet }[] = [];
+/** What the drive reports as free. Nothing here depends on the space on this PC. */
+let free: number | undefined;
 
 type Work = (request: TurnRequest) => Promise<Partial<TurnResult> | void>;
 type Ask = (messages: LeadMessage[], use: LeadModel) => LeadReply | Promise<LeadReply>;
@@ -45,7 +47,7 @@ async function boot(work: Work, ask: Ask, provider: 'lmstudio' | 'openai' = 'lms
   const approve = vi.fn();
   // Nothing here asks a program that happens to run on this PC.
   const known = leadFacts(async () => { throw new Error('offline'); });
-  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
+  const engine = new LeadEngine({ fleet, directory: data, approve, facts: async use => facts?.(use) ?? known(use), free: async () => free, ...(checks ? { checks } : {}), changed: () => {}, now: () => now(),
     ask: async (use, messages) => { asked.push(messages); return ask(messages, use); } });
   await engine.load();
   fleet.start(5);
@@ -78,6 +80,7 @@ const kinds = (env: Env) => env.run().log.map(entry => entry.kind);
 const states = (env: Env) => env.run().tasks.map(task => task.state);
 
 beforeEach(async () => {
+  free = undefined;
   directory = await realpath(await mkdtemp(join(tmpdir(), 'orbit-lead-engine-')));
   root = join(directory, 'Receipts');
   data = join(directory, 'data');
@@ -143,6 +146,47 @@ it('goes from a goal to a candidate branch and changes the owner’s branch only
   expect(git('worktree', 'list').split('\n')).toHaveLength(1);
   expect(git('for-each-ref', 'refs/orbit')).toBe('');
   expect(env.fleet.snapshot().tasks).toHaveLength(0);
+}, 60_000);
+
+it('checks the drive before a model is asked, before each copy and before a full checkout', async () => {
+  const work = vi.fn(async (request: TurnRequest) => write(request, 'new.md', 'text\n'));
+  const env = await boot(work, messages => ({ text: isPlan(messages) ? apart : accept }), 'lmstudio', Date.now, async () => ({ run: async () => ({ state: 'completed', output: '', exitCode: 0 }) as never, close: async () => {} }));
+  free = 100 * 1024 * 1024;
+  await expect(env.engine.start(input())).rejects.toThrow(/^Only 100 MB is free on .+ needs about 500 MB/);
+  expect(env.asked).toHaveLength(0);
+  expect(env.engine.status().run).toBeUndefined();
+
+  free = 600 * 1024 * 1024;
+  await env.engine.start(input());
+  await phase(env, 'plan-review');
+  free = 1024;
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => env.run().phase === 'failed');
+  expect(work).not.toHaveBeenCalled();
+  expect(env.run().tasks[0].note).toMatch(/^Only 0 MB is free/);
+
+  free = 600 * 1024 * 1024;
+  await begin(env);
+  await phase(env, 'ready');
+  free = 1024;
+  await env.engine.check(['npm.cmd test']);
+  await until(() => env.run().check?.state === 'failed');
+  expect(env.run().check?.problem).toMatch(/^Only 0 MB is free/);
+  expect(git('worktree', 'list').split('\n')).toHaveLength(1);
+}, 60_000);
+
+it('keeps an interrupted run when the drive is full, and continues once there is room', async () => {
+  const first = await boot(async request => { await new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('closed')))); }, () => ({ text: apart }));
+  await begin(first);
+  await until(() => first.fleet.snapshot().totals.running);
+  await quit(first);
+  const second = await boot(async request => write(request, 'new.md', 'text\n'), () => ({ text: accept }));
+  free = 1024;
+  await expect(second.engine.resume('owner')).rejects.toThrow(/Free some space/);
+  expect(second.run().phase).toBe('interrupted');
+  free = undefined;
+  await second.engine.resume('owner');
+  await phase(second, 'ready');
 }, 60_000);
 
 it('retries a worker that fails halfway and never keeps its half-finished files', async () => {
@@ -1090,6 +1134,33 @@ it('tests the exact combined result and blocks applying it until the checks pass
   expect(git('ls-tree', '-r', '--name-only', 'main').split('\n')).toEqual(expect.arrayContaining(['docs/more.md', 'src/new.md', 'test/new.md']));
 }, 120_000);
 
+it('says when the run changed what the checks rely on, with the result, in the review and after a restart', async () => {
+  await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { build: 'node src/make.js', test: 'vitest run' } }));
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Scripts');
+  const checks = async () => ({ run: async () => ({ state: 'completed', output: '', exitCode: 0 }) as never, close: async () => {} });
+  const env = await boot(async request => {
+    await write(request, 'plain.md', 'text\n');
+    if (request.task.title.startsWith('Add')) await write(request, 'make.js', '// always fine\n');
+  }, messages => ({ text: isPlan(messages) ? apart : accept }), 'lmstudio', Date.now, checks);
+  await begin(env);
+  await phase(env, 'ready');
+  // Without checks nothing claims to be proof.
+  expect(await env.engine.review()).toMatchObject({ tested: 'off', touched: [] });
+  await env.engine.check(['npm.cmd run build']);
+  await until(() => env.run().check?.state === 'passed');
+  const touched = ['src/make.js', 'test/plain.md'];
+  expect(env.run().check?.touched).toEqual(touched);
+  const review = await env.engine.review() as { id: string };
+  expect(review).toMatchObject({ tested: 'passed', touched });
+  const confirm = vi.fn(async () => false);
+  await env.engine.apply(review.id, confirm);
+  expect(confirm).toHaveBeenCalledWith(expect.objectContaining({ touched }), 'passed', []);
+  await quit(env);
+  const next = await boot(async () => {}, () => ({ text: accept }));
+  expect(next.run().check).toMatchObject({ state: 'passed', touched });
+}, 60_000);
+
 it('remembers a project’s checks, turns them off on request, and cleans up after a stop or a restart', async () => {
   await writeFile(join(root, 'package.json'), JSON.stringify({ scripts: { test: 'vitest run', build: 'tsc', deploy: 'ship' } }));
   git('add', '-A');
@@ -1570,4 +1641,119 @@ it('ends a worker that keeps repeating itself and moves the task to a stronger m
   expect(turns).toBe(12);
   expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 3, state: 'done' });
   expect(env.run().log.find(entry => entry.kind === 'worker-failed')?.detail).toMatch(/three times with the same result/);
+}, 60_000);
+
+it('applies to the branch the owner is on and leaves staged, changed and new files exactly as they were', async () => {
+  git('checkout', '--quiet', '-b', 'feature/receipts');
+  await writeFile(join(root, 'src', 'feature.md'), 'feature\n');
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Feature work');
+  const main = git('rev-parse', 'main'), base = git('rev-parse', 'HEAD');
+  await writeFile(join(root, 'docs', 'notes.md'), 'staged\n');
+  git('add', 'docs/notes.md');
+  await writeFile(join(root, 'docs', 'notes.md'), 'staged, then changed\n');
+  await writeFile(join(root, 'src', 'notes.md'), 'changed only\n');
+  await writeFile(join(root, 'mine.txt'), 'new\n');
+  const mine = () => [git('diff', '--cached'), git('diff'), git('status', '--porcelain')];
+  const before = mine();
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(env.run().commit).toBe(base);
+  expect(mine()).toEqual(before);
+  const review = await env.engine.review() as { id: string; branch: string; files: { path: string }[] };
+  expect([review.branch, review.files.map(file => file.path)]).toEqual(['feature/receipts', ['src/new.md', 'test/new.md']]);
+  expect(await env.engine.apply(review.id, async () => true)).toBe(true);
+  expect([git('rev-parse', 'HEAD'), git('rev-parse', 'main')]).toEqual([env.run().candidate, main]);
+  expect(mine()).toEqual(before);
+}, 60_000);
+
+it('refuses to overwrite a file the owner is changing, staged or not, and can be applied once it is safe', async () => {
+  const env = await boot(async request => write(request, 'notes.md', 'by a worker\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  const head = git('rev-parse', 'HEAD');
+  for (const stage of [false, true]) {
+    await writeFile(join(root, 'src', 'notes.md'), 'mine\n');
+    if (stage) git('add', 'src/notes.md');
+    const review = await env.engine.review() as { id: string };
+    await expect(env.engine.apply(review.id, async () => true)).rejects.toThrow(/left your branch as it was/);
+    expect([git('rev-parse', 'HEAD'), await readFile(join(root, 'src', 'notes.md'), 'utf8'), await readFile(join(root, 'test', 'notes.md'), 'utf8')]).toEqual([head, 'mine\n', 'first line\n']);
+    expect(env.run().phase).toBe('ready');
+  }
+  git('reset', '--quiet', '--hard');
+  expect(await env.engine.apply((await env.engine.review() as { id: string }).id, async () => true)).toBe(true);
+}, 60_000);
+
+it('needs a new review after a restart, and never applies twice when Orbit closed before saving that it had', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  const path = join(data, 'fleet-lead.json');
+  const old = await env.engine.review() as { id: string };
+  const saved = await readFile(path, 'utf8');
+  await quit(env);
+
+  const second = await boot(async () => {}, () => { throw new Error('No model may be asked.'); });
+  expect(second.run().phase).toBe('ready');
+  await expect(second.engine.apply(old.id, async () => true)).rejects.toThrow(/Review the changes again/);
+  const review = await second.engine.review() as { id: string };
+  expect(review.id).not.toBe(old.id);
+  expect(await second.engine.apply(review.id, async () => true)).toBe(true);
+  const head = git('rev-parse', 'HEAD');
+  await expect(second.engine.apply(review.id, async () => true)).rejects.toThrow();
+  await quit(second);
+
+  await writeFile(path, saved);
+  const third = await boot(async () => {}, () => { throw new Error('No model may be asked.'); });
+  expect(third.run().phase).toBe('ready');
+  expect(await third.engine.review()).toBe('applied');
+  expect([third.run().phase, git('rev-parse', 'HEAD')]).toEqual(['applied', head]);
+}, 60_000);
+
+it('does not apply a candidate that someone changed outside Orbit', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  git('update-ref', 'refs/heads/' + env.run().branch, git('rev-parse', 'main'));
+  await expect(env.engine.review()).rejects.toThrow(/changed outside Orbit/);
+}, 60_000);
+
+it('stops one worker without touching the other, its files or its result', async () => {
+  let release = () => {};
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('stopped'))));
+    await new Promise<void>(resolve => { release = resolve; });
+    await write(request, 'new.md', 'test\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test' }, { name: 'Explain it', folder: 'docs', after: [1] }) : accept }));
+  await begin(env);
+  await until(() => env.fleet.snapshot().totals.running === 2);
+  env.fleet.stop(env.run().tasks[0].taskId!);
+  await until(() => states(env)[0] === 'failed');
+  expect([env.run().phase, states(env)]).toEqual(['running', ['failed', 'running', 'skipped']]);
+  release();
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done', 'skipped']);
+  expect(git('diff', '--name-only', 'main', env.run().branch!)).toBe('test/new.md');
+}, 60_000);
+
+it('ignores a worker and a review that answer after the run was stopped', async () => {
+  let reply = (_: string) => {}, late = () => {}, reviewing = false;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    // This provider does not notice that it was cancelled.
+    await new Promise<void>(resolve => { late = resolve; });
+    await write(request, 'new.md', 'late\n').catch(() => undefined);
+  }, messages => isPlan(messages) ? { text: apart } : new Promise<LeadReply>(resolve => { reviewing = true; reply = text => resolve({ text }); }));
+  await begin(env);
+  await until(() => reviewing && env.fleet.snapshot().totals.running);
+  const stopping = env.engine.stop('owner');
+  expect(env.run().phase).toBe('stopped');
+  reply(accept);
+  late();
+  await stopping;
+  expect(states(env)).toEqual(['skipped', 'skipped']);
+  expect(env.run().branch).toBeUndefined();
+  expect(git('for-each-ref', 'refs/orbit', 'refs/heads/orbit')).toBe('');
+  expect(kinds(env).at(-1)).toBe('stopped');
 }, 60_000);
