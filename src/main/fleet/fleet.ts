@@ -6,6 +6,7 @@ import { assess, extractCheckpoint, interruptionNote, interruptionNudge, markSte
 import { retryDelayMs } from '../../continuity-status';
 import { pageReview } from '../page-scope';
 import { friendlyError } from '../../friendly-error';
+import { refused } from './spend';
 
 export interface TurnRequest {
   task: FleetTask;
@@ -572,8 +573,8 @@ export class Fleet {
       // The step this turn asked for still waits for review; only the next turn is held back.
       if (task.status !== 'done' && task.status !== 'stopped' && !task.approval && task.question === undefined) this.#pauseForSpend(task);
     } catch (error) {
-      // A refused request has a status and no reply. Anything else that broke off may still be billed.
-      if (!charged && task.spendCapMicros !== undefined && lease && typeof (error as { status?: unknown } | null)?.status !== 'number') {
+      // A refused request has no reply and no bill. Anything else that broke off may still be billed. It counts here, but doesn't pause the task.
+      if (!charged && task.spendCapMicros !== undefined && lease && !refused(error)) {
         unknown = true;
         task.unknownReplies = (task.unknownReplies ?? 0) + 1;
       }

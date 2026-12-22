@@ -95,6 +95,33 @@ it('runs a hosted model end to end with the pooled key and prices every request'
   expect(JSON.stringify(service.snapshot())).not.toContain('sk-test-');
 }, 60_000);
 
+it('counts nothing for a lead request that was refused or never sent, and the most it may have cost when a reply broke off', async () => {
+  const input = { goal: 'Add a receipt column', folder: root, provider: 'openai' as const, model: 'gpt-5-mini', capUsd: 1 };
+  await service.lead.start(input);
+  await phase('failed');
+  expect(run().problem).toContain('No enabled key');
+  expect(run().spentMicros).toBe(0);
+
+  await service.addKeys({ provider: 'openai', text: 'sk-test-000000000000000000000001' });
+  const answer = vi.fn(async () => new Response('{}', { status: 400 }));
+  vi.stubGlobal('fetch', answer);
+  await service.lead.start(input);
+  await phase('failed');
+  expect(answer).toHaveBeenCalledTimes(1);
+  expect(run()).toMatchObject({ spentMicros: 0, costs: [{ kind: 'plan', count: 1, micros: 0, unknown: 0, unknownMicros: 0 }] });
+
+  // A gateway can give up after the provider already did the work.
+  vi.stubGlobal('fetch', async () => new Response('{}', { status: 502 }));
+  await service.lead.start(input);
+  await phase('failed');
+  expect(run()).toMatchObject({ spentMicros: 100_000, unknownMicros: 100_000 });
+
+  vi.stubGlobal('fetch', async () => new Response('data: {"choices":[{"delta":{"content":"{"}}]}\n\n', { headers: { 'Content-Type': 'text/event-stream' } }));
+  await service.lead.start(input);
+  await phase('failed');
+  expect(run()).toMatchObject({ spentMicros: 100_000, unknownMicros: 100_000 });
+}, 60_000);
+
 it('mixes providers in one run, with each key sent only to its own provider', async () => {
   await service.addKeys({ provider: 'openai', text: 'sk-test-openai-000000000000000001' });
   await service.addKeys({ provider: 'openrouter', text: 'sk-or-test-router-00000000000000001' });
