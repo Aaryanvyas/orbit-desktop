@@ -2539,6 +2539,8 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
   channel('fleetLeadAssign', (revision, task, model) => { onPc(); return requireFleet().lead.assign(revision, task, model, 'owner'); });
   channel('fleetLeadRaise', (task, raise) => { onPc(); return requireFleet().lead.raiseCap(task, raise, 'owner'); });
   channel('fleetLeadReview', () => { onPc(); return requireFleet().lead.review(); });
+  channel('fleetLeadCheck', commands => { onPc(); return requireFleet().lead.check(commands); });
+  channel('fleetLeadCheckStop', () => requireFleet().lead.stopCheck());
   // Both the click and the native prompt happen here. The phone bridge has no route to either.
   channel('fleetLeadApply', id => {
     onPc();

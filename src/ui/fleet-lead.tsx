@@ -2,7 +2,7 @@ import * as en from './locales/en';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+import { leadActive, leadEstimate, leadLimits, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
   type LeadPicks, type LeadPreset, type LeadRole, type LeadRunView, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
@@ -36,7 +36,18 @@ const decisions = {
   applied: en.fleet_lead_log_applied, 'autonomy-off': en.fleet_lead_log_autonomy_off, 'model-changed': en.fleet_lead_log_model_changed,
   'model-raised': en.fleet_lead_log_model_raised, 'model-asked': en.fleet_lead_log_model_asked, 'raise-declined': en.fleet_lead_log_raise_declined,
   'cap-asked': en.fleet_lead_log_cap_asked, 'cap-raised': en.fleet_lead_log_cap_raised, 'task-stopped': en.fleet_lead_log_task_stopped,
+  'checks-started': en.fleet_lead_log_checks_started, 'checks-passed': en.fleet_lead_log_checks_passed, 'checks-failed': en.fleet_lead_log_checks_failed, 'checks-off': en.fleet_lead_log_checks_off,
 } as const satisfies Record<LeadDecisionKind, string>;
+
+const checkStates = {
+  waiting: en.fleet_lead_check_waiting, running: en.fleet_lead_check_running, passed: en.fleet_lead_check_passed, failed: en.fleet_lead_check_failed,
+  'timed-out': en.fleet_lead_check_timed_out, stopped: en.fleet_lead_check_stopped,
+} as const satisfies Record<LeadCheckStep['state'], string>;
+const checkResults = {
+  running: en.fleet_lead_checks_running, passed: en.fleet_lead_checks_passed, failed: en.fleet_lead_checks_failed, stopped: en.fleet_lead_checks_stopped,
+} as const;
+
+const testResults = { needed: en.fleet_lead_tested_needed, passed: en.fleet_lead_tested_passed, off: en.fleet_lead_tested_off } as const satisfies Record<LeadApplyReview['tested'], string>;
 
 const roles = { scout: en.fleet_lead_role_scout, build: en.fleet_lead_role_build, test: en.fleet_lead_role_test } as const satisfies Record<LeadRole, string>;
 const presetNames = { cheapest: en.fleet_lead_preset_cheapest, balanced: en.fleet_lead_preset_balanced, best: en.fleet_lead_preset_best } as const satisfies Record<LeadPreset, string>;
@@ -146,6 +157,39 @@ function PlanDecision({ run, act, busy }: { run: LeadRunView; act: Act; busy: bo
   </>;
 }
 
+/** The owner's build and test commands, run on what applying would produce. Nothing runs until the owner presses the button. */
+function Checks({ run, act, busy, started }: { run: LeadRunView; act: Act; busy: boolean; started: () => void }) {
+  const { check, checks = { commands: [], saved: false } } = run;
+  const [text, setText] = useState(checks.commands.join('\n'));
+  const id = useId();
+  const running = check?.state === 'running';
+  const commands = text.split('\n').map(line => line.trim()).filter(Boolean);
+  const start = (list: string[]) => { started(); void act(() => window.orbit.fleetLeadCheck(list)); };
+  return <section className="fleet-lead-checks" aria-labelledby={id}>
+    <h3 id={id}>{uiText(en.fleet_lead_checks)}</h3>
+    <p className="fleet-note">{uiText(en.fleet_lead_checks_help)}</p>
+    {!running && <div className="fleet-form"><label className="fleet-wide">{uiText(en.fleet_lead_checks_label)}
+      <textarea rows={Math.min(6, Math.max(2, text.split('\n').length))} value={text} spellCheck={false} onChange={event => setText(event.target.value)}/></label></div>}
+    {check && <>
+      <p role="status" className={check.state === 'failed' ? 'error' : undefined}>{uiText(checkResults[check.state])}</p>
+      {check.problem && <p className="error"><bdi>{plain(check.problem)}</bdi></p>}
+      <p className="fleet-note">{uiText(en.fleet_lead_checks_from, check.branch)} <code>{check.commit.slice(0, 12)}</code></p>
+      <ol>{check.steps.map((step, index) => <li key={index} data-state={step.state}>
+        <code>{plain(step.command)}</code>
+        <span>{uiText(checkStates[step.state])}{step.ms !== undefined && ' · ' + uiText(en.fleet_lead_check_seconds, (step.ms / 1000).toFixed(1))}
+          {step.exitCode ? ' · ' + uiText(en.fleet_lead_check_exit, step.exitCode) : ''}</span>
+        {step.output && <details open={step.state === 'failed' || step.state === 'timed-out' || undefined}><summary>{uiText(en.fleet_lead_checks_output)}</summary><pre dir="ltr" tabIndex={0} aria-label={uiText(en.fleet_lead_checks_output) + ': ' + plain(step.command)}>{step.output}</pre></details>}
+      </li>)}</ol>
+    </>}
+    <div className="fleet-row-actions">
+      {running ? <button className="secondary" onClick={() => void act(() => window.orbit.fleetLeadCheckStop())}>{uiText(en.fleet_lead_checks_stop)}</button> : <>
+        {checks.saved && <button className="secondary" disabled={busy} onClick={() => start([])}>{uiText(en.fleet_lead_checks_off)}</button>}
+        <button className="secondary" disabled={busy || !commands.length || commands.length > leadLimits.checks} onClick={() => start(commands)}>{uiText(check ? en.fleet_lead_checks_again : en.fleet_lead_checks_run)}</button>
+      </>}
+    </div>
+  </section>;
+}
+
 /** The last review before the owner's branch changes. Opening it changes nothing. */
 function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
   const [review, setReview] = useState<LeadApplyReview>();
@@ -177,17 +221,19 @@ function Apply({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }
   return <section className="fleet-lead-apply" aria-label={uiText(en.fleet_lead_review_title)}>
     <p>{uiText(en.fleet_lead_branch)} <code>{run.branch}</code></p>
     <p className="fleet-note">{uiText(en.fleet_lead_untouched)}</p>
+    <Checks run={run} act={act} busy={busy} started={() => setReview(undefined)}/>
     {cancelled && <p className="fleet-note" role="status">{uiText(en.fleet_lead_not_applied)}</p>}
     {!review ? <div className="fleet-row-actions">
-      <button className="primary" disabled={busy} onClick={() => void open()}>{uiText(en.fleet_lead_review)}</button>
+      <button className="primary" disabled={busy || run.check?.state === 'running'} onClick={() => void open()}>{uiText(en.fleet_lead_review)}</button>
     </div> : <>
       <p>{uiText(en.fleet_lead_review_into, review.files.length, review.branch)} <code>{review.from.slice(0, 12)}</code> → <code>{review.to.slice(0, 12)}</code></p>
       {review.moved && <p className="fleet-note">{uiText(en.fleet_lead_moved)}</p>}
       <ChangePreview changes={review.files.flatMap(file => file.change ?? [])}/>
       {hidden.length > 0 && <div className="fleet-warning"><p>{uiText(en.fleet_lead_no_preview)}</p><ul>{hidden.map(file => <li key={file.path}><code>{file.path}</code></li>)}</ul></div>}
+      <p className={review.tested === 'needed' ? 'fleet-warning' : 'fleet-note'}>{uiText(testResults[review.tested])}</p>
       <div className="fleet-row-actions">
         <button className="secondary" disabled={busy} onClick={() => setReview(undefined)}>{uiText(en.cancel)}</button>
-        <button className="primary" disabled={busy} onClick={() => void apply(review.id)}>{uiText(en.fleet_lead_apply)}</button>
+        <button className="primary" disabled={busy || review.tested === 'needed'} onClick={() => void apply(review.id)}>{uiText(en.fleet_lead_apply)}</button>
       </div>
     </>}
   </section>;

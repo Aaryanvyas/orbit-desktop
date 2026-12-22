@@ -128,6 +128,15 @@ The cap covers the whole run, including the lead's own requests. You can also se
 
 In Full autonomy Orbit doesn't ask. Work stops at the cap you set.
 
+### Test the result before you apply it
+
+When a run is ready, **Test the combined result** lists build and test commands. Orbit suggests them from the project's files. Edit the list, one command per line, and choose **Run checks**. Orbit combines the finished work with your branch as it is now, in a separate copy, and runs the commands there in order. It stops at the first failure and shows the end of that command's output.
+
+- Once you have run checks for a project, its results can only be applied after they pass. If your branch gets a new commit, run them again. **Turn off checks** removes the rule for that project.
+- The copy starts without installed packages, so begin with an install command if your project needs one. Each command can take up to 20 minutes.
+- Checks run code the workers wrote. Orbit's command sandbox limits what that code can change, but not what it can read or send over the network. Only you can start them, on this PC, also in Full autonomy.
+- A check that passes doesn't apply anything. You still review the changes and confirm in a Windows prompt.
+
 ### Running tasks
 
 Open **Task fleet** in the sidebar to run several long tasks at once. Add API keys for one or more providers (up to 50). Each running task takes one key, so rate limits on one key do not stop the others. A key that is rate limited rests for the time the provider gives, and Orbit moves the task to a free key.

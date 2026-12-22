@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { leadApplyDialog } from '../src/main/fleet/lead-apply-dialog';
+import { readChecks, sandboxedChecks } from '../src/main/fleet/lead-check';
 import { FleetService } from '../src/main/fleet/service';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
@@ -143,20 +144,51 @@ it('keeps a worker inside its own copy', async () => {
   expect(git('status', '--porcelain')).toBe('');
 }, 60_000);
 
+it.runIf(process.platform === 'win32')('tests the combined result in the command sandbox, outside the project', async () => {
+  await writeFile(join(root, 'outside.txt'), 'owner\n');
+  model({ src: 'receipt.md', test: 'receipt.md' });
+  await service.lead.start({ goal: 'Add a receipt column', folder: root, provider: 'lmstudio', model: 'local/reader-7b', capUsd: 1 });
+  await phase('plan-review');
+  await service.lead.approve(run().revision, 'owner');
+  await phase('ready');
+  const finished = () => vi.waitFor(() => { if (!run().check || run().check!.state === 'running') throw new Error('Still checking.'); }, { timeout: 60_000, interval: 50 });
+  const target = "(Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) 'made.txt')";
+  await service.lead.check(['Get-Content src/receipt.md, test/receipt.md | Tee-Object built.txt', '[IO.File]::WriteAllText(' + target + ", 'x')"]);
+  await finished();
+  // Both workers' files are there and the copy can be written. The project is out of reach.
+  expect(run().check!.steps).toMatchObject([{ state: 'passed', output: expect.stringMatching(/src\s+test/) }, { state: 'failed', output: expect.stringMatching(/denied/i) }]);
+  expect(git('status', '--porcelain')).toBe('?? outside.txt');
+  await vi.waitFor(() => expect(git('worktree', 'list').split('\n')).toHaveLength(1), { timeout: 20_000 });
+}, 120_000);
+
+it.runIf(process.platform === 'win32')('counts PowerShell’s own errors as failures, but not a program’s warnings', async () => {
+  const folder = join(directory, 'copy');
+  await mkdir(folder);
+  const runner = await sandboxedChecks(data)(folder);
+  const commands = ['no-such-program --version', 'Get-Content missing.txt', 'cmd /c "echo only a warning 1>&2"', 'cmd /c "exit 3"'];
+  const results = [];
+  for (const command of commands) results.push(await runner.run(command, new AbortController().signal));
+  await runner.close();
+  expect(results).toMatchObject([{ state: 'failed' }, { state: 'failed' }, { state: 'completed', output: expect.stringMatching(/^only a warning\s*$/) }, { state: 'failed', exitCode: 3 }]);
+  expect(() => readChecks(['npm.cmd run build; npm.cmd test'], folder)).toThrow(/own line/);
+}, 120_000);
+
 it('asks for the final apply in a native prompt that defaults to Cancel', async () => {
   const state = { focused: true, minimized: false };
   const owner = { isDestroyed: () => false, isVisible: () => true, isFocused: () => state.focused, isMinimized: () => state.minimized };
-  const review = { branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), moved: false, files: [{ path: 'src/new.md' }] };
+  const review = { branch: 'main', from: 'a'.repeat(40), to: 'b'.repeat(40), tree: 'c'.repeat(40), moved: false, files: [{ path: 'src/new.md' }] };
   const show = vi.fn(async () => ({ response: 1 }));
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(true);
+  expect(await leadApplyDialog(() => owner, show)(review, 'passed')).toBe(true);
+  expect(show).toHaveBeenCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('Your checks passed on this exact result.') }));
   expect(show).toHaveBeenCalledWith(owner, expect.objectContaining({ defaultId: 0, cancelId: 0, buttons: ['Cancel', 'Apply to my branch'],
     message: 'Change your branch main?', detail: expect.stringContaining('src/new.md') }));
   show.mockResolvedValueOnce({ response: 0 });
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(false);
+  expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);
+  expect(show).toHaveBeenLastCalledWith(owner, expect.objectContaining({ detail: expect.stringContaining('has not been tested') }));
   state.focused = false;
   show.mockClear();
-  expect(await leadApplyDialog(() => owner, show)(review)).toBe(false);
-  expect(await leadApplyDialog(() => undefined, show)(review)).toBe(false);
+  expect(await leadApplyDialog(() => owner, show)(review, 'off')).toBe(false);
+  expect(await leadApplyDialog(() => undefined, show)(review, 'off')).toBe(false);
   expect(show).not.toHaveBeenCalled();
 });
 

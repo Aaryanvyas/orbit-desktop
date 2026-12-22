@@ -114,7 +114,7 @@ async function blobText(git: ReturnType<typeof projectGit>, commit: string, path
   return text.includes('\0') || text.includes('�') ? undefined : text;
 }
 
-export interface PreparedApply { branch: string; from: string; to: string; moved: boolean; files: { path: string; change?: WorkspaceChange }[] }
+export interface PreparedApply { branch: string; from: string; to: string; tree: string; moved: boolean; files: { path: string; change?: WorkspaceChange }[] }
 
 const isAncestor = (git: ReturnType<typeof projectGit>, older: string, newer: string) =>
   git(['merge-base', '--is-ancestor', older, newer]).then(() => true, () => false);
@@ -158,7 +158,8 @@ export async function prepareApply(pin: LeadPin, candidate: string): Promise<Pre
     const [before, after] = await Promise.all([blobText(git, from, path), blobText(git, to, path)]);
     files.push({ path, ...(before !== undefined && after !== undefined ? { change: { path, before, after } } : {}) });
   }
-  return { branch, from, to, moved: from !== pin.commit, files };
+  const tree = (await git(['rev-parse', '--verify', to + '^{tree}'])).trim();
+  return { branch, from, to, tree, moved: from !== pin.commit, files };
 }
 
 /**

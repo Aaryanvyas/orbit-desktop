@@ -8,6 +8,7 @@ import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
 import { classifyStatus, KeyPool, fingerprintOf, parseKeyLines, type Lease, type PoolRecord } from './keys';
 import type { LeadModel } from '../../fleet-lead';
+import { sandboxedChecks } from './lead-check';
 import { LeadEngine, type LeadMessage, type LeadReply } from './lead-engine';
 import { FleetStore } from './store';
 import { autonomyOf, executeApproval, fleetRules, fleetToolNames, runStep, type FleetBrowser } from './steps';
@@ -125,7 +126,7 @@ export class FleetService {
     });
     this.goalReview = new GoalReview(() => availableForGoal(this.#fleet), () => probeLocalModels('lmstudio'), this.#now);
     this.#goalRun = new GoalRun(this.#fleet, this.#userData, id => this.#store.markGoal(id), this.#onChange);
-    this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now,
+    this.lead = new LeadEngine({ fleet: this.#fleet, directory: this.#userData, changed: this.#onChange, onError: this.#onError, now: this.#now, checks: sandboxedChecks(this.#userData),
       approve: (id, approvalId) => this.approve(id, approvalId, true),
       ask: (use, messages, signal) => this.#askLead(use, messages, signal) });
     this.#fleet.subscribe(() => {

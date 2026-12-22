@@ -640,6 +640,9 @@ export interface Orbit {
   fleetLeadRaise(task: number, raise: import('./fleet-lead').LeadRaise): Promise<Reply<void>>;
   /** What applying the candidate would change. Nothing changes yet. */
   fleetLeadReview(): Promise<Reply<import('./fleet-lead').LeadApplyReview | 'applied'>>;
+  /** Run these commands on the exact result applying would produce, in a separate copy. An empty list turns checks off for this project. */
+  fleetLeadCheck(commands: string[]): Promise<Reply<void>>;
+  fleetLeadCheckStop(): Promise<Reply<void>>;
   /** Asks once more in a native prompt. False means the owner cancelled. */
   fleetLeadApply(id: string): Promise<Reply<boolean>>;
   fleetLeadFull(on: boolean, confirmed?: true): Promise<Reply<void>>;

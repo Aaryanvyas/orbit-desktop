@@ -42,6 +42,8 @@ const chinese = new Map<string, string>([
   ['Apply Fleet work', '应用 Fleet 的成果'],
   ['Change your branch {0}?', '要更改你的分支 {0} 吗？'],
   ['{0} files will change in your project folder. Nothing is pushed.', '项目文件夹中将有 {0} 个文件发生更改。不会推送任何内容。'],
+  ['Your checks passed on this exact result.', '你的检查已在这个结果上通过。'],
+  ['This result has not been tested.', '这个结果尚未经过测试。'],
   ['Apply to my branch', '应用到我的分支'],
   // File pickers
   ['Choose an Orbit workspace', '选择 Orbit 工作区'],
