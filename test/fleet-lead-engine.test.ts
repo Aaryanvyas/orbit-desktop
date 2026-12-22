@@ -1428,3 +1428,118 @@ it('ends a worker that keeps repeating itself and moves the task to a stronger m
   expect(env.run().tasks[0]).toMatchObject({ model: 1, attempt: 3, state: 'done' });
   expect(env.run().log.find(entry => entry.kind === 'worker-failed')?.detail).toMatch(/three times with the same result/);
 }, 60_000);
+
+it('applies to the branch the owner is on and leaves staged, changed and new files exactly as they were', async () => {
+  git('checkout', '--quiet', '-b', 'feature/receipts');
+  await writeFile(join(root, 'src', 'feature.md'), 'feature\n');
+  git('add', '-A');
+  git('commit', '--quiet', '-m', 'Feature work');
+  const main = git('rev-parse', 'main'), base = git('rev-parse', 'HEAD');
+  await writeFile(join(root, 'docs', 'notes.md'), 'staged\n');
+  git('add', 'docs/notes.md');
+  await writeFile(join(root, 'docs', 'notes.md'), 'staged, then changed\n');
+  await writeFile(join(root, 'src', 'notes.md'), 'changed only\n');
+  await writeFile(join(root, 'mine.txt'), 'new\n');
+  const mine = () => [git('diff', '--cached'), git('diff'), git('status', '--porcelain')];
+  const before = mine();
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  expect(env.run().commit).toBe(base);
+  expect(mine()).toEqual(before);
+  const review = await env.engine.review() as { id: string; branch: string; files: { path: string }[] };
+  expect([review.branch, review.files.map(file => file.path)]).toEqual(['feature/receipts', ['src/new.md', 'test/new.md']]);
+  expect(await env.engine.apply(review.id, async () => true)).toBe(true);
+  expect([git('rev-parse', 'HEAD'), git('rev-parse', 'main')]).toEqual([env.run().candidate, main]);
+  expect(mine()).toEqual(before);
+}, 60_000);
+
+it('refuses to overwrite a file the owner is changing, staged or not, and can be applied once it is safe', async () => {
+  const env = await boot(async request => write(request, 'notes.md', 'by a worker\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  const head = git('rev-parse', 'HEAD');
+  for (const stage of [false, true]) {
+    await writeFile(join(root, 'src', 'notes.md'), 'mine\n');
+    if (stage) git('add', 'src/notes.md');
+    const review = await env.engine.review() as { id: string };
+    await expect(env.engine.apply(review.id, async () => true)).rejects.toThrow(/left your branch as it was/);
+    expect([git('rev-parse', 'HEAD'), await readFile(join(root, 'src', 'notes.md'), 'utf8'), await readFile(join(root, 'test', 'notes.md'), 'utf8')]).toEqual([head, 'mine\n', 'first line\n']);
+    expect(env.run().phase).toBe('ready');
+  }
+  git('reset', '--quiet', '--hard');
+  expect(await env.engine.apply((await env.engine.review() as { id: string }).id, async () => true)).toBe(true);
+}, 60_000);
+
+it('needs a new review after a restart, and never applies twice when Orbit closed before saving that it had', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  const path = join(data, 'fleet-lead.json');
+  const old = await env.engine.review() as { id: string };
+  const saved = await readFile(path, 'utf8');
+  await quit(env);
+
+  const second = await boot(async () => {}, () => { throw new Error('No model may be asked.'); });
+  expect(second.run().phase).toBe('ready');
+  await expect(second.engine.apply(old.id, async () => true)).rejects.toThrow(/Review the changes again/);
+  const review = await second.engine.review() as { id: string };
+  expect(review.id).not.toBe(old.id);
+  expect(await second.engine.apply(review.id, async () => true)).toBe(true);
+  const head = git('rev-parse', 'HEAD');
+  await expect(second.engine.apply(review.id, async () => true)).rejects.toThrow();
+  await quit(second);
+
+  await writeFile(path, saved);
+  const third = await boot(async () => {}, () => { throw new Error('No model may be asked.'); });
+  expect(third.run().phase).toBe('ready');
+  expect(await third.engine.review()).toBe('applied');
+  expect([third.run().phase, git('rev-parse', 'HEAD')]).toEqual(['applied', head]);
+}, 60_000);
+
+it('does not apply a candidate that someone changed outside Orbit', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'text\n'), messages => ({ text: isPlan(messages) ? apart : accept }));
+  await begin(env);
+  await phase(env, 'ready');
+  git('update-ref', 'refs/heads/' + env.run().branch, git('rev-parse', 'main'));
+  await expect(env.engine.review()).rejects.toThrow(/changed outside Orbit/);
+}, 60_000);
+
+it('stops one worker without touching the other, its files or its result', async () => {
+  let release = () => {};
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return new Promise((_, reject) => request.signal.addEventListener('abort', () => reject(new Error('stopped'))));
+    await new Promise<void>(resolve => { release = resolve; });
+    await write(request, 'new.md', 'test\n');
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'Add the receipt column', folder: 'src' }, { name: 'Cover the receipt column', folder: 'test' }, { name: 'Explain it', folder: 'docs', after: [1] }) : accept }));
+  await begin(env);
+  await until(() => env.fleet.snapshot().totals.running === 2);
+  env.fleet.stop(env.run().tasks[0].taskId!);
+  await until(() => states(env)[0] === 'failed');
+  expect([env.run().phase, states(env)]).toEqual(['running', ['failed', 'running', 'skipped']]);
+  release();
+  await phase(env, 'ready');
+  expect(states(env)).toEqual(['failed', 'done', 'skipped']);
+  expect(git('diff', '--name-only', 'main', env.run().branch!)).toBe('test/new.md');
+}, 60_000);
+
+it('ignores a worker and a review that answer after the run was stopped', async () => {
+  let reply = (_: string) => {}, late = () => {}, reviewing = false;
+  const env = await boot(async request => {
+    if (request.task.title.startsWith('Add')) return write(request, 'new.md', 'column\n');
+    // This provider does not notice that it was cancelled.
+    await new Promise<void>(resolve => { late = resolve; });
+    await write(request, 'new.md', 'late\n').catch(() => undefined);
+  }, messages => isPlan(messages) ? { text: apart } : new Promise<LeadReply>(resolve => { reviewing = true; reply = text => resolve({ text }); }));
+  await begin(env);
+  await until(() => reviewing && env.fleet.snapshot().totals.running);
+  const stopping = env.engine.stop('owner');
+  expect(env.run().phase).toBe('stopped');
+  reply(accept);
+  late();
+  await stopping;
+  expect(states(env)).toEqual(['skipped', 'skipped']);
+  expect(env.run().branch).toBeUndefined();
+  expect(git('for-each-ref', 'refs/orbit', 'refs/heads/orbit')).toBe('');
+  expect(kinds(env).at(-1)).toBe('stopped');
+}, 60_000);
