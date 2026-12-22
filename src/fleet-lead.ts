@@ -55,6 +55,9 @@ export type LeadCostKind = (typeof leadCostKinds)[number];
  */
 export interface LeadCost { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; count: number; micros: number; unknown: number; unknownMicros: number }
 
+/** One paid lead request that was sent. `task` is absent for the plan. */
+export interface LeadUnfinished { kind: LeadCostKind; provider: ProviderKind; model: string; effort?: Effort; task?: number }
+
 export const leadCheckStates = ['waiting', 'running', 'passed', 'failed', 'timed-out', 'stopped'] as const;
 /** One command. The output is its end only, and stays on this PC. */
 export interface LeadCheckStep { command: string; state: (typeof leadCheckStates)[number]; ms?: number; exitCode?: number; output?: string }
@@ -140,6 +143,8 @@ export interface LeadRunView {
   heldMicros?: number;
   /** Absent for a run that an older version of Orbit saved. */
   costs?: LeadCost[];
+  /** Paid lead requests that were not finished when Orbit closed. Sending one again may be billed a second time. */
+  unfinished?: LeadUnfinished[];
   parallel: number;
   turns: number;
   minutes: number;

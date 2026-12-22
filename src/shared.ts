@@ -633,7 +633,7 @@ export interface Orbit {
   fleetGoalEdit(id: string): Promise<Reply<WorkspaceChange>>;
   /** Start a lead run. The folder must be the one last chosen with fleetPickWorkspace('lead'). */
   fleetLeadStart(input: import('./fleet-lead').LeadStartInput): Promise<Reply<string>>;
-  /** Dismiss takes the id of the run from fleetLeadClosing as `revision`. */
+  /** Dismiss takes the id of the run from fleetLeadClosing as `revision`. Continue takes 'may-bill-again' once the owner saw the unfinished paid requests. */
   fleetLeadAct(action: 'approve' | 'decline' | 'continue' | 'stop' | 'dismiss', revision?: string, note?: string): Promise<Reply<void>>;
   /** Choose a task's model by its place in the run's list. Null leaves a task that asks for a stronger model as failed. */
   fleetLeadAssign(revision: string | undefined, task: number, model: number | null): Promise<Reply<void>>;

@@ -642,8 +642,12 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
       {run.phase === 'plan-review' && <PlanDecision key={run.revision} run={run} act={act} busy={blocked}/>}
       {run.phase === 'ready' && <Apply key={run.id} run={run} act={act} busy={blocked}/>}
       {run.phase === 'stopped' && run.branch && <p>{uiText(en.fleet_lead_partial)} <code>{run.branch}</code></p>}
+      {run.unfinished && <div role="note">
+        <p>{uiText(run.phase === 'interrupted' ? en.fleet_lead_unfinished : en.fleet_lead_unfinished_plan)}</p>
+        <ul>{run.unfinished.map((item, index) => <li key={index}>{uiText(costKinds[item.kind])}{item.task ? ' · ' + uiText(en.task_724742, item.task) : ''} · {presets[item.provider].label} · <bdi>{modelName(item)}</bdi></li>)}</ul>
+      </div>}
       <div className="fleet-row-actions">
-        {run.phase === 'interrupted' && <button className="primary" disabled={blocked} onClick={() => void act(() => window.orbit.fleetLeadAct('continue'))}>{uiText(en.fleet_lead_continue)}</button>}
+        {run.phase === 'interrupted' && <button className="primary" disabled={blocked} onClick={() => void act(() => window.orbit.fleetLeadAct('continue', run.unfinished && 'may-bill-again'))}>{uiText(en.fleet_lead_continue)}</button>}
         {/* Stop stays available while another request is pending or the last refresh failed. */}
         {leadActive(run.phase) && run.phase !== 'plan-review' && <button className="secondary" onClick={() => void act(() => window.orbit.fleetLeadAct('stop'))}>{uiText(en.stop_plan)}</button>}
         {!leadActive(run.phase) && <ClearRun key={run.id + run.phase} run={run} act={act} busy={blocked}/>}

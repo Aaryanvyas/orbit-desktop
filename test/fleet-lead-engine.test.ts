@@ -929,6 +929,129 @@ it('counts a request that was under way when Orbit closed as unknown, under the 
   expect(next.run().spentMicros).toBe(counted(next));
 }, 60_000);
 
+/** The saved file as a power cut would leave it at this moment. */
+const saveFile = () => join(data, 'fleet-lead.json');
+const onDisk = async (kind: string) => { let text = ''; await until(async () => { text = await readFile(saveFile(), 'utf8'); return JSON.parse(text).run?.sent?.some((item: { kind: string }) => item.kind === kind); }); return text; };
+
+it.each(['a crash', 'a reply that came too late', 'a cut-off request'])('sends a paid review again after %s only once the owner accepts a second bill, also in Full autonomy', async how => {
+  let finish: (() => void) | undefined;
+  const work: Work = async request => write(request, 'new.md', 'x\n');
+  const env = await boot(work, async messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }), costMicros: 1_000 };
+    await new Promise<void>((resolve, reject) => { finish = how === 'a cut-off request' ? () => reject(new Error('Cut off.')) : resolve; });
+    return { text: accept, costMicros: 1_000 };
+  }, 'openai');
+  await env.engine.setFull(true, true);
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  await until(() => finish);
+  const cut = await onDisk('review');
+  expect(env.asked).toHaveLength(2);
+  const closing = env.engine.dispose();
+  finish!();
+  env.fleet.dispose();
+  await closing;
+  if (how === 'a crash') await writeFile(saveFile(), cut);
+
+  const named = [{ kind: 'review', provider: 'openai', model: 'gpt-5-mini', task: 1 }];
+  let next!: Env;
+  for (let restart = 0; restart < 2; restart++) {
+    if (next) await quit(next);
+    next = await boot(work, () => ({ text: accept, costMicros: 1_000 }), 'openai');
+    expect(next.run()).toMatchObject({ phase: 'interrupted', full: true, unfinished: named });
+    expect(next.run().log.at(-1)).toMatchObject({ kind: 'interrupted', detail: 'Paid requests not finished: review for task 1 (gpt-5-mini)' });
+    await expect(next.engine.resume('phone')).rejects.toThrow(/billed a second time.*on the PC/);
+    await expect(next.engine.resume('phone', true)).rejects.toThrow(/billed a second time/);
+    await expect(next.engine.resume('lead', true)).rejects.toThrow(/billed a second time/);
+    await expect(next.engine.resume('owner')).rejects.toThrow(/billed a second time/);
+    await new Promise(resolve => setTimeout(resolve, 50));
+    expect(next.asked).toHaveLength(0);
+  }
+  expect(cost(next, 'review')).toMatchObject({ count: 1, unknown: how === 'a reply that came too late' ? 0 : 1 });
+  await next.engine.resume('owner', true);
+  expect(next.run()).not.toHaveProperty('unfinished');
+  await phase(next, 'ready');
+  // The interrupted review once more, and the second task's own.
+  expect(next.asked).toHaveLength(2);
+  expect(cost(next, 'review')).toMatchObject({ count: 3 });
+  expect(next.run().spentMicros).toBe(counted(next));
+}, 60_000);
+
+it('continues by itself in Full autonomy when the interrupted review was local and free', async () => {
+  let finish: (() => void) | undefined;
+  const work: Work = async request => write(request, 'new.md', 'x\n');
+  const env = await boot(work, async messages => { if (!isPlan(messages)) await new Promise<void>(resolve => { finish = resolve; }); return { text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] }) : accept }; });
+  await env.engine.setFull(true, true);
+  await env.engine.start(input());
+  await until(() => finish);
+  const closing = env.engine.dispose();
+  finish!();
+  env.fleet.dispose();
+  await closing;
+  const next = await boot(work, () => ({ text: accept }));
+  await phase(next, 'ready');
+  expect(next.asked).toHaveLength(2);
+}, 60_000);
+
+it('waits for the owner after a paid comparison or answer was cut short, and names no step that had finished', async () => {
+  let finish: (() => void) | undefined, hold = 'You compare versions';
+  const ask: Ask = async messages => {
+    if (messages[0].content.startsWith(hold)) await new Promise<void>(resolve => { finish = resolve; });
+    return { text: isPlan(messages) ? raced(hold.startsWith('You compare') ? { race: [2] } : {}) : messages[0].content.startsWith('You compare') ? '{"pick":1,"reason":"Best."}' : accept, costMicros: 10 };
+  };
+  const cut = async (kind: string, work: Work) => {
+    finish = undefined;
+    const env = await boot(work, ask, 'openai');
+    await env.engine.setFull(true, true);
+    await env.engine.start(input(hosted({ models: [mini, strong] })));
+    await until(() => finish);
+    const text = await onDisk(kind);
+    const closing = env.engine.dispose();
+    finish!();
+    env.fleet.dispose();
+    await closing;
+    await writeFile(saveFile(), text);
+    return text;
+  };
+  await cut('compare', versions);
+  const compared = await boot(versions, () => ({ text: '{"pick":1,"reason":"Best."}', costMicros: 10 }), 'openai');
+  expect(compared.run()).toMatchObject({ phase: 'interrupted', unfinished: [{ kind: 'compare', task: 1 }] });
+  expect(compared.asked).toHaveLength(0);
+  await compared.engine.stop('owner');
+  expect(compared.run()).not.toHaveProperty('unfinished');
+  await compared.engine.dismiss();
+  await quit(compared);
+
+  hold = 'You lead this work';
+  const text = await cut('answer', async () => ({ text: 'Part one.', question: 'Which name?' }));
+  const answered = await boot(async () => {}, () => ({ text: accept, costMicros: 10 }), 'openai');
+  expect(answered.run()).toMatchObject({ phase: 'interrupted' });
+  expect(answered.run().unfinished!.every(item => item.kind === 'answer')).toBe(true);
+  expect(answered.asked).toHaveLength(0);
+  await quit(answered);
+
+  // The answer had been used and the task had moved on, so nothing would be sent twice.
+  const done = JSON.parse(text);
+  for (const task of done.run.tasks) task.state = 'reviewing';
+  await writeFile(saveFile(), JSON.stringify(done));
+  const moved = await boot(async () => {}, () => ({ text: accept, costMicros: 10 }), 'openai');
+  expect(moved.run()).not.toHaveProperty('unfinished');
+  expect(moved.run().phase).not.toBe('interrupted');
+}, 60_000);
+
+it('names a paid plan that was cut short and sends nothing by itself', async () => {
+  let finish: (() => void) | undefined;
+  const env = await boot(async () => {}, async () => { await new Promise<void>(resolve => { finish = resolve; }); return { text: apart, costMicros: 1_000 }; }, 'openai');
+  await env.engine.setFull(true, true);
+  await env.engine.start(input({ provider: 'openai', model: 'gpt-5-mini', capUsd: 1 }));
+  await until(() => finish);
+  const closing = env.engine.dispose();
+  finish!();
+  await closing;
+  const next = await boot(async () => {}, () => ({ text: apart, costMicros: 1_000 }), 'openai');
+  expect(next.run()).toMatchObject({ phase: 'stopped', unfinished: [{ kind: 'plan', provider: 'openai', model: 'gpt-5-mini' }] });
+  expect(next.asked).toHaveLength(0);
+}, 60_000);
+
 it('counts a finished worker once when Orbit closes during its review, and keeps its cost marked unknown', async () => {
   let asked = false;
   const chain = plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test', after: [1] });
@@ -955,7 +1078,7 @@ it('counts a finished worker once when Orbit closes during its review, and keeps
   expect(cost(next, 'work')).toEqual(work);
   expect(cost(next, 'review')).toMatchObject({ count: 1, micros: 0, unknown: 1, unknownMicros: 100_000 });
   expect(next.run().spentMicros).toBe(1_000 + work.unknownMicros + 100_000);
-  await next.engine.resume('owner');
+  await next.engine.resume('owner', true);
   await phase(next, 'ready');
   // A is reviewed again but not counted again. B is the one new worker.
   expect(cost(next, 'work')).toMatchObject({ count: 2, micros: 5_000, unknown: 1, unknownMicros: work.unknownMicros });
