@@ -101,7 +101,8 @@ describe('interactive Fleet browser lifetime', () => {
       secrets: { store: vi.fn(), read: vi.fn(), forget: vi.fn() } });
     const first = { tool_calls: [{ index: 0, id: 'step', function: { name: 'browse_page', arguments: JSON.stringify({ url }) } }] };
     let turn = 0;
-    vi.stubGlobal('fetch', async () => {
+    vi.stubGlobal('fetch', async (address: string | URL) => {
+      if (String(address).endsWith('/api/show')) return Response.json({});
       const delta = turn++ === 0 ? first : { content: 'September.\nSTATUS: DONE' };
       const data = JSON.stringify({ choices: [{ delta }] });
       return new Response('data: ' + data + '\n\ndata: [DONE]\n\n', { headers: { 'Content-Type': 'text/event-stream' } });

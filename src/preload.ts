@@ -135,6 +135,7 @@ const orbit: Orbit = {
     return () => ipcRenderer.removeListener('orbit:ollamaProgress', handler);
   },
   probeLocal: kind => ipcRenderer.invoke('orbit:probeLocal', kind),
+  cloudModel: model => ipcRenderer.invoke('orbit:cloudModel', model),
   testConnection: (connection, key) => ipcRenderer.invoke('orbit:testConnection', connection, key),
   dismissSetup: () => ipcRenderer.invoke('orbit:dismissSetup'),
   cancelPhotoReview: token => ipcRenderer.invoke('orbit:cancelPhotoReview', token),

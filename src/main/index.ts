@@ -22,6 +22,7 @@ import { checkConversation, checkKeyboard, checkNarrowApproval, largeChat, measu
 import { restartNote, retryDelayMs } from '../continuity-status';
 import { continuationFor, continuationLimit, continuityOptions, instructionFor, lastGoal, stallRetries, stalledNudge, stripStatus, StallWatch, pauseFor } from './continuity';
 import { answerLink } from '../answer-links';
+import { isCloudModel } from '../cloud-model';
 import { defaultContinuity, keyPages, maxDraftPhotos, maxQueued, recommendedOllamaModel } from '../shared';
 import { ollamaDownloadUrl } from '../ollama-download';
 import { parseStatus, type TurnSummary } from './fleet/monitor';
@@ -88,6 +89,7 @@ import { installedBuild, installedUpdater } from './updates';
 import { cancelOllamaPull, ollamaStatus, pullOllama } from './ollama-setup';
 import { codexLogin, codexStatus, stopCli } from './codex-provider';
 import { HttpStatusError, listModels, probeLocalModels, providerBinding, providerUrl, sendSetupTest, streamChat } from './provider';
+import { checkCloud } from './ollama-cloud';
 import { agentInstructions, parseTool, repeatsRejected, toolDefinitions, toolNames } from './tools';
 import { isSecret, requiresReview, Workspace } from './workspace';
 import { applyChanges, prepareRestore, previewWrite } from './journal';
@@ -903,9 +905,13 @@ export async function respond(thread: Thread, connection: Connection, branch?: R
         };
         const usage = (value: NonNullable<Message['usage']>) => { assistant.usage = value; };
         const change = (waiting: boolean) => emit({ threadId: thread.id, messageId: assistant.id, waiting });
-        const request = () => runtime.stream(connection, key, forRequest(), attempt.signal, text, system,
-          connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thought,
-          uploads, { usage, change });
+        const request = () => {
+          // Known by the time the reply ends, so its cost isn't left looking like nothing.
+          void checkCloud(connection.kind, connection.model);
+          return runtime.stream(connection, key, forRequest(), attempt.signal, text, system,
+            connection.toolProtocol === 'text' ? undefined : toolDefinitions(thread.mode, milestone, extraTools), thought,
+            uploads, { usage, change });
+        };
         const result = dispatch ? await dispatch({ assistant, system, signal: attempt.signal, stream: runtime.stream,
           text, thinking: thought, waiting: change, usage, retry: enabled, pause: on => watch.pause(on) })
           : await request().catch(async error => {
@@ -1953,6 +1959,10 @@ function handleIpc(leadDrafts: LeadDrafts, manualHistory: ManualFleetHistory, le
     if (fixtureMode) return kind === 'lmstudio' ? ['gemma-orbit', 'local-coder'] : fixtureLocalModels;
     return probeLocalModels(kind);
   });
+  channel('cloudModel', model => {
+    const name = expectText(model, 256);
+    return fixtureMode ? isCloudModel('ollama', name) : checkCloud('ollama', name);
+  });
   channel('testConnection', async (value, secret) => {
     const connection = validateConnection(value);
     if (fixtureMode) return 'Hello from your local model.';
@@ -2722,6 +2732,8 @@ async function describeWindow(thread: Thread, message: Message, connection: Conn
   const controller = new AbortController();
   streams.set(thread.id, controller);
   try {
+    // So the question names where the picture really goes.
+    await checkCloud(connection.kind, connection.model);
     const answer = await drive.answer(connection, (id, binding) => storage.key(id, binding), controller.signal, {
       async consent(recipient) {
         const choice = await dialog.showMessageBox(owner, {

@@ -142,7 +142,7 @@ export interface FleetTask {
   spentMicros?: number;
   /** A capped task's last cost could not be priced. No new turn starts until the owner resumes it. */
   spendUnpriced?: true;
-  /** Replies of a capped task that came without a cost, broke off or were stopped before it arrived. They may have been billed. */
+  /** Replies that came without a cost. For a capped task, also those that broke off or were stopped before it arrived. They may have been billed. */
   unknownReplies?: number;
   status: FleetTaskStatus;
   health: FleetHealth;

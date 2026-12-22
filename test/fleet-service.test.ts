@@ -49,6 +49,9 @@ it('runs local workspace tasks against the fixed loopback servers without access
       await service.createTask({ provider, workspace: directory, goal: 'Review notes', model: 'local' });
     }
     await vi.waitFor(() => expect(service.snapshot().tasks.filter(task => task.status === 'done')).toHaveLength(2), { timeout: 5000 });
+    // Ollama is also asked, by model name only, whether it runs the model itself.
+    const asked = requests.findIndex(req => req.url === 'http://127.0.0.1:11434/api/show');
+    expect(JSON.parse(String(requests.splice(asked, 1)[0].init.body))).toEqual({ model: 'local' });
     expect(requests.map(req => req.url).sort()).toEqual([
       'http://127.0.0.1:11434/v1/chat/completions', 'http://127.0.0.1:1234/v1/chat/completions',
     ]);

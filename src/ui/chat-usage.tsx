@@ -20,6 +20,7 @@ function label(usage: ReplyUsage, missing = uiText(en.label_usage_not_reported))
   if (usage.estimatedUsd !== undefined) values.push(usage.estimatedUsd > 0 && usage.estimatedUsd < .000001
     ? uiText(en.label_est_under_us_0_000001) : uiText(en.label_est_us_0, amount(usage.estimatedUsd)));
   if (usage.credits !== undefined) values.push(uiText(en.label_0_credits, amount(usage.credits)));
+  if (usage.costUnknown) values.push(uiText(en.fleet_lead_cost_unknown));
   if (usage.savedUsd) values.push(uiText(en.label_cache_saved_us_0, amount(usage.savedUsd)));
   return values.join(' · ') || missing;
 }
@@ -36,7 +37,8 @@ export function usageSummary(messages: readonly Message[]) {
     const raw = item.usage;
     const usage: ReplyUsage = { total: tokens(raw?.total) ?? tokens(item.usedTokens), input: tokens(raw?.input),
       output: tokens(raw?.output), cached: tokens(raw?.cached), credits: cost(raw?.credits), estimatedUsd: cost(raw?.estimatedUsd),
-      savedUsd: cost(raw?.savedUsd) };
+      savedUsd: cost(raw?.savedUsd), ...(raw?.costUnknown === true ? { costUnknown: true } : {}) };
+    if (usage.costUnknown) totals.costUnknown = true;
     if (usage.total !== undefined) { counted++; totals.total = (totals.total ?? 0) + usage.total; }
     if (usage.credits !== undefined) { priced++; totals.credits = (totals.credits ?? 0) + usage.credits; }
     else if (usage.estimatedUsd !== undefined) { priced++; totals.estimatedUsd = (totals.estimatedUsd ?? 0) + usage.estimatedUsd; }
@@ -52,7 +54,7 @@ export const ChatUsage = memo(function ChatUsage({ messages }: { messages: reado
   useSyncExternalStore(subscribeLocale, localeVersion, localeVersion);
   const { rows, totals, priced, counted, completed } = usageSummary(messages);
   // Nothing counted and nothing priced (a local model that reports no usage): no panel to open.
-  if (!rows.length || (!counted && !priced && !totals.savedUsd)) return null;
+  if (!rows.length || (!counted && !priced && !totals.savedUsd && !totals.costUnknown)) return null;
   return <details className="chat-usage">
     <summary>{uiText(en.usage)}{label(totals, uiText(en.label_no_totals_reported))}</summary>
     <p>{uiText(en.current_branch_completed_replies_only_token_totals_for_of, counted, completed, priced, completed)}</p>

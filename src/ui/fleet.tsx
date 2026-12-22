@@ -14,6 +14,7 @@ import { fleetWatch } from '../continuity-status';
 import type { McpStatus } from '../main/mcp/registry';
 import { FleetPlanEditor, type PlanAssistantHandoff } from './fleet-plan';
 import { FleetSummary } from './fleet-summary';
+import { LocalStart } from './cloud-note';
 import { AutonomyBadge, LeadPanel } from './fleet-lead';
 import { ErrorNote } from './error-note';
 
@@ -64,9 +65,9 @@ export function spendCapProblem(value: string): string | undefined {
 
 function spendLine(task: FleetTask): string {
   const usd = (micros: number) => (micros / 1_000_000).toFixed(2);
-  if (task.spendCapMicros !== undefined) return uiText(en.fleet_spent_of_cap, usd(task.spentMicros ?? 0), usd(task.spendCapMicros))
-    + (task.unknownReplies ? uiText(en.fleet_spent_unknown, task.unknownReplies) : '');
-  return task.spentMicros ? uiText(en.fleet_spent, usd(task.spentMicros)) : '';
+  const unknown = task.unknownReplies ? uiText(en.fleet_spent_unknown, task.unknownReplies) : '';
+  if (task.spendCapMicros !== undefined) return uiText(en.fleet_spent_of_cap, usd(task.spentMicros ?? 0), usd(task.spendCapMicros)) + unknown;
+  return task.spentMicros ? uiText(en.fleet_spent, usd(task.spentMicros)) + unknown : unknown && ' · ' + uiText(en.fleet_lead_cost_unknown);
 }
 
 export function budgetProblem(value: string): string | undefined {
@@ -596,7 +597,7 @@ export function Fleet({ close, policy, change, browsePages }: { close: () => voi
     {section === 'create' && <section className="setting-card">
       <div className="section-label"><span className="section-icon"><Icon name="plus"/></span><div><h2>{uiText(en.new_task)}</h2>
         <p>{taskProvider === 'codex' ? uiText(en.sign_in_to_chatgpt_in_settings_use_default_or)
-          : isLocalProvider(taskProvider) ? uiText(en.l10n_start_0_on_this_computer_no_api_key_is_needed, presets[taskProvider].label) : uiText(en.choose_a_model_and_describe_the_result_you_want)}{uiText(en.add_a_folder_to_work_with_files)}</p></div></div>
+          : isLocalProvider(taskProvider) ? <LocalStart kind={taskProvider} model={model}/> : uiText(en.choose_a_model_and_describe_the_result_you_want)}{uiText(en.add_a_folder_to_work_with_files)}</p></div></div>
       <div className="fleet-form">
         <label className="fleet-wide">{uiText(en.goal)}<textarea className="fleet-goal" rows={3} aria-required="true" value={goal} maxLength={fleetLimits.maxGoalLength} placeholder={uiText(en.review_the_billing_service_and_summarize_any_retry_issues)} onChange={event => setGoal(event.target.value)}/>
         </label>

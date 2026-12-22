@@ -1,4 +1,5 @@
 import * as en from './locales/en';
+import { CloudNote } from './cloud-note';
 import { interpolate, message as uiText } from './locale';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { isLocalProvider, keyPages, keyedConnections, presets, requiresProviderKey, type Connection, type ProviderKind } from '../shared';
@@ -229,6 +230,7 @@ export function Onboarding({ connections, onFinish, onSkip }: {
                 onClick={() => void window.orbit.openKeyPage(kind)}>{uiText(en.get_an_api_key, presets[kind].label)}</button>}
             </>}
           </div>
+          <CloudNote kind={kind} model={connection.model}/>
           {local && !models.length && <p id="onboard-models-reason" className="visually-hidden">{uiText(en.select_an_installed_model_after_the_server_responds)}</p>}
           {reply && <div className="onboard-reply" role="status"><strong><Icon name="check" size={16}/>{uiText(en.connected)}</strong><p>{reply}</p></div>}
           <div className="form-actions onboard-controls">

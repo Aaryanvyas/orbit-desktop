@@ -20,6 +20,7 @@ import type { PageReader } from '../read-page';
 import { clearSandbox } from '../sandbox';
 import { Workspace } from '../workspace';
 import { costField, turnCostMicros } from './spend';
+import { checkCloud, runsElsewhere } from '../ollama-cloud';
 import { GoalReview } from './goal-review';
 import { draftGoalPlan } from './goal-planner';
 import { availableForGoal, GoalRun } from './goal-run';
@@ -600,6 +601,9 @@ export class FleetService {
       : task.provider !== 'lmstudio' || key || task.autonomy !== 'review'))) throw new Error('Check this plan on the PC.');
     const kind = isKeylessProvider(task.provider) ? task.provider : key?.provider;
     if (!kind) throw new Error('Choose a provider for this task.');
+    // A first request can wait a moment for this, so its cost is never taken for nothing.
+    // A reviewed page allows one request and no other, so that task goes by what is already known.
+    if (!task.readPage) await checkCloud(kind, task.model);
     const { connection, secret } = await this.#connect(kind, task.model, key, task.effort);
     request.signal.throwIfAborted();
     const messages: Message[] = request.history.map((item, index) => ({ id: `turn-${index}`, role: item.role, text: item.text }));
@@ -627,10 +631,10 @@ export class FleetService {
       () => request.onProgress(), system, tools, () => request.onProgress(), undefined,
       { change: () => {}, usage: value => { usage = value; } }).catch(error => {
       // The provider already reported what this reply cost.
-      if (usage) request.onCost?.(turnCostMicros(kind, usage, rate));
+      if (usage) request.onCost?.(turnCostMicros(kind, usage, rate, runsElsewhere(kind, task.model)));
       throw error;
     });
-    const costMicros = turnCostMicros(kind, usage, rate);
+    const costMicros = turnCostMicros(kind, usage, rate, runsElsewhere(kind, task.model));
     request.onCost?.(costMicros);
     const text = result.content || (result.calls.length ? 'Requested ' + result.calls[0].name : '');
     request.signal.throwIfAborted();
@@ -673,13 +677,13 @@ export class FleetService {
         signal, () => {}, messages.filter(item => item.role === 'system').map(item => item.content).join('\n\n'), undefined, () => {}, undefined,
         { change: () => {}, usage: value => { usage = value; } });
       this.#pool.settle(lease, { kind: 'ok', tokens: result.tokens ?? 0 });
-      return { text: result.content, ...costField(turnCostMicros(kind, usage, rate)) };
+      return { text: result.content, ...costField(turnCostMicros(kind, usage, rate, runsElsewhere(kind, model))) };
     } catch (error) {
       const { status, retryAfter } = (error ?? {}) as { status?: unknown; retryAfter?: unknown };
       this.#pool.settle(lease, stop.aborted ? { kind: 'released' } : typeof status === 'number'
         ? classifyStatus(status, typeof retryAfter === 'string' ? retryAfter : undefined, this.#now()) : { kind: 'failed' });
       // The provider may have reported the cost before the request failed or was stopped.
-      const costMicros = usage && turnCostMicros(kind, usage, rate);
+      const costMicros = usage && turnCostMicros(kind, usage, rate, runsElsewhere(kind, model));
       if (costMicros !== undefined && error instanceof Error) (error as LeadAskError).costMicros = costMicros;
       throw error;
     }
