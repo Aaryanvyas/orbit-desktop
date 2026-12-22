@@ -291,6 +291,98 @@ it('keeps finished work for another review when the worker for its fix cannot st
   expect(git('show', env.run().branch + ':src/new.md')).toBe('fixed');
 }, 60_000);
 
+it('lists the finished versions of a race that was stopped before one was kept', async () => {
+  const env = await boot(async request => write(request, 'new.md', 'by ' + request.task.model + '\n'),
+    messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1, after: [1] }) : accept, costMicros: 10 }), 'openai');
+  await env.engine.start(input(twoModels));
+  await phase(env, 'plan-review');
+  await env.engine.race(env.run().revision, 1, [0, 1], 'owner');
+  await env.engine.approve(env.run().revision, 'owner');
+  await until(() => states(env).filter(state => state === 'entered').length === 2);
+  await env.engine.stop('owner');
+  const { copies } = await env.engine.closing();
+  expect(copies).toMatchObject([{ name: 'A', model: 'gpt-5-mini', files: ['src/new.md'] }, { name: 'A', model: 'gpt-5', files: ['src/new.md'] }]);
+  expect(copies.map(copy => git('show', copy.commit + ':src/new.md'))).toEqual(['by gpt-5-mini', 'by gpt-5']);
+}, 60_000);
+
+it('keeps an unfinished copy until its retry has a new one', async () => {
+  const env = await boot(async request => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    await write(request, 'half.md', 'half done\n');
+    free = 1024;
+    return { text: '', tokens: 0 };
+  }, messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src' }, { name: 'B', folder: 'test' }) : accept }));
+  await begin(env);
+  await until(() => ['ready', 'failed'].includes(env.run().phase));
+  expect(states(env)[0]).toBe('failed');
+  const copy = (await env.engine.closing()).copies.find(item => item.name === 'A')!;
+  expect(copy.files).toEqual(['src/half.md']);
+  expect(await readFile(join(copy.root!, 'half.md'), 'utf8')).toBe('half done\n');
+}, 60_000);
+
+it.each(['owner', 'reviewer'])('tells a worker that takes over what the %s asked to change', async from => {
+  let release!: () => void, busy = false, rejected = from === 'owner';
+  const held = new Promise<void>(done => { release = done; });
+  const goals: string[] = [];
+  const env = await boot(async request => {
+    if (!request.task.goal.includes('Add a currency') && request.task.model !== 'gpt-5') return write(request, 'new.md', 'x\n');
+    goals.push(request.task.goal);
+    await write(request, 'more.md', request.task.model + '\n');
+    if (request.task.model === 'gpt-5-mini') { busy = true; await held; return { text: 'Half.' }; }
+  }, messages => {
+    if (isPlan(messages)) return { text: plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1 }), costMicros: 10 };
+    if (rejected || !messages[1].content.includes('Task: A')) return { text: accept, costMicros: 10 };
+    rejected = true;
+    return { text: '{"accept":false,"reason":"Not done.","findings":["src/new.md: Add a currency."]}', costMicros: 10 };
+  }, 'openai');
+  await begin(env, { ...twoModels, capUsd: 5 });
+  if (from === 'owner') {
+    await phase(env, 'ready');
+    await env.engine.sendBack(1, 'Add a currency.', false, 'owner');
+  }
+  await until(() => busy);
+  await env.engine.assign(undefined, 1, 1, 'owner');
+  release();
+  await phase(env, 'ready');
+  expect(goals).toHaveLength(2);
+  expect(goals[1]).toContain('Add a currency');
+  expect(goals[1]).toContain('Another worker started this task in the same copy');
+}, 60_000);
+
+it.each([['a fix', false], ['a fix', true], ['another model', false]])('continues in the same copy when %s waits for a higher cap (restart %s)', async (next, restart) => {
+  const starts: boolean[] = [];
+  const goals: string[] = [];
+  let reviews = 0, busy = false, release!: () => void;
+  const held = new Promise<void>(done => { release = done; });
+  const work: Work = async request => {
+    if (request.task.title !== 'A') return write(request, 'new.md', 'x\n');
+    starts.push(await readFile(join(request.task.workspace!, 'whole.md')).then(() => true, () => false));
+    goals.push(request.task.goal);
+    await write(request, 'whole.md', 'x' + starts.length + '\n');
+    if (next === 'another model' && starts.length === 1) { busy = true; await held; return { text: 'Half.', costMicros: 60_000 }; }
+    return { costMicros: starts.length === 1 ? 60_000 : 1_000 };
+  };
+  const ask: Ask = messages => ({ text: isPlan(messages) ? plan({ name: 'A', folder: 'src', model: 1 }, { name: 'B', folder: 'test', model: 1, after: [1] })
+    : next === 'a fix' && !reviews++ ? '{"accept":false,"reason":"No title.","findings":["src/whole.md: add a title"]}' : accept, costMicros: 10 });
+  let env = await boot(work, ask, 'openai');
+  await begin(env, { ...twoModels, capUsd: 0.08 });
+  if (next === 'another model') {
+    await until(() => busy);
+    await env.engine.assign(undefined, 1, 1, 'owner');
+    release();
+  }
+  await until(() => states(env)[0] === 'capped' && !env.run().tasks[0].taskId);
+  if (restart) {
+    await quit(env);
+    env = await boot(work, ask, 'openai');
+  }
+  await env.engine.raiseCap(1, env.run().tasks[0].capped!.raise, 'owner');
+  if (restart) await env.engine.resume('owner');
+  await until(() => starts.length === 2);
+  expect(starts).toEqual([false, true]);
+  expect(goals[1]).toContain(next === 'a fix' ? 'src/whole.md: add a title' : 'Files changed so far: whole.md');
+}, 60_000);
+
 it('keeps workers in one folder apart while one of them retries its start', async () => {
   let active = 0, most = 0;
   const env = await boot(async request => {
@@ -1176,9 +1268,9 @@ it('lists rejected and stopped work before clearing a run, and removes only this
   expect(closing).toEqual({ run: env.run().id, branch: env.run().branch, copies: [
     { task: 2, name: 'Rejected', state: 'failed', files: ['test/new.md'], root: expect.stringContaining('fleet-lead-' + env.run().id) },
     { task: 3, name: 'Stopped', state: 'skipped', files: ['docs/new.md'], root: expect.stringContaining('fleet-lead-' + env.run().id) }] });
-  expect(await readFile(join(closing.copies[0].root, 'new.md'), 'utf8')).toBe('text\n');
+  expect(await readFile(join(closing.copies[0].root!, 'new.md'), 'utf8')).toBe('text\n');
   await expect(env.engine.dismiss('another-run')).rejects.toThrow(/run changed/);
-  expect(existsSync(closing.copies[0].root)).toBe(true);
+  expect(existsSync(closing.copies[0].root!)).toBe(true);
 
   // A saved run that points somewhere else must not make Orbit delete it.
   const branch = env.run().branch!;
@@ -1192,7 +1284,7 @@ it('lists rejected and stopped work before clearing a run, and removes only this
   expect((await next.engine.closing()).copies.map(copy => copy.task)).toEqual([2]);
   await next.engine.dismiss(next.run().id);
   expect(next.engine.status().run).toBeUndefined();
-  expect(existsSync(closing.copies[0].root)).toBe(false);
+  expect(existsSync(closing.copies[0].root!)).toBe(false);
   expect(await readFile(join(mine, 'draft.md'), 'utf8')).toBe('mine\n');
   expect(git('show', branch + ':src/new.md')).toBe('text');
 }, 60_000);
