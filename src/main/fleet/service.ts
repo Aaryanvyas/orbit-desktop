@@ -187,7 +187,7 @@ export class FleetService {
     const checkedPlanPreview = this.goalReview.checkedPlanPreview();
     const lead = this.lead.status();
     return { ...snapshot, ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}),
-      ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run || lead.picks ? { lead } : {}), schedules: structuredClone(this.#schedules),
+      ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run || lead.picks || lead.scores ? { lead } : {}), schedules: structuredClone(this.#schedules),
       ...(savedKeys.length ? { savedKeys } : {}) };
   }
 

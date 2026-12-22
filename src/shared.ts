@@ -653,6 +653,8 @@ export interface Orbit {
   fleetLeadKeep(task: number): Promise<Reply<void>>;
   /** Asks once more in a native prompt. False means the owner cancelled. */
   fleetLeadApply(id: string): Promise<Reply<boolean>>;
+  /** Clears how models did in earlier runs on this PC. */
+  fleetLeadForgetScores(): Promise<Reply<void>>;
   fleetLeadFull(on: boolean, confirmed?: true): Promise<Reply<void>>;
   fleetPickWorkspace(purpose?: 'plan' | 'lead'): Promise<Reply<string | undefined>>;
   fleetControl(id: string, action: 'pause' | 'resume' | 'stop' | 'remove'): Promise<Reply<void>>;

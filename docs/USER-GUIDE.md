@@ -128,6 +128,12 @@ When a run may use two or more models, open **Race this task** on the plan and t
 
 When all of them finish, Orbit shows the versions side by side with their cost, time and changes. Run your build and test commands on each if you like, then choose **Keep this version**. The others are left out, and tasks that waited continue from the version you kept. If only one model finishes, Orbit keeps that one. In Full autonomy the lead chooses and logs the reason.
 
+### See which models work for you
+
+After a lead run, the **Fleet lead** tab shows **How models did on this PC**: how many results were accepted, races won, and the average cost and time, for each model and role. Only names and totals are saved, never a goal or a file.
+
+Once a model has at least three results at one kind of task, the lead sees them when it plans, and the decision log says so. They are a hint: what you ask for comes first. **Reset results** clears them.
+
 ### Spending limits for a lead run
 
 The cap covers the whole run, including the lead's own requests. You can also set a cap for each worker. When a worker has used 85% of its cap, or the run 85% of its own, Orbit pauses that worker between replies and asks you on the PC and on a paired phone. Let it continue with the amount shown, choose a cheaper model, or leave the task out. If continuing needs a higher cap for the run, the button names that amount too. The last reply before a pause can end past the 85%, or slightly past the cap.

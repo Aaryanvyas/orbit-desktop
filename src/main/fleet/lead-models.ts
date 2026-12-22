@@ -71,13 +71,15 @@ const presetRules: Record<LeadPreset, string> = {
 };
 
 /** The part of the planner's instructions about models. The names come from the owner's list. */
-export function modelRules(models: PricedModel[], preset: LeadPreset) {
+export function modelRules(models: PricedModel[], preset: LeadPreset, note: (use: LeadModel) => string = () => '') {
   return [
     'Give each task a role: "scout" only reads and reports to the tasks that wait for it, "build" changes files, "test" writes or fixes tests.',
     ...(models.length > 1 ? ['Only when the owner asks to race or compare models on a task, add "race" with the numbers of the 1 or 2 other models, such as "race":[2].',
       'Give each task one model by number and a one-line reason. ' + presetRules[preset] + ' If the owner asks for a model, use that one.', 'Models:',
       ...models.map((item, index) => index + 1 + '. ' + leadModelName(item) + ' - ' + (isLocalProvider(item.provider) ? 'free, runs on this PC'
-        : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown'))] : []),
+        : item.price ? 'US$' + item.price.input + ' in and US$' + item.price.output + ' out per million tokens' : 'price unknown')
+        + (note(item) ? '. Earlier results here: ' + note(item) : '')),
+      ...(models.some(note) ? ['Earlier results are a hint about which model suits a task, not a rule.'] : [])] : []),
   ];
 }
 

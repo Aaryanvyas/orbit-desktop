@@ -79,6 +79,16 @@ it('offers a race on the plan and puts the finished versions side by side', asyn
   expect(render(run(waiting)).replace(/<[^>]*>/g, ' ')).not.toMatch(/Race|Keep|version|files/);
 });
 
+it('shows how models did, with nothing to divide by when none was accepted', async () => {
+  const score = { provider: 'openai' as const, model: 'gpt-5-mini', role: 'build' as const, accepted: 4, failed: 1, wins: 1, races: 2, spentMicros: 200_000, ms: 240_000 };
+  const show = () => renderToStaticMarkup(<LeadPanel status={{ full: false, scores: [score, { ...score, model: 'other', accepted: 0, races: 0 }] }} keys={[]} stale={false} refresh={async () => {}}/>);
+  const html = show();
+  for (const text of ['How models did on this PC', '4 of 5', '1 of 2', 'US$0.050', '1 min 0 s', '0 of 1', 'Reset results']) expect(html).toContain(text);
+  expect(html).not.toMatch(/NaN|Infinity/);
+  await language('zh-CN');
+  expect(show().replace(/<[^>]*>/g, ' ')).not.toMatch(/Accepted|Races|Reset|Role/);
+});
+
 it('shows the checks as a clear report and offers Stop only while they run', async () => {
   const ready = (patch: Partial<LeadRunView>) => render(run({ phase: 'ready', branch: 'orbit/lead-1', checks: { commands: ['npm.cmd ci', 'npm.cmd run test'], saved: true }, ...patch }));
   let html = ready({});
