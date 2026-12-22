@@ -5,6 +5,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { leadApplyDialog } from '../src/main/fleet/lead-apply-dialog';
+import { readChecks, sandboxedChecks } from '../src/main/fleet/lead-check';
 import { FleetService } from '../src/main/fleet/service';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
@@ -151,23 +152,25 @@ it.runIf(process.platform === 'win32')('tests the combined result in the command
   await service.lead.approve(run().revision, 'owner');
   await phase('ready');
   const finished = () => vi.waitFor(() => { if (!run().check || run().check!.state === 'running') throw new Error('Still checking.'); }, { timeout: 60_000, interval: 50 });
-  const check = async (command: string) => {
-    await service.lead.check([command]);
-    await finished();
-    return run().check!.steps[0];
-  };
-  // Both workers' files are there, and the copy can be written.
-  expect(await check('Get-Content src/receipt.md, test/receipt.md | Tee-Object built.txt')).toMatchObject({ state: 'passed', output: expect.stringMatching(/src\s+test/) });
-  // The project is out of reach, and PowerShell's own errors count as failures.
   const target = "(Join-Path (Split-Path (git rev-parse --path-format=absolute --git-common-dir)) 'made.txt')";
-  expect(await check('[IO.File]::WriteAllText(' + target + ", 'x')")).toMatchObject({ state: 'failed', output: expect.stringMatching(/denied/i) });
-  expect(await check('no-such-program --version')).toMatchObject({ state: 'failed' });
-  expect(await check('Get-Content missing.txt')).toMatchObject({ state: 'failed' });
-  expect(await check('cmd /c "echo only a warning 1>&2"')).toMatchObject({ state: 'passed', output: 'only a warning' });
-  expect(await check('cmd /c "exit 3"')).toMatchObject({ state: 'failed', exitCode: 3 });
-  await expect(check('npm.cmd run build; npm.cmd test')).rejects.toThrow(/own line/);
+  await service.lead.check(['Get-Content src/receipt.md, test/receipt.md | Tee-Object built.txt', '[IO.File]::WriteAllText(' + target + ", 'x')"]);
+  await finished();
+  // Both workers' files are there and the copy can be written. The project is out of reach.
+  expect(run().check!.steps).toMatchObject([{ state: 'passed', output: expect.stringMatching(/src\s+test/) }, { state: 'failed', output: expect.stringMatching(/denied/i) }]);
   expect(git('status', '--porcelain')).toBe('?? outside.txt');
   await vi.waitFor(() => expect(git('worktree', 'list').split('\n')).toHaveLength(1), { timeout: 20_000 });
+}, 120_000);
+
+it.runIf(process.platform === 'win32')('counts PowerShell’s own errors as failures, but not a program’s warnings', async () => {
+  const folder = join(directory, 'copy');
+  await mkdir(folder);
+  const runner = await sandboxedChecks(data)(folder);
+  const commands = ['no-such-program --version', 'Get-Content missing.txt', 'cmd /c "echo only a warning 1>&2"', 'cmd /c "exit 3"'];
+  const results = [];
+  for (const command of commands) results.push(await runner.run(command, new AbortController().signal));
+  await runner.close();
+  expect(results).toMatchObject([{ state: 'failed' }, { state: 'failed' }, { state: 'completed', output: expect.stringMatching(/^only a warning\s*$/) }, { state: 'failed', exitCode: 3 }]);
+  expect(() => readChecks(['npm.cmd run build; npm.cmd test'], folder)).toThrow(/own line/);
 }, 120_000);
 
 it('asks for the final apply in a native prompt that defaults to Cancel', async () => {
