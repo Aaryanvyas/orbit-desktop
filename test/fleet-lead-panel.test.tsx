@@ -1,7 +1,7 @@
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, expect, it, vi } from 'vitest';
-import { leadDecisions, leadPhases, type LeadRunView } from '../src/fleet-lead';
-import { AutonomyBadge, FullAutonomySetting, LeadPanel } from '../src/ui/fleet-lead';
+import { leadDecisions, leadPhases, type LeadClosing, type LeadRunView } from '../src/fleet-lead';
+import { AutonomyBadge, ClosingQuestion, FullAutonomySetting, LeadPanel } from '../src/ui/fleet-lead';
 import { chooseLanguage } from '../src/ui/locale';
 
 const run = (patch: Partial<LeadRunView> = {}): LeadRunView => ({
@@ -25,6 +25,16 @@ it('shows the whole plan, its limits and what the provider will read before appr
   for (const text of ['Add the column', 'Cover the column', 'after 1', 'aaaaaaaaaaaa', 'gpt-5-mini', 'gpt-5-mini · US$0.01 of US$2.00', 'Approve and start', 'Decline', 'the text files in each task’s folder']) expect(html).toContain(text);
   expect(html).not.toContain('Apply to my branch');
   expect(html).not.toContain('Review changes');
+});
+
+it('lists what clearing a run deletes and what stays', () => {
+  const show = (closing: LeadClosing) => renderToStaticMarkup(<ClosingQuestion closing={closing} busy={false} cancel={() => {}} confirm={() => {}}/>);
+  const copy = { task: 2, name: 'Reader', state: 'failed' as const, root: 'C:\\Orbit\\copy\\test' };
+  const html = show({ run: 'run', branch: 'orbit/lead-1', copies: [{ ...copy, files: ['test/new.md'], more: 3 }] });
+  for (const text of ['2. <bdi>Reader</bdi>', 'C:\\Orbit\\copy\\test', 'test/new.md', 'and 3 more files', 'stays on this branch', 'orbit/lead-1', 'Cancel', 'Delete copies and clear']) expect(html).toContain(text);
+  const other = show({ run: 'run', copies: [copy] });
+  expect(other).toContain('can’t list the changed files');
+  expect(other).toContain('no branch with accepted work');
 });
 
 it('offers the final review only for a finished candidate and says the branch is unchanged', () => {

@@ -3,7 +3,7 @@ import { standardPrice } from '../model-prices';
 import { dateLocale, message as uiText } from './locale';
 import { useEffect, useId, useState, type ReactNode } from 'react';
 import { planLimits } from '../fleet-plan';
-import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
+import { leadActive, leadEstimate, leadLimits, maxLeadRate, validRate, leadPaid, leadPresets, type LeadApplyReview, type LeadClosing, type LeadCheckStep, type LeadCheckView, type LeadRaceEntry, type LeadDecision, type LeadDecisionKind, type LeadModel, type LeadPhase,
   type LeadPicks, type LeadPreset, type LeadPrice, type LeadRole, type LeadRunView, type LeadScore, type LeadStatus, type LeadTaskState } from '../fleet-lead';
 import { fleetLimits, type FleetKey } from '../fleet-types';
 import { efforts, type Effort } from '../preferences';
@@ -517,6 +517,39 @@ function Scores({ scores, act, busy }: { scores: LeadScore[]; act: Act; busy: bo
   </details>;
 }
 
+/** What goes and what stays, before a run with unfinished or rejected work is cleared. */
+export function ClosingQuestion({ closing, busy, cancel, confirm }: { closing: LeadClosing; busy: boolean; cancel: () => void; confirm: () => void }) {
+  return <div className="fleet-warning" role="group" aria-label={uiText(en.fleet_lead_closing)}>
+    <p>{uiText(en.fleet_lead_closing)}</p>
+    <ul>{closing.copies.map(copy => <li key={copy.task}>
+      {copy.task}. <bdi>{plain(copy.name)}</bdi> · {uiText(taskStates[copy.state])}
+      <div className="fleet-folder-path"><code>{copy.root}</code></div>
+      {copy.files ? <ul>{copy.files.map(path => <li key={path}><code>{plain(path)}</code></li>)}{copy.more ? <li>{uiText(en.fleet_lead_closing_more, copy.more)}</li> : null}</ul>
+        : <p>{uiText(en.fleet_lead_closing_unread)}</p>}
+    </li>)}</ul>
+    <p>{closing.branch ? <>{uiText(en.fleet_lead_closing_stays)} <code>{closing.branch}</code></> : uiText(en.fleet_lead_closing_no_branch)}</p>
+    <div className="fleet-row-actions">
+      <button className="secondary" autoFocus disabled={busy} onClick={cancel}>{uiText(en.cancel)}</button>
+      <button className="secondary" disabled={busy} onClick={confirm}>{uiText(en.fleet_lead_closing_delete)}</button>
+    </div>
+  </div>;
+}
+
+/** Clearing a run asks first when it would delete work. */
+function ClearRun({ run, act, busy }: { run: LeadRunView; act: Act; busy: boolean }) {
+  const [closing, setClosing] = useState<LeadClosing>();
+  const dismiss = () => window.orbit.fleetLeadAct('dismiss', run.id);
+  if (closing) return <ClosingQuestion closing={closing} busy={busy} cancel={() => setClosing(undefined)}
+    confirm={() => void act(dismiss).then(() => setClosing(undefined))}/>;
+  return <button className="secondary" disabled={busy} onClick={() => void act(async () => {
+    const reply = await window.orbit.fleetLeadClosing();
+    if (!reply.ok) return reply;
+    if (!reply.value.copies.length) return dismiss();
+    setClosing(reply.value);
+    return reply;
+  })}>{uiText(en.fleet_lead_new)}</button>;
+}
+
 /** One goal from plan to candidate branch, with every decision on view. */
 export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatus; keys: FleetKey[]; stale: boolean; refresh: () => Promise<void> }) {
   const [busy, setBusy] = useState(false);
@@ -561,7 +594,7 @@ export function LeadPanel({ status, keys, stale, refresh }: { status?: LeadStatu
         {run.phase === 'interrupted' && <button className="primary" disabled={blocked} onClick={() => void act(() => window.orbit.fleetLeadAct('continue'))}>{uiText(en.fleet_lead_continue)}</button>}
         {/* Stop stays available while another request is pending or the last refresh failed. */}
         {leadActive(run.phase) && run.phase !== 'plan-review' && <button className="secondary" onClick={() => void act(() => window.orbit.fleetLeadAct('stop'))}>{uiText(en.stop_plan)}</button>}
-        {!leadActive(run.phase) && <button className="secondary" disabled={blocked} onClick={() => void act(() => window.orbit.fleetLeadAct('dismiss'))}>{uiText(en.fleet_lead_new)}</button>}
+        {!leadActive(run.phase) && <ClearRun key={run.id + run.phase} run={run} act={act} busy={blocked}/>}
       </div>
       <DecisionLog log={run.log}/>
     </>}

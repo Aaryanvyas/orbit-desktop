@@ -1,9 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { lstat, mkdir, open, readFile, rename, rm } from 'node:fs/promises';
-import { join } from 'node:path';
+import { join, resolve, sep } from 'node:path';
 import { draftPlanProblem, planLimits, type FleetPlan } from '../../fleet-plan';
 import { fleetLimits, spendCapFromUsd, spendCapNote, spendCapReached, spendUnpricedNote, type FleetTask } from '../../fleet-types';
-import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadDecision,
+import { leadActive, leadActors, leadCheckStates, leadDecisions, leadEstimate, leadLimits, leadPhases, leadPresets, leadRoles, leadTaskStates, type LeadActor, type LeadApplyReview, type LeadCheckView, type LeadClosing, type LeadDecision,
   type LeadDecisionKind, type LeadModel, type LeadOpenTask, type LeadPhase, type LeadPicks, type LeadPreset, type LeadRaceEntry, type LeadRaise, type LeadRole, type LeadRunView, type LeadStartInput, type LeadStatus, type LeadTaskState } from '../../fleet-lead';
 import { isLocalProvider } from '../../shared';
 import { Workspace } from '../workspace';
@@ -742,9 +742,28 @@ export class LeadEngine {
     this.#ending.add(ending);
   }
 
-  /** Forget a finished run. The candidate branch stays; Orbit's own copies and bookkeeping go. */
-  async dismiss() {
+  /** What dismiss() would delete: worker copies with changes that never joined the result. Nothing is deleted here. */
+  async closing(): Promise<LeadClosing> {
     const run = this.#run;
+    if (!run || leadActive(run.phase)) throw new Error('Stop the run first.');
+    // A stopped worker may still be writing its last file.
+    await Promise.all(this.#ending);
+    const copies: LeadClosing['copies'] = [];
+    for (const [index, task] of run.tasks.entries()) {
+      if (!task.root || !this.#ours(run, task.root) || !await lstat(task.root).catch(() => undefined)) continue;
+      const list = await changes(task).catch(() => 'Unreadable.');
+      if (!list.length) continue;
+      const row = { task: index + 1, name: task.name, state: task.state, root: join(task.root, ...task.scope.split('/')) };
+      copies.push(typeof list === 'string' ? row : { ...row, files: list.slice(0, 20).map(({ path }) => path), ...(list.length > 20 ? { more: list.length - 20 } : {}) });
+    }
+    if (this.#run !== run || leadActive(run.phase)) throw new Error('This run changed. Look at the list again.');
+    return { run: run.id, copies, ...(run.branch ? { branch: run.branch } : {}) };
+  }
+
+  /** Forget a finished run. The candidate branch stays; Orbit's own copies and bookkeeping go. `id` is the run the owner was asked about. */
+  async dismiss(id?: string) {
+    const run = this.#run;
+    if (id !== undefined && id !== run?.id) throw new Error('This run changed. Look at the list again.');
     if (!run) return;
     if (leadActive(run.phase) || this.#applying || this.#starting) throw new Error('Stop the run first.');
     this.#run = undefined;
@@ -757,7 +776,7 @@ export class LeadEngine {
   async #cleanUp(run: LeadRun) {
     await this.#settled();
     for (const { id, group } of this.#fleet.snapshot().tasks) if (group?.id === run.id) await this.#fleet.remove(id).catch(() => undefined);
-    for (const task of run.tasks) if (task.root) await removeCopy(run.pin.folder, task.root).catch(error => this.#options.onError?.(error));
+    for (const task of run.tasks) if (task.root && this.#ours(run, task.root)) await removeCopy(run.pin.folder, task.root).catch(error => this.#options.onError?.(error));
     for (const check of this.#reports(run)) await this.#closeCheck(run, check).catch(error => this.#options.onError?.(error));
     // Without a branch the hidden ref is the only thing keeping accepted work, so leave it.
     if (run.tip && run.branch) await dropRef(run.pin.folder, leadRef(run.id), run.tip).catch(() => undefined);
@@ -1102,6 +1121,9 @@ export class LeadEngine {
 
   #copies(run: LeadRun) { return join(this.#options.directory, 'fleet-lead-' + run.id); }
 
+  /** Only a folder inside this run's own may ever be removed, whatever the saved run says. */
+  #ours(run: LeadRun, root: string) { return resolve(root).startsWith(resolve(this.#copies(run)) + sep); }
+
   async #launch(run: LeadRun, task: LeadTask, number: number) {
     const share = this.#share(run, task, task.model);
     if (this.#short(run, task, number, share)) return;
@@ -1114,7 +1136,7 @@ export class LeadEngine {
     await mkdir(copies, { recursive: true, mode: 0o700 });
     if (old) {
       await Promise.all(this.#ending);
-      await removeCopy(run.pin.folder, old);
+      if (this.#ours(run, old)) await removeCopy(run.pin.folder, old);
     }
     const plan: FleetPlan = { goal: run.goal, folder: run.pin.folder, tasks: run.tasks.map(({ name, scope, after }) => ({ name, scope, after })),
       parallel: run.parallel, turns: run.turns, minutes: run.minutes };
@@ -1370,7 +1392,7 @@ export class LeadEngine {
   async #dropCopy(run: LeadRun, task: LeadTask) {
     const { root } = task;
     task.root = undefined;
-    if (root) await removeCopy(run.pin.folder, root).catch(error => this.#options.onError?.(error));
+    if (root && this.#ours(run, root)) await removeCopy(run.pin.folder, root).catch(error => this.#options.onError?.(error));
   }
 
   /** Put one accepted result on top of the others. */

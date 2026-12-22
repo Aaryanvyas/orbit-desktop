@@ -166,6 +166,8 @@ You can also comment while you review the changes. Click a line number in the ne
 
 A run can finish even when a task failed, was left out or changed nothing. **Review changes** and the Windows prompt name those tasks, so you can ask for a change or apply the rest. They also name a task that was finished before another task it builds on changed.
 
+**Clear and plan another** deletes the copies of workers whose changes never joined the result. If any hold changed files, Orbit first lists them by task, with their folder, and asks. The branch with the accepted work stays.
+
 Workers that share a folder take turns, so neither misses the other's change.
 
 ### Approve finished work from your phone
