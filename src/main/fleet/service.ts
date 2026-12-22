@@ -2,7 +2,7 @@ import { browseTool, browserActionTool, toolDefinitions } from '../tools';
 import { randomUUID } from 'node:crypto';
 import { setTimeout as wait } from 'node:timers/promises';
 import { isKeylessProvider, isLocalProvider, keyedConnections, presets, type Connection, type Message, type ProviderKind, type ReplyUsage } from '../../shared';
-import { budgetFromHours, fleetLimits, spendCapFromUsd, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
+import { budgetFromHours, fleetLimits, spendCapFromUsd, type FleetHistoryWarning, type FleetSavedKey, type FleetSchedule, type FleetSnapshot, type FleetTask } from '../../fleet-types';
 import { probeLocalModels, streamChat, providerBinding, providerUrl } from '../provider';
 import { maskKey } from '../storage';
 import { Fleet, observe, type CreateTaskInput, type TurnRequest, type TurnResult } from './fleet';
@@ -101,6 +101,7 @@ export class FleetService {
   readonly #onChange: () => void;
   readonly #onError: (error: unknown) => void;
   #writes: Promise<unknown> = Promise.resolve();
+  #historyWarning?: FleetHistoryWarning;
   #schedules: FleetSchedule[] = [];
   #scheduleTimer?: ReturnType<typeof setInterval>;
   #checking?: Promise<void>;
@@ -151,7 +152,9 @@ export class FleetService {
     }
     const interrupted = await this.#store.interruptedGoal();
     if (interrupted) this.#goalRun.interrupted(interrupted);
-    this.#fleet.load(await this.#store.loadTasks());
+    const history = await this.#store.loadTaskHistory();
+    this.#historyWarning = history.warning;
+    this.#fleet.load(history.tasks);
     this.#schedules = await this.#store.loadSchedules();
     for (const name of ['pool.json', 'schedules.json'] as const) {
       try { this.#store.checkReadable(name); } catch (error) { this.#onError(error); }
@@ -186,7 +189,7 @@ export class FleetService {
       .map(({ connectionId, provider, name, mask }) => ({ connectionId, provider, name, mask }));
     const checkedPlanPreview = this.goalReview.checkedPlanPreview();
     const lead = this.lead.status();
-    return { ...snapshot, ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}),
+    return { ...snapshot, ...(this.#historyWarning ? { historyWarning: this.#historyWarning } : {}), ...(this.#goalRun.status ? { goalRun: this.#goalRun.status } : {}),
       ...(checkedPlanPreview ? { checkedPlanPreview } : {}), ...(lead.full || lead.run || lead.picks || lead.scores ? { lead } : {}), schedules: structuredClone(this.#schedules),
       ...(savedKeys.length ? { savedKeys } : {}) };
   }

@@ -234,6 +234,9 @@ export interface FleetTotals {
   queued: number;
 }
 
+/** A local history warning; no names, paths, or saved content. */
+export type FleetHistoryWarning = { kind: 'unavailable' } | { kind: 'skipped'; count: number };
+
 /** Desktop display only. The revision is not a project-check receipt or a permission. */
 export type FleetCheckedPlanPreview = Readonly<{
   displayRevision: string; taskCount: number; parallel: number; validUntil: number;
@@ -249,6 +252,7 @@ export function checkedPlanDisplayDeadline(sampledAt: number, validUntil: number
 export type FleetGoalCheckResult = Readonly<{ id: string; commit: string; displayRevision: string }>;
 
 export interface FleetSnapshot {
+  historyWarning?: FleetHistoryWarning;
   lead?: LeadStatus;
   goalRun?: FleetGoalStatus;
   checkedPlanPreview?: FleetCheckedPlanPreview;

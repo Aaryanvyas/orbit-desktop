@@ -44,7 +44,8 @@ const patchLimit = 60_000, reviewLimit = 600_000, fileLimit = 200;
 const misleading = /[^\P{Cc}\n\r\t]|\p{Bidi_Control}/u;
 
 export function leadPhoneReview(run: string, review: LeadApplyReview, patch: (change: WorkspaceChange) => string | undefined): LeadPhoneReview {
-  let size = 0, whole = review.files.length <= fileLimit;
+  // The phone has no words for a task that another one overtook, so that decision stays on the PC.
+  let size = 0, whole = review.files.length <= fileLimit && review.open.every(item => item.outdatedBy === undefined);
   const files = review.files.slice(0, fileLimit).map(({ path, change }) => {
     const text = change && patch(change);
     const shown = phoneText(path).replace(/[\p{Cc}\p{Bidi_Control}]/gu, ' ').slice(0, 300);

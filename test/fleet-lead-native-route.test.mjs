@@ -30,7 +30,7 @@ it('withholds only the exact successful create-only resolution receipt', () => {
   const args = ['--no-lazy-fetch', '--no-replace-objects', '-C', folder,
     '--git-dir=' + join(folder, '.git'), '--work-tree=' + folder,
     '-c', 'core.fsmonitor=false', '-c', 'core.hooksPath=/dev/null', '-c', 'protocol.allow=never',
-    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false',
+    '-c', 'submodule.recurse=false', '-c', 'core.sparseCheckout=false', '-c', 'core.longpaths=true',
     'update-ref', '--no-deref', 'refs/orbit/resolutions/' + id, commit, ''];
   const callback = vi.fn();
   const onPublished = vi.fn();

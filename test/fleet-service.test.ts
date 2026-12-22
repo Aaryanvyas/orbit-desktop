@@ -6,6 +6,32 @@ import { FleetService } from '../src/main/fleet/service';
 
 vi.mock('electron', () => ({ safeStorage: {} }));
 
+it('carries only a count for skipped history into the native Fleet snapshot', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'orbit-fleet-history-'));
+  const secrets = { read: vi.fn(), store: vi.fn(), forget: vi.fn() };
+  const service = new FleetService({ directory, userData: directory, secrets });
+  const request = vi.fn(() => { throw new Error('Unexpected provider call'); });
+  vi.stubGlobal('fetch', request);
+  try {
+    const tasks = join(directory, 'fleet', 'tasks');
+    await mkdir(tasks, { recursive: true });
+    await writeFile(join(tasks, 'damaged-sample.json'), '{', 'utf8');
+    await writeFile(join(tasks, 'surviving-sample.json'), JSON.stringify({
+      id: 'surviving-sample', provider: 'ollama', status: 'done', title: 'Saved example',
+    }), 'utf8');
+    await service.start();
+    const snapshot = service.snapshot();
+    expect(snapshot.historyWarning).toEqual({ kind: 'skipped', count: 1 });
+    expect(snapshot.tasks.map(({ id, status }) => [id, status])).toEqual([['surviving-sample', 'done']]);
+    expect(request).not.toHaveBeenCalled();
+    expect(secrets.read).not.toHaveBeenCalled();
+  } finally {
+    await service.dispose();
+    vi.unstubAllGlobals();
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 });
+  }
+});
+
 it('runs local workspace tasks against the fixed loopback servers without accessing a secret', async () => {
   const directory = await mkdtemp(join(tmpdir(), 'orbit-fleet-'));
   const secrets = { read: vi.fn(), store: vi.fn(), forget: vi.fn() };
